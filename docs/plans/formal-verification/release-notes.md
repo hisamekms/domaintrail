@@ -120,15 +120,51 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   `changes` is the input's (`kind: 'unchanged'`), an optional field it makes exist without listing it is absent, and the kind is the input's —
   then each `&&`-conjunct of `ensures`. Values compare as `==` does (Decimals by value, lists element by element,
   value objects, owned entities and unions by their fields, dates and times by their canonical text). A command
-  without any postcondition has none. The command and decision types document each `ensures` with an `@ensures` line.
-- `decide`, `decideNamed` and `decideByKind` check the postconditions when given `{ ensures: Ctx.check<Command>Ensures }`
-  in their last argument, which is now `Verify` (`applicable` and `choices` together or neither, and `ensures`;
-  `ChoiceVerifier` stays as its other name): a violated postcondition throws `DomainTrail postcondition violated: <id>: <source>`, with
-  the `Postcondition` as `cause`. It is a bug of the decision, not a domain error. The runtime also exports
-  `SuccessOf<Command>`, the success value of a command.
+  without a generated postcondition check, the bound constructor has no postcondition work. The command and decision
+  types document each `ensures` with an `@ensures` line. The generated `decide<Command><Aggregate>` constructor
+  always supplies `check<Command>Ensures` whenever the check emitter generates it; callers cannot disable it. A
+  violated postcondition throws `DomainTrail postcondition violated: <id>: <source>`, with the `Postcondition` as
+  `cause`. It is a bug of the decision, not a domain error. The runtime also exports `SuccessOf<Command>`, the success
+  value of a command.
 - The Semantic IR gives `before` and `after` a `frame` symbol (they have no IR type).
 
 ## Upgrading
+
+- **Bound command constructors (ADR 0046):** regenerate TypeScript and replace generic runtime calls with the
+  command-specific constructor. Move requirement logic out of handlers; supply only external predicates and
+  unbuildable error payloads through required `extras.checks` / `extras.rejects`. Postconditions now run automatically.
+  For example, the old call:
+
+  ```ts
+  addItem: decide<Shop.AddItemOrderDecision>(Shop.OrderShape, {
+      Draft: (order, params) => {
+          if (Shop.checkAddItemOrderRequires(order, params) === 'duplicateSku') return err({ type: 'Shop.DuplicateSku', sku: params.item.sku });
+          return addItem(order, params);
+      },
+  }, {}, { ensures: Shop.checkAddItemOrderEnsures }),
+  ```
+
+  becomes:
+
+  ```ts
+  addItem: Shop.decideAddItemOrder({
+      Draft: (order, params) => addItem(order, params),
+  }),
+  ```
+
+  `DuplicateSku.sku` is built from `params.item.sku` because the name and type match. Sources must be present for
+  required error fields; `on`-case checks can read kind fields after narrowing, while common requirements can use only
+  fields available across their applicable kinds and states. Optional error fields without a source are omitted. If a
+  required field cannot be built this way, add a `rejects` callback. A requirement without an expression, or an
+  external choice check, needs `extras.checks`; if no extras are needed, omit the second argument. For custom checks,
+  for example: `Ctx.decideCommandAggregate(handlers, { checks: { externalRule: (aggregate, params) => predicate(...) } })`.
+- **Identity and collection performance:** generated equality checks now take the identity shortcut when both values
+  are the same reference, and generated distinct checks use `Set` keys for supported values. With deep rebuilt values,
+  the corrected benchmark measures structural equality of 1,000 owned entities at about 15.1 microseconds (about 14.7
+  microseconds handwritten), and the shop invariant check at about 49.4 microseconds. The only valid comparison with
+  the former harness is the shop `checkOrder` row: 5.7 milliseconds before versus 41 microseconds in its original
+  after run. The corrected harness was also run against the `origin/feat/formal-verification` generator for the other
+  baseline rows. See [runtime benchmark](bench.md) for results and limitations.
 
 - No `dt migrate` step is needed for the command type rename: `dt migrate` changes `.dt` syntax, not generated TypeScript
   names. Regenerate TypeScript and update handwritten references to command function types to add the `Command` suffix.
@@ -138,10 +174,9 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   comparisons of owned entities to `id` and records `"language": 1` in `domaintrail.jsonc` (it creates the file when
   the workspace has none). Commit that change with the sources: later runs then leave a structural `a == b` as
   written. A workspace without the key is taken as version 0, and its entity comparisons are rewritten.
-- A context with a type or value named `check<Command>Ensures` (for example `checkConfirmOrderEnsures`) now collides
-  with the generated postcondition check (M011): rename it. So does one named `Verify`, `Postcondition` or `SuccessOf`,
-  now names of the runtime that every context module may import. Code that implemented `ChoiceVerifier` keeps
-  compiling: it gives both `applicable` and `choices`, as a `Verify` must (or neither).
+- A context with a type or value named `check<Command>Ensures` (for example `checkConfirmOrderEnsures`) collides with
+  the generated postcondition check (M011): rename it. `Verify` and `ChoiceVerifier` are runtime internals and are no
+  longer reserved names; generated context indexes expose bound command constructors instead.
 - `dt check` reports more outcome contracts (M021): a `changes x = e` of the shorthand form is checked against `x` in
   every target that has it (before, a value of another type passed when not every target had `x`), and must have one
   target that has `x`; a field of the source of another type in the target is new there and must be listed;

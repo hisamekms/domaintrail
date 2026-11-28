@@ -97,7 +97,7 @@ describe('changes in the generated TypeScript', () => {
     test('decisions that follow the contract compile into the commands with decide, without assertions', async () => {
         await writeFile(
             path.join(dir, 'src', 'ok.ts'),
-            `import { Tasks, decide, err, ok } from '../generated/index.js';
+            `import { Tasks, err, ok } from '../generated/index.js';\nimport { decide } from '../generated/_runtime.js';
 
 export const work: Tasks.WorkCommands = {
     open: decide<Tasks.OpenWorkDecision>(Tasks.WorkShape, ({ id, title }) => ok({ Draft: { set: { updatedAt: undefined, id, title, note: undefined, tags: [], draftNo: 1 }, events: {} } })),
@@ -163,13 +163,17 @@ export const tag: Tasks.TagCommands = {
         ];
         await writeFile(
             path.join(dir, 'src', 'wrong.ts'),
-            [`import { Tasks, decide, ok } from '../generated/index.js';`, ...cases.map(([body], i) => `export const c${i} = ${body};`), ''].join('\n'),
+            [
+                `import { Tasks, ok } from '../generated/index.js';\nimport { decide } from '../generated/_runtime.js';`,
+                ...cases.map(([body], i) => `export const c${i} = ${body};`),
+                '',
+            ].join('\n'),
         );
         const r = tscIn(dir, 'src/wrong.ts');
         expect(r.code).not.toBe(0);
         const lines = r.output.split('\n');
         cases.forEach(([, message], i) => {
-            const errors = lines.filter((l) => l.startsWith(`src/wrong.ts(${i + 2},`));
+            const errors = lines.filter((l) => l.startsWith(`src/wrong.ts(${i + 3},`));
             expect(errors.join('\n')).toContain(message);
         });
         expect(lines.filter((l) => l.startsWith('src/wrong.ts(')).length).toBe(cases.length);

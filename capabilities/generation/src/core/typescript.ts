@@ -34,7 +34,7 @@ import {
     ownFields,
     validStatesFor,
 } from '@domaintrail/modeling';
-import { CheckWriter, primitiveInvariants, quote, type DomainPrimitive } from './checks.js';
+import { CheckWriter, hasEnsuresCheck, primitiveInvariants, quote, type DomainPrimitive } from './checks.js';
 import { generateTests, type TestsOptions } from './tests.js';
 import {
     AGGREGATE_TYPE,
@@ -42,6 +42,8 @@ import {
     DOMAIN_EVENT_TYPE,
     EVENT_TAG,
     KIND_TAG,
+    PUBLIC_RUNTIME_TYPES,
+    PUBLIC_RUNTIME_VALUES,
     PERSISTENT_EVENT_TYPE,
     NO_CHANGES_TYPE,
     NO_EVENTS_TYPE,
@@ -57,9 +59,15 @@ import {
     canName,
     commandTypeName,
     commandStem,
+    choiceCheckName,
+    choiceChecksTypeName,
     commandsInterfaceName,
     commonTypeName,
     decisionTypeName,
+    declaredRequiresName,
+    requiresCheckName,
+    requiresWithName,
+    ensuresName,
     inputTypeName,
     invalidTypeName,
     isKindName,
@@ -202,9 +210,9 @@ export type Decide<D, Targets = {}> = D extends (...args: any[]) => unknown
 export type Verify = (
     | {
           /** The outcomes that apply to the input. */
-          readonly applicable: (...args: readonly unknown[]) => readonly string[];
+          readonly applicable: (...args: any[]) => readonly string[];
           /** Each outcome's choice for the input (a generated \`check<Command>Choice(…)\`). */
-          readonly choices: (...args: readonly unknown[]) => Readonly<Record<string, boolean>>;
+            readonly choices: (...args: any[]) => Readonly<Record<string, boolean>>;
       }
     // the choice check takes both: neither is given without the other
     | { readonly applicable?: never; readonly choices?: never }
@@ -214,6 +222,10 @@ export type Verify = (
      * its success value: a violated one throws "DomainTrail postcondition violated", as a bug of the decision.
      */
     readonly ensures?: (...args: any[]) => Postcondition | undefined;
+    /** Requirements bound by a generated command: checked after availability and handler lookup, before the handler. */
+    readonly requires?: (...args: any[]) => unknown | undefined;
+    /** Builds the declared requirement error when \`requires\` returns a name. */
+    readonly reject?: (failure: any, ...args: any[]) => unknown;
 };
 /** The former name of \`Verify\`, from when it checked the choice only. */
 export type ChoiceVerifier = Verify;
@@ -267,6 +279,8 @@ const decideWith = <D>(
         }
         const handler = (typeof decision === 'function' ? decision : (decision as any)[subject?.[by]]) as ((...args: any[]) => Result<object, unknown>) | undefined;
         if (handler === undefined) throw notASource(subject, Object.keys(decision as object));
+        const failure = verify?.requires?.(...args);
+        if (failure !== undefined) return verify?.reject?.(failure, ...args);
         const r = handler(...args);
         if (!r.ok) return r;
         if (verify?.applicable && verify.choices) {
@@ -298,6 +312,16 @@ const decideWith = <D>(
     }) as Decide<D>;
 
 /**
+ * Run a generated requirement check before the decision; successful calls retain the normal choice and ensures checks.
+ * The wrapper cast preserves generic and overloaded command signatures, which TypeScript cannot infer from a rest-argument
+ * implementation.
+ */
+export const bindDecision = <C extends (...args: any[]) => any, E>(
+    requires: (...args: Parameters<C>) => E | undefined,
+    reject: (error: E, ...args: Parameters<C>) => ReturnType<C>,
+): { readonly requires: (...args: Parameters<C>) => E | undefined; readonly reject: (error: E, ...args: Parameters<C>) => ReturnType<C> } => ({ requires, reject });
+
+/**
  * Implements a command from its decision (a generated \`<Command><Aggregate>Decision\`): one handler per source state,
  * or one function for a factory and for an aggregate without states. The result calls the handler of the input's
  * \`${STATE_TAG}\` with the same arguments; an error passes through unchanged. Each outcome's aggregate is made from the
@@ -307,8 +331,8 @@ const decideWith = <D>(
  *
  *     confirm: decide<Sales.ConfirmOrderDecision>(Sales.OrderShape, { Draft: (order, at) => ok({ Confirmed: { set: …, events: … } }) })
  */
-export const decide = <D>(shape: Shape, decision: D, targets: Readonly<Record<string, string>> = {}, verify?: Verify): Decide<D> =>
-    decideWith(shape, decision, targets, undefined, verify);
+export const decide = <D, C = Decide<D>>(shape: Shape, decision: D, targets: Readonly<Record<string, string>> = {}, verify?: Verify): C =>
+    decideWith(shape, decision, targets, undefined, verify) as C;
 
 /**
  * Which command a named-outcome decision implements, for the check of its source states: the aggregate's generated
@@ -336,16 +360,16 @@ type NamedRest<D> = D extends (...args: infer A) => unknown
  *
  *     ship: decideNamed<Sales.ShipOrderDecision>()(Sales.OrderShape, { shipped: 'Shipped' }, (order) => ok({ shipped: … }), { availability: Sales.OrderAvailability, command: 'ship' })
  */
-export const decideNamed = <D>() => <const Targets extends Readonly<Record<string, string>>>(
+export const decideNamed = <D, C = never>() => <const Targets extends Readonly<Record<string, string>>>(
     shape: Shape,
     targets: Targets,
     decision: D,
     ...rest: NamedRest<D>
-): Decide<D, Targets> => {
+): [C] extends [never] ? Decide<D, Targets> : C => {
     const [where, verify] = rest as readonly unknown[] as readonly [CommandOf | undefined, Verify | undefined];
     if (where !== undefined && where.availability.commands[where.command] === undefined)
         throw new Error(\`DomainTrail: \${where.availability.aggregate} has no command '\${where.command}' that takes an aggregate.\`);
-    return decideWith(shape, decision, targets, where, verify) as Decide<D, Targets>;
+    return decideWith(shape, decision, targets, where, verify) as [C] extends [never] ? Decide<D, Targets> : C;
 };
 
 /** The command a decision with one function per kind makes (ADR 0037): assignable to the command's contract. */
@@ -361,16 +385,16 @@ export type DecideByKind<D, Targets = {}> = <S extends { readonly ${KIND_TAG}: k
  *
  *     suspend: decideByKind<Logistics.SuspendPickupSiteDecision>()(Logistics.PickupSiteShape, { suspended: 'Suspended' }, { Store: (site) => …, Center: (site) => … }, { availability: Logistics.PickupSiteAvailability, command: 'suspend' })
  */
-export const decideByKind = <D>() => <const Targets extends Readonly<Record<string, string>>>(
+export const decideByKind = <D, C = never>() => <const Targets extends Readonly<Record<string, string>>>(
     shape: Shape,
     targets: Targets,
     decision: D,
     where: CommandOf,
     verify?: Verify,
-): DecideByKind<D, Targets> => {
+): [C] extends [never] ? DecideByKind<D, Targets> : C => {
     if (where.availability.commands[where.command] === undefined)
         throw new Error(\`DomainTrail: \${where.availability.aggregate} has no command '\${where.command}' that takes an aggregate.\`);
-    return decideWith(shape, decision, targets, where, verify, '${KIND_TAG}') as unknown as DecideByKind<D, Targets>;
+    return decideWith(shape, decision, targets, where, verify, '${KIND_TAG}') as unknown as [C] extends [never] ? DecideByKind<D, Targets> : C;
 };
 
 /**
@@ -475,7 +499,7 @@ export const sameOptional = <T>(a: T | undefined, b: T | undefined, same: (x: T,
 
 /** Whether two lists are equal: the same length, and equal by \`same\` element by element (for generated checks). */
 export const sameList = <T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boolean): boolean =>
-    a.length === b.length && a.every((x, i) => same(x, b[i]!));
+    a === b || (a.length === b.length && a.every((x, i) => same(x, b[i]!)));
 
 /** Whether no two elements of a list are equal by \`same\`: \`unique(…)\` of the DSL (for generated checks). */
 export const distinct = <T>(xs: readonly T[], same: (x: T, y: T) => boolean): boolean =>
@@ -496,6 +520,7 @@ export const parseDecimal = (text: string): Decimal | undefined => (/^-?\\d+(\\.
 
 /** Exact comparison of two decimal strings, without conversion to IEEE-754 numbers. */
 export function decimalCompare(a: string, b: string): -1 | 0 | 1 {
+    if (a === b) return 0;
     const parts = (v: string) => {
         const negative = v.startsWith('-');
         const [whole, fraction = ''] = (negative ? v.slice(1) : v).split('.');
@@ -531,6 +556,16 @@ function decimalParts(value: string): { coefficient: bigint; scale: number } {
     const [whole, fraction = ''] = (negative ? value.slice(1) : value).split('.');
     const coefficient = BigInt(whole + fraction) * (negative ? -1n : 1n);
     return { coefficient, scale: fraction.length };
+}
+
+/** Canonical Set key for Decimal equality (trailing zeros do not affect value equality). */
+export function decimalKey(value: string): string {
+    let { coefficient, scale } = decimalParts(value);
+    while (scale > 0 && coefficient % 10n === 0n) {
+        coefficient /= 10n;
+        scale--;
+    }
+    return coefficient.toString() + ':' + scale;
 }
 
 function decimalText(coefficient: bigint, scale: number): Decimal {
@@ -722,7 +757,13 @@ export function generateTypeScript(
                 content: new ContextEmitter(model, ctx, (other) => moduleOf(dir, other), policies[ctx] ?? 'optional', ir).emit(),
             });
         }
-        const index = [HEADER, `export * from './_runtime.js';`, ...contexts.map((c) => `export * as ${c} from './${c}.js';`), ''].join('\n');
+        const index = [
+            HEADER,
+            `export type { ${PUBLIC_RUNTIME_TYPES.join(', ')} } from './_runtime.js';`,
+            `export { ${PUBLIC_RUNTIME_VALUES.join(', ')} } from './_runtime.js';`,
+            ...contexts.map((c) => `export * as ${c} from './${c}.js';`),
+            '',
+        ].join('\n');
         files.push({ path: posix.join(dir, 'index.ts'), content: index });
     }
     if (tests)
@@ -927,6 +968,7 @@ class ContextEmitter {
         const uses = (n: string): boolean => new RegExp(`(^|[^\\w$.])${n}\\b`, 'm').test(code);
         const runtime = [
             'Availability',
+            'CommandOf',
             'CommandNotForKind',
             'CommandUnavailable',
             'Decimal',
@@ -947,6 +989,10 @@ class ContextEmitter {
         ].filter(uses);
         const values = [
             'availableCommands',
+            'bindDecision',
+            'decide',
+            'decideNamed',
+            'decideByKind',
             'decimalAdd',
             'decimalCompare',
             'decimalDiv',
@@ -960,7 +1006,8 @@ class ContextEmitter {
             'sameList',
             'sameOptional',
             'zonedCompare',
-        ].filter((n) => new RegExp(`(^|[^\\w$.])${n}\\(`, 'm').test(code));
+        ].filter((n) => new RegExp(`(^|[^\\w$.])${n}(?:<[^>]*>)?\\(`, 'm').test(code));
+        if (code.includes('bindDecision<') && !values.includes('bindDecision')) values.push('bindDecision');
         const imports = [
             ...(runtime.length ? [`import type { ${runtime.join(', ')} } from './_runtime.js';`] : []),
             ...(values.length ? [`import { ${values.join(', ')} } from './_runtime.js';`] : []),
@@ -1216,6 +1263,8 @@ class ContextEmitter {
             this.push(c.legacy ? this.requiresCheck(agg, c) : this.checks.namedRequirements(agg, c));
             if (!c.legacy) this.push(this.checks.choices(agg, c));
             this.push(this.checks.ensures(agg, c));
+            this.boundDecision(agg, c);
+            this.out.push('');
         }
         if (commands.length > 0) {
             this.out.push('');
@@ -1536,9 +1585,7 @@ class ContextEmitter {
             keyed
                 ? `Decision of ${agg.name}.${c.name}, one function per kind; each named outcome gives only its set fields and events.`
                 : `Decision of ${agg.name}.${c.name}; each named outcome gives only its set fields and events.`,
-            c.factory || !agg.states.length
-                ? 'Use decideNamed with an outcome-to-target map to form the aggregate.'
-                : `Use ${keyed ? 'decideByKind' : 'decideNamed'} with an outcome-to-target map to form the aggregate, and \`{ availability: ${availabilityName(agg)}, command: ${quote(c.name)} }\` to check the ${keyed ? 'kind and the ' : ''}source states.`,
+            `Use the generated decide${commandStem(agg, c)} constructor to supply targets, availability, and generated contract checks.`,
             ...ensuresLines(all),
             seeLine(c.location),
         ]);
@@ -1754,8 +1801,8 @@ class ContextEmitter {
             : (stateful ? unique(first?.to ?? []) : [undefined]).map((t) => this.outcomeLine(agg, c, undefined, t));
         this.out.push('');
         this.jsdoc([
-            `${agg.name}.${c.name}, decided ${keyed ? 'per source state' : 'by one function'}; implement it with \`decide(${shapeName(agg)}, …)\` from the runtime.`,
-            `Each outcome gives the fields of \`set\`, and \`decide\` makes the aggregate${c.factory ? ' from them' : ', taking the other fields from the input'}.`,
+            `${agg.name}.${c.name}, decided ${keyed ? 'per source state' : 'by one function'}.`,
+            `Each outcome gives the fields of \`set\`; the generated bound constructor supplies the aggregate shape, targets, availability, and contract checks.`,
             ...requires,
             ...changes,
             ...ensures,
@@ -1795,6 +1842,263 @@ class ContextEmitter {
         const subject = c.factory ? undefined : { name: aggregateParamName(agg), type: input };
         const params = c.params.length ? { name: paramsArgName(agg), type: paramsTypeName(agg, c) } : undefined;
         return this.checks.requires(agg, c, commandStem(agg, c), subject, params);
+    }
+
+    /** A command constructor with its generated checks and contract bound to this command. */
+    private boundDecision(agg: AggregateModel, c: CommandModel): string[] {
+        const stem = commandStem(agg, c);
+        const name = `decide${stem}`;
+        const keyed = !c.factory && agg.kinds.length > 1 && commandKinds(agg, c).length > 1;
+        const subject = aggregateParamName(agg);
+        const params = paramsArgName(agg);
+        const hasSubject = !c.factory;
+        const stateful = agg.states.length > 0 && hasSubject;
+        const reqs: (RequirementModel & { requirementKind?: string })[] = c.legacy
+            ? [...c.requires]
+            : [
+                  ...c.requires,
+                  ...agg.kinds.flatMap(
+                      (k) => kindCase(agg, k.name, c.name)?.requires.map((r) => ({ ...r, name: `${k.name}_${r.name}`, requirementKind: k.name })) ?? [],
+                  ),
+              ];
+        const requirementsExist = reqs.length > 0;
+        const externalReqs = reqs.some((r) => !r.expr);
+        const hasChoices =
+            !c.legacy && [...c.outcomes, ...agg.kinds.flatMap((k) => kindCase(agg, k.name, c.name)?.outcomes ?? [])].some((o) => o.select !== undefined);
+        const externalChoices =
+            hasChoices &&
+            [...c.outcomes, ...agg.kinds.flatMap((k) => kindCase(agg, k.name, c.name)?.outcomes ?? [])].some((o) => o.select?.kind === 'external');
+        const ensureExists = hasEnsuresCheck(agg, c);
+        const unbuildable = new Set<string>();
+        const sameBaseType = (a: FieldModel, b: FieldModel): boolean =>
+            a.target === b.target &&
+            a.multiplicity.startsWith('[') === b.multiplicity.startsWith('[') &&
+            a.type.kind === b.type.kind &&
+            (a.type.kind === 'primitive'
+                ? b.type.kind === 'primitive' && a.type.name === b.type.name && a.type.scale === b.type.scale
+                : b.type.kind === 'ref' && a.type.ref === b.type.ref);
+        const requirementContexts = (r: (typeof reqs)[number]): { kind?: string; state?: string }[] => {
+            if (c.factory) return [];
+            const kinds = r.requirementKind ? [r.requirementKind] : c.kind ? [c.kind] : agg.kinds.length ? commandKinds(agg, c) : [undefined];
+            return kinds.flatMap((kind) => {
+                const outcomes = c.legacy || kind === undefined ? outcomesOfCommand(c, true) : applicableOutcomes(agg, c, kind);
+                const states = agg.states.length ? [...new Set(outcomes.flatMap((o) => o.from))] : [undefined];
+                return states.map((state) => ({ ...(kind !== undefined && { kind }), ...(state !== undefined && { state }) }));
+            });
+        };
+        const fieldSource = (field: FieldModel, r: (typeof reqs)[number]): { expression: string; optional: boolean; kind?: string } | undefined => {
+            const acceptable = (source: FieldModel, optional: boolean): boolean =>
+                sameBaseType(source, field) && (field.cardinality === 'optional' || !optional);
+            const exact = c.params.filter((p) => p.name === field.name && acceptable(p, p.cardinality === 'optional'));
+            if (exact.length === 1) return { expression: `${params}.${field.name}`, optional: exact[0]!.cardinality === 'optional' };
+            if (exact.length > 1) return undefined;
+            const nested = c.params.flatMap((p) => {
+                if (p.multiplicity.startsWith('[')) return [];
+                const typeName = p.type.kind === 'ref' ? p.type.ref : undefined;
+                const el = typeName ? elementOf(this.model, typeName) : undefined;
+                return el && 'fields' in el
+                    ? el.fields
+                          .filter((f) => f.name === field.name)
+                          .filter((f) => acceptable(f, p.cardinality === 'optional' || f.cardinality === 'optional'))
+                          .map((f) => ({
+                              expression: `${params}.${p.name}${p.cardinality === 'optional' ? '?.' : '.'}${f.name}`,
+                              optional: p.cardinality === 'optional' || f.cardinality === 'optional',
+                          }))
+                    : [];
+            });
+            if (nested.length === 1) return nested[0];
+            if (nested.length > 1) return undefined;
+
+            const contexts = requirementContexts(r);
+            if (!contexts.length) return undefined;
+            const candidates = [...agg.fields, ...agg.kinds.flatMap((k) => k.fields), ...agg.states.flatMap((s) => s.fields)].filter(
+                (f) => f.name === field.name,
+            );
+            for (const candidate of candidates) {
+                if (!acceptable(candidate, candidate.cardinality === 'optional')) continue;
+                const presentEverywhere = contexts.every((context) => {
+                    const available = [
+                        ...agg.fields,
+                        ...(context.kind === undefined ? [] : (agg.kinds.find((k) => k.name === context.kind)?.fields ?? [])),
+                        ...(context.state === undefined ? [] : (agg.states.find((s) => s.name === context.state)?.fields ?? [])),
+                    ];
+                    return available.some((f) => f.name === candidate.name && acceptable(f, f.cardinality === 'optional'));
+                });
+                if (presentEverywhere)
+                    return {
+                        expression: `${subject}.${field.name}`,
+                        optional: candidate.cardinality === 'optional',
+                        ...(r.requirementKind && { kind: r.requirementKind }),
+                    };
+            }
+            return undefined;
+        };
+        const requirementSubjectType = (r: { requirementKind?: string }): string => {
+            const kinds = r.requirementKind ? [r.requirementKind] : c.kind ? [c.kind] : [];
+            if (!kinds.length) return agg.name;
+            if (!agg.states.length) return kinds.map((kind) => (agg.kinds.length ? kindTypeName(agg, kind) : agg.name)).join(' | ');
+            return (
+                kinds
+                    .flatMap((kind) => {
+                        const states = [...new Set(applicableOutcomes(agg, c, kind).flatMap((o) => o.from))];
+                        return states.map((state) => pairTypeName(agg, kind, state));
+                    })
+                    .join(' | ') || 'never'
+            );
+        };
+        const rejects = reqs.map((r) => {
+            const er = elementOf(this.model, r.error);
+            const fields = er?.kind === 'error' ? er.fields : [];
+            const sources = fields.map((f) => [f, fieldSource(f, r)] as const);
+            const missingRequired = sources.some(([f, source]) => f.cardinality !== 'optional' && source === undefined);
+            if (missingRequired) unbuildable.add(r.name);
+            return { key: r.name, error: r.error, fields: sources, requirementKind: r.requirementKind };
+        });
+        const requiredExtras = externalReqs || unbuildable.size > 0 || externalChoices;
+        const extrasMembers: string[] = [];
+        const checksType = [externalReqs ? declaredRequiresName(stem) : '', externalChoices ? choiceChecksTypeName(agg, c) : ''].filter(Boolean).join(' & ');
+        if (checksType) extrasMembers.push(`readonly checks${externalReqs || externalChoices ? '' : '?'}: ${checksType}`);
+        else if (externalChoices) extrasMembers.push(`readonly checks: ${choiceChecksTypeName(agg, c)}`);
+        if (unbuildable.size) {
+            extrasMembers.push(
+                `readonly rejects: { ${rejects
+                    .filter((r) => unbuildable.has(r.key))
+                    .map(
+                        (r) =>
+                            `readonly ${r.key}: (${[hasSubject ? `${subject}: ${requirementSubjectType(r)}` : '', c.params.length ? `${params}: ${paramsTypeName(agg, c)}` : ''].filter(Boolean).join(', ')}) => ${this.ref(r.error)}`,
+                    )
+                    .join('; ')} }`,
+            );
+        }
+        const decision = decisionTypeName(agg, c);
+        const namedOutcomes = [...c.outcomes, ...agg.kinds.flatMap((k) => applicableOutcomes(agg, c, k.name))];
+        const targetEntries = c.factory
+            ? [...new Set(namedOutcomes.map((o) => o.name))].map((n) => `${quote(n)}: ${quote(namedOutcomes.find((o) => o.name === n)?.to ?? n)}`)
+            : [...new Set((c.legacy ? outcomesOfCommand(c, true) : namedOutcomes).map((o) => o.name))].map(
+                  (n) => `${quote(n)}: ${quote(namedOutcomes.find((o) => o.name === n)?.to ?? c.outcomes.find((o) => o.name === n)?.to ?? n)}`,
+              );
+        const targets = targetEntries.length ? `{ ${targetEntries.join(', ')} }` : '{}';
+        const verify: string[] = [];
+        if (hasChoices) {
+            const entries = [
+                ...c.outcomes.map((o) => ({ outcome: o, kind: c.kind })),
+                ...agg.kinds.flatMap((k) => (kindCase(agg, k.name, c.name)?.outcomes ?? []).map((o) => ({ outcome: o, kind: k.name }))),
+            ];
+            const outcomes = [...new Set(entries.map(({ outcome }) => outcome.name))];
+            const choiceArgs = [hasSubject ? `${subject}: ${agg.name}` : '', c.params.length ? `${params}: ${paramsTypeName(agg, c)}` : '']
+                .filter(Boolean)
+                .join(', ');
+            const conditions = outcomes
+                .map((name) => {
+                    const alternatives = entries
+                        .filter(({ outcome }) => outcome.name === name)
+                        .map(({ outcome, kind }) => {
+                            const guards = [
+                                ...(stateful && outcome.from.length ? [`[${outcome.from.map((x) => quote(x)).join(', ')}].includes(${subject}.state)`] : []),
+                                ...(kind && !c.kind ? [`${subject}.kind === ${quote(kind)}`] : []),
+                            ];
+                            return guards.length ? guards.join(' && ') : 'true';
+                        });
+                    return `...(${alternatives.map((x) => `(${x})`).join(' || ')} ? [${quote(name)}] : [])`;
+                })
+                .join(', ');
+            verify.push(`applicable: (${choiceArgs}) => [${conditions}]`);
+            verify.push(`choices: ${choiceCheckName(agg, c)}(${externalChoices ? 'extras.checks' : '{}'})`);
+        }
+        if (ensureExists) verify.push(`ensures: ${ensuresName(stem)}`);
+        const directDecisionCall = c.legacy
+            ? `decide<${decision}, ${commandTypeName(agg, c)}>`
+            : keyed
+              ? `decideByKind<${decision}, ${commandTypeName(agg, c)}>()`
+              : `decideNamed<${decision}, ${commandTypeName(agg, c)}>()`;
+        const where = `{ availability: ${availabilityName(agg)}, command: '${c.name}' }`;
+        const verifyParts = [...verify, ...(requirementsExist ? ['...requirements'] : [])];
+        const verifyObject = verifyParts.length ? `{\n    ${verifyParts.join(',\n    ')},\n}` : undefined;
+        const callArguments = c.legacy
+            ? [shapeName(agg), 'decision', 'targets', verifyObject ?? 'undefined']
+            : keyed
+              ? [shapeName(agg), 'targets', 'decision', where, ...(verifyObject ? [verifyObject] : [])]
+              : [shapeName(agg), 'targets', 'decision', ...(stateful ? [where] : ['undefined']), ...(verifyObject ? [verifyObject] : [])];
+        const bodyLines: string[] = [];
+        if (requirementsExist) {
+            const checkerName = externalReqs ? requiresWithName(stem) : requiresCheckName(stem);
+            const checker = externalReqs ? `${checkerName}(extras.checks)` : checkerName;
+            const failureType = externalReqs ? `NonNullable<ReturnType<ReturnType<typeof ${checkerName}>>>` : `NonNullable<ReturnType<typeof ${checkerName}>>`;
+            const rejectCases = rejects.map((r) => {
+                const payload = [
+                    `type: ${quote(r.error)}`,
+                    ...r.fields.flatMap(([field, source]) => {
+                        if (!source) return [];
+                        return [
+                            source.optional
+                                ? `...(${source.expression} !== undefined && { ${field.name}: ${source.expression} })`
+                                : `${field.name}: ${source.expression}`,
+                        ];
+                    }),
+                ];
+                const args = [hasSubject ? subject : '', c.params.length ? params : ''].filter(Boolean).join(', ');
+                const result = unbuildable.has(r.key)
+                    ? `err(extras.rejects.${r.key}(${args}))`
+                    : `err({ ${payload.join(', ')} } satisfies ${this.ref(r.error)})`;
+                return { key: r.key, result, requirementKind: r.requirementKind };
+            });
+            const callbackUsesSubject =
+                unbuildable.size > 0 ||
+                rejects.some((r) => r.requirementKind !== undefined || r.fields.some(([, source]) => source?.expression.startsWith(`${subject}.`)));
+            const callbackUsesParams = unbuildable.size > 0 || rejects.some((r) => r.fields.some(([, source]) => source?.expression.startsWith(`${params}.`)));
+            const callbackParams = [
+                'failure',
+                ...(hasSubject ? [callbackUsesSubject ? subject : `_${subject}`] : []),
+                ...(c.params.length ? [callbackUsesParams ? params : `_${params}`] : []),
+            ].join(', ');
+            bodyLines.push(`const requirements = bindDecision<${commandTypeName(agg, c)}, ${failureType}>(${checker},`);
+            bodyLines.push(`    (${callbackParams}) => {`, '        switch (failure) {');
+            for (const branch of rejectCases) {
+                bodyLines.push(`            case '${branch.key}':`);
+                if (branch.requirementKind && hasSubject)
+                    bodyLines.push(`                if (${subject}.kind === ${quote(branch.requirementKind)}) return ${branch.result};`);
+                else bodyLines.push(`                return ${branch.result};`);
+            }
+            bodyLines.push('        }', "        throw new Error('Unreachable requirement failure');", '    },', ');');
+            bodyLines.push(
+                `return ${directDecisionCall}(`,
+                ...callArguments.flatMap((arg, i) =>
+                    arg
+                        .split('\n')
+                        .map(
+                            (line, lineIndex, all) =>
+                                `    ${line}${lineIndex === all.length - 1 && (i !== callArguments.length - 1 || arg === verifyObject) ? ',' : ''}`,
+                        ),
+                ),
+                ');',
+            );
+        } else {
+            bodyLines.push(
+                `return ${directDecisionCall}(`,
+                ...callArguments.flatMap((arg, i) =>
+                    arg
+                        .split('\n')
+                        .map(
+                            (line, lineIndex, all) =>
+                                `    ${line}${lineIndex === all.length - 1 && (i !== callArguments.length - 1 || arg === verifyObject) ? ',' : ''}`,
+                        ),
+                ),
+                ');',
+            );
+        }
+        this.jsdoc([
+            `Build the ${agg.name}.${c.name} command with its generated checks bound.`,
+            'Checks requirements before the handler, then checks the choice and postconditions after it succeeds.',
+            seeLine(c.location),
+        ]);
+        const extrasType = extrasMembers.length ? `{ ${extrasMembers.join('; ')} }` : '';
+        this.line(
+            `export function ${name}(decision: ${decision}${requiredExtras ? `, extras: ${extrasType}` : extrasMembers.length ? `, extras?: ${extrasType}` : ''}): ${commandTypeName(agg, c)} {`,
+        );
+        this.line(`    const targets = ${targets} as const;`);
+        for (const line of bodyLines) this.line(`    ${line}`);
+        this.line('}');
+        return [];
     }
 
     /** The entries of `emits` for a source state, with `when` reduced to what still selects among its targets. */

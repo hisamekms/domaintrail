@@ -124,9 +124,12 @@ const dir = await tempDir();
     }
 }
 const domain = await import(path.join(dir, 'index.ts'));
+// Generic decision helpers are internal; this contract harness exercises them through the test-only runtime path.
+const runtime = await import(path.join(dir, '_runtime.ts'));
 const tests = await import(path.join(dir, 'tests', 'index.ts'));
 const testing = await import(path.join(dir, 'node_modules', 'domaintrail', 'testing', 'index.ts'));
-const { Shop, decide, ok, err } = domain;
+const { Shop, ok, err } = domain;
+const { decide } = runtime;
 
 const forbidden = (code: string): boolean => code.startsWith('Z');
 const added = (cart: { id: string }, n: number) => ({ 'Shop.Added': Array.from({ length: n }, () => ({ type: 'Shop.Added', cart: cart.id })) });

@@ -33,6 +33,11 @@ describe('generated TypeScript names (M011)', () => {
         expect(only(a, 'M011')).toEqual([]);
     });
 
+    test('Verify and ChoiceVerifier are no longer reserved runtime names', async () => {
+        const a = await checkSales(`${ORDER} value Verify value ChoiceVerifier`);
+        expect(only(a, 'M011')).toEqual([]);
+    });
+
     test('a command may share its name with a state and with a kind', async () => {
         // `draft` → `DraftRotation` (the stem) is the state type, `pilot` → `PilotRotation` the kind type
         const a = await checkSales(`

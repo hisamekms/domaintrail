@@ -1,7 +1,7 @@
 {
   "name": "domaintrail",
   "version": "0.15.0",
-  "description": "Domain Modeling DSL — type-checkable domain models shared by humans and AI",
+  "description": "Domain Modeling DSL \u2014 type-checkable domain models shared by humans and AI",
   "license": "MIT",
   "author": "hisamekms",
   "repository": {
@@ -67,7 +67,8 @@
     "site:shots": "bun run --cwd site shots",
     "site:examples": "bun run --cwd site examples:check",
     "version": "bun ./scripts/zed-version.ts && git add editors/zed && bun run langium:generate && bun ./bin/dt.ts generate ts && git add shared/kernel/src/generated contexts/modeling/src/generated contexts/collaboration/src/generated contexts/knowledge/src/generated",
-    "prepack": "bun run build"
+    "prepack": "bun run build",
+    "bench": "bun bench/runtime/bench.ts"
   },
   "dependencies": {
     "chokidar": "6.0.0",

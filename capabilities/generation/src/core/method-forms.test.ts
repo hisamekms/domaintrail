@@ -17,6 +17,8 @@ test('`.length` of a string counts code points, of a list its elements; method f
     expect(a.diagnostics).toEqual([]);
     const ts = generateFromAnalysis(a).find((f) => f.path === 'M.ts')!.content;
     expect(ts).toContain("if (!((Array.from(v.s).length <= 8) && (v.xs.length > 0))) violated.push('sizes');");
-    expect(ts).toContain('v.xs.every((x) => x > 0) && v.xs.some((x) => x > 1)) && v.xs.some(($2) => $2 === 2)) && distinct(v.xs,');
+    expect(ts).toContain(
+        'v.xs.every((x) => x > 0) && v.xs.some((x) => x > 1)) && v.xs.some(($2) => $2 === 2)) && new Set(v.xs.map(($value) => $value)).size === v.xs.length',
+    );
     expect(ts).toContain("new RegExp('^a', 'u').test(v.s)");
 });

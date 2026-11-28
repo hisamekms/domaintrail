@@ -13,7 +13,7 @@
 // limits before anything is kept; candidates past the limit are dropped rather than refused, as a proposal's options).
 // A new command is a row of the table, an entry of the enum in `command.dt`, its prompt and, for a candidate command,
 // its rule for the run. Pure.
-import { Collaboration, decide, err, ok, type Result, type Timestamp } from '../generated/index.js';
+import { Collaboration, err, ok, type Result, type Timestamp } from '../generated/index.js';
 import { elementReference, PROPOSAL_LIMITS, readProposalText, readTargets } from './proposals.js';
 import { REPLY_LIMITS } from './reply.js';
 
@@ -411,112 +411,84 @@ export function chosenIndices(
 }
 
 export const slashCommandCommands: Collaboration.SlashCommandCommands = {
-    start: decide<Collaboration.StartSlashCommandDecision>(
-        Collaboration.SlashCommandShape,
-        (params) => {
-            const { id, kind, startedBy, opening, scope, language, startedAt, guide } = params;
-            // the session without its evidence: the aggregate stores the base type
-            const session: Collaboration.SessionId = params.session;
-            return ok({
-                Working: {
-                    set: { id, session, kind, startedBy, opening, scope, language, startedAt, guide },
+    start: Collaboration.decideStartSlashCommand((params) => {
+        const { id, kind, startedBy, opening, scope, language, startedAt, guide } = params;
+        // the session without its evidence: the aggregate stores the base type
+        const session: Collaboration.SessionId = params.session;
+        return ok({
+            Working: {
+                set: { id, session, kind, startedBy, opening, scope, language, startedAt, guide },
+                events: {
+                    'Collaboration.SlashCommandStarted': {
+                        type: 'Collaboration.SlashCommandStarted',
+                        commandId: id,
+                        session,
+                        kind,
+                        startedBy,
+                        opening,
+                        ...(scope && { scope }),
+                        language,
+                        startedAt,
+                        ...(guide && { guide }),
+                    },
+                },
+            },
+        });
+    }),
+
+    list: Collaboration.decideListSlashCommand({
+        Working: (command, { candidates, listedAt }) =>
+            ok({
+                Listed: {
+                    set: { candidates, listedAt },
+                    events: { 'Collaboration.CandidatesListed': { type: 'Collaboration.CandidatesListed', commandId: command.id, candidates, listedAt } },
+                },
+            }),
+    }),
+
+    answer: Collaboration.decideAnswerSlashCommand({
+        Working: (command, { answer, next, answeredAt }) =>
+            ok({
+                Answered: {
+                    set: { answer, next, answeredAt },
                     events: {
-                        'Collaboration.SlashCommandStarted': {
-                            type: 'Collaboration.SlashCommandStarted',
-                            commandId: id,
-                            session,
-                            kind,
-                            startedBy,
-                            opening,
-                            ...(scope && { scope }),
-                            language,
-                            startedAt,
-                            ...(guide && { guide }),
+                        'Collaboration.SlashCommandAnswered': {
+                            type: 'Collaboration.SlashCommandAnswered',
+                            commandId: command.id,
+                            answer,
+                            ...(next && { next }),
+                            answeredAt,
+                        },
+                    },
+                },
+            }),
+    }),
+
+    apply: Collaboration.decideApplySlashCommand({
+        Listed: (command, params) => {
+            const { appliedBy, chosen, run, appliedAt } = params;
+            return ok({
+                Applied: {
+                    set: { chosen, appliedBy, run, appliedAt },
+                    events: {
+                        'Collaboration.CandidatesApplied': {
+                            type: 'Collaboration.CandidatesApplied',
+                            commandId: command.id,
+                            chosen,
+                            appliedBy,
+                            run,
+                            appliedAt,
                         },
                     },
                 },
             });
         },
-        {},
-        { ensures: Collaboration.checkStartSlashCommandEnsures },
-    ),
+    }),
 
-    list: decide<Collaboration.ListSlashCommandDecision>(
-        Collaboration.SlashCommandShape,
-        {
-            Working: (command, { candidates, listedAt }) =>
-                ok({
-                    Listed: {
-                        set: { candidates, listedAt },
-                        events: { 'Collaboration.CandidatesListed': { type: 'Collaboration.CandidatesListed', commandId: command.id, candidates, listedAt } },
-                    },
-                }),
-        },
-        {},
-        { ensures: Collaboration.checkListSlashCommandEnsures },
-    ),
-
-    answer: decide<Collaboration.AnswerSlashCommandDecision>(
-        Collaboration.SlashCommandShape,
-        {
-            Working: (command, { answer, next, answeredAt }) =>
-                ok({
-                    Answered: {
-                        set: { answer, next, answeredAt },
-                        events: {
-                            'Collaboration.SlashCommandAnswered': {
-                                type: 'Collaboration.SlashCommandAnswered',
-                                commandId: command.id,
-                                answer,
-                                ...(next && { next }),
-                                answeredAt,
-                            },
-                        },
-                    },
-                }),
-        },
-        {},
-        { ensures: Collaboration.checkAnswerSlashCommandEnsures },
-    ),
-
-    apply: decide<Collaboration.ApplySlashCommandDecision>(
-        Collaboration.SlashCommandShape,
-        {
-            Listed: (command, params) => {
-                const failed = Collaboration.checkApplySlashCommandRequires(command, params);
-                if (failed === 'facilitatorApplies') return err({ type: 'Collaboration.FacilitatorOnly' });
-                if (failed === 'chosenOfList') return err({ type: 'Collaboration.NoSuchCandidate' });
-                const { appliedBy, chosen, run, appliedAt } = params;
-                return ok({
-                    Applied: {
-                        set: { chosen, appliedBy, run, appliedAt },
-                        events: {
-                            'Collaboration.CandidatesApplied': {
-                                type: 'Collaboration.CandidatesApplied',
-                                commandId: command.id,
-                                chosen,
-                                appliedBy,
-                                run,
-                                appliedAt,
-                            },
-                        },
-                    },
-                });
-            },
-        },
-        {},
-        { ensures: Collaboration.checkApplySlashCommandEnsures },
-    ),
-
-    stop: decide<Collaboration.StopSlashCommandDecision>(
-        Collaboration.SlashCommandShape,
-        {
-            Working: (command, params) => stopped(command, params),
-            Listed: (command, params) => stopped(command, params),
-        },
-        {},
-        { ensures: Collaboration.checkStopSlashCommandEnsures },
-    ),
+    stop: Collaboration.decideStopSlashCommand({
+        Working: (command, params) => stopped(command, params),
+        Listed: (command, params) => stopped(command, params),
+    }),
 };
 
 function stopped(
@@ -531,7 +503,6 @@ function stopped(
     },
     Collaboration.NotTheStarter
 > {
-    if (Collaboration.checkStopSlashCommandRequires(command, params) === 'starterOrFacilitatorStops') return err({ type: 'Collaboration.NotTheStarter' });
     const { stoppedBy, stoppedAt } = params;
     return ok({
         Stopped: {

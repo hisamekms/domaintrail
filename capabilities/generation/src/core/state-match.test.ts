@@ -195,7 +195,7 @@ describe('match over the aggregate in the generated TypeScript', () => {
 });
 
 /** The commands of Order with `decideNamed` and `decide`, checking their postconditions. */
-const IMPLEMENTATION = `import { Shop, decide, ok } from '../generated/index.js';
+const IMPLEMENTATION = `import { Shop, ok } from '../generated/index.js';\nimport { decide } from '../generated/_runtime.js';
 
 /** The postconditions of cancel, called directly with the command's arguments and a success value. */
 export function cancelChecked(order: Shop.DraftOrder | Shop.ConfirmedOrder, total: number): string | undefined {

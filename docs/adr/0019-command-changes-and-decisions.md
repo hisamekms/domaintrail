@@ -9,6 +9,8 @@
 - Amended by: [ADR 0036](0036-commands-in-any-state.md) (a state that is not a source state throws a contract violation)
 - Amended by: [ADR 0042](0042-language-revision-and-ensures.md) (proposed; `changes` value assignments and
   `ensures`), [ADR 0043](0043-typescript-ensures-runtime.md) (successful decision postconditions)
+- Amended by: [ADR 0046](0046-generated-decisions-check-their-contracts.md) (bound constructors check requirements,
+  choices and postconditions)
 
 ## Context
 

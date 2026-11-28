@@ -126,6 +126,27 @@ test('portable expressions count Unicode scalars, compare Decimal exactly, and p
     expect(m.Portable.checkAddress('a b@c')).toEqual(['format']);
 });
 
+test('identity equality and scalar uniqueness have linear fast paths', async () => {
+    const m = await generated({
+        'linear.dt': `context Linear {
+  value Item { code: String }
+  value Basket { items: Item[0..*]  invariant distinctCodes { items.unique(item => item.code) } }
+}`,
+    });
+    const items = Array.from({ length: 1000 }, (_, i) => ({ code: String(i) }));
+    let calls = 0;
+    expect(
+        m.sameList(items, items, () => {
+            calls++;
+            return true;
+        }),
+    ).toBe(true);
+    expect(calls).toBe(0);
+    const source = String((m as any).Linear.checkBasket);
+    expect(source).toContain('new Set(');
+    expect(source).not.toContain('distinct(');
+});
+
 const g = await generated(MODEL);
 const { Sales, Common } = g;
 const yen = (amount: string) => ({ amount, currency: 'JPY' });
@@ -218,6 +239,8 @@ describe('generated checks', () => {
         expect(Sales.equalLine(line('1', 'ABC-0001'), line('2', 'ABC-0001'))).toBe(false);
         expect(Sales.equalLine(line('1', 'ABC-0001', '1.50'), line('1', 'ABC-0001', '1.5'))).toBe(true);
         expect(Common.equalMoney(yen('1.50'), yen('1.5'))).toBe(true);
+        expect(g.decimalCompare('1.500', '1.500')).toBe(0);
+        expect(g.decimalCompare('1.5', '1.50')).toBe(0);
         expect(Common.equalMoney(yen('1'), { amount: '1', currency: 'USD' })).toBe(false);
         const epoch = new Date(0).toISOString();
         expect(Sales.equalPeriod({ from: epoch }, { from: epoch })).toBe(true);
@@ -342,10 +365,10 @@ describe('readable expressions (ADR 0028)', async () => {
 
     test('lambda variables keep their names, with a number only on a clash', () => {
         has(`box.items.every((item) => box.items.some((item2) => item2.count > 0))`); // the inner one shadows the outer
-        has(`distinct(box.items, (item, item2) => item.name === item2.name)`); // the second of a pair
+        has(`new Set(box.items.map((item) => item.name)).size === box.items.length`); // scalar keys use Set
         has(`box.items.every((box2) => box2.count > 0)`); // the check's parameter
         has(`box.items.every((enum2) => box.items.every((function2) => `); // reserved words
-        has(`box.items.some((distinct2) => distinct2.count > 0) && !(distinct(box.items, (Common2, Common3) => Common2.name === Common3.name))`); // imports
+        has(`box.items.some((distinct2) => distinct2.count > 0) && !(new Set(box.items.map((Common2) => Common2.name)).size === box.items.length)`); // imports
         has(`box.items.every((checks2) => `); // the slots of a check
         has(`if (!(box.items.every((item) => !(item.name === 'x')))) return 'fresh';`); // the parameters are read from `params`
         expect(source).not.toMatch(/\(\$[a-z]/);

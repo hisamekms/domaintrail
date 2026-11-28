@@ -15,7 +15,7 @@
 //   row tells the whole request. An approved act also gets its own record, by the facilitator who did it.
 //
 // Pure.
-import { Collaboration, decide, ok } from '../generated/index.js';
+import { Collaboration, ok } from '../generated/index.js';
 import { stepWord } from './journey-note.js';
 import { defaultJourney, journeyOf, journeySummaries, type JourneyAct, type JourneyFile, type JourneyState, type JourneySummary } from './journey.js';
 
@@ -24,42 +24,33 @@ type RecordFact = Collaboration.RecordFact;
 type MarksChanged = Extract<RecordFact, { readonly kind: 'MarksChanged' }>;
 
 export const recordCommands: Collaboration.SessionRecordCommands = {
-    write: decide<Collaboration.WriteSessionRecordDecision>(
-        Collaboration.SessionRecordShape,
-        ({ id, session, by, fact, replyTo, at }) =>
-            ok({
-                Written: {
-                    set: { id, session, by, fact, replyTo, at, revisedAt: undefined },
-                    events: {
-                        'Collaboration.RecordWritten': {
-                            type: 'Collaboration.RecordWritten',
-                            recordId: id,
-                            session,
-                            ...(by !== undefined && { by }),
-                            fact,
-                            ...(replyTo && { replyTo }),
-                            at,
-                        },
+    write: Collaboration.decideWriteSessionRecord(({ id, session, by, fact, replyTo, at }) =>
+        ok({
+            Written: {
+                set: { id, session, by, fact, replyTo, at, revisedAt: undefined },
+                events: {
+                    'Collaboration.RecordWritten': {
+                        type: 'Collaboration.RecordWritten',
+                        recordId: id,
+                        session,
+                        ...(by !== undefined && { by }),
+                        fact,
+                        ...(replyTo && { replyTo }),
+                        at,
                     },
                 },
+            },
+        }),
+    ),
+    revise: Collaboration.decideReviseSessionRecord({
+        Written: (record, { fact, revisedAt }) =>
+            ok({
+                Written: {
+                    set: { fact, revisedAt },
+                    events: { 'Collaboration.RecordRevised': { type: 'Collaboration.RecordRevised', recordId: record.id, fact, revisedAt } },
+                },
             }),
-        {},
-        { ensures: Collaboration.checkWriteSessionRecordEnsures },
-    ),
-    revise: decide<Collaboration.ReviseSessionRecordDecision>(
-        Collaboration.SessionRecordShape,
-        {
-            Written: (record, { fact, revisedAt }) =>
-                ok({
-                    Written: {
-                        set: { fact, revisedAt },
-                        events: { 'Collaboration.RecordRevised': { type: 'Collaboration.RecordRevised', recordId: record.id, fact, revisedAt } },
-                    },
-                }),
-        },
-        {},
-        { ensures: Collaboration.checkReviseSessionRecordEnsures },
-    ),
+    }),
 };
 
 // ---- What a record names ----

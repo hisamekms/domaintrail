@@ -315,7 +315,7 @@ export const wrong: Tasks.ChangeWorkCommand = (work, { title }) =>
     test('decide: decisions implement the commands, typed without assertions', async () => {
         await writeFile(
             path.join(work, 'src', 'impl.ts'),
-            `import { Tasks, decide, err, ok, type Timestamp } from '../generated/index.js';
+            `import { Tasks, err, ok, type Timestamp } from '../generated/index.js';\nimport { decide } from '../generated/_runtime.js';
 
 const changed = (work: Tasks.Work) => ({ 'Tasks.WorkChanged': { type: 'Tasks.WorkChanged', workId: work.id } }) as const;
 declare const now: Timestamp;

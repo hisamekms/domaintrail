@@ -20,7 +20,7 @@
 // The same candidate sent again (a retry) has the same ID (`proposalIdOf`, SHA-256 of what it proposes), and is
 // answered with the proposal made the first time; a proposal of that ID that proposes something else is a collision,
 // never taken for it (`ProposalIdCollision`). A store looks the ID up in the whole project, not only about the item.
-import { decide, err, Knowledge, ok, type Result, type Timestamp } from '../generated/index.js';
+import { err, Knowledge, ok, type Result, type Timestamp } from '../generated/index.js';
 import { knowledgeItemCommands } from './items.js';
 import { sha256Hex } from './sha256.js';
 
@@ -264,77 +264,61 @@ export function proposalsToForget(
 }
 
 export const retirementProposalCommands: Knowledge.RetirementProposalCommands = {
-    propose: decide<Knowledge.ProposeRetirementProposalDecision>(
-        Knowledge.RetirementProposalShape,
-        (params) => {
-            if (Knowledge.checkProposeRetirementProposalRequires(params) !== undefined) return err({ type: 'Knowledge.MalformedProposal' });
-            const { id, item, action, reason, replacedBy, explanation, evidence, proposedBy, proposedAt } = params;
-            return ok({
-                Open: {
-                    set: { id, item, action, reason, replacedBy, explanation, evidence, proposedBy, proposedAt },
+    propose: Knowledge.decideProposeRetirementProposal((params) => {
+        const { id, item, action, reason, replacedBy, explanation, evidence, proposedBy, proposedAt } = params;
+        return ok({
+            Open: {
+                set: { id, item, action, reason, replacedBy, explanation, evidence, proposedBy, proposedAt },
+                events: {
+                    'Knowledge.RetirementProposed': {
+                        type: 'Knowledge.RetirementProposed',
+                        proposalId: id,
+                        item,
+                        action,
+                        proposedBy,
+                        explanation,
+                        proposedAt,
+                    },
+                },
+            },
+        });
+    }),
+
+    approve: Knowledge.decideApproveRetirementProposal({
+        Open: (proposal, { by, at }) =>
+            ok({
+                Approved: {
+                    set: { decidedBy: by, decidedAt: at },
                     events: {
-                        'Knowledge.RetirementProposed': {
-                            type: 'Knowledge.RetirementProposed',
-                            proposalId: id,
-                            item,
-                            action,
-                            proposedBy,
-                            explanation,
-                            proposedAt,
+                        'Knowledge.RetirementProposalApproved': {
+                            type: 'Knowledge.RetirementProposalApproved',
+                            proposalId: proposal.id,
+                            item: proposal.item,
+                            action: proposal.action,
+                            by,
+                            at,
                         },
                     },
                 },
-            });
-        },
-        {},
-        { ensures: Knowledge.checkProposeRetirementProposalEnsures },
-    ),
+            }),
+    }),
 
-    approve: decide<Knowledge.ApproveRetirementProposalDecision>(
-        Knowledge.RetirementProposalShape,
-        {
-            Open: (proposal, { by, at }) =>
-                ok({
-                    Approved: {
-                        set: { decidedBy: by, decidedAt: at },
-                        events: {
-                            'Knowledge.RetirementProposalApproved': {
-                                type: 'Knowledge.RetirementProposalApproved',
-                                proposalId: proposal.id,
-                                item: proposal.item,
-                                action: proposal.action,
-                                by,
-                                at,
-                            },
+    dismiss: Knowledge.decideDismissRetirementProposal({
+        Open: (proposal, { by, at }) =>
+            ok({
+                Dismissed: {
+                    set: { decidedBy: by, decidedAt: at },
+                    events: {
+                        'Knowledge.RetirementProposalDismissed': {
+                            type: 'Knowledge.RetirementProposalDismissed',
+                            proposalId: proposal.id,
+                            item: proposal.item,
+                            action: proposal.action,
+                            by,
+                            at,
                         },
                     },
-                }),
-        },
-        {},
-        { ensures: Knowledge.checkApproveRetirementProposalEnsures },
-    ),
-
-    dismiss: decide<Knowledge.DismissRetirementProposalDecision>(
-        Knowledge.RetirementProposalShape,
-        {
-            Open: (proposal, { by, at }) =>
-                ok({
-                    Dismissed: {
-                        set: { decidedBy: by, decidedAt: at },
-                        events: {
-                            'Knowledge.RetirementProposalDismissed': {
-                                type: 'Knowledge.RetirementProposalDismissed',
-                                proposalId: proposal.id,
-                                item: proposal.item,
-                                action: proposal.action,
-                                by,
-                                at,
-                            },
-                        },
-                    },
-                }),
-        },
-        {},
-        { ensures: Knowledge.checkDismissRetirementProposalEnsures },
-    ),
+                },
+            }),
+    }),
 };

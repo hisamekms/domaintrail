@@ -24,6 +24,7 @@ export interface Position {
  * @see shared/kernel/model/kernel.dt:9
  */
 export function equalPosition(a: Position, b: Position): boolean {
+    if (a === b) return true;
     return a.line === b.line && a.column === b.column;
 }
 
@@ -51,6 +52,7 @@ export interface Diagnostic {
  * @see shared/kernel/model/kernel.dt:17
  */
 export function equalDiagnostic(a: Diagnostic, b: Diagnostic): boolean {
+    if (a === b) return true;
     return a.file === b.file && equalPosition(a.start, b.start) && equalPosition(a.end, b.end) && a.severity === b.severity && a.code === b.code && a.message === b.message && sameOptional(a.hint, b.hint, ($0: string, $1: string) => $0 === $1) && sameOptional(a.elementId, b.elementId, ($2: string, $3: string) => $2 === $3);
 }
 
@@ -75,6 +77,7 @@ export interface JsonDiagnostic {
  * @see shared/kernel/model/kernel.dt:34
  */
 export function equalJsonDiagnostic(a: JsonDiagnostic, b: JsonDiagnostic): boolean {
+    if (a === b) return true;
     return a.file === b.file && a.line === b.line && a.column === b.column && a.endLine === b.endLine && a.endColumn === b.endColumn && a.severity === b.severity && a.code === b.code && a.message === b.message && sameOptional(a.hint, b.hint, ($4: string, $5: string) => $4 === $5);
 }
 
@@ -92,6 +95,7 @@ export interface Candidate {
  * @see shared/kernel/model/kernel.dt:47
  */
 export function equalCandidate(a: Candidate, b: Candidate): boolean {
+    if (a === b) return true;
     return a.name === b.name && sameOptional(a.key, b.key, ($6: string, $7: string) => $6 === $7);
 }
 
@@ -110,6 +114,7 @@ export interface SourceFile {
  * @see shared/kernel/model/kernel.dt:53
  */
 export function equalSourceFile(a: SourceFile, b: SourceFile): boolean {
+    if (a === b) return true;
     return a.path === b.path && a.text === b.text;
 }
 
@@ -131,5 +136,6 @@ export interface Location {
  * @see shared/kernel/model/kernel.dt:60
  */
 export function equalLocation(a: Location, b: Location): boolean {
+    if (a === b) return true;
     return a.file === b.file && a.line === b.line && a.endLine === b.endLine;
 }

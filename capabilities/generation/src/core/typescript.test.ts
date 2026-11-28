@@ -150,8 +150,8 @@ describe('commands with several transitions', () => {
 }[S['state']];
 
 /**
- * Work.change, decided per source state; implement it with \`decide(WorkShape, …)\` from the runtime.
- * Each outcome gives the fields of \`set\`, and \`decide\` makes the aggregate, taking the other fields from the input.
+ * Work.change, decided per source state.
+ * Each outcome gives the fields of \`set\`; the generated bound constructor supplies the aggregate shape, targets, availability, and contract checks.
  * @changes title
  * Draft -> Draft — set: title; carried over: id
  * InProgress -> InProgress — set: title; carried over: id

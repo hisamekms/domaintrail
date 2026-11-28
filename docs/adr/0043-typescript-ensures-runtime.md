@@ -2,6 +2,7 @@
 
 - Status: accepted, implemented (2026-11-29)
 - Date: 2026-11-28
+- Amended by: [ADR 0046](0046-generated-decisions-check-their-contracts.md) (postconditions run automatically in bound constructors)
 - Amends: [ADR 0019](0019-command-changes-and-decisions.md) (`decide` results), [ADR 0020](0020-generated-checks-and-contract-tests.md)
   (generated checks and contract suites), and [ADR 0042](0042-language-revision-and-ensures.md) (`ensures` syntax)
 
@@ -28,7 +29,8 @@ Use the DSL's declared-type equality: numeric Decimal equality by value, lists e
 
 `match (before)` and `match (after)` follow the transitions of the selected outcome; the generated checker narrows those branches consistently. Aggregate-valued function parameters are evaluated with the function's full valid state/kind set and are passed through from `before` or `after` as appropriate. These are amendments to the initial equality and outcome design and are exercised by the reference corpus.
 
-A planned change will make these checks always run in `decide`. Until then, wiring is opt-in through `Verify.ensures`.
+This decision's opt-in wiring was superseded by [ADR 0046](0046-generated-decisions-check-their-contracts.md): generated
+bound constructors always run the check when one exists.
 
 These TypeScript checks define the executable reference semantics consumed by Phase 4. Formal lowering depends on this decision and the syntax in [ADR 0042](0042-language-revision-and-ensures.md); the backend is described in [ADR 0039](0039-tla-backend-and-tools.md).
 

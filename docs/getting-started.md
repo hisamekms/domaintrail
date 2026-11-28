@@ -458,19 +458,19 @@ With Bun, `"typecheck": "bun check"` type-checks the same way.
 }
 ```
 
-### Implement a command with decide
+### Implement a command with its generated constructor
 
-Each command is implemented as a **decision**: for its outcome, the fields to `set` and the `events`. `decide` from the
-generated runtime makes the aggregate from it, taking the other fields from the input. The compiler checks every
-outcome against the contract: a missing event, an event the contract does not emit, or a field the command may not
-set is a compile error that names it.
+Each command is implemented as a **decision**: for its outcome, the fields to `set` and the `events`. The generated
+bound constructor makes the aggregate, checks requirements before the handler and checks postconditions after it.
+The compiler checks every outcome against the contract: a missing event, an event the contract does not emit, or a
+field the command may not set is a compile error that names it.
 
 ```ts
 // src/reservation-commands.ts
-import { Booking, decide, err, ok } from '../generated/domain/index.js';
+import { Booking, ok } from '../generated/domain/index.js';
 
 export const reservationCommands: Booking.ReservationCommands = {
-    request: decide<Booking.RequestReservationDecision>(Booking.ReservationShape, ({ id, room, slot, attendees }) =>
+    request: Booking.decideRequestReservation(({ id, room, slot, attendees }) =>
         ok({
             Requested: {
                 set: { id, room, slot, attendees },
@@ -479,10 +479,8 @@ export const reservationCommands: Booking.ReservationCommands = {
         }),
     ),
 
-    confirm: decide<Booking.ConfirmReservationDecision>(Booking.ReservationShape, {
+    confirm: Booking.decideConfirmReservation({
         Requested: (reservation, params) => {
-            // the requirement's expression stays the DSL's: the generated check evaluates it
-            if (Booking.checkConfirmReservationRequires(reservation, params)) return err({ type: 'Booking.RoomTooSmall' });
             const { at } = params;
             return ok({
                 Confirmed: {
@@ -497,9 +495,9 @@ export const reservationCommands: Booking.ReservationCommands = {
 
 The decision of `confirm` has one handler per source state (here only `Requested`), so that a command that runs in
 several states is written the same way. A command takes its parameters as one object after the aggregate
-(`Booking.ConfirmReservationParams`), and passes it on as it is to its generated check of requirements; a call names
-each parameter (`reservationCommands.confirm(reservation, { capacity, at })`). `dt guide decide` explains the shape of
-the results.
+(`Booking.ConfirmReservationParams`), and a call names each parameter
+(`reservationCommands.confirm(reservation, { capacity, at })`). The bound constructor checks the generated requirement
+and returns its declared error before calling the handler.
 
 ### Make domain values
 
