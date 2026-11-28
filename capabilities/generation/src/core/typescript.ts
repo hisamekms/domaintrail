@@ -34,7 +34,7 @@ import {
     ownFields,
     validStatesFor,
 } from '@domaintrail/modeling';
-import { CheckWriter, hasEnsuresCheck, primitiveInvariants, quote, type DomainPrimitive } from './checks.js';
+import { CheckWriter, equalName, hasEnsuresCheck, primitiveInvariants, quote, type DomainPrimitive } from './checks.js';
 import { generateTests, type TestsOptions } from './tests.js';
 import {
     AGGREGATE_TYPE,
@@ -127,6 +127,63 @@ export interface Ok<T> {
 export interface Err<E> {
     readonly ok: false;
     readonly error: E;
+}
+
+/** One independently observed contract violation in a model-based transition check. */
+export interface TransitionViolation {
+    readonly id: string;
+    readonly kind: 'availability' | 'requires' | 'error' | 'choice' | 'changes' | 'unchanged' | 'ensures' | 'invariant' | 'events';
+    readonly source: string;
+    readonly site?: { readonly file: string; readonly line: number };
+    readonly expected?: string;
+    readonly actual?: unknown;
+}
+export type TransitionValidation = { readonly ok: true } | { readonly ok: false; readonly violations: readonly TransitionViolation[] };
+
+/** Event multiplicity rule shared by generated transition oracles and T4 contract tests. */
+export interface EventContract {
+    readonly key: string;
+    readonly lower: number;
+    readonly upper?: number;
+    readonly from: readonly string[];
+    readonly to: readonly string[];
+    readonly id?: string;
+    readonly source?: string;
+    readonly site?: { readonly file: string; readonly line: number };
+}
+export function eventContractViolations(
+    events: Readonly<Record<string, unknown>>,
+    contracts: readonly EventContract[],
+    from: string | undefined,
+    to: string,
+    exact = false,
+    site?: { readonly file: string; readonly line: number },
+): readonly TransitionViolation[] {
+    const violations: TransitionViolation[] = [];
+    for (const contract of contracts) {
+        if ((contract.from.length && (from === undefined || !contract.from.includes(from))) || (contract.to.length && !contract.to.includes(to))) continue;
+        const value = events[contract.key];
+        const actual = Array.isArray(value) ? value.length : value === undefined ? 0 : 1;
+        const violationSite = contract.site ?? site;
+        if (actual < contract.lower || (contract.upper !== undefined && actual > contract.upper))
+            violations.push({
+                id: contract.id ?? contract.key,
+                kind: 'events',
+                source: contract.source ?? ('emits ' + contract.key + '[' + contract.lower + '..' + (contract.upper ?? '*') + ']'),
+                ...(violationSite ? { site: violationSite } : {}),
+                expected: contract.key + ' occurs ' + contract.lower + '..' + (contract.upper ?? '*') + ' times',
+                actual,
+            });
+    }
+    if (exact) {
+        const allowed = new Set(contracts.filter((contract) => (!contract.from.length || (from !== undefined && contract.from.includes(from))) && (!contract.to.length || contract.to.includes(to))).map((contract) => contract.key));
+        const unexpectedSite = contracts[0]?.site ?? site;
+        for (const [key, value] of Object.entries(events)) {
+            if (value !== undefined && !allowed.has(key))
+                violations.push({ id: key, kind: 'events', source: 'unexpected event ' + key, ...(unexpectedSite ? { site: unexpectedSite } : {}), expected: 'event is declared for this transition', actual: key });
+        }
+    }
+    return violations;
 }
 
 /**
@@ -982,6 +1039,9 @@ class ContextEmitter {
             'ZonedDateTime',
             'TimeZone',
             'Postcondition',
+            'TransitionValidation',
+            'TransitionViolation',
+            'EventContract',
             'Result',
             'Shape',
             'SuccessOf',
@@ -1000,6 +1060,7 @@ class ContextEmitter {
             'decimalSub',
             'distinct',
             'err',
+            'eventContractViolations',
             'fromAnyState',
             'isAvailable',
             'ok',
@@ -1287,6 +1348,334 @@ class ContextEmitter {
             this.line(`export type ${aggregateEventTypeName(agg)} = ${events.map((e) => this.ref(e)).join(' | ')};`);
         }
         this.availability(agg);
+        if (commands.length) this.transitionValidator(agg);
+    }
+
+    /** Relational oracle for the parts of a single observed command transition checked by availability and requirements. */
+    private transitionValidator(agg: AggregateModel): void {
+        const name = `validate${agg.name}Transition`;
+        const union = agg.commands
+            .map((c) => {
+                const resultType = !c.factory && (agg.states.length || agg.kinds.length) ? anyStateTypeName(agg, c) : commandTypeName(agg, c);
+                return `{ readonly command: ${quote(c.name)}; ${c.factory ? '' : `readonly before: ${agg.name}; `}readonly params: ${c.params.length ? paramsTypeName(agg, c) : '{}'}; readonly result: ReturnType<${resultType}> }`;
+            })
+            .join(' | ');
+        const checks = agg.commands.flatMap((c) => {
+            const stem = commandStem(agg, c);
+            const reqs: (RequirementModel & { requirementKind?: string })[] = c.legacy
+                ? [...c.requires]
+                : [
+                      ...c.requires,
+                      ...agg.kinds.flatMap((k) => kindCase(agg, k.name, c.name)?.requires.map((r) => ({ ...r, name: `${k.name}_${r.name}` })) ?? []),
+                  ];
+            const external = reqs.some((r) => !r.expr);
+            const bodies: string[] = [];
+            if (!c.factory)
+                bodies.push(
+                    `    if (!('before' in t)) { invalid('availability', ${quote(c.name)}, 'before aggregate is present', undefined); return result(); }`,
+                );
+            if (!c.factory && (agg.states.length || agg.kinds.length)) {
+                const availabilityErrors = [
+                    ...(agg.states.length ? ["('Command' + 'Unavailable')"] : []),
+                    ...(agg.kinds.length ? ["('Command' + 'NotForKind')"] : []),
+                ];
+                bodies.push(
+                    `    if (!${canName(agg, c)}(t.before)) { if (!t.result.ok && (${availabilityErrors.map((type) => `transitionErrorType(t.result) === ${type}`).join(' || ')})) return result(); invalid('availability', ${quote(c.name)}, ${quote(`before is a source for ${agg.name}.${c.name}`)}, t.before); }`,
+                );
+            }
+            if (reqs.length) {
+                const fn = external ? requiresWithName(stem) : requiresCheckName(stem);
+                const callArgs = [!c.factory ? 't.before' : '', c.params.length ? 't.params' : ''].filter(Boolean).join(', ');
+                const commandChecks = external ? `checks.requires.${c.name}` : undefined;
+                const checker = external ? `${fn}(${commandChecks})(${callArgs})` : `${fn}(${callArgs})`;
+                bodies.push(`    let failed: string | undefined;`);
+                const reqContexts = c.factory
+                    ? [{ state: undefined, kind: c.kind }]
+                    : commandKinds(agg, c).flatMap((kind) => {
+                          const outcomes = c.legacy || !agg.kinds.length ? outcomesOfCommand(c, true) : applicableOutcomes(agg, c, kind);
+                          const states = agg.states.length ? [...new Set(outcomes.flatMap((o) => o.from))] : [undefined];
+                          return states.map((state) => ({ state, kind: agg.kinds.length ? kind : c.kind }));
+                      });
+                if (!reqContexts.length && !c.factory) reqContexts.push({ state: undefined, kind: c.kind });
+                for (const { state, kind } of reqContexts) {
+                    const guards = [
+                        ...(state ? [`t.before.state === ${quote(state)}`] : []),
+                        ...(kind && !c.factory ? [`t.before.kind === ${quote(kind)}`] : []),
+                    ];
+                    bodies.push(`${guards.length ? `    if (${guards.join(' && ')}) ` : '    '}failed = ${checker};`);
+                }
+                bodies.push(`    if (failed !== undefined) {`);
+                bodies.push(
+                    `        const expected: Record<string, string> = { ${reqs.map((r) => `${quote(r.name)}: ${quote(elementOf(this.model, r.error)?.id ?? r.error)}`).join(', ')} };`,
+                );
+                bodies.push(`        const expectedError = expected[failed];`);
+                bodies.push(
+                    `        if (t.result.ok) invalid('requires', ${quote(`${agg.id}:${c.name}:requires:`)} + failed, expectedError ?? 'the requirement error', 'ok', requirementSources[failed] ?? failed); else if (expectedError === undefined || t.result.error.type !== expectedError) invalid('requires', ${quote(`${agg.id}:${c.name}:requires:`)} + failed, expectedError ?? 'the requirement error', t.result.error.type, requirementSources[failed] ?? failed);`,
+                );
+                const requirementPayloadChecks = reqs.flatMap((r) => {
+                    const error = elementOf(this.model, r.error);
+                    if (error?.kind !== 'error') return [];
+                    const fields = error.fields.flatMap((field) => {
+                        const parameter = c.params.find((p) => p.name === field.name);
+                        const aggregateField = agg.fields.find((f) => f.name === field.name);
+                        const source = parameter ? `t.params.${field.name}` : aggregateField && !c.factory ? `t.before.${field.name}` : undefined;
+                        if (source === undefined) return [];
+                        const target = `t.result.error.${field.name}`;
+                        let same = '(a, b) => a === b';
+                        if (field.type.kind === 'ref') {
+                            const value = elementOf(this.model, field.type.ref);
+                            if (value && (value.kind === 'valueObject' || value.kind === 'entity' || value.kind === 'union')) {
+                                const ref =
+                                    value.context === this.ctx
+                                        ? equalName(value)
+                                        : (this.imports.add(value.context), this.valueImports.add(value.context), `${value.context}.${equalName(value)}`);
+                                same = ref;
+                            } else if (value && (value.kind === 'id' || value.kind === 'primitive') && value.base === 'Decimal')
+                                same = '(a, b) => decimalCompare(a, b) === 0';
+                        }
+                        const equal = field.multiplicity.startsWith('[')
+                            ? `sameList(${target}, ${source}, ${same})`
+                            : field.cardinality === 'optional'
+                              ? `sameOptional(${target}, ${source}, ${same})`
+                              : same === '(a, b) => a === b'
+                                ? `${target} === ${source}`
+                                : `${same}(${target}, ${source})`;
+                        return [{ name: field.name, source, equal }];
+                    });
+                    if (!fields.length) return [];
+                    const errorId = elementOf(this.model, r.error)?.id ?? r.error;
+                    const comparisons = fields.map((field) => field.equal).join(' && ');
+                    const payload = `{ ${fields.map((field) => `${field.name}: ${field.source}`).join(', ')} }`;
+                    return [
+                        `        if (failed === ${quote(r.name)} && !t.result.ok && t.result.error.type === ${quote(errorId)} && !(${comparisons})) invalid('requires', ${quote(`${agg.id}:${c.name}:requires:${r.name}`)}, ${quote(errorId)} + ' with matching payload ' + JSON.stringify(${payload}), t.result.error, requirementSources[${quote(r.name)}] ?? ${quote(r.name)});`,
+                    ];
+                });
+                bodies.push(...requirementPayloadChecks);
+                bodies.push(
+                    `    } else if (!t.result.ok) { const declaredErrors: readonly string[] = [${[...new Set(c.declaredErrors.map((e) => quote(elementOf(this.model, e)?.id ?? e)))].join(', ')}]; if (!declaredErrors.includes(t.result.error.type)) invalid('error', ${quote(c.name)}, 'a declared command error other than a requirement error', t.result.error.type); }`,
+                );
+                bodies.push(`    if (!t.result.ok) return result();`);
+            } else {
+                if (c.errors.length)
+                    bodies.push(
+                        `    if (!t.result.ok) { const declaredErrors: readonly string[] = [${[...new Set(c.declaredErrors.map((e) => quote(elementOf(this.model, e)?.id ?? e)))].join(', ')}]; if (!declaredErrors.includes(t.result.error.type)) invalid('error', ${quote(c.name)}, 'a declared command error other than a requirement error', t.result.error.type); return result(); }`,
+                    );
+                else bodies.push(`    if (!t.result.ok) { invalid('error', ${quote(c.name)}, 'no declared command errors', t.result); return result(); }`);
+            }
+            // Successful decisions are checked against the generated choice, postcondition and invariant oracles.
+            const success: string[] = [];
+            const choiceOutcomes = c.legacy
+                ? []
+                : [
+                      ...c.outcomes.map((o) => ({ o, kind: c.kind })),
+                      ...agg.kinds.flatMap((k) => applicableOutcomes(agg, c, k.name).map((o) => ({ o, kind: k.name }))),
+                  ];
+            if (choiceOutcomes.length) {
+                const choice = choiceCheckName(agg, c);
+                const args = [...(!c.factory ? ['t.before'] : []), ...(c.params.length ? ['t.params'] : [])];
+                const contexts = agg.kinds.length
+                    ? commandKinds(agg, c).flatMap((kind) => {
+                          const outcomes = applicableOutcomes(agg, c, kind);
+                          const states = c.factory || !agg.states.length ? [undefined] : [...new Set(outcomes.flatMap((o) => o.from))];
+                          return states.map((state) => ({ state, kind, outcomes }));
+                      })
+                    : c.factory
+                      ? [{ state: undefined, kind: c.kind, outcomes: c.outcomes }]
+                      : agg.states.length
+                        ? [...new Set(choiceOutcomes.flatMap(({ o }) => o.from))].map((state) => ({ state, kind: c.kind, outcomes: c.outcomes }))
+                        : [{ state: undefined, kind: c.kind, outcomes: c.outcomes }];
+                contexts.forEach(({ state, kind, outcomes: applicableOutcomesForContext }) => {
+                    const guards = [
+                        ...(state ? [`t.before.state === ${quote(state)}`] : []),
+                        ...(kind && !c.factory ? [`t.before.kind === ${quote(kind)}`] : []),
+                    ];
+                    const applicable = applicableOutcomesForContext
+                        .map((o) => {
+                            const applies = (!state || !o.from.length || o.from.includes(state)) && (!kind || !c.kind || kind === c.kind);
+                            return applies ? quote(o.name) : undefined;
+                        })
+                        .filter((x): x is string => x !== undefined);
+                    const externalChoice = applicableOutcomesForContext.some((o) => o.select?.kind === 'external');
+                    const checkedChoices = externalChoice ? `${choice}(checks.choices.${c.name})(${args.join(', ')})` : `${choice}({})(${args.join(', ')})`;
+                    success.push(
+                        `${guards.length ? `if (${guards.join(' && ')}) ` : ''}{ const choices = ${checkedChoices}; if (choices === undefined) { /* external choice check omitted */ } else {`,
+                    );
+                    success.push(`    const applicable = [${applicable.join(', ')}];`);
+                    success.push(
+                        `    const selected = [${[...new Set(choiceOutcomes.map(({ o }) => o.name))].map((outcomeName) => `'${outcomeName}' in t.result.value && t.result.value[${quote(outcomeName)}] !== undefined ? ${quote(outcomeName)} : undefined`).join(', ')}].find((x) => x !== undefined);`,
+                    );
+                    success.push(
+                        `    const selectedChoices = applicable.filter((n) => Object.entries(choices).some(([key, enabled]) => key === n && enabled));`,
+                    );
+                    success.push(
+                        `    if (selectedChoices.length !== 1 || selected === undefined || selectedChoices[0] !== selected) invalid('choice', ${quote(c.name)}, 'exactly one applicable choice matching the returned outcome', { applicable, selectedChoices, selected });`,
+                    );
+                    success.push('} }');
+                });
+            }
+            if (hasEnsuresCheck(agg, c)) {
+                const args = [...(!c.factory ? ['t.before'] : []), ...(c.params.length ? ['t.params'] : []), 't.result.value'];
+                const outcomeContexts = c.legacy
+                    ? outcomesOfCommand(c, true).map((o) => ({ o, kind: c.kind }))
+                    : [
+                          ...c.outcomes.map((o) => ({ o, kind: c.kind })),
+                          ...agg.kinds.flatMap((k) => applicableOutcomes(agg, c, k.name).map((o) => ({ o, kind: k.name }))),
+                      ];
+                const contexts = c.factory
+                    ? [{ state: undefined, kind: c.kind }]
+                    : agg.states.length
+                      ? outcomeContexts
+                            .flatMap(({ o, kind }) => o.from.map((state) => ({ state, kind })))
+                            .filter((x, i, all) => all.findIndex((y) => y.state === x.state && y.kind === x.kind) === i)
+                      : [{ state: undefined, kind: c.kind }];
+                contexts.forEach(({ state, kind }) => {
+                    const guards = [
+                        ...(state ? [`t.before.state === ${quote(state)}`] : []),
+                        ...(kind && !c.factory ? [`t.before.kind === ${quote(kind)}`] : []),
+                    ];
+                    success.push(`${guards.length ? `if (${guards.join(' && ')}) ` : ''}{ const postcondition = ${ensuresName(stem)}(${args.join(', ')});`);
+                    success.push(
+                        `  if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);`,
+                    );
+                    success.push('}');
+                });
+            }
+            const invariantModels = [...agg.invariants, ...agg.states.flatMap((s) => s.invariants), ...agg.kinds.flatMap((k) => k.invariants)];
+            if (invariantModels.length) {
+                const hasDeclared = invariantModels.some((i) => !i.expr);
+                success.push(`{ const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) {`);
+                const fn = hasDeclared ? `check${agg.name}With(checks.invariants)(made.aggregate)` : `check${agg.name}(made.aggregate)`;
+                success.push(`  const invariantFailures = ${fn};`);
+                success.push(
+                    `  if (invariantFailures.length) for (const id of invariantFailures) invalid('invariant', ${quote(`${agg.id}:invariant:`)} + id, 'invariant holds', id, invariantSources[id] ?? id);`,
+                );
+                success.push('} }');
+            }
+            const eventOutcomes = c.legacy
+                ? outcomesOfCommand(c, true).map((o) => ({ name: o.to, from: o.from, emits: o.emits, kind: c.kind, declarationId: undefined }))
+                : agg.kinds.length
+                  ? commandKinds(agg, c).flatMap((kind) =>
+                        applicableOutcomes(agg, c, kind).map((o) => ({
+                            name: o.name,
+                            from: o.from,
+                            emits: o.emits,
+                            kind,
+                            declarationId: c.outcomes.includes(o) ? `${c.id}->${o.name}` : `${agg.id}/${kind}:on:${c.name}->${o.name}`,
+                        })),
+                    )
+                  : c.outcomes.map((o) => ({ name: o.name, from: o.from, emits: o.emits, kind: c.kind, declarationId: `${c.id}->${o.name}` }));
+            const commandSite = `{ file: ${quote(c.location.file)}, line: ${c.location.line} }`;
+            const eventSite = (id: string | undefined): string => {
+                const source = id ? this.ir.declarations.find((declaration) => declaration.id === id)?.site : undefined;
+                return source ? `{ file: ${quote(source.file)}, line: ${source.startLine} }` : commandSite;
+            };
+            if (eventOutcomes.length) {
+                const uniqueEventOutcomes = eventOutcomes.filter(
+                    (outcome, index, all) =>
+                        all.findIndex(
+                            (candidate) =>
+                                candidate.kind === outcome.kind &&
+                                candidate.name === outcome.name &&
+                                (c.legacy ? candidate.from.join('|') === outcome.from.join('|') : true),
+                        ) === index,
+                );
+                for (const outcome of uniqueEventOutcomes) {
+                    const site = eventSite(outcome.declarationId);
+                    const names = [...new Set([...c.emits, ...outcome.emits])];
+                    const rules = names.map((e) => {
+                        const from = e.when?.from ?? outcome.from;
+                        const to = e.when?.to ?? [outcome.name];
+                        const source = `${e.event}${e.multiplicity ? ` ${e.multiplicity}` : ''}`;
+                        return `{ key: ${quote(e.event)}, lower: ${e.lower}, ${e.upper !== undefined ? `upper: ${e.upper}, ` : ''}from: [${from.map(quote).join(', ')}], to: [${to.map(quote).join(', ')}], id: ${quote(`${agg.id}:${c.name}:emits:${e.event}`)}, source: ${quote(source)}, site: ${site} }`;
+                    });
+                    const branchParts = [
+                        `'${outcome.name}' in t.result.value && t.result.value[${quote(outcome.name)}] !== undefined`,
+                        ...(outcome.kind && !c.factory ? [`t.before.kind === ${quote(outcome.kind)}`] : []),
+                        ...(!c.factory && agg.states.length ? [`[${outcome.from.map(quote).join(', ')}].includes(t.before.state)`] : []),
+                        ...(outcome.kind && c.factory ? [`t.result.value[${quote(outcome.name)}].aggregate.kind === ${quote(outcome.kind)}`] : []),
+                    ];
+                    const branch = branchParts.join(' && ');
+                    const from = !c.factory && agg.states.length ? 't.before.state' : 'undefined';
+                    success.push(
+                        `if (${branch}) { const eventViolations = eventContractViolations(t.result.value[${quote(outcome.name)}].events, [${rules.join(', ')}], ${from}, ${quote(outcome.name)}, true, ${site});`,
+                    );
+                    success.push(`    violations.push(...eventViolations);`);
+                    success.push('}');
+                }
+            }
+            bodies.push(...success);
+            bodies.push('return result();');
+            return [`        case ${quote(c.name)}: {`, ...bodies.map((x) => `            ${x}`), '        }'];
+        });
+        this.out.push('');
+        this.jsdoc([`One observed transition of ${agg.name}, for ${name}.`, seeLine(agg.location)]);
+        this.line(`export type ${agg.name}Transition = ${union};`);
+        this.out.push('');
+        const externalRequirements = agg.commands.filter((c) =>
+            (c.legacy ? c.requires : [...c.requires, ...agg.kinds.flatMap((k) => kindCase(agg, k.name, c.name)?.requires ?? [])]).some((r) => !r.expr),
+        );
+        const externalChoices = agg.commands.filter(
+            (c) =>
+                !c.legacy &&
+                [...c.outcomes, ...agg.kinds.flatMap((k) => kindCase(agg, k.name, c.name)?.outcomes ?? [])].some((o) => o.select?.kind === 'external'),
+        );
+        const declaredInvariants = [...agg.invariants, ...agg.states.flatMap((s) => s.invariants), ...agg.kinds.flatMap((k) => k.invariants)].some(
+            (i) => !i.expr,
+        );
+        const checksProperties = [
+            ...(externalRequirements.length
+                ? [`readonly requires: { ${externalRequirements.map((c) => `readonly ${c.name}: ${declaredRequiresName(commandStem(agg, c))}`).join('; ')} }`]
+                : []),
+            ...(externalChoices.length
+                ? [`readonly choices: { ${externalChoices.map((c) => `readonly ${c.name}: ${choiceChecksTypeName(agg, c)}`).join('; ')} }`]
+                : []),
+            ...(declaredInvariants ? [`readonly invariants: ${agg.name}DeclaredChecks`] : []),
+        ];
+        const checksType = checksProperties.length ? `{ ${checksProperties.join('; ')} }` : 'Record<string, never>';
+        this.jsdoc([`Checks one observed transition of ${agg.name} against its generated contracts.`, seeLine(agg.location)]);
+        this.line(
+            `export function ${name}(t: ${agg.name}Transition, ${checksProperties.length ? 'checks' : '_checks'}${checksProperties.length ? '' : '?'}: ${checksType}): TransitionValidation {`,
+        );
+        const sourceExpression = (source: string): string => source.split('"').map(quote).join(' + String.fromCharCode(34) + ');
+        const commandSites = agg.commands.map((c) => `${quote(c.name)}: { file: ${quote(c.location.file)}, line: ${c.location.line} }`).join(', ');
+        const requirementEntries = agg.commands.flatMap((c) => {
+            const reqs = c.legacy
+                ? c.requires
+                : [
+                      ...c.requires,
+                      ...agg.kinds.flatMap((k) => kindCase(agg, k.name, c.name)?.requires.map((r) => ({ ...r, name: `${k.name}_${r.name}` })) ?? []),
+                  ];
+            return reqs.map((r) => `${quote(r.name)}: ${sourceExpression(r.source ?? r.name)}`);
+        });
+        const uniqueEntries = (entries: readonly string[]): string[] => [...new Set(entries)];
+        const invariantEntries = uniqueEntries(
+            [...agg.invariants, ...agg.states.flatMap((s) => s.invariants), ...agg.kinds.flatMap((k) => k.invariants)].map(
+                (i) => `${quote(i.name)}: ${sourceExpression(i.source ?? i.name)}`,
+            ),
+        );
+        this.line(`    const violations: TransitionViolation[] = [];`);
+        this.line(`    const commandSites = { ${commandSites} };`);
+        if (requirementEntries.length)
+            this.line(
+                `    const requirementSources: Record<string, string> = { ${uniqueEntries(requirementEntries)
+                    .map((entry) => `...{ ${entry} }`)
+                    .join(', ')} };`,
+            );
+        if (invariantEntries.length)
+            this.line(`    const invariantSources: Record<string, string> = { ${invariantEntries.map((entry) => `...{ ${entry} }`).join(', ')} };`);
+        this.line(
+            `    const invalid = (kind: TransitionViolation['kind'], id: string, expected: string, actual: unknown, source = id): void => { violations.push({ kind, id, source, expected, actual, site: commandSites[t.command] }); };`,
+        );
+        this.line(`    const result = (): TransitionValidation => violations.length ? { ok: false, violations } : { ok: true };`);
+        if (agg.commands.some((c) => !c.factory) && (agg.states.length || agg.kinds.length))
+            this.line(
+                `    const transitionErrorType = (value: unknown): string | undefined => { if (!value || typeof value !== 'object' || !('error' in value)) return undefined; const error = value.error; return error && typeof error === 'object' && 'type' in error && typeof error.type === 'string' ? error.type : undefined; };`,
+            );
+        this.line('    switch (t.command) {');
+        checks.forEach((line) => this.line(line));
+        this.line('    }');
+        this.line('    return result();');
+        this.line('}');
     }
 
     /**

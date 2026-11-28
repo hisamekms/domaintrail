@@ -1239,6 +1239,8 @@ export interface CommandModel extends Described {
     readonly ensures?: EnsuresModel;
     /** Qualified error names: those listed in `errors`, then those named by `else` of the requirements, each once. Together they make the command's error union. */
     readonly errors: readonly QualifiedName[];
+    /** Errors listed explicitly in the command's `errors` clause, excluding requirement `else` errors. */
+    readonly declaredErrors: readonly QualifiedName[];
     readonly location: Kernel.Location;
 }
 
@@ -1248,13 +1250,13 @@ export interface CommandModel extends Described {
  */
 export function equalCommandModel(a: CommandModel, b: CommandModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($154: string, $155: string) => $154 === $155) && sameOptional(a.doc, b.doc, ($156: string, $157: string) => $156 === $157) && a.id === b.id && a.name === b.name && a.factory === b.factory && sameList(a.params, b.params, equalFieldModel) && sameList(a.transitions, b.transitions, equalTransitionModel) && sameList(a.outcomes, b.outcomes, equalOutcomeModel) && a.legacy === b.legacy && sameOptional(a.kind, b.kind, ($158: string, $159: string) => $158 === $159) && sameList(a.requires, b.requires, equalRequirementModel) && sameList(a.changes, b.changes, ($160: string, $161: string) => $160 === $161) && sameList(a.assignments, b.assignments, equalChangeAssignmentModel) && sameList(a.emits, b.emits, equalEmitModel) && sameOptional(a.ensures, b.ensures, equalEnsuresModel) && sameList(a.errors, b.errors, ($162: QualifiedName, $163: QualifiedName) => $162 === $163) && Kernel.equalLocation(a.location, b.location);
+    return sameOptional(a.label, b.label, ($154: string, $155: string) => $154 === $155) && sameOptional(a.doc, b.doc, ($156: string, $157: string) => $156 === $157) && a.id === b.id && a.name === b.name && a.factory === b.factory && sameList(a.params, b.params, equalFieldModel) && sameList(a.transitions, b.transitions, equalTransitionModel) && sameList(a.outcomes, b.outcomes, equalOutcomeModel) && a.legacy === b.legacy && sameOptional(a.kind, b.kind, ($158: string, $159: string) => $158 === $159) && sameList(a.requires, b.requires, equalRequirementModel) && sameList(a.changes, b.changes, ($160: string, $161: string) => $160 === $161) && sameList(a.assignments, b.assignments, equalChangeAssignmentModel) && sameList(a.emits, b.emits, equalEmitModel) && sameOptional(a.ensures, b.ensures, equalEnsuresModel) && sameList(a.errors, b.errors, ($162: QualifiedName, $163: QualifiedName) => $162 === $163) && sameList(a.declaredErrors, b.declaredErrors, ($164: QualifiedName, $165: QualifiedName) => $164 === $165) && Kernel.equalLocation(a.location, b.location);
 }
 
 /**
  * `policy Name when Event -> Aggregate.command`: when the event happens, the command is eventually run, by whatever
  * mechanism (the same use case, an event bus, a batch). The aggregate belongs to the policy's context.
- * @see contexts/modeling/model/model.dt:404
+ * @see contexts/modeling/model/model.dt:406
  */
 export interface PolicyModel {
     /** Qualified event name (as written when unresolved). */
@@ -1267,7 +1269,7 @@ export interface PolicyModel {
 
 /**
  * Whether two PolicyModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:404
+ * @see contexts/modeling/model/model.dt:406
  */
 export function equalPolicyModel(a: PolicyModel, b: PolicyModel): boolean {
     if (a === b) return true;
@@ -1277,7 +1279,7 @@ export function equalPolicyModel(a: PolicyModel, b: PolicyModel): boolean {
 /**
  * `verified X of T for C? errors E`: evidence that a check outside the aggregate was made — a value of `of` that
  * only its factory makes, from the value and the context of `for`, failing with one of `errors`.
- * @see contexts/modeling/model/model.dt:415
+ * @see contexts/modeling/model/model.dt:417
  */
 export interface VerifiedModel {
     readonly of: TypeExpr;
@@ -1289,16 +1291,16 @@ export interface VerifiedModel {
 
 /**
  * Whether two VerifiedModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:415
+ * @see contexts/modeling/model/model.dt:417
  */
 export function equalVerifiedModel(a: VerifiedModel, b: VerifiedModel): boolean {
     if (a === b) return true;
-    return equalTypeExpr(a.of, b.of) && sameOptional(a.for, b.for, equalVerifiedFor) && sameList(a.errors, b.errors, ($164: QualifiedName, $165: QualifiedName) => $164 === $165);
+    return equalTypeExpr(a.of, b.of) && sameOptional(a.for, b.for, equalVerifiedFor) && sameList(a.errors, b.errors, ($166: QualifiedName, $167: QualifiedName) => $166 === $167);
 }
 
 /**
  * `for C?` of a verified type.
- * @see contexts/modeling/model/model.dt:424
+ * @see contexts/modeling/model/model.dt:426
  */
 export interface VerifiedFor {
     readonly type: TypeExpr;
@@ -1307,7 +1309,7 @@ export interface VerifiedFor {
 
 /**
  * Whether two VerifiedFor values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:424
+ * @see contexts/modeling/model/model.dt:426
  */
 export function equalVerifiedFor(a: VerifiedFor, b: VerifiedFor): boolean {
     if (a === b) return true;
@@ -1371,7 +1373,7 @@ export interface SemanticType {
  */
 export function equalSemanticType(a: SemanticType, b: SemanticType): boolean {
     if (a === b) return true;
-    return a.name === b.name && a.cardinality === b.cardinality && a.tag === b.tag && sameOptional(a.scale, b.scale, ($166: number, $167: number) => $166 === $167);
+    return a.name === b.name && a.cardinality === b.cardinality && a.tag === b.tag && sameOptional(a.scale, b.scale, ($168: number, $169: number) => $168 === $169);
 }
 
 /** @see contexts/modeling/model/semantic.dt:80 */
@@ -1414,7 +1416,7 @@ export interface SemanticExpression {
  */
 export function equalSemanticExpression(a: SemanticExpression, b: SemanticExpression): boolean {
     if (a === b) return true;
-    return a.id === b.id && a.owner === b.owner && a.root === b.root && a.path === b.path && equalSemanticSpan(a.site, b.site) && a.syntaxKind === b.syntaxKind && a.source === b.source && sameOptional(a.symbol, b.symbol, equalSemanticSymbol) && sameOptional(a.type, b.type, equalSemanticType) && sameList(a.children, b.children, equalSemanticExpression) && sameOptional(a.comparison, b.comparison, ($168: string, $169: string) => $168 === $169);
+    return a.id === b.id && a.owner === b.owner && a.root === b.root && a.path === b.path && equalSemanticSpan(a.site, b.site) && a.syntaxKind === b.syntaxKind && a.source === b.source && sameOptional(a.symbol, b.symbol, equalSemanticSymbol) && sameOptional(a.type, b.type, equalSemanticType) && sameList(a.children, b.children, equalSemanticExpression) && sameOptional(a.comparison, b.comparison, ($170: string, $171: string) => $170 === $171);
 }
 
 /** @see contexts/modeling/model/semantic.dt:101 */
@@ -1453,7 +1455,7 @@ export interface SemanticScopeFact {
  */
 export function equalSemanticScopeFact(a: SemanticScopeFact, b: SemanticScopeFact): boolean {
     if (a === b) return true;
-    return a.expression === b.expression && equalSemanticSpan(a.site, b.site) && a.owner === b.owner && sameOptional(a.command, b.command, ($170: string, $171: string) => $170 === $171) && sameOptional(a.onCase, b.onCase, ($172: string, $173: string) => $172 === $173) && sameList(a.fields, b.fields, equalSemanticSymbol) && sameList(a.parameters, b.parameters, equalSemanticSymbol) && sameList(a.lambdas, b.lambdas, equalSemanticSymbol) && sameList(a.sourceStates, b.sourceStates, ($174: string, $175: string) => $174 === $175) && sameOptional(a.targetOutcome, b.targetOutcome, ($176: string, $177: string) => $176 === $177) && sameOptional(a.kind, b.kind, ($178: string, $179: string) => $178 === $179);
+    return a.expression === b.expression && equalSemanticSpan(a.site, b.site) && a.owner === b.owner && sameOptional(a.command, b.command, ($172: string, $173: string) => $172 === $173) && sameOptional(a.onCase, b.onCase, ($174: string, $175: string) => $174 === $175) && sameList(a.fields, b.fields, equalSemanticSymbol) && sameList(a.parameters, b.parameters, equalSemanticSymbol) && sameList(a.lambdas, b.lambdas, equalSemanticSymbol) && sameList(a.sourceStates, b.sourceStates, ($176: string, $177: string) => $176 === $177) && sameOptional(a.targetOutcome, b.targetOutcome, ($178: string, $179: string) => $178 === $179) && sameOptional(a.kind, b.kind, ($180: string, $181: string) => $180 === $181);
 }
 
 /** @see contexts/modeling/model/semantic.dt:121 */
@@ -1500,7 +1502,7 @@ export interface SemanticValueCycle {
  */
 export function equalSemanticValueCycle(a: SemanticValueCycle, b: SemanticValueCycle): boolean {
     if (a === b) return true;
-    return sameList(a.members, b.members, ($180: string, $181: string) => $180 === $181) && sameList(a.ending, b.ending, equalSemanticValueCycleEnding);
+    return sameList(a.members, b.members, ($182: string, $183: string) => $182 === $183) && sameList(a.ending, b.ending, equalSemanticValueCycleEnding);
 }
 
 /** @see contexts/modeling/model/semantic.dt:138 */
@@ -1535,7 +1537,7 @@ export interface SemanticUnspecified {
  */
 export function equalSemanticUnspecified(a: SemanticUnspecified, b: SemanticUnspecified): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && a.declaration === b.declaration && sameOptional(a.field, b.field, ($182: string, $183: string) => $182 === $183) && sameOptional(a.source, b.source, ($184: string, $185: string) => $184 === $185) && equalSemanticSpan(a.site, b.site);
+    return a.kind === b.kind && a.declaration === b.declaration && sameOptional(a.field, b.field, ($184: string, $185: string) => $184 === $185) && sameOptional(a.source, b.source, ($186: string, $187: string) => $186 === $187) && equalSemanticSpan(a.site, b.site);
 }
 
 /** @see contexts/modeling/model/semantic.dt:153 */
@@ -1553,7 +1555,7 @@ export interface SemanticProvenance {
  */
 export function equalSemanticProvenance(a: SemanticProvenance, b: SemanticProvenance): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && a.declaration === b.declaration && sameOptional(a.field, b.field, ($186: string, $187: string) => $186 === $187) && sameOptional(a.source, b.source, ($188: string, $189: string) => $188 === $189) && equalSemanticSpan(a.site, b.site);
+    return a.kind === b.kind && a.declaration === b.declaration && sameOptional(a.field, b.field, ($188: string, $189: string) => $188 === $189) && sameOptional(a.source, b.source, ($190: string, $191: string) => $190 === $191) && equalSemanticSpan(a.site, b.site);
 }
 
 /** @see contexts/modeling/model/semantic.dt:161 */
@@ -1579,7 +1581,7 @@ export interface SemanticOutcome {
  */
 export function equalSemanticOutcome(a: SemanticOutcome, b: SemanticOutcome): boolean {
     if (a === b) return true;
-    return a.id === b.id && a.command === b.command && sameOptional(a.kind, b.kind, ($190: string, $191: string) => $190 === $191) && a.name === b.name && sameList(a.from, b.from, ($192: string, $193: string) => $192 === $193) && sameOptional(a.to, b.to, ($194: string, $195: string) => $194 === $195) && a.selectKind === b.selectKind && sameOptional(a.select, b.select, equalSemanticExpression) && sameList(a.changes, b.changes, ($196: string, $197: string) => $196 === $197) && sameList(a.set, b.set, ($198: string, $199: string) => $198 === $199) && sameList(a.carried, b.carried, ($200: string, $201: string) => $200 === $201) && sameList(a.dropped, b.dropped, ($202: string, $203: string) => $202 === $203) && equalSemanticSpan(a.site, b.site);
+    return a.id === b.id && a.command === b.command && sameOptional(a.kind, b.kind, ($192: string, $193: string) => $192 === $193) && a.name === b.name && sameList(a.from, b.from, ($194: string, $195: string) => $194 === $195) && sameOptional(a.to, b.to, ($196: string, $197: string) => $196 === $197) && a.selectKind === b.selectKind && sameOptional(a.select, b.select, equalSemanticExpression) && sameList(a.changes, b.changes, ($198: string, $199: string) => $198 === $199) && sameList(a.set, b.set, ($200: string, $201: string) => $200 === $201) && sameList(a.carried, b.carried, ($202: string, $203: string) => $202 === $203) && sameList(a.dropped, b.dropped, ($204: string, $205: string) => $204 === $205) && equalSemanticSpan(a.site, b.site);
 }
 
 /** @see contexts/modeling/model/semantic.dt:177 */
@@ -1595,7 +1597,7 @@ export interface SemanticChoice {
  */
 export function equalSemanticChoice(a: SemanticChoice, b: SemanticChoice): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && sameOptional(a.source, b.source, ($204: string, $205: string) => $204 === $205) && sameList(a.outcomes, b.outcomes, ($206: string, $207: string) => $206 === $207);
+    return a.kind === b.kind && sameOptional(a.source, b.source, ($206: string, $207: string) => $206 === $207) && sameList(a.outcomes, b.outcomes, ($208: string, $209: string) => $208 === $209);
 }
 
 /** @see contexts/modeling/model/semantic.dt:183 */
@@ -1612,7 +1614,7 @@ export interface SemanticKindLifecycle {
  */
 export function equalSemanticKindLifecycle(a: SemanticKindLifecycle, b: SemanticKindLifecycle): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && sameList(a.initialStates, b.initialStates, ($208: string, $209: string) => $208 === $209) && sameList(a.validStates, b.validStates, ($210: string, $211: string) => $210 === $211) && sameList(a.onCases, b.onCases, equalSemanticOutcome);
+    return a.kind === b.kind && sameList(a.initialStates, b.initialStates, ($210: string, $211: string) => $210 === $211) && sameList(a.validStates, b.validStates, ($212: string, $213: string) => $212 === $213) && sameList(a.onCases, b.onCases, equalSemanticOutcome);
 }
 
 /** @see contexts/modeling/model/semantic.dt:190 */
@@ -1631,7 +1633,7 @@ export interface SemanticRequirement {
  */
 export function equalSemanticRequirement(a: SemanticRequirement, b: SemanticRequirement): boolean {
     if (a === b) return true;
-    return a.id === b.id && a.name === b.name && sameOptional(a.expression, b.expression, equalSemanticExpression) && a.error === b.error && sameOptional(a.externalReason, b.externalReason, ($212: string, $213: string) => $212 === $213) && equalSemanticSpan(a.site, b.site);
+    return a.id === b.id && a.name === b.name && sameOptional(a.expression, b.expression, equalSemanticExpression) && a.error === b.error && sameOptional(a.externalReason, b.externalReason, ($214: string, $215: string) => $214 === $215) && equalSemanticSpan(a.site, b.site);
 }
 
 /** @see contexts/modeling/model/semantic.dt:199 */
@@ -1651,7 +1653,7 @@ export interface SemanticAggregate {
  */
 export function equalSemanticAggregate(a: SemanticAggregate, b: SemanticAggregate): boolean {
     if (a === b) return true;
-    return a.id === b.id && sameList(a.initialStates, b.initialStates, ($214: string, $215: string) => $214 === $215) && sameList(a.validStates, b.validStates, ($216: string, $217: string) => $216 === $217) && sameList(a.kinds, b.kinds, equalSemanticKindLifecycle) && sameList(a.outcomes, b.outcomes, equalSemanticOutcome) && sameList(a.choices, b.choices, equalSemanticChoice) && sameList(a.requirements, b.requirements, equalSemanticRequirement);
+    return a.id === b.id && sameList(a.initialStates, b.initialStates, ($216: string, $217: string) => $216 === $217) && sameList(a.validStates, b.validStates, ($218: string, $219: string) => $218 === $219) && sameList(a.kinds, b.kinds, equalSemanticKindLifecycle) && sameList(a.outcomes, b.outcomes, equalSemanticOutcome) && sameList(a.choices, b.choices, equalSemanticChoice) && sameList(a.requirements, b.requirements, equalSemanticRequirement);
 }
 
 /**

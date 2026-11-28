@@ -3,10 +3,29 @@
 // root tsconfig.json maps it to its source, testing/index.ts; scripts/build.ts builds it into dist/ for the package.
 import { describe, expect, test } from 'bun:test';
 import * as fc from 'fast-check';
-import { base, checkVersion, isBase, type Base, VERSION } from 'domaintrail/testing';
+import { base, checkVersion, commandCases, isBase, type Base, VERSION } from 'domaintrail/testing';
 import pkg from '../package.json' with { type: 'json' };
 
 describe('domaintrail/testing', () => {
+    test('asks users to regenerate counted-event tests that lack the shared event checker', () => {
+        const count = commandCases(
+            {
+                name: 'Legacy.move',
+                run: () => ({ ok: true, value: { Done: { aggregate: { state: 'Done' }, events: {} } } }),
+                input: () => fc.constant([{ state: 'Ready' }]),
+                examples: [],
+                factory: false,
+                requires: [],
+                declaredRequires: [],
+                declaredInvariants: [],
+                stateful: true,
+                counted: [{ key: 'Saved', lower: 1, upper: 2, from: ['Ready'], to: ['Done'], id: 'Legacy.Move:emits:Saved' }],
+            },
+            { runs: 1 },
+        ).find((testCase) => testCase.name.includes('emits Saved'))!;
+        expect(() => count.run()).toThrow('Legacy.move has outdated generated contract tests; regenerate with `dt generate ts`.');
+    });
+
     test("exports the package's version", () => {
         expect(VERSION).toBe(pkg.version);
     });

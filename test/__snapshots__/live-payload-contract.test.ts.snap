@@ -8,7 +8,7 @@ exports[`the Live View payload of examples/shop with its stormings 1`] = `
     "nodes": 5,
     "sha": "e071f5575a6c3fc9",
   },
-  "all": "8f77c570b4dfdb67",
+  "all": "090fb00d994dbb41",
   "base": null,
   "baseline": {
     "kind": "previous",
@@ -46,7 +46,7 @@ exports[`the Live View payload of examples/shop with its stormings 1`] = `
     "Sales",
   ],
   "layoutEngine": "elk",
-  "model": "76c2d40f81ce1f80",
+  "model": "f7d1b058f42faea7",
   "modelVersion": 1,
   "overview": {
     "edges": 5,
@@ -230,7 +230,7 @@ exports[`the Live View payload of examples/shop without stormings 1`] = `
     "nodes": 5,
     "sha": "e071f5575a6c3fc9",
   },
-  "all": "19a340e061eed335",
+  "all": "4586f0b1d454261c",
   "base": null,
   "baseline": {
     "kind": "previous",
@@ -266,7 +266,7 @@ exports[`the Live View payload of examples/shop without stormings 1`] = `
     "Sales",
   ],
   "layoutEngine": "elk",
-  "model": "76c2d40f81ce1f80",
+  "model": "f7d1b058f42faea7",
   "modelVersion": 1,
   "overview": {
     "edges": 5,
@@ -357,7 +357,7 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
     "nodes": 5,
     "sha": "e071f5575a6c3fc9",
   },
-  "all": "814de5632218a15b",
+  "all": "4cd1717b06eb4217",
   "base": {
     "aggregates": {
       "edges": 2,
@@ -377,7 +377,7 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
       "nodes": 3,
       "sha": "68e0e43fcee4e1ed",
     },
-    "model": "76c2d40f81ce1f80",
+    "model": "f7d1b058f42faea7",
     "overview": {
       "edges": 5,
       "id": "structure-overview",
@@ -430,7 +430,7 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
     "Sales",
   ],
   "layoutEngine": "elk",
-  "model": "66e96719373ef435",
+  "model": "2d3255f5a748ca85",
   "modelVersion": 2,
   "overview": {
     "edges": 5,

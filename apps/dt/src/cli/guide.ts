@@ -60,14 +60,10 @@ export function topicList(guide: Guide): string[] {
 export function quickReference(guide: Guide): string {
     const quick = guide.topics.find((t) => t.name === 'quick');
     return [
-        guide.intro,
-        quick?.text,
-        '## Topics',
-        '`dt guide <topic>` prints one, `dt guide <rule>` one rule (`dt guide M010`), `dt guide --all` the whole guide.',
+        [guide.intro, quick?.text].filter((part) => part !== undefined).join('\n'),
+        '## Topics\n`dt guide <topic>` prints one, `dt guide <rule>` one rule (`dt guide M010`), `dt guide --all` the whole guide.',
         ['```text', ...topicList(guide), '```'].join('\n'),
-    ]
-        .filter((part) => part !== undefined)
-        .join('\n\n');
+    ].join('\n\n');
 }
 
 /**

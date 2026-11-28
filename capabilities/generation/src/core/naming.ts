@@ -30,6 +30,9 @@ export const RUNTIME_NAMES = [
     'decideNamed',
     'Decide',
     'Postcondition',
+    'TransitionViolation',
+    'TransitionValidation',
+    'EventContract',
     'SuccessOf',
     'Shape',
     'NoChanges',
@@ -83,6 +86,9 @@ export const PUBLIC_RUNTIME_TYPES = [
     'ZonedDateTime',
     'TimeZone',
     'Postcondition',
+    'TransitionViolation',
+    'TransitionValidation',
+    'EventContract',
     'SuccessOf',
     'Shape',
     'NoChanges',
@@ -103,6 +109,7 @@ export const PUBLIC_RUNTIME_VALUES = [
     'decimalSub',
     'decimalMul',
     'decimalDiv',
+    'eventContractViolations',
 ] as const;
 
 /** Discriminant property of generated event / error types. */
@@ -308,6 +315,8 @@ export function generatedNames(model: SourceModel, ctx: string): GeneratedName[]
         const commands = firstByName(written.commandsOf(el));
         if (commands.length > 0) {
             out.push({ name: commandsInterfaceName(el), origin: `commands of '${el.name}'`, at });
+            out.push({ name: `${el.name}Transition`, origin: `observed transitions of '${el.name}'`, at });
+            out.push({ name: `validate${el.name}Transition`, origin: `transition validator of '${el.name}'`, at });
         }
         // where the commands can be called (ADR 0036, 0037): for an aggregate with states or kinds, and a command that takes one
         const available = states.length > 0 || kinds.length > 0 ? commands.filter((c) => !c.factory) : [];
