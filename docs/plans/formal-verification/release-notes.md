@@ -9,6 +9,15 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Changed
 
+- Generated contexts with commands reserve `<Aggregate>Transition` and `validate<Aggregate>Transition` (M011). The
+  runtime names `TransitionViolation`, `TransitionValidation`, and `EventContract` also collide with declared names.
+
+- Generated context modules expose `validate<Aggregate>Transition`, a relational oracle for one observed command
+  transition. It composes availability, requirements and declared errors, choices, postconditions, resulting invariants,
+  and exact event contracts without running the command decision; violations include model source sites and observed
+  values where available. T4 and transition validation share the same event multiplicity helper. Regenerate generated
+  TypeScript and contract tests with `dt generate ts` to use the new validator and shared event checker.
+
 - Outcome `ensures` can now check emitted event payloads with `emitted.Event.field`. Branch-specific events narrow with
   `match (after)`, `match (before)` or a kind case. `E?` is an optional event and `E[0..*]` / `E[1..*]` are event lists.
   Unavailable events report M001 with readable events and emitting branches in the hint; generated postcondition

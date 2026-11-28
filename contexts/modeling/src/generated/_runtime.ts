@@ -11,6 +11,63 @@ export interface Err<E> {
     readonly error: E;
 }
 
+/** One independently observed contract violation in a model-based transition check. */
+export interface TransitionViolation {
+    readonly id: string;
+    readonly kind: 'availability' | 'requires' | 'error' | 'choice' | 'changes' | 'unchanged' | 'ensures' | 'invariant' | 'events';
+    readonly source: string;
+    readonly site?: { readonly file: string; readonly line: number };
+    readonly expected?: string;
+    readonly actual?: unknown;
+}
+export type TransitionValidation = { readonly ok: true } | { readonly ok: false; readonly violations: readonly TransitionViolation[] };
+
+/** Event multiplicity rule shared by generated transition oracles and T4 contract tests. */
+export interface EventContract {
+    readonly key: string;
+    readonly lower: number;
+    readonly upper?: number;
+    readonly from: readonly string[];
+    readonly to: readonly string[];
+    readonly id?: string;
+    readonly source?: string;
+    readonly site?: { readonly file: string; readonly line: number };
+}
+export function eventContractViolations(
+    events: Readonly<Record<string, unknown>>,
+    contracts: readonly EventContract[],
+    from: string | undefined,
+    to: string,
+    exact = false,
+    site?: { readonly file: string; readonly line: number },
+): readonly TransitionViolation[] {
+    const violations: TransitionViolation[] = [];
+    for (const contract of contracts) {
+        if ((contract.from.length && (from === undefined || !contract.from.includes(from))) || (contract.to.length && !contract.to.includes(to))) continue;
+        const value = events[contract.key];
+        const actual = Array.isArray(value) ? value.length : value === undefined ? 0 : 1;
+        const violationSite = contract.site ?? site;
+        if (actual < contract.lower || (contract.upper !== undefined && actual > contract.upper))
+            violations.push({
+                id: contract.id ?? contract.key,
+                kind: 'events',
+                source: contract.source ?? ('emits ' + contract.key + '[' + contract.lower + '..' + (contract.upper ?? '*') + ']'),
+                ...(violationSite ? { site: violationSite } : {}),
+                expected: contract.key + ' occurs ' + contract.lower + '..' + (contract.upper ?? '*') + ' times',
+                actual,
+            });
+    }
+    if (exact) {
+        const allowed = new Set(contracts.filter((contract) => (!contract.from.length || (from !== undefined && contract.from.includes(from))) && (!contract.to.length || contract.to.includes(to))).map((contract) => contract.key));
+        const unexpectedSite = contracts[0]?.site ?? site;
+        for (const [key, value] of Object.entries(events)) {
+            if (value !== undefined && !allowed.has(key))
+                violations.push({ id: key, kind: 'events', source: 'unexpected event ' + key, ...(unexpectedSite ? { site: unexpectedSite } : {}), expected: 'event is declared for this transition', actual: key });
+        }
+    }
+    return violations;
+}
+
 /**
  * A success value. Its type comes from where the result goes (the command's contract), not from the argument, so that
  * the compiler checks the object literal against the contract exactly: a missing event is "Property 'X' is missing",

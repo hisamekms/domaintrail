@@ -449,6 +449,7 @@ function command(aggId: ElementId, c: Command, loc: (n: AstNode) => Location, fi
             ...(e.when && { when: { from: e.when.from.map((r) => r.$refText), to: e.when.to.map((r) => r.$refText) } }),
         })),
         errors: [...new Set([...c.errors, ...c.requirements.map((r) => r.error)].map(refName))],
+        declaredErrors: [...new Set(c.errors.map(refName))],
         location: loc(c),
     };
 }

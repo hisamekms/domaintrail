@@ -2288,6 +2288,28 @@ are values of their types; what a command does with invalid input is outside its
 drawn often from a small pool, so that duplicates, `contains` and `!=` are decided both ways. Runs are deterministic
 (fixed seed, configurable), and a failure shows the shrunk counterexample and the seed.
 
+<!-- topic: validate-transition -->
+### Validate one transition
+
+Each aggregate with commands exports `validate<Aggregate>Transition(t, checks?)`. Its input is a discriminated union: the
+command name, the aggregate before the command when it is not a create, the command params, and the observed command
+result (`ok` with its success value or `err` with its error). The validator is a relational oracle for model-based
+tests: it checks one transition against generated model checks and never receives or runs the implementation's decision.
+
+Availability is checked for every result. For an error result, it then checks requirements and the declared error type.
+For a success result it checks applicable choices, generated postconditions (`changes`, unchanged fields and `ensures`),
+the resulting aggregate's invariants, and the exact event contract including event counts. It collects violations across
+these checks; a postcondition check reports its first violated postcondition. When external checks exist, `checks` is
+required and contains only the applicable groups: `requires: { command: CommandDeclaredRequires }`,
+`choices: { command: CommandChoiceChecks }`, and/or `invariants: AggregateDeclaredChecks`. A command entry is required
+when that command has external checks of that kind.
+
+The result is `{ ok: true }` when every applicable check holds, otherwise `{ ok: false, violations }`. Each violation
+has an `id`, `kind`, source text and `.dt` `site` (`file` and 1-based `line`); where inexpensive it also includes the
+expected contract and observed `actual` value. Kinds are `availability`, `requires`, `error`, `choice`, `changes`,
+`unchanged`, `ensures`, `invariant` and `events`. The function validates the supplied result only; it does not call the
+command or decide what result should be produced.
+
 The generic helpers of the tests are **`domaintrail/testing`**, a subpath of the domaintrail package, which your
 project already has as a dev dependency to run `dt`. Install fast-check as a dev dependency too (an optional peer
 dependency of domaintrail); generated product code uses neither. Each test module states the version of domaintrail

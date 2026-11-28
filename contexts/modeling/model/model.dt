@@ -396,6 +396,8 @@ context Modeling {
     /// Qualified error names: those listed in `errors`, then those named by `else` of the requirements, each once.
     /// Together they make the command's error union.
     errors: QualifiedName[0..*]
+    /// Errors listed explicitly in the command's `errors` clause, excluding requirement `else` errors.
+    declaredErrors: QualifiedName[0..*]
     location: Location
   }
 

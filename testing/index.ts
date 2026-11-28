@@ -525,6 +525,18 @@ export interface EmitSpec {
     /** `when`: the source and target states it applies to (empty: any). */
     readonly from: readonly string[];
     readonly to: readonly string[];
+    readonly id?: string;
+    readonly source?: string;
+    readonly site?: { readonly file: string; readonly line: number };
+}
+
+export interface EventViolation {
+    readonly id: string;
+    readonly kind: 'availability' | 'requires' | 'error' | 'choice' | 'changes' | 'unchanged' | 'ensures' | 'invariant' | 'events';
+    readonly source: string;
+    readonly site?: { readonly file: string; readonly line: number };
+    readonly expected?: string;
+    readonly actual?: unknown;
 }
 
 export interface CommandSpec {
@@ -551,6 +563,13 @@ export interface CommandSpec {
     readonly stateful: boolean;
     /** Entries of `emits` whose bounds the types do not express. */
     readonly counted: readonly EmitSpec[];
+    /** Shared generated runtime implementation of the exact event multiplicity contract. */
+    readonly eventCheck?: (
+        events: Readonly<Record<string, unknown>>,
+        contracts: readonly EmitSpec[],
+        from: string | undefined,
+        to: string,
+    ) => readonly EventViolation[];
     /** Named outcomes of ADR 0035; absent for legacy state-keyed commands. */
     readonly outcomes?: readonly {
         readonly name: string;
@@ -711,12 +730,18 @@ export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
                 if (!r.ok) return;
                 const [to, o] = theOutcome(s.name, r);
                 const from = s.factory ? undefined : (args[0] as { state?: string }).state;
-                for (const e of s.counted) {
-                    if ((e.from.length && (from === undefined || !e.from.includes(from))) || (e.to.length && !e.to.includes(to))) continue;
-                    const v = o.events[e.key];
-                    const n = Array.isArray(v) ? v.length : v === undefined ? 0 : 1;
-                    if (n < e.lower || (e.upper !== undefined && n > e.upper))
-                        fail(`${describe(args)} emitted ${e.key} ${n} times; declared ${e.key}[${e.lower}..${e.upper ?? '*'}].`);
+                if (!s.eventCheck) throw new Error(`${s.name} has outdated generated contract tests; regenerate with \`dt generate ts\`.`);
+                const contracts = s.counted.filter(
+                    (contract) =>
+                        (!contract.from.length || (from !== undefined && contract.from.includes(from))) && (!contract.to.length || contract.to.includes(to)),
+                );
+                const violations = s.eventCheck(o.events, contracts, from, to);
+                if (violations.length) {
+                    const violation = violations[0]!;
+                    const contract = contracts.find((e) => e.id === violation.id) ?? contracts.find((e) => e.key === violation.id) ?? contracts[0]!;
+                    fail(
+                        `${describe(args)} emitted ${contract.key} ${show(violation.actual)} times; declared ${contract.key}[${contract.lower}..${contract.upper ?? '*'}].`,
+                    );
                 }
             }),
         });

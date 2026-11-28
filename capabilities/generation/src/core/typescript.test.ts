@@ -46,7 +46,7 @@ describe('generated TypeScript', () => {
         // no events -> NoEvents; factory -> no aggregate parameter, the new ID passed in
         expect(sales).toContain('        readonly events: NoEvents;\n    };\n}, DuplicateSku | CurrencyMismatch>;');
         expect(sales).toContain(
-            "import type { Availability, CommandUnavailable, Err, NoEvents, Postcondition, Result, Shape, SuccessOf, Timestamp } from './_runtime.js';",
+            "import type { Availability, CommandUnavailable, Err, NoEvents, Postcondition, TransitionValidation, TransitionViolation, Result, Shape, SuccessOf, Timestamp } from './_runtime.js';",
         );
         expect(sales).toContain('export type PlaceOrderCommand = (\n    params: PlaceOrderParams,\n)');
         // an aggregate without states: keyed by the aggregate's name

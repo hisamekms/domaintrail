@@ -641,6 +641,9 @@ class TestsEmitter {
                 ...(e.upper !== undefined ? [`upper: ${e.upper}`] : []),
                 `from: [${(e.when?.from ?? []).map((s) => `'${s}'`).join(', ')}]`,
                 `to: [${(e.when?.to ?? []).map((s) => `'${s}'`).join(', ')}]`,
+                `id: '${agg.id}:${c.name}:emits:${e.event}'`,
+                `source: 'emits ${e.event}${e.multiplicity ? ` ${e.multiplicity}` : ''}'`,
+                `site: { file: '${c.location.file}', line: ${c.location.line} }`,
             ];
             return `{ ${parts.join(', ')} }`;
         });
@@ -665,6 +668,7 @@ class TestsEmitter {
             ...(declaredInvs.length ? [`    givenInvariants: declared.${agg.name},`] : []),
             `    stateful: ${states.length > 0},`,
             `    counted: [${emits.join(', ')}],`,
+            ...(emits.length ? [`    eventCheck: eventContractViolations,`] : []),
             `}, options),`,
         ].join('\n');
     }
@@ -705,7 +709,7 @@ class TestsEmitter {
                 .filter(counted)
                 .map(
                     (e) =>
-                        `{ key: '${e.event}', lower: ${e.lower}, ${e.upper !== undefined ? `upper: ${e.upper}, ` : ''}from: [${o.from.map((s) => `'${s}'`).join(', ')}], to: ['${o.name}'] }`,
+                        `{ key: '${e.event}', lower: ${e.lower}, ${e.upper !== undefined ? `upper: ${e.upper}, ` : ''}from: [${o.from.map((s) => `'${s}'`).join(', ')}], to: ['${o.name}'], id: '${agg.id}:${c.name}:emits:${e.event}', source: 'emits ${e.event}${e.multiplicity ? ` ${e.multiplicity}` : ''}', site: { file: '${c.location.file}', line: ${c.location.line} } }`,
                 ),
         );
         return [
@@ -729,6 +733,7 @@ class TestsEmitter {
             ...(declaredInvs.length ? [`    givenInvariants: declared.${agg.name},`] : []),
             `    stateful: ${agg.states.length > 0},`,
             `    counted: [${counts.join(', ')}],`,
+            ...(counts.length ? [`    eventCheck: eventContractViolations,`] : []),
             `    outcomes: [${outcomes.join(', ')}],`,
             ...(hasKinds ? [`    kindField: '${KIND_TAG}',`, `    validStates: ${JSON.stringify(agg.validStates)},`] : []),
             `    choices: ${this.ctx}.${choiceCheckName(agg, c)}(${all.some(hasExternalCheck) ? `options.external.${agg.name}.${c.name}` : '{}'}),`,
@@ -983,6 +988,9 @@ class TestsEmitter {
             this.header,
             `import * as fc from 'fast-check';`,
             ...(runtimeTypes.length ? [`import type { ${runtimeTypes.join(', ')} } from '${this.moduleOf(ctx).replace(/[^/]+\.js$/, '_runtime.js')}';`] : []),
+            ...(text.includes('eventCheck: eventContractViolations')
+                ? [`import { eventContractViolations } from '${this.moduleOf(ctx).replace(/[^/]+\.js$/, '_runtime.js')}';`]
+                : []),
             `import * as testing from '${TESTING}';`,
             `import ${used(`${ctx}.check`) ? '' : 'type '}* as ${ctx} from '${this.moduleOf(ctx)}';`,
             ...checked.map((c) => `import ${used(`${c}.check`) ? '' : 'type '}* as ${c} from '${this.moduleOf(c)}';`),
