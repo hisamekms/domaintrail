@@ -6,6 +6,7 @@ import type { Cardinality, PrimitiveName } from './model.js';
 import type {
     AggregateDecl,
     EntityDecl,
+    EventDecl,
     EnumDecl,
     FieldDecl,
     IdDecl,
@@ -43,6 +44,16 @@ export type Ty =
     | { k: 'unionType'; decl: UnionDecl }
     /** A context name used as a qualifier, e.g. `Sales` in `Sales.Status.Open`. */
     | { k: 'ctx'; name: string }
+    | {
+          k: 'emitted';
+          events: ReadonlyMap<string, EventDecl>;
+          names: ReadonlyMap<EventDecl, readonly string[]>;
+          allowed: ReadonlyMap<EventDecl, readonly AggregatePair[]>;
+          multiplicities: ReadonlyMap<EventDecl, Multiplicity | undefined>;
+          aggregate: AggregateFrame;
+          prefix?: string;
+      }
+    | { k: 'event'; decl: EventDecl }
     /**
      * `before` / `after` in `changes x = …` and `ensures`: the aggregate's fields before and after the outcome; `this`
      * in `requires`, choice rules and the aggregate's own invariants: the aggregate itself (only a `match` subject or a
@@ -182,6 +193,10 @@ export function showType(t: Ty): string {
             return `union ${t.decl.name}`;
         case 'ctx':
             return `context ${t.name}`;
+        case 'emitted':
+            return 'emitted events';
+        case 'event':
+            return `event ${t.decl.name}`;
         case 'frame':
             // a parameter is of its declared aggregate type; `before`, `after` and `this` are named as written
             return t.param && t.aggregate ? t.aggregate.agg.name : t.name;
@@ -232,6 +247,10 @@ export function sameType(a: Ty, b: Ty): boolean {
             return b.k === 'opt' && sameType(a.inner, b.inner);
         case 'ctx':
             return b.k === 'ctx' && a.name === b.name;
+        case 'emitted':
+            return b.k === 'emitted' && a.events === b.events;
+        case 'event':
+            return b.k === 'event' && a.decl === b.decl;
         case 'frame':
             return false;
         case 'error':

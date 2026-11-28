@@ -112,6 +112,18 @@ describe('kind-specific lifecycle', () => {
         expect(a.diagnostics.some((d) => d.message.includes('needs a select rule'))).toBe(true);
     });
 
+    test("an event emitted by a named outcome cannot have a 'when' pattern", async () => {
+        const a = await checkSales(
+            BASE.replace(
+                'outcome collected: Assigned -> CollectDone emits Collected',
+                'outcome collected: Assigned -> CollectDone emits Collected when Assigned ->',
+            ),
+        );
+        expect(a.diagnostics.filter((d) => d.code === 'M028').map((d) => d.message)).toContain(
+            "Event 'Collected' is already scoped to outcome 'collected'; remove 'when'.",
+        );
+    });
+
     test('generation gate rejects declared-only choice and accepts reasoned external obligation', async () => {
         const text = BASE.replace(
             'outcome collected: Assigned -> CollectDone emits Collected',

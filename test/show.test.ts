@@ -82,14 +82,14 @@ describe('dt show', () => {
             '    Draft -> Confirmed: emits OrderConfirmed',
             '      sets confirmedAt; carries id, items, customer, note',
             '  events',
-            '    OrderConfirmed "注文確定" { orderId: OrderId "注文ID" (from term), confirmedAt: Timestamp "確定日時" (from term) }  // sales/order.dt:87',
+            '    OrderConfirmed "注文確定" { orderId: OrderId "注文ID" (from term), confirmedAt: Timestamp "確定日時" (from term) }  // sales/order.dt:89',
             '  errors',
-            '    EmptyOrder "明細なし"  // sales/order.dt:108',
+            '    EmptyOrder "明細なし"  // sales/order.dt:110',
         ]);
         const cancel = await shop('Sales.Order.cancel');
         expect(cancel.out).toContain('    Draft -> Cancelled: emits OrderCancelled');
         expect(cancel.out).toContain('      sets reason; carries id, items, customer, note; drops confirmedAt');
-        expect(cancel.out).toContain('    NoteRequired "備考なし"  // sales/order.dt:119');
+        expect(cancel.out).toContain('    NoteRequired "備考なし"  // sales/order.dt:121');
     });
 
     test('a state: its fields, invariants and the commands that enter and leave it', async () => {
@@ -216,7 +216,7 @@ describe('dt show --format json', () => {
         expect(doc.show).toBe('element');
         expect(doc.modelErrors).toBeUndefined();
         expect(doc.element.id).toBe('Sales.Order');
-        expect(doc.element.location).toEqual({ file: 'sales/order.dt', line: 13, endLine: 74 });
+        expect(doc.element.location).toEqual({ file: 'sales/order.dt', line: 13, endLine: 76 });
         expect(doc.element.fields.find((f: { name: string }) => f.name === 'note')).toMatchObject({ label: '備考', labelSource: 'term', multiplicity: '?' });
         const cancel = doc.element.commands.find((c: { name: string }) => c.name === 'cancel');
         expect(cancel.outcomes).toEqual([

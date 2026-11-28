@@ -148,4 +148,176 @@ describe('changes x = expr and ensures', () => {
             ].sort(),
         );
     });
+
+    test('emitted payloads are typed and narrow with after cases', async () => {
+        const a = await analyzeDomain([
+            {
+                path: 'events.dt',
+                text: `context Shop {
+  id OrderId: UUID
+  event OrderConfirmed { orderId: OrderId confirmedAt: Timestamp note: String? }
+  event OrderCancelled { orderId: OrderId }
+  aggregate Order {
+    id: OrderId
+    revision: Int
+    initial Draft
+    state Draft
+    state Confirmed { confirmedAt: Timestamp }
+    state Cancelled
+    command decide(at: Timestamp) Draft -> Confirmed | Cancelled
+      changes confirmedAt = at
+      emits OrderConfirmed when -> Confirmed, OrderCancelled when -> Cancelled
+      ensures { match (after) {
+        Confirmed => emitted.OrderConfirmed.confirmedAt == at && emitted.OrderConfirmed.orderId == emitted.OrderConfirmed.orderId && emitted.OrderConfirmed.note != null && emitted.OrderConfirmed.note.length > 0,
+        Cancelled => emitted.OrderCancelled.orderId == emitted.OrderCancelled.orderId
+      } }
+  }
+}`,
+            },
+        ]);
+        expect(a.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    });
+
+    test('an absent event, an absent payload field, and emitted outside ensures each report M001', async () => {
+        const a = await analyzeDomain([
+            {
+                path: 'events.dt',
+                text: `context Shop {
+  id OrderId: UUID
+  event OrderConfirmed { orderId: OrderId }
+  event OrderCancelled { orderId: OrderId }
+  aggregate Order {
+    id: OrderId
+    revision: Int
+    initial Draft
+    state Draft
+    state Confirmed
+    command confirm() Draft -> Confirmed
+      changes revision = emitted.OrderConfirmed.orderId
+      emits OrderConfirmed
+      ensures { emitted.OrderCancelled.orderId == "x" && emitted.OrderConfirmed.missing == "x" }
+  }
+}`,
+            },
+        ]);
+        expect(a.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.code} ${d.message}`)).toEqual([
+            "M001 'emitted' is only in scope in 'ensures'.",
+            "M001 'emitted.OrderCancelled': this outcome does not emit that event.",
+            "M001 'OrderConfirmed' has no field 'missing'.",
+        ]);
+    });
+
+    test('an event limited to some targets needs an after match, and emitted is unavailable in an invariant or requirement', async () => {
+        const a = await analyzeDomain([
+            {
+                path: 'events.dt',
+                text: `context Shop {
+  id OrderId: UUID
+  error Invalid
+  event OrderConfirmed { revision: Int }
+  event OrderCancelled { revision: Int }
+  aggregate Order {
+    id: OrderId
+    revision: Int
+    initial Draft
+    state Draft
+    state Confirmed
+    state Cancelled
+    invariant noEmitted { emitted.OrderConfirmed.revision > 0 }
+    command confirm() Draft -> Confirmed | Cancelled
+      requires noEvent { emitted.OrderConfirmed.revision > 0 } else Invalid
+      changes revision
+      emits OrderConfirmed when -> Confirmed, OrderCancelled when -> Cancelled
+      ensures { emitted.OrderConfirmed.revision > 0 }
+  }
+}`,
+            },
+        ]);
+        expect(a.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.code} ${d.message}`)).toEqual([
+            "M001 'emitted' is only in scope in 'ensures'.",
+            "M001 'emitted' is only in scope in 'ensures'.",
+            "M001 'emitted.OrderConfirmed': this outcome does not emit that event.",
+        ]);
+        expect(a.diagnostics.find((d) => d.message.includes("'emitted.OrderConfirmed':"))?.hint).toBe(
+            "readable here: no events; emitted on 'Draft -> Confirmed' in command 'confirm'; narrow with 'match (after) { … }', 'match (before) { … }', or a kind case",
+        );
+    });
+
+    test('emitted cannot shadow a lambda name or be declared as a field or parameter', async () => {
+        const a = await analyzeDomain([
+            {
+                path: 'events.dt',
+                text: `context Shop {
+  id OrderId: UUID
+  event OrderConfirmed { revision: Int }
+  aggregate Order {
+    id: OrderId
+    emitted: Int
+    revision: Int
+    initial Draft
+    state Draft
+    command confirm(emitted: Int) Draft -> Draft
+      changes revision
+      emits OrderConfirmed
+      ensures { [1].filter(emitted => emitted > 0).length > 0 }
+  }
+}`,
+            },
+        ]);
+        expect(a.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.code} ${d.message}`)).toContain(
+            "M021 'emitted' is the event frame in 'ensures': it cannot name a lambda parameter or a binding.",
+        );
+        expect(a.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.code} ${d.message}`)).toContain(
+            "M030 Field 'emitted' of 'Order' has the name of the event frame in 'ensures'.",
+        );
+        expect(a.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.code} ${d.message}`)).toContain(
+            "M030 Parameter 'emitted' of command 'confirm' has the name of the event frame in 'ensures'.",
+        );
+    });
+
+    test('an optional emitted event requires a null guard, and emitted events themselves are not comparable', async () => {
+        const a = await analyzeDomain([
+            {
+                path: 'events.dt',
+                text: `context Shop {
+  id OrderId: UUID
+  event Renamed { orderId: OrderId title: String }
+  aggregate Order {
+    id: OrderId
+    title: String
+    command rename(t: String)
+      emits Renamed?
+      ensures { emitted.Renamed.title == t }
+  }
+}`,
+            },
+        ]);
+        expect(a.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.code} ${d.message}`)).toContain(
+            "M009 'emitted.Renamed' is optional; compare it with null first (x != null && …).",
+        );
+    });
+
+    test('a shorthand command can narrow a source-specific emitted event with before', async () => {
+        const a = await analyzeDomain([
+            {
+                path: 'events.dt',
+                text: `context Shop {
+  id OrderId: UUID
+  event RefundRequested { orderId: OrderId }
+  aggregate Order {
+    id: OrderId
+    initial Draft
+    state Draft
+    state Confirmed
+    state Cancelled
+    command confirm() Draft -> Confirmed
+    command cancel() Draft | Confirmed -> Cancelled
+      emits RefundRequested when Confirmed ->
+      ensures { match (before) { Confirmed => emitted.RefundRequested.orderId == after.id, Draft => true } }
+  }
+}`,
+            },
+        ]);
+        expect(a.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    });
 });

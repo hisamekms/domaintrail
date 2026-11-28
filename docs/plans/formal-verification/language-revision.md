@@ -166,6 +166,24 @@ from every rule that has the aggregate. Decided by changeability, user convenien
   the aggregate (`S.Order`); its fields have `field` symbols. The arguments `this`, `before` and `after` keep the
   `frame` symbol. The declaration kind `function` is the only addition to the IR's shape.
 
+## Supervisor decision (2026-11-29): emitted event payloads in `ensures`
+
+An outcome's `ensures` may name its emitted event payloads as `emitted.Event.field`. The `emitted` frame contains the
+events declared by that outcome's `emits`; an event from another context is qualified (`emitted.Context.Event`). It is not in
+scope in `changes`, `requires` or invariants (M001). A missing event produces M001 with a hint listing only events
+readable at that point and the transitions or outcomes that emit the requested event. Use `match (after)` or
+`match (before)` to narrow transition pairs, or a kind case to narrow kind-specific events. Events whose `when` applies
+to only some pairs remain unavailable until the relevant case. Named outcomes have their own event set; `emits … when`
+is not allowed inside a named outcome (M028), so use separate named outcomes for different source-specific event sets.
+One event (`E`) has event type, optional (`E?`) has optional
+event type, and list multiplicities (`E[0..*]`, `E[1..*]`) have event-list type. Check an optional event against null
+before reading fields; lists support list operations. Reserve the name: lambda
+parameters and bindings named `emitted` are M021; aggregate fields and command parameters named `emitted` are M030.
+
+The Semantic IR represents `emitted` with the `frame` symbol, like `before` and `after`. Generated checks compile a
+payload read to the selected success branch's `events['Context.Event']` and check the relation under strict TypeScript.
+The bound command constructor runs the check after the handler; a wrong payload is a postcondition violation.
+
 ## 1. Current language and command contract
 
 ### Expressions

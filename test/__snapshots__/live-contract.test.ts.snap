@@ -51,7 +51,7 @@ exports[`dt generate ts writes the same files with the same contents for the exa
 {
   "Billing.ts": "7d78e550cc07b214bdd3b381125b3df2b8da376b2dfd2b2c62186e6342fe9e54",
   "Common.ts": "26466b4ef46ac4843d3b7c639acb150f236c440ca59ae5682a7188ffe2d07cdf",
-  "Sales.ts": "a30c29c49672b9322783a4f3e256bc9cb9172ae0c9260385ab1f61ec5ba07571",
+  "Sales.ts": "490a36bcdd0805348685f2b5529707b4a395d3b5d3d640e830902c5b5900bcbe",
   "_runtime.ts": "a0628211514e14e951a876cc760401b627eedeb19bb8c00f758e2715231b2c46",
   "index.ts": "0eed0b6cd921eba08cce3933c79f85a838c8559f58ebb3b693a267f2361fa8be",
   "tests/Billing.ts": "9088da859786e8dac0d83287074515af5d4123591f9677f824ac2a1121964bfc",

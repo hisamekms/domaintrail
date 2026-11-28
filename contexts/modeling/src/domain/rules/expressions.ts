@@ -20,6 +20,7 @@ import {
     type CommandDecl,
     type DomainPrimitiveDecl,
     type EnumDecl,
+    type EventDecl,
     type Expr,
     type FieldDecl,
     type FunctionDecl,
@@ -574,6 +575,7 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
         label: string,
         /** The (source, target) pairs of the outcome, or of the shorthand form's transitions. */
         transitions: readonly [StateDecl | undefined, StateDecl | undefined][],
+        emits: CommandDecl['emits'],
     ): void => {
         if (!changes.some((c) => c.value) && !ensures) return;
         const base = withKind(own);
@@ -589,10 +591,51 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
         const group = {};
         const before: Ty | undefined = cmd.factory ? undefined : frame('before', pairs, group, `the source states of ${label}`, label);
         const after: Ty = frame('after', pairs, group, `the target states of ${label}`, label);
+        const allowed = new Map<EventDecl, AggregatePair[]>();
+        const multiplicities = new Map<EventDecl, import('../source-model.js').Multiplicity | undefined>();
+        for (const emit of emits) {
+            const event = emit.event.target;
+            if (!event) continue;
+            multiplicities.set(event, emit.multiplicity);
+            const matching = pairs.filter((pair) => {
+                const when = emit.when;
+                if (!when) return true;
+                const from = when.from.map((r) => r.target?.name).filter((x): x is string => !!x);
+                const to = when.to.map((r) => r.target?.name).filter((x): x is string => !!x);
+                return (!from.length || (!!pair.from && from.includes(pair.from.name))) && (!to.length || (!!pair.to && to.includes(pair.to.name)));
+            });
+            if (matching.length) allowed.set(event, [...new Set([...(allowed.get(event) ?? []), ...matching])]);
+        }
+        const readableEvents = new Set([...allowed].filter(([, ps]) => pairs.length > 0 && pairs.every((pair) => ps.includes(pair))).map(([event]) => event));
+        const eventNames = new Map<string, EventDecl>();
+        const eventAliases = new Map<EventDecl, string[]>();
+        for (const event of allowed.keys()) {
+            const aliases = event.context === ctx ? [event.name] : [`${event.context}.${event.name}`];
+            eventAliases.set(event, aliases);
+            if (readableEvents.has(event)) for (const alias of aliases) eventNames.set(alias, event);
+        }
+        const emitted: Ty = {
+            k: 'emitted',
+            events: eventNames,
+            names: eventAliases,
+            allowed,
+            multiplicities,
+            aggregate: { agg, common: base, pairs, side: 'to', group, statesWhat: `the target states of ${label}`, kindsWhat: label },
+        };
         const scope = (frames: [string, Ty][], where: 'changes' | 'ensures'): Scope => ({
             ctx,
             fields: params,
-            hidden: new Map([['this', THIS_IN_CONTRACT(where, cmd.factory)]]),
+            hidden: new Map([
+                ['this', THIS_IN_CONTRACT(where, cmd.factory)],
+                [
+                    'emitted',
+                    {
+                        code: 'M001',
+                        message: "'emitted' is only in scope in 'ensures'.",
+                        hint: "write it in 'ensures', where the outcome's emitted events are known",
+                    },
+                ],
+            ]),
             lambdas: [],
             present: new Set(),
             frames: new Map(frames),
@@ -602,10 +645,12 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
             const names =
                 x.k === 'listMethod' || x.k === 'unique' || x.k === 'quantifier' ? [x.param] : x.k === 'match' ? x.cases.flatMap((c) => c.bindings) : [];
             for (const n of names)
-                if (n === 'before' || n === 'after')
+                if (n === 'before' || n === 'after' || n === 'emitted')
                     rules.error(
                         'M021',
-                        `'${n}' is the aggregate ${n} the outcome in 'changes' and 'ensures': it cannot name a lambda parameter or a binding here.`,
+                        n === 'emitted'
+                            ? "'emitted' is the outcome's emitted events in 'ensures': it cannot name a lambda parameter or binding here."
+                            : `'${n}' is the aggregate ${n} the outcome in 'changes' and 'ensures': it cannot name a lambda parameter or a binding here.`,
                         x.at,
                         `give it another name`,
                     );
@@ -644,12 +689,13 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
         if (!ensures) return;
         const t = new ExprChecker(model, rules, sink).check(
             ensures,
-            scope([...(before ? [['before', before] as [string, Ty]] : []), ['after', after]], 'ensures'),
+            scope([...(before ? [['before', before] as [string, Ty]] : []), ['after', after], ['emitted', emitted]], 'ensures'),
         );
         if (t.k !== 'error' && !isBool(t)) rules.error('M021', `'ensures' must be a Bool expression, but has type '${showType(t)}'.`, ensures.at);
         // an equality that determines a field of `after` alone belongs in `changes x = …`
         const conjuncts = (x: Expr): Expr[] => (x.k === 'binary' && x.op === 'and' ? [...conjuncts(x.left), ...conjuncts(x.right)] : [x]);
         const mentionsAfter = (x: Expr): boolean => (x.k === 'name' && x.name === 'after') || childExprs(x).some(mentionsAfter);
+        const mentionsEmitted = (x: Expr): boolean => (x.k === 'name' && x.name === 'emitted') || childExprs(x).some(mentionsEmitted);
         for (const c of conjuncts(ensures)) {
             if (c.k !== 'binary' || c.op !== '==') continue;
             const [field, other] =
@@ -658,7 +704,7 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
                     : c.right.k === 'member' && c.right.receiver.k === 'name' && c.right.receiver.name === 'after'
                       ? [c.right, c.left]
                       : [];
-            if (field?.k === 'member' && other && !mentionsAfter(other))
+            if (field?.k === 'member' && other && !mentionsAfter(other) && !mentionsEmitted(other))
                 rules.error('M021', `'${c.text}' determines '${field.member}': write 'changes ${field.member} = ${other.text}' instead.`, c.at);
         }
     };
@@ -670,10 +716,12 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
         /** The (source, target) pairs of an outcome. */
         const steps = (o: OutcomeDecl): [StateDecl | undefined, StateDecl | undefined][] =>
             (sources(o).length ? sources(o) : [undefined]).map((f) => [f, o.to.target]);
-        for (const o of cmd.outcomes) contract(cmd, own, sources(o), targets(o), o.changes, o.ensures, `outcome '${o.name}'`, steps(o));
+        for (const o of cmd.outcomes)
+            contract(cmd, own, sources(o), targets(o), o.changes, o.ensures, `outcome '${o.name}'`, steps(o), [...cmd.emits, ...o.emits]);
         for (const k of kinds)
             for (const c of k.cases.filter((x) => x.command.text === cmd.name))
-                for (const o of c.outcomes) contract(cmd, k, sources(o), targets(o), o.changes, o.ensures, `outcome '${o.name}'`, steps(o));
+                for (const o of c.outcomes)
+                    contract(cmd, k, sources(o), targets(o), o.changes, o.ensures, `outcome '${o.name}'`, steps(o), [...cmd.emits, ...o.emits]);
         if (!cmd.outcomes.length)
             contract(
                 cmd,
@@ -688,6 +736,7 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
                         tr.to.map((r): [StateDecl | undefined, StateDecl | undefined] => [f, r.target]),
                     ),
                 ),
+                cmd.emits,
             );
         // `this` in a decision rule: the aggregate before the command, of one of its kinds in one of that kind's sources
         const selfBefore = (pairs: readonly AggregatePair[], label: string): Ty => frame('this', pairs, {}, `the source states of ${label}`, label);
@@ -1495,6 +1544,8 @@ class ExprChecker {
 
     /** M021: `this` is the aggregate in `match (this)`, and names no lambda parameter or binding (as `before` / `after` in contracts). */
     private reserved(name: string, at: import('../source-model.js').Site): void {
+        if (name === 'emitted')
+            this.rules.error('M021', `'emitted' is the event frame in 'ensures': it cannot name a lambda parameter or a binding.`, at, `give it another name`);
         if (name === 'this')
             this.rules.error('M021', `'this' is the aggregate in 'match (this)': it cannot name a lambda parameter or a binding.`, at, `give it another name`);
     }
@@ -1608,7 +1659,30 @@ class ExprChecker {
                               ? [name, inner]
                               : ty.k === 'frame' && ty.aggregate?.group === frame.group
                                 ? [name, narrow(ty.name, ty.aggregate, false, ty.param)]
-                                : [name, ty],
+                                : ty.k === 'emitted' && ty.aggregate.group === frame.group
+                                  ? [
+                                        name,
+                                        (() => {
+                                            const narrowed = new Map(
+                                                [...ty.allowed].flatMap(([event, pairsForEvent]) => {
+                                                    const kept = pairsForEvent.filter((p) =>
+                                                        pairs.some((q) => q.kind === p.kind && q.from === p.from && q.to === p.to),
+                                                    );
+                                                    return pairs.length &&
+                                                        pairs.every((pair) =>
+                                                            kept.some((p) => p.kind === pair.kind && p.from === pair.from && p.to === pair.to),
+                                                        )
+                                                        ? [[event, kept] as const]
+                                                        : [];
+                                                }),
+                                            );
+                                            const names = new Map([...ty.names].filter(([event]) => narrowed.has(event)));
+                                            const events = new Map<string, EventDecl>();
+                                            for (const [event, aliases] of names) for (const alias of aliases) events.set(alias, event);
+                                            return { ...ty, allowed: narrowed, events, names };
+                                        })(),
+                                    ]
+                                  : [name, ty],
                       ),
                   )
                 : undefined;
@@ -1678,6 +1752,10 @@ class ExprChecker {
         const l = this.check(e.left, scope);
         const r = this.check(e.right, scope);
         if (l.k === 'error' || r.k === 'error') return BOOL;
+        if ((l.k === 'emitted' || l.k === 'event') && (r.k === 'emitted' || r.k === 'event')) {
+            this.rules.error('M009', `Operator '${op}' cannot compare emitted event values; compare their fields instead.`, e.at);
+            return BOOL;
+        }
         // a date or time compared with a string literal: the literal is a value of its type (ADR 0038)
         const ordering = op !== '==' && op !== '!=';
         if (this.temporalLiteral(l, e.right, ordering) || this.temporalLiteral(r, e.left, ordering)) {
@@ -1840,6 +1918,15 @@ class ExprChecker {
             this.rules.error(hidden.code ?? 'M010', hidden.message, node.at, hidden.hint);
             return ERROR;
         }
+        if (name === 'emitted') {
+            this.rules.error(
+                'M001',
+                "'emitted' is only in scope in 'ensures'.",
+                node.at,
+                "write it in an outcome's 'ensures', where its emitted events are known",
+            );
+            return ERROR;
+        }
         this.rules.error('M001', `Cannot resolve name '${name}'.`, node.at, didYouMean(name, this.namesIn(scope)));
         return ERROR;
     }
@@ -1890,6 +1977,59 @@ class ExprChecker {
         switch (recv.k) {
             case 'error':
                 return ERROR;
+            case 'emitted': {
+                if (!recv.prefix && !recv.events.has(m) && [...recv.names.values()].some((aliases) => aliases.some((alias) => alias.startsWith(`${m}.`)))) {
+                    this.symbols.set(e, { kind: 'context', name: m, id: m });
+                    return { ...recv, prefix: m };
+                }
+                const key = recv.prefix ? `${recv.prefix}.${m}` : m;
+                const event = recv.events.get(key);
+                if (!event) {
+                    const fullName = recv.prefix ? `${recv.prefix}.${m}` : m;
+                    const eventDecl = [...recv.names].find(([, aliases]) => aliases.includes(fullName))?.[0];
+                    const emittedNames = [...new Set(recv.events.keys())];
+                    const pairs = eventDecl ? (recv.allowed.get(eventDecl) ?? []) : [];
+                    const transitions = [
+                        ...new Set(
+                            pairs.map(
+                                (pair) =>
+                                    `${pair.kind ? `${pair.kind.name}: ` : ''}${pair.from?.name ? `${pair.from.name} -> ` : ''}${pair.to?.name ?? '(stateless)'}`,
+                            ),
+                        ),
+                    ];
+                    const where = transitions.length ? `; emitted on ${transitions.map((x) => `'${x}'`).join(', ')}` : '';
+                    this.rules.error(
+                        'M001',
+                        `'emitted.${fullName}': this outcome does not emit that event.`,
+                        e.memberAt,
+                        `readable here: ${emittedNames.map((n) => `'${n}'`).join(', ') || 'no events'}${where} in ${recv.aggregate.kindsWhat}; narrow with 'match (after) { … }', 'match (before) { … }', or a kind case`,
+                    );
+                    return ERROR;
+                }
+                this.symbols.set(e, { kind: 'type', name: m, declaration: event, id: event.id });
+                const mult = recv.multiplicities.get(event);
+                const upper = mult?.unbounded ? Infinity : (mult?.upper ?? 1);
+                const value: Ty = upper > 1 ? { k: 'list', elem: { k: 'event', decl: event } } : { k: 'event', decl: event };
+                const withMultiplicity: Ty = mult && upper <= 1 && (mult.optional || (mult.lower ?? 1) === 0) ? { k: 'opt', inner: value } : value;
+                return narrow(withMultiplicity, pathOf(e) ?? '', scope);
+            }
+            case 'event': {
+                const field = fieldsOf(recv.decl.members).find((f) => f.name === m);
+                if (!field) {
+                    this.rules.error(
+                        'M001',
+                        `'${recv.decl.name}' has no field '${m}'.`,
+                        e.memberAt,
+                        didYouMean(
+                            m,
+                            fieldsOf(recv.decl.members).map((f) => f.name),
+                        ),
+                    );
+                    return ERROR;
+                }
+                this.symbols.set(e, { kind: 'field', name: m, declaration: field });
+                return narrow(memberType(field), pathOf(e) ?? '', scope);
+            }
             case 'frame': {
                 // `before.x` / `after.x`: a field the aggregate has before / after the outcome
                 const f = recv.fields.get(m);

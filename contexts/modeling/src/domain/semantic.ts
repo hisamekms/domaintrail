@@ -135,10 +135,12 @@ const semanticTypeName = (ty: NonNullable<ExpressionFact['type']>, declarationId
         case 'struct':
         case 'union':
         case 'tag':
+        case 'event':
             return declarationIds?.get(ty.decl) ?? ty.decl.id;
         case 'enumType':
         case 'unionType':
         case 'ctx':
+        case 'emitted':
         case 'error':
             return undefined;
         case 'frame':

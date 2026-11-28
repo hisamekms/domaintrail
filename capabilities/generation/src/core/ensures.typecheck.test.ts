@@ -22,6 +22,10 @@ const MODEL = `context Shop {
   value Money { amount: Decimal(2) currency: String }
   union Discount { Percent { rate: Int } Fixed { off: Money } }
   entity Line { id: LineId qty: Int price: Money }
+  event CartTouched { revision: Int }
+  id ReceiptId: UUID
+  event ReceiptSent { revision: Int }
+  event ReceiptCancelled { revision: Int }
 
   aggregate Cart {
     id: CartId
@@ -54,7 +58,21 @@ const MODEL = `context Shop {
       changes closedAt = at, reason = why, revision = before.revision + 1
     command touch() Open -> Open
       changes revision
-      ensures { after.revision > before.revision }
+      emits CartTouched
+      ensures { after.revision > before.revision && emitted.CartTouched.revision == after.revision }
+  }
+
+  aggregate Receipt {
+    id: ReceiptId
+    revision: Int
+    initial Draft
+    state Draft
+    state Sent
+    state Cancelled
+    command dispatch() Draft -> Sent | Cancelled
+      changes revision
+      emits ReceiptSent when -> Sent, ReceiptCancelled when -> Cancelled
+      ensures { match (after) { Sent => emitted.ReceiptSent.revision == after.revision, Cancelled => emitted.ReceiptCancelled.revision == after.revision } }
   }
 
   aggregate Site {
@@ -145,7 +163,7 @@ export const cart: Shop.CartCommands = {
         {},
         { ensures: Shop.checkCloseCartEnsures },
     ),
-    touch: decide<Shop.TouchCartDecision>(Shop.CartShape, { Open: (cart) => ok({ Open: { set: { revision: cart.revision + 1 }, events: {} } }) }, {}, { ensures: Shop.checkTouchCartEnsures }),
+    touch: decide<Shop.TouchCartDecision>(Shop.CartShape, { Open: (cart) => ok({ Open: { set: { revision: cart.revision + 1 }, events: { 'Shop.CartTouched': { type: 'Shop.CartTouched', revision: cart.revision + 1 } } } }) }, {}, { ensures: Shop.checkTouchCartEnsures }),
 };
 
 export const site: Shop.SiteCommands = {
@@ -274,8 +292,13 @@ describe('postcondition checks in the generated TypeScript', () => {
             expect((thrown as Error).cause).toMatchObject(cause);
         };
         // decide (the shorthand form)
-        const touch = (set: object) =>
-            rt.decide(Shop.CartShape, { Open: () => ok({ Open: { set, events: {} } }) }, {}, { ensures: Shop.checkTouchCartEnsures })(open);
+        const touch = (set: object, eventRevision = (set as { revision?: number }).revision) =>
+            rt.decide(
+                Shop.CartShape,
+                { Open: () => ok({ Open: { set, events: { 'Shop.CartTouched': { type: 'Shop.CartTouched', revision: eventRevision } } } }) },
+                {},
+                { ensures: Shop.checkTouchCartEnsures },
+            )(open);
         const hold = (by: string) =>
             rt.decide(
                 Shop.CartShape,
@@ -284,6 +307,11 @@ describe('postcondition checks in the generated TypeScript', () => {
                 { ensures: Shop.checkHoldCartEnsures },
             )(open, { by: 'x' });
         expect(touch({ revision: 1 }).ok).toBe(true);
+        const wrongEvent = Shop.decideTouchCart({
+            Open: (cart: { revision: number }) =>
+                ok({ Open: { set: { revision: cart.revision + 1 }, events: { 'Shop.CartTouched': { type: 'Shop.CartTouched', revision: cart.revision } } } }),
+        });
+        violated(() => wrongEvent(open), 'Shop.Cart:touch.ensures: emitted.CartTouched.revision == after.revision', { outcome: 'Open', kind: 'ensures' });
         violated(() => hold('y'), 'Shop.Cart:hold.changes.heldBy: heldBy = by', { outcome: 'Held', kind: 'changes', field: 'heldBy' });
         violated(() => touch({ revision: 1, note: 'sneaked' }), 'Shop.Cart:touch->Open.unchanged.note: after.note == before.note', {
             kind: 'unchanged',

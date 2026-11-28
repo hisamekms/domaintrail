@@ -153,18 +153,22 @@ function checkThis(agg: AggregateDecl, rules: RuleSink): void {
         ...kindsOf(agg).flatMap(kindFields),
         ...statesOf(agg).flatMap((s) => fieldsOf(s.members)),
     ];
-    for (const f of fields.filter((x) => x.name === 'this'))
+    for (const f of fields.filter((x) => x.name === 'this' || x.name === 'emitted'))
         rules.error(
             'M030',
-            `Field 'this' of '${agg.name}' has the name of the aggregate itself: 'this' is the '${agg.name}' in 'match (this) { … }'.`,
+            f.name === 'this'
+                ? `Field 'this' of '${agg.name}' has the name of the aggregate itself: 'this' is the '${agg.name}' in 'match (this) { … }'.`
+                : `Field 'emitted' of '${agg.name}' has the name of the event frame in 'ensures'.`,
             f.nameAt,
             `rename the field`,
         );
     for (const c of commandsOf(agg))
-        for (const p of c.params.filter((x) => x.name === 'this'))
+        for (const p of c.params.filter((x) => x.name === 'this' || x.name === 'emitted'))
             rules.error(
                 'M030',
-                `Parameter 'this' of command '${c.name}' has the name of the aggregate itself: 'this' is the '${agg.name}' in 'match (this) { … }'.`,
+                p.name === 'this'
+                    ? `Parameter 'this' of command '${c.name}' has the name of the aggregate itself: 'this' is the '${agg.name}' in 'match (this) { … }'.`
+                    : `Parameter 'emitted' of command '${c.name}' has the name of the event frame in 'ensures'.`,
                 p.nameAt,
                 `rename the parameter`,
             );

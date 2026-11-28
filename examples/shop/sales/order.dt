@@ -54,6 +54,7 @@ context Sales {
       requires hasItems "明細が1件以上" { items.length > 0 } else EmptyOrder
       changes confirmedAt = at
       emits OrderConfirmed
+      ensures { emitted.OrderConfirmed.orderId == after.id && emitted.OrderConfirmed.confirmedAt == at }
 
     command cancel(reason: CancelReason) "注文を取り消す"
       Draft | Confirmed -> Cancelled
@@ -63,6 +64,7 @@ context Sales {
       changes reason = reason
       emits OrderCancelled,
             RefundRequested when Confirmed -> // 確定済みの注文を取り消したときだけ
+      ensures { emitted.OrderCancelled.orderId == after.id && emitted.OrderCancelled.reason == reason && match (before) { Confirmed => emitted.RefundRequested.orderId == after.id, Draft => true } }
 
     /// 確定後も備考は変更できる。状態は変わらない。
     /// 備考が変わらなければイベントは発生しない。
