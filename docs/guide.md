@@ -126,7 +126,7 @@ change the DSL, not the implementation: never emit an event or set a field only 
 3. Run `dt check` and fix every reported problem until it exits 0.
 4. Run `dt generate ts` to write the TypeScript (it runs `check` first and writes nothing on errors).
 5. Implement the generated contracts in your own code — each command as a decision with `decide` (see
-   [Decisions and `decide`](#decisions-and-decide)) — and type-check that code with your own TypeScript setup
+   [Bound command constructors](#bound-command-constructors)) — and type-check that code with your own TypeScript setup
    (e.g. `tsc --noEmit`, or `bun check` with Bun). `dt` does not run the TypeScript compiler.
 6. With `generate.ts.tests` configured, run the generated contract tests against your implementation with your test
    runner (see [Generated tests](#generated-tests)).
@@ -857,20 +857,15 @@ decided in the kinds' `on` cases has one decision function per kind, and its res
 
 ```ts
 // your code: a common command decided per kind
-suspend: decideByKind<Logistics.SuspendPickupSiteDecision>()(
-    Logistics.PickupSiteShape,
-    { suspended: 'Suspended' },
-    {
+suspend: Logistics.decideSuspendPickupSite({
         Store: (site) => ok({ suspended: { set: {}, events: { 'Logistics.SiteSuspended': suspended(site) } } }),
         DistributionCenter: (site) => (site.dockCount < 100 ? decideCenter(site) : err({ type: 'Logistics.DocksInUse' })),
-    },
-    { availability: Logistics.PickupSiteAvailability, command: 'suspend' },
-),
+    }),
 ```
  A command called
 through `anyStatePickupSiteCommands` on an aggregate of a kind that does not have it returns `CommandNotForKind` (it
 never passes: the kind is fixed), apart from `CommandUnavailable` for a state (it may pass later). Through the
-command's own type, another kind is a caller's bug and throws. See [Decisions and `decide`](#decisions-and-decide).
+command's own type, another kind is a caller's bug and throws. See [Bound command constructors](#bound-command-constructors).
 
 Each `outcome` has a stable name, source states, one target state, and its own `changes` and `emits`. If a command has
 multiple outcomes from the same source, each needs `select { Boolean expression }`. A decision that depends on an
@@ -1088,9 +1083,9 @@ context Review {
 - Requirement names are unique within the command (M002). Without an expression, a requirement needs a label or a
   `///` description (M018), like an invariant.
 - They appear in the Live View (振る舞い tab) and as `@requires` JSDoc on the generated command type (see
-  [Generated TypeScript](#generated-typescript)); your command implementation returns the error. The generated
-  `check<Command>Requires` (e.g. `checkConfirmOrderRequires`) evaluates them, and the generated tests compare your
-  implementation with it.
+  [Generated TypeScript](#generated-typescript)); the generated bound constructor checks them before calling your
+  handler and returns the declared error. The bound constructor runs these checks before the handler; generated tests
+  also compare the implementation with the generated requirement check.
 - **When several requirements do not hold, the command returns the error of the first one in declaration order.**
   Order the requirements accordingly (the cheapest or most basic first); the generated tests expect exactly that
   error.
@@ -1297,7 +1292,7 @@ context Tickets {
 
    A field set holds no invariants (M016), so each aggregate states the rule between the two dates.
 
-The generated decision of each command enforces these rules (see [Decisions and `decide`](#decisions-and-decide)).
+The generated decision of each command enforces these rules (see [Bound command constructors](#bound-command-constructors)).
 
 - M021: the names are fields of the aggregate — common fields (also from field sets) or fields of its states — other
   than its identity; not on a `create command`. A state-specific field must be carried over by at least one outcome of
@@ -1693,7 +1688,7 @@ what the files show at once, then has the AI coach you, in the modeling as in th
 Per context a module (`Sales.ts`, …) with ID brands, enums, value objects, entities, unions, a discriminated union per
 stateful aggregate (`DraftOrder | ConfirmedOrder | …`), event / error types with a `type` tag, a function type per
 command and an `<Aggregate>Commands` interface to implement, a decision type per command and a shape constant per
-aggregate for `decide` (see [Decisions and `decide`](#decisions-and-decide)), plus `index.ts` and `_runtime.ts`. A
+aggregate for its generated constructors (see [Bound command constructors](#bound-command-constructors)), plus `index.ts` and `_runtime.ts`. A
 generated error's `type` is qualified by its context (`Sales.EmptyOrder`, `Sales.InvalidOrderId`), so equal names in
 different contexts remain distinct when their results are combined. Its TypeScript interface keeps the simple name
 inside the context module (`Sales.EmptyOrder`).
@@ -1843,18 +1838,18 @@ export type ChangeNoteOrderCommand = <S extends DraftOrder | ConfirmedOrder>(
 ```
 
 <!-- topic: decide -->
-### Decisions and `decide`
+### Bound command constructors
 
-A command is implemented as a **decision**: for its outcome, the fields to `set` and the `events`. `decide` from the
-runtime turns a decision into the command, making the aggregate. Every command has a `<Command><Aggregate>Decision`
-type with **one handler per source state**, keyed by the state's name — also with a single source state, so that every
-command is written the same way. A `create command` and a command of an aggregate without states have one function
-instead.
+A command is implemented as a **decision**: for its outcome, the fields to `set` and the `events`. The generated
+context module provides a bound constructor for every command, named `decide<Command><Aggregate>` (for example,
+`Sales.decideConfirmOrder`). It supplies the aggregate shape, outcome targets, command availability and generated
+checks, so application code only provides handlers and, when required, an `extras` object. A command with source states
+has one handler per source state; creates and commands without states take one handler function.
 
 ```ts
 /**
- * Order.confirm, decided per source state; implement it with `decide(OrderShape, …)` from the runtime.
- * Each outcome gives the fields of `set`, and `decide` makes the aggregate, taking the other fields from the input.
+ * Order.confirm, decided per source state; implement it with `Sales.decideConfirmOrder`.
+ * Each outcome gives the fields of `set`; the bound constructor makes the aggregate and checks its contract.
  * @requires hasItems (明細が1件以上) else EmptyOrder: items.length > 0
  * @changes none — the command changes no common field
  * Draft -> Confirmed — set: confirmedAt (new in Confirmed); carried over: id, items, customer, note
@@ -1879,16 +1874,16 @@ field: `items` in the `set` of `confirm` is reported as
 `Property 'confirmedAt' is missing in type '{}' …`. The JSDoc lists `@changes` and, per outcome, what is set, carried
 over and dropped.
 
-`decide(shape, decision)` calls the handler of the aggregate's `state` with the command's arguments (the aggregate and
-the parameters object; destructure it where that reads better, `(order, { at }) => …`). For the outcome
-it returns, it makes the aggregate from the fields of `set`, the other fields of the target state taken from the input
-(the common fields and the carried-over state-specific fields) and the target `state`; the input's other fields are
-dropped. A factory's aggregate is its `state` and `set`. Events and errors pass through unchanged. The shape is the
-data `decide` needs, a constant generated per aggregate:
+The bound constructor calls the handler with the aggregate and its parameters (destructure them where that reads
+better, `(order, { at }) => …`). It makes the aggregate from `set`, the other fields carried into the target state,
+and the target `state`; fields outside the target are dropped. A create's aggregate is its `set` and kind. Events and
+handler errors pass through unchanged. The constructor checks contracts in this order: command availability (kind and
+source state), requirements, handler, choice, then postconditions. A requirement failure returns its declared `else`
+error without calling the handler; a choice or postcondition violation throws as a bug in the decision.
 
 ```ts
 /**
- * The fields of Order as data for `decide`: the common fields, and the fields of each state on top of them.
+ * The fields of Order as data for generated command constructors: the common fields, and the fields of each state on top of them.
  * @see sales/order.dt:13
  */
 export const OrderShape: Shape = {
@@ -1897,25 +1892,24 @@ export const OrderShape: Shape = {
 };
 ```
 
-Pass the decision type as the type argument, so that the handlers are typed from it. The result is assignable to the
-command's contract without a type assertion, and each handler is checked against its own transition — deciding the
-Confirmed outcome in the `Draft` handler of `changeNote`, or leaving a handler out, is a compile error:
+The generated constructor gives each handler its command-specific type. The result is assignable to the command's
+contract without a type assertion, and each handler is checked against its own transition — deciding the Confirmed
+outcome in the `Draft` handler of `changeNote`, or leaving a handler out, is a compile error:
 
 ```ts
 // src/note.ts — your code
-import { Sales, decide, err, ok } from '../generated/domain/index.js';
+import { Sales, ok } from '../generated/domain/index.js';
 
 const noteChanged = (order: Sales.Order, note: string | undefined) =>
     note === order.note ? {} : { 'Sales.NoteChanged': { type: 'Sales.NoteChanged', orderId: order.id, note } as const };
 
-export const changeNote: Sales.OrderCommands['changeNote'] = decide<Sales.ChangeNoteOrderDecision>(Sales.OrderShape, {
+export const changeNote: Sales.OrderCommands['changeNote'] = Sales.decideChangeNoteOrder({
     Draft: (order, { note }) => ok({ Draft: { set: { note }, events: noteChanged(order, note) } }),
     Confirmed: (order, { note }) => ok({ Confirmed: { set: { note }, events: noteChanged(order, note) } }),
 });
 
-export const confirm: Sales.OrderCommands['confirm'] = decide<Sales.ConfirmOrderDecision>(Sales.OrderShape, {
+export const confirm: Sales.OrderCommands['confirm'] = Sales.decideConfirmOrder({
     Draft: (order, { at }) => {
-        if (order.items.length === 0) return err({ type: 'Sales.EmptyOrder' });
         return ok({ Confirmed: { set: { confirmedAt: at }, events: { 'Sales.OrderConfirmed': { type: 'Sales.OrderConfirmed', orderId: order.id, confirmedAt: at } } } });
     },
 });
@@ -1926,25 +1920,43 @@ changing a field it does not list, and a generic contract needs a type assertion
 narrow `S` inside the implementation).
 
 **Postconditions.** The types keep a decision from setting a field it does not list, but not from setting a listed one
-to another value than `changes x = e` gives, or from breaking `ensures`. Pass the generated
-`check<Command>Ensures` (see [Generated checks](#generated-checks)) as `ensures` in the last argument of `decide`,
-`decideNamed` or `decideByKind` (a `Verify` of the runtime; `ChoiceVerifier` is its other name), and the command
-checks every success value it makes:
+to another value than `changes x = e` gives, or from breaking `ensures`. The bound constructor always runs the
+generated `check<Command><Aggregate>Ensures` whenever the check emitter generates one; the emitter is the single
+source of truth, and callers cannot disable this check. It checks each success value after the handler and choice
+check:
 
 ```ts
-export const confirm: Sales.OrderCommands['confirm'] = decide<Sales.ConfirmOrderDecision>(
-    Sales.OrderShape,
-    { Draft: (order, { at }) => ok({ Confirmed: { set: { confirmedAt: at }, events: { 'Sales.OrderConfirmed': { type: 'Sales.OrderConfirmed', orderId: order.id, confirmedAt: at } } } }) },
-    {},
-    { ensures: Sales.checkConfirmOrderEnsures },
-);
-// decideNamed: (shape, targets, decision, { availability, command }, { ensures }); a create: (shape, targets, decision, undefined, { ensures })
+export const confirm: Sales.OrderCommands['confirm'] = Sales.decideConfirmOrder({
+    Draft: (order, { at }) => ok({ Confirmed: { set: { confirmedAt: at }, events: { 'Sales.OrderConfirmed': { type: 'Sales.OrderConfirmed', orderId: order.id, confirmedAt: at } } } }),
+});
 ```
 
 A violated postcondition throws, as a bug of the decision rather than a domain error (it is in no error type):
 `DomainTrail postcondition violated: Sales.Order:confirm.changes.confirmedAt: confirmedAt = at`, with the
-`Postcondition` as the error's `cause`. Without `ensures`, nothing is checked. The postconditions are documented on the
+`Postcondition` as the error's `cause`. Commands without a generated postcondition check have no extra postcondition
+work. The postconditions are documented on the
 command and decision types, one `@ensures` line per `ensures` (named after its outcome in the block form).
+
+**Requirement extras and error payloads.** The constructor builds each requirement's `else` error automatically when
+each field has a source with the same name and type: it looks first for a command parameter, then a uniquely matching
+parameter field, then an aggregate field. The source must be present whenever the error field is required. For an
+`on`-case requirement, aggregate fields are read after narrowing to that kind (and state where relevant); a common
+requirement can use only fields present in all applicable kinds and states. For example, `DuplicateSku { sku }` is
+built from `params.item.sku`. An optional error field with no source is omitted. If any required field cannot be
+built this way (including when a parameter-field match is ambiguous), the constructor's `extras.rejects` is required
+and must provide a function for that requirement name:
+
+```ts
+Sales.decideDoSomethingOrder(handlers, {
+    rejects: { cannotBuild: (order, params) => ({ type: 'Sales.CannotBuild', value: params.value }) },
+});
+```
+
+Requirements without expressions need an external predicate in `extras.checks`; declared `@externalCheck` choice
+rules use the same object. `extras.checks` is required if either kind is needed. When both are needed, supply both
+members. The constructor signature omits `extras` entirely when no external check or custom rejection is needed.
+Requirements run in declaration order, and the first failure wins. Choice applicability and generated choice rules
+are supplied automatically after a successful handler; only external choice checks come from `extras.checks`.
 
 Code that handles any command — saving the aggregate, publishing the events — uses `outcome` and `eventList` from the
 runtime. `outcome(value)` gives `{ to, aggregate, events }` (`to` is the key: the target state). `eventList(events)`
@@ -2034,10 +2046,7 @@ With a lifecycle selector, the source states are those of the aggregate's kind. 
 for a kind cannot be called on an aggregate of that kind (the kind never changes): through `anyState…`, that throws, as
 a bug of the caller. So does a command given a state that is not one of its source states (through a cast): the
 command's own type takes only its source states, and a call that bypasses it is a contract violation, not a domain
-error. `decide` knows the source states from its handlers; `decideNamed` takes one function, so it is told which
-command it implements, and checks the state (per kind) before the decision runs:
-`decideNamed<Sales.ShipOrderDecision>()(Sales.OrderShape, { shipped: 'Shipped' }, decision, { availability: Sales.OrderAvailability, command: 'ship' })`
-(required for a command that takes an aggregate with states).
+error. The bound constructor supplies availability and checks the kind and source state before the handler runs.
 
 <!-- topic: your-code -->
 ### Generated code and your code
@@ -2046,13 +2055,13 @@ The generated files are the **contract**, your code is the **implementation**:
 
 - Generated: types — the shapes of the model, the command signatures (`ConfirmOrderCommand`, `OrderCommands`) and their
   decisions (`ConfirmOrderDecision`), and the constructor signatures of domain primitives (`MakeQuantity`) — plus
-  data without logic: one shape constant per aggregate (`OrderShape`), the field names `decide` needs, and one
+  data without logic: one shape constant per aggregate (`OrderShape`), the field names used by generated constructors, and one
   availability constant (`OrderAvailability`), the source states of each command (see
-  [Decisions and `decide`](#decisions-and-decide)) — plus logic
+  [Bound command constructors](#bound-command-constructors)) — plus logic
   derived 1:1 from DSL expressions: the checks of invariants and requirements, the equality of value types and the
   constructors of domain primitives (see [Generated checks](#generated-checks)). Invariants and requirements also
-  appear as JSDoc (`@invariant`, `@requires`). `_runtime.ts` holds a few helpers (`ok`, `err`, `decide`, `decideNamed`, `outcome`,
-  `eventList`, `fromAnyState`, `parseDecimal`, and those of the checks) that are the same for every model.
+  appear as JSDoc (`@invariant`, `@requires`). `_runtime.ts` holds public helpers (`ok`, `err`, `outcome`, `eventList`,
+  `fromAnyState`, `parseDecimal`, and the generated constructors' internal decision helpers) that are the same for every model.
 - Yours: the behaviour — command implementations (returning the error of the first requirement that does not hold;
   pure functions, see [Pure commands](#pure-commands)), the factories of verified types (the checks outside the
   aggregate, see [Verified types](#verified-types)) and the constraints the DSL does not express, which you pass to
@@ -2207,7 +2216,7 @@ export function checkConfirmOrderEnsures(order: DraftOrder, params: ConfirmOrder
 
 `SuccessOf<C>` (runtime) is the success value of command type `C`. An outcome that `value` does not hold is not
 checked, and neither is the choice of the outcome. Pass the check to `decide` (see
-[Decisions and `decide`](#decisions-and-decide)), or call it on the result of a command written by hand.
+[Bound command constructors](#bound-command-constructors)), or call it on the result of a command written by hand.
 
 The translation reads like the `.dt` it comes from: a violated `!(A) || B` is tested as `A && !B`
 (`if (order.reason === 'Other' && !(order.note !== undefined))`), lambda variables keep their names

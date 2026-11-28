@@ -29,8 +29,6 @@ export const RUNTIME_NAMES = [
     'decide',
     'decideNamed',
     'Decide',
-    'ChoiceVerifier',
-    'Verify',
     'Postcondition',
     'SuccessOf',
     'Shape',
@@ -45,15 +43,66 @@ export const RUNTIME_NAMES = [
     'distinct',
     'parseDecimal',
     'decimalCompare',
+    'decimalKey',
     'Availability',
     'CommandUnavailable',
     'CommandNotForKind',
     'CommandOf',
     'DecideByKind',
     'decideByKind',
+    'bindDecision',
     'isAvailable',
     'availableCommands',
     'fromAnyState',
+] as const;
+
+/** Runtime helpers used only by generated command constructors; never re-export them from generated indexes. */
+export const INTERNAL_RUNTIME_NAMES = [
+    'decide',
+    'decideNamed',
+    'Decide',
+    'decideByKind',
+    'DecideByKind',
+    'CommandOf',
+    'Verify',
+    'ChoiceVerifier',
+    'bindDecision',
+] as const;
+
+/** Public runtime type exports, including public types not needed for model-name collision checks. */
+export const PUBLIC_RUNTIME_TYPES = [
+    'Result',
+    'Ok',
+    'Err',
+    'Decimal',
+    'Timestamp',
+    'PlainDate',
+    'PlainTime',
+    'PlainYearMonth',
+    'PlainDateTime',
+    'ZonedDateTime',
+    'TimeZone',
+    'Postcondition',
+    'SuccessOf',
+    'Shape',
+    'NoChanges',
+    'NoEvents',
+    'Outcome',
+    'EventOf',
+    'Availability',
+    'CommandUnavailable',
+    'CommandNotForKind',
+] as const;
+
+/** Public runtime value exports, including arithmetic helpers not needed for model-name collision checks. */
+export const PUBLIC_RUNTIME_VALUES = [
+    ...RUNTIME_NAMES.filter(
+        (name) => !(INTERNAL_RUNTIME_NAMES as readonly string[]).includes(name) && !(PUBLIC_RUNTIME_TYPES as readonly string[]).includes(name),
+    ),
+    'decimalAdd',
+    'decimalSub',
+    'decimalMul',
+    'decimalDiv',
 ] as const;
 
 /** Discriminant property of generated event / error types. */
@@ -94,6 +143,9 @@ export const commandsInterfaceName = (agg: Named): string => `${agg.name}Command
 export const decisionTypeName = (agg: Named, cmd: Named): string => `${commandStem(agg, cmd)}Decision`;
 export const choiceChecksTypeName = (agg: Named, cmd: Named): string => `${commandStem(agg, cmd)}ChoiceChecks`;
 export const choiceCheckName = (agg: Named, cmd: Named): string => `check${commandStem(agg, cmd)}Choice`;
+export const requiresCheckName = (stem: string): string => `check${stem}Requires`;
+export const requiresWithName = (stem: string): string => `${requiresCheckName(stem)}With`;
+export const declaredRequiresName = (stem: string): string => `${stem}DeclaredRequires`;
 /** The check of the postconditions of a command, from its stem: `checkConfirmOrderEnsures` (ADR 0043). */
 export const ensuresName = (stem: string): string => `check${stem}Ensures`;
 /** The parameters of a command as one object, e.g. `CancelOrderParams`; a command without parameters has none. */
@@ -284,6 +336,7 @@ export function generatedNames(model: SourceModel, ctx: string): GeneratedName[]
         for (const c of commands) {
             const cat = c.nameAt;
             out.push({ name: commandTypeName(el, c), origin: `command '${el.name}.${c.name}'`, at: cat });
+            out.push({ name: `decide${commandStem(el, c)}`, origin: `bound command constructor for '${el.name}.${c.name}'`, at: cat });
             if (c.params.length) out.push({ name: paramsTypeName(el, c), origin: `the parameters of '${el.name}.${c.name}'`, at: cat });
             out.push({ name: decisionTypeName(el, c), origin: `the decision of '${el.name}.${c.name}'`, at: cat });
             const groupCases = kinds.flatMap((k) => k.cases.filter((x) => x.command.text === c.name));

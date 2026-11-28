@@ -92,9 +92,9 @@ export type Decide<D, Targets = {}> = D extends (...args: any[]) => unknown
 export type Verify = (
     | {
           /** The outcomes that apply to the input. */
-          readonly applicable: (...args: readonly unknown[]) => readonly string[];
+          readonly applicable: (...args: any[]) => readonly string[];
           /** Each outcome's choice for the input (a generated `check<Command>Choice(…)`). */
-          readonly choices: (...args: readonly unknown[]) => Readonly<Record<string, boolean>>;
+            readonly choices: (...args: any[]) => Readonly<Record<string, boolean>>;
       }
     // the choice check takes both: neither is given without the other
     | { readonly applicable?: never; readonly choices?: never }
@@ -104,6 +104,10 @@ export type Verify = (
      * its success value: a violated one throws "DomainTrail postcondition violated", as a bug of the decision.
      */
     readonly ensures?: (...args: any[]) => Postcondition | undefined;
+    /** Requirements bound by a generated command: checked after availability and handler lookup, before the handler. */
+    readonly requires?: (...args: any[]) => unknown | undefined;
+    /** Builds the declared requirement error when `requires` returns a name. */
+    readonly reject?: (failure: any, ...args: any[]) => unknown;
 };
 /** The former name of `Verify`, from when it checked the choice only. */
 export type ChoiceVerifier = Verify;
@@ -157,6 +161,8 @@ const decideWith = <D>(
         }
         const handler = (typeof decision === 'function' ? decision : (decision as any)[subject?.[by]]) as ((...args: any[]) => Result<object, unknown>) | undefined;
         if (handler === undefined) throw notASource(subject, Object.keys(decision as object));
+        const failure = verify?.requires?.(...args);
+        if (failure !== undefined) return verify?.reject?.(failure, ...args);
         const r = handler(...args);
         if (!r.ok) return r;
         if (verify?.applicable && verify.choices) {
@@ -188,6 +194,16 @@ const decideWith = <D>(
     }) as Decide<D>;
 
 /**
+ * Run a generated requirement check before the decision; successful calls retain the normal choice and ensures checks.
+ * The wrapper cast preserves generic and overloaded command signatures, which TypeScript cannot infer from a rest-argument
+ * implementation.
+ */
+export const bindDecision = <C extends (...args: any[]) => any, E>(
+    requires: (...args: Parameters<C>) => E | undefined,
+    reject: (error: E, ...args: Parameters<C>) => ReturnType<C>,
+): { readonly requires: (...args: Parameters<C>) => E | undefined; readonly reject: (error: E, ...args: Parameters<C>) => ReturnType<C> } => ({ requires, reject });
+
+/**
  * Implements a command from its decision (a generated `<Command><Aggregate>Decision`): one handler per source state,
  * or one function for a factory and for an aggregate without states. The result calls the handler of the input's
  * `state` with the same arguments; an error passes through unchanged. Each outcome's aggregate is made from the
@@ -197,8 +213,8 @@ const decideWith = <D>(
  *
  *     confirm: decide<Sales.ConfirmOrderDecision>(Sales.OrderShape, { Draft: (order, at) => ok({ Confirmed: { set: …, events: … } }) })
  */
-export const decide = <D>(shape: Shape, decision: D, targets: Readonly<Record<string, string>> = {}, verify?: Verify): Decide<D> =>
-    decideWith(shape, decision, targets, undefined, verify);
+export const decide = <D, C = Decide<D>>(shape: Shape, decision: D, targets: Readonly<Record<string, string>> = {}, verify?: Verify): C =>
+    decideWith(shape, decision, targets, undefined, verify) as C;
 
 /**
  * Which command a named-outcome decision implements, for the check of its source states: the aggregate's generated
@@ -226,16 +242,16 @@ type NamedRest<D> = D extends (...args: infer A) => unknown
  *
  *     ship: decideNamed<Sales.ShipOrderDecision>()(Sales.OrderShape, { shipped: 'Shipped' }, (order) => ok({ shipped: … }), { availability: Sales.OrderAvailability, command: 'ship' })
  */
-export const decideNamed = <D>() => <const Targets extends Readonly<Record<string, string>>>(
+export const decideNamed = <D, C = never>() => <const Targets extends Readonly<Record<string, string>>>(
     shape: Shape,
     targets: Targets,
     decision: D,
     ...rest: NamedRest<D>
-): Decide<D, Targets> => {
+): [C] extends [never] ? Decide<D, Targets> : C => {
     const [where, verify] = rest as readonly unknown[] as readonly [CommandOf | undefined, Verify | undefined];
     if (where !== undefined && where.availability.commands[where.command] === undefined)
         throw new Error(`DomainTrail: ${where.availability.aggregate} has no command '${where.command}' that takes an aggregate.`);
-    return decideWith(shape, decision, targets, where, verify) as Decide<D, Targets>;
+    return decideWith(shape, decision, targets, where, verify) as [C] extends [never] ? Decide<D, Targets> : C;
 };
 
 /** The command a decision with one function per kind makes (ADR 0037): assignable to the command's contract. */
@@ -251,16 +267,16 @@ export type DecideByKind<D, Targets = {}> = <S extends { readonly kind: keyof D 
  *
  *     suspend: decideByKind<Logistics.SuspendPickupSiteDecision>()(Logistics.PickupSiteShape, { suspended: 'Suspended' }, { Store: (site) => …, Center: (site) => … }, { availability: Logistics.PickupSiteAvailability, command: 'suspend' })
  */
-export const decideByKind = <D>() => <const Targets extends Readonly<Record<string, string>>>(
+export const decideByKind = <D, C = never>() => <const Targets extends Readonly<Record<string, string>>>(
     shape: Shape,
     targets: Targets,
     decision: D,
     where: CommandOf,
     verify?: Verify,
-): DecideByKind<D, Targets> => {
+): [C] extends [never] ? DecideByKind<D, Targets> : C => {
     if (where.availability.commands[where.command] === undefined)
         throw new Error(`DomainTrail: ${where.availability.aggregate} has no command '${where.command}' that takes an aggregate.`);
-    return decideWith(shape, decision, targets, where, verify, 'kind') as unknown as DecideByKind<D, Targets>;
+    return decideWith(shape, decision, targets, where, verify, 'kind') as unknown as [C] extends [never] ? DecideByKind<D, Targets> : C;
 };
 
 /**
@@ -365,7 +381,7 @@ export const sameOptional = <T>(a: T | undefined, b: T | undefined, same: (x: T,
 
 /** Whether two lists are equal: the same length, and equal by `same` element by element (for generated checks). */
 export const sameList = <T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boolean): boolean =>
-    a.length === b.length && a.every((x, i) => same(x, b[i]!));
+    a === b || (a.length === b.length && a.every((x, i) => same(x, b[i]!)));
 
 /** Whether no two elements of a list are equal by `same`: `unique(…)` of the DSL (for generated checks). */
 export const distinct = <T>(xs: readonly T[], same: (x: T, y: T) => boolean): boolean =>
@@ -386,6 +402,7 @@ export const parseDecimal = (text: string): Decimal | undefined => (/^-?\d+(\.\d
 
 /** Exact comparison of two decimal strings, without conversion to IEEE-754 numbers. */
 export function decimalCompare(a: string, b: string): -1 | 0 | 1 {
+    if (a === b) return 0;
     const parts = (v: string) => {
         const negative = v.startsWith('-');
         const [whole, fraction = ''] = (negative ? v.slice(1) : v).split('.');
@@ -421,6 +438,16 @@ function decimalParts(value: string): { coefficient: bigint; scale: number } {
     const [whole, fraction = ''] = (negative ? value.slice(1) : value).split('.');
     const coefficient = BigInt(whole + fraction) * (negative ? -1n : 1n);
     return { coefficient, scale: fraction.length };
+}
+
+/** Canonical Set key for Decimal equality (trailing zeros do not affect value equality). */
+export function decimalKey(value: string): string {
+    let { coefficient, scale } = decimalParts(value);
+    while (scale > 0 && coefficient % 10n === 0n) {
+        coefficient /= 10n;
+        scale--;
+    }
+    return coefficient.toString() + ':' + scale;
 }
 
 function decimalText(coefficient: bigint, scale: number): Decimal {

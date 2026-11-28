@@ -82,7 +82,7 @@ describe('emits in the generated TypeScript', () => {
     test('implementations that follow the contract compile; outcome and eventList type what they return', async () => {
         await writeFile(
             path.join(dir, 'src', 'ok.ts'),
-            `import { Tasks, decide, eventList, ok, outcome, err, type Timestamp } from '../generated/index.js';
+            `import { Tasks, eventList, ok, outcome, err, type Timestamp } from '../generated/index.js';\nimport { decide } from '../generated/_runtime.js';
 const ev = <T extends string>(type: T, work: Tasks.Work) => ({ type, workId: work.id });
 
 export const commands: Tasks.WorkCommands = {

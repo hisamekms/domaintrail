@@ -108,7 +108,7 @@ const MODEL = `context Shop {
 `;
 
 /** The commands implemented with `decide`, `decideNamed` and `decideByKind`, each checking its postconditions. */
-const IMPLEMENTATION = `import { Shop, decide, decideByKind, decideNamed, decimalAdd, ok, parseDecimal, type Verify } from '../generated/index.js';
+const IMPLEMENTATION = `import { Shop, decimalAdd, ok, parseDecimal } from '../generated/index.js';\nimport { decide, decideByKind, decideNamed, type Verify } from '../generated/_runtime.js';
 
 const zero = parseDecimal('0')!;
 

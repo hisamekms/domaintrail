@@ -10,7 +10,7 @@
 // Here: the commands' decisions, the stable English IDs of the commands, the interviewer's output (a question or a
 // brief: AI output, untrusted, validated against its shape and limits before anything is kept, as the answerer's), and
 // which messages make up an interview's transcript. Pure.
-import { Collaboration, decide, err, ok, type Result, type Timestamp } from '../generated/index.js';
+import { Collaboration, err, ok, type Result, type Timestamp } from '../generated/index.js';
 import { isAi } from './ai.js';
 import { GUIDE_PATTERNS, MODEL_PATTERNS, PATTERN_SUBJECT, type EsGoalLevel } from './guide-paths.js';
 import { JOURNEY_ID, journeyIdFor, type JourneyUse } from './journey.js';
@@ -660,176 +660,135 @@ export function interviewerJsonSchema(): Record<string, unknown> {
 }
 
 export const interviewCommands: Collaboration.InterviewCommands = {
-    start: decide<Collaboration.StartInterviewDecision>(
-        Collaboration.InterviewShape,
-        (params) => {
-            const { id, command, startedBy, opening, focus, language, startedAt } = params;
-            // the session without its evidence: the aggregate stores the base type
-            const session: Collaboration.SessionId = params.session;
+    start: Collaboration.decideStartInterview((params) => {
+        const { id, command, startedBy, opening, focus, language, startedAt } = params;
+        // the session without its evidence: the aggregate stores the base type
+        const session: Collaboration.SessionId = params.session;
+        return ok({
+            Asking: {
+                set: { id, session, command, startedBy, opening, focus, language, startedAt, awaiting: opening, asked: undefined },
+                events: {
+                    'Collaboration.InterviewStarted': {
+                        type: 'Collaboration.InterviewStarted',
+                        interviewId: id,
+                        session,
+                        command,
+                        startedBy,
+                        opening,
+                        ...(focus && { focus }),
+                        language,
+                        startedAt,
+                    },
+                },
+            },
+        });
+    }),
+
+    hear: Collaboration.decideHearInterview({
+        Asking: (interview, { message, heardAt }) =>
+            ok({
+                Asking: {
+                    set: { awaiting: message, asked: undefined },
+                    events: { 'Collaboration.InterviewAnswered': { type: 'Collaboration.InterviewAnswered', interviewId: interview.id, message, heardAt } },
+                },
+            }),
+        // a word on the brief: it is dropped, and the interviewer takes it from there
+        Briefed: (interview, { message, heardAt }) =>
+            ok({
+                Asking: {
+                    set: { awaiting: message, asked: undefined },
+                    events: { 'Collaboration.InterviewAnswered': { type: 'Collaboration.InterviewAnswered', interviewId: interview.id, message, heardAt } },
+                },
+            }),
+    }),
+
+    ask: Collaboration.decideAskInterview({
+        Asking: (interview, params) => {
+            const { question, askedAt } = params;
             return ok({
                 Asking: {
-                    set: { id, session, command, startedBy, opening, focus, language, startedAt, awaiting: opening, asked: undefined },
+                    set: { awaiting: undefined, asked: question },
                     events: {
-                        'Collaboration.InterviewStarted': {
-                            type: 'Collaboration.InterviewStarted',
-                            interviewId: id,
-                            session,
-                            command,
-                            startedBy,
-                            opening,
-                            ...(focus && { focus }),
-                            language,
-                            startedAt,
+                        'Collaboration.InterviewQuestionAsked': {
+                            type: 'Collaboration.InterviewQuestionAsked',
+                            interviewId: interview.id,
+                            question: question.question,
+                            choices: question.choices,
+                            multiple: question.multiple,
+                            askedAt,
                         },
                     },
                 },
             });
         },
-        {},
-        { ensures: Collaboration.checkStartInterviewEnsures },
-    ),
+    }),
 
-    hear: decide<Collaboration.HearInterviewDecision>(
-        Collaboration.InterviewShape,
-        {
-            Asking: (interview, { message, heardAt }) =>
-                ok({
-                    Asking: {
-                        set: { awaiting: message, asked: undefined },
-                        events: { 'Collaboration.InterviewAnswered': { type: 'Collaboration.InterviewAnswered', interviewId: interview.id, message, heardAt } },
-                    },
-                }),
-            // a word on the brief: it is dropped, and the interviewer takes it from there
-            Briefed: (interview, { message, heardAt }) =>
-                ok({
-                    Asking: {
-                        set: { awaiting: message, asked: undefined },
-                        events: { 'Collaboration.InterviewAnswered': { type: 'Collaboration.InterviewAnswered', interviewId: interview.id, message, heardAt } },
-                    },
-                }),
-        },
-        {},
-        { ensures: Collaboration.checkHearInterviewEnsures },
-    ),
-
-    ask: decide<Collaboration.AskInterviewDecision>(
-        Collaboration.InterviewShape,
-        {
-            Asking: (interview, params) => {
-                if (Collaboration.checkAskInterviewRequires(interview, params) === 'stillAwaited') return err({ type: 'Collaboration.InterviewMovedOn' });
-                const { question, askedAt } = params;
-                return ok({
-                    Asking: {
-                        set: { awaiting: undefined, asked: question },
-                        events: {
-                            'Collaboration.InterviewQuestionAsked': {
-                                type: 'Collaboration.InterviewQuestionAsked',
-                                interviewId: interview.id,
-                                question: question.question,
-                                choices: question.choices,
-                                multiple: question.multiple,
-                                askedAt,
-                            },
+    summarize: Collaboration.decideSummarizeInterview({
+        Asking: (interview, params) => {
+            const { answered, summary, briefedAt } = params;
+            return ok({
+                Briefed: {
+                    set: { brief: summary, answered, briefedAt },
+                    events: {
+                        'Collaboration.InterviewBriefed': {
+                            type: 'Collaboration.InterviewBriefed',
+                            interviewId: interview.id,
+                            brief: summary,
+                            answered,
+                            briefedAt,
                         },
                     },
-                });
-            },
+                },
+            });
         },
-        {},
-        { ensures: Collaboration.checkAskInterviewEnsures },
-    ),
+    }),
 
-    summarize: decide<Collaboration.SummarizeInterviewDecision>(
-        Collaboration.InterviewShape,
-        {
-            Asking: (interview, params) => {
-                if (Collaboration.checkSummarizeInterviewRequires(interview, params) === 'stillAwaited') return err({ type: 'Collaboration.InterviewMovedOn' });
-                const { answered, summary, briefedAt } = params;
-                return ok({
-                    Briefed: {
-                        set: { brief: summary, answered, briefedAt },
-                        events: {
-                            'Collaboration.InterviewBriefed': {
-                                type: 'Collaboration.InterviewBriefed',
-                                interviewId: interview.id,
-                                brief: summary,
-                                answered,
-                                briefedAt,
-                            },
+    confirm: Collaboration.decideConfirmInterview({
+        Briefed: (interview, params) => {
+            const { confirmedBy, confirmedBrief, edited, run, confirmedAt } = params;
+            return ok({
+                Confirmed: {
+                    set: { brief: confirmedBrief, edited, confirmedBy, run, confirmedAt },
+                    events: {
+                        'Collaboration.InterviewConfirmed': {
+                            type: 'Collaboration.InterviewConfirmed',
+                            interviewId: interview.id,
+                            brief: confirmedBrief,
+                            edited,
+                            confirmedBy,
+                            run,
+                            confirmedAt,
                         },
                     },
-                });
-            },
+                },
+            });
         },
-        {},
-        { ensures: Collaboration.checkSummarizeInterviewEnsures },
-    ),
+    }),
 
-    confirm: decide<Collaboration.ConfirmInterviewDecision>(
-        Collaboration.InterviewShape,
-        {
-            Briefed: (interview, params) => {
-                if (Collaboration.checkConfirmInterviewRequires(interview, params) === 'facilitatorConfirms')
-                    return err({ type: 'Collaboration.FacilitatorOnly' });
-                const { confirmedBy, confirmedBrief, edited, run, confirmedAt } = params;
-                return ok({
-                    Confirmed: {
-                        set: { brief: confirmedBrief, edited, confirmedBy, run, confirmedAt },
-                        events: {
-                            'Collaboration.InterviewConfirmed': {
-                                type: 'Collaboration.InterviewConfirmed',
-                                interviewId: interview.id,
-                                brief: confirmedBrief,
-                                edited,
-                                confirmedBy,
-                                run,
-                                confirmedAt,
-                            },
+    reject: Collaboration.decideRejectInterview({
+        Briefed: (interview, params) => {
+            const { rejectedBy, note, rejectedAt } = params;
+            return ok({
+                Rejected: {
+                    set: { rejectedBy, note, rejectedAt },
+                    events: {
+                        'Collaboration.InterviewRejected': {
+                            type: 'Collaboration.InterviewRejected',
+                            interviewId: interview.id,
+                            rejectedBy,
+                            ...(note && { note }),
+                            rejectedAt,
                         },
                     },
-                });
-            },
+                },
+            });
         },
-        {},
-        { ensures: Collaboration.checkConfirmInterviewEnsures },
-    ),
+    }),
 
-    reject: decide<Collaboration.RejectInterviewDecision>(
-        Collaboration.InterviewShape,
-        {
-            Briefed: (interview, params) => {
-                if (Collaboration.checkRejectInterviewRequires(interview, params) === 'facilitatorRejects')
-                    return err({ type: 'Collaboration.FacilitatorOnly' });
-                const { rejectedBy, note, rejectedAt } = params;
-                return ok({
-                    Rejected: {
-                        set: { rejectedBy, note, rejectedAt },
-                        events: {
-                            'Collaboration.InterviewRejected': {
-                                type: 'Collaboration.InterviewRejected',
-                                interviewId: interview.id,
-                                rejectedBy,
-                                ...(note && { note }),
-                                rejectedAt,
-                            },
-                        },
-                    },
-                });
-            },
-        },
-        {},
-        { ensures: Collaboration.checkRejectInterviewEnsures },
-    ),
-
-    stop: decide<Collaboration.StopInterviewDecision>(
-        Collaboration.InterviewShape,
-        {
-            Asking: (interview, params) => stopped(interview, params),
-            Briefed: (interview, params) => stopped(interview, params),
-        },
-        {},
-        { ensures: Collaboration.checkStopInterviewEnsures },
-    ),
+    stop: Collaboration.decideStopInterview({
+        Asking: (interview, params) => stopped(interview, params),
+        Briefed: (interview, params) => stopped(interview, params),
+    }),
 };
 
 function stopped(
@@ -844,7 +803,6 @@ function stopped(
     },
     Collaboration.NotTheInterviewer
 > {
-    if (Collaboration.checkStopInterviewRequires(interview, params) === 'starterOrFacilitatorStops') return err({ type: 'Collaboration.NotTheInterviewer' });
     const { stoppedBy, stoppedAt } = params;
     return ok({
         Stopped: {

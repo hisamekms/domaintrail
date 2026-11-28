@@ -96,7 +96,7 @@ describe('verified types: generated TypeScript', () => {
     test('skipping the check, or another check, is a compile error; storing the value as its base is not', async () => {
         const out = await tsc(
             'use.ts',
-            `import { Sales, decide, ok } from '../generated/index.js';
+            `import { Sales, ok } from '../generated/index.js';\nimport { decide } from '../generated/_runtime.js';
 declare const raw: Sales.EmailAddress;
 declare const available: Sales.AvailableEmail;
 declare const deliverable: Sales.Deliverable;

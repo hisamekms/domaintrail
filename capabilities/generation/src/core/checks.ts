@@ -358,7 +358,7 @@ const isDecimal = (b: TypedBinding): boolean => primOf(strip(b.ty)) === 'Decimal
 const isZoned = (b: TypedBinding): boolean => primOf(strip(b.ty)) === 'ZonedDateTime';
 const compare = (a: TypedBinding, b: TypedBinding, op: string): string =>
     isDecimal(a) || isDecimal(b)
-        ? `decimalCompare(String(${a.js}), String(${b.js})) ${op} 0`
+        ? `decimalCompare(${isDecimal(a) ? a.js : `String(${a.js})`}, ${isDecimal(b) ? b.js : `String(${b.js})`}) ${op} 0`
         : isZoned(a) || isZoned(b) // by instant (ADR 0038)
           ? `zonedCompare(${scalar(a, b)}, ${scalar(b, a)}) ${op} 0`
           : `${scalar(a, b)} ${op} ${scalar(b, a)}`;
@@ -432,7 +432,8 @@ export class ExprCompiler {
         if (s.k === 'struct' || s.k === 'union') return `${this.env.valueRef(s.el.id, equalName(s.el))}(${a}, ${b})`;
         const pa = primOf(s);
         const pb = primOf(strip(u));
-        if (pa === 'Decimal' || pb === 'Decimal') return `decimalCompare(String(${a}), String(${b})) === 0`;
+        if (pa === 'Decimal' || pb === 'Decimal')
+            return `decimalCompare(${pa === 'Decimal' ? a : `String(${a})`}, ${pb === 'Decimal' ? b : `String(${b})`}) === 0`;
         return `${a} === ${b}`;
     }
 
@@ -561,6 +562,24 @@ export class ExprCompiler {
             case 'quantifier': {
                 const c = this.compile(e.collection, scope);
                 const p = this.lambdaName(e.param, scope);
+                if (
+                    e.quantifier === 'all' &&
+                    e.body.k === 'quantifier' &&
+                    e.body.quantifier === 'all' &&
+                    e.param !== e.body.param &&
+                    JSON.stringify(e.collection) === JSON.stringify(e.body.collection) &&
+                    e.body.body.k === 'binary' &&
+                    e.body.body.op === 'eq'
+                ) {
+                    const leftPath = memberPath(e.body.body.left),
+                        rightPath = memberPath(e.body.body.right);
+                    const keyPath = leftPath?.[0] === e.param ? leftPath : rightPath?.[0] === e.param ? rightPath : undefined;
+                    const otherPath = keyPath === leftPath ? rightPath : leftPath;
+                    if (keyPath && otherPath?.[0] === e.body.param && keyPath.slice(1).join('.') === otherPath.slice(1).join('.')) {
+                        const key = this.compile(e.body.body.left, new Map([...scope, [e.param, { js: p }], [e.body.param, { js: p }]]));
+                        if (scalarSetType(key.ty)) return bool(`new Set(${c.js}.map((${p}) => ${scalarSetKey(key.ty, key.js)})).size <= 1`);
+                    }
+                }
                 const b = this.compile(e.body, new Map([...scope, [e.param, { js: p }]]));
                 return bool(`${c.js}.${e.quantifier === 'all' ? 'every' : 'some'}((${p}) => ${body(b)})`);
             }
@@ -574,7 +593,10 @@ export class ExprCompiler {
             case 'unique': {
                 const c = this.compile(e.collection, scope);
                 const elem = c.ty.k === 'list' ? c.ty.elem : c.ty;
-                if (!e.param) return bool(`distinct(${c.js}, ${this.equalFn(elem)})`);
+                if (!e.param) {
+                    if (scalarSetType(elem)) return bool(`new Set(${c.js}.map(($value) => ${scalarSetKey(elem, '$value')})).size === ${c.js}.length`);
+                    return bool(`distinct(${c.js}, ${this.equalFn(elem)})`);
+                }
                 // the keys of two elements: the parameter as `x` and as `x2`
                 const a = this.lambdaName(e.param, scope);
                 const b = this.lambdaName(e.param, scope, [a]);
@@ -584,6 +606,10 @@ export class ExprCompiler {
                     const l = this.compile(k, left);
                     return this.equal(l.ty, l.js, this.compile(k, right).js);
                 });
+                if (e.keys.length === 1) {
+                    const l = this.compile(e.keys[0]!, left);
+                    if (scalarSetType(l.ty)) return bool(`new Set(${c.js}.map((${a}) => ${scalarSetKey(l.ty, l.js)})).size === ${c.js}.length`);
+                }
                 return bool(`distinct(${c.js}, (${a}, ${b}) => ${same.join(' && ')})`);
             }
             case 'binary': {
@@ -1005,7 +1031,8 @@ export function hasEnsuresCheck(agg: AggregateModel, c: CommandModel): boolean {
             outcome.assignments.some((a) => [...set, ...carried].some((f) => f.name === a.field)) ||
             carried.length > 0 ||
             set.some((f) => f.cardinality === 'optional' && !outcome.changes.includes(f.name)) ||
-            !!outcome.ensures
+            !!outcome.ensures ||
+            kind !== undefined
         );
     });
 }
@@ -1018,6 +1045,19 @@ const scalarEquality = (t: Ty, u: Ty = t): boolean => {
     const [a, b] = [strip(t), strip(u)];
     const scalar = (x: Ty): boolean => x.k !== 'list' && x.k !== 'struct' && x.k !== 'union' && primOf(x) !== 'Decimal';
     return scalar(a) && scalar(b);
+};
+
+/** Values safe to use as identity-preserving Set keys; Decimal uses value equality, not text identity. */
+const scalarSetType = (t: Ty): boolean => {
+    const x = strip(t);
+    return x.k === 'dp' || x.k === 'prim' || x.k === 'enum';
+};
+const scalarSetKey = (t: Ty, js: string): string => (primOf(strip(t)) === 'Decimal' ? `decimalKey(String(${js}))` : js);
+const memberPath = (e: ExprModel): string[] | undefined => {
+    if (e.k === 'name') return [e.name];
+    if (e.k !== 'member') return undefined;
+    const parent = memberPath(e.receiver);
+    return parent && [...parent, e.member];
 };
 
 /** The conjuncts of an expression: `a && b && c` as `a`, `b`, `c`. */
@@ -1259,7 +1299,7 @@ export class CheckWriter {
             ...this.env.jsdoc(
                 [
                     `The first postcondition of ${agg.name}.${c.name} that its success value violates (its \`changes\`, the fields it leaves unchanged, then its \`ensures\`); \`undefined\` when all hold.`,
-                    `Call it with the command's arguments and its result's \`value\`, or pass it to \`decide\` as \`{ ensures: ${ensuresName(commandStem(agg, c))} }\`.`,
+                    `The generated bound command constructor runs this check automatically after the handler and choice check.`,
                 ],
                 c.location,
             ),
@@ -1416,6 +1456,7 @@ export class CheckWriter {
             }
             body.push('return true;');
         }
+        body.unshift('if (a === b) return true;');
         const text = body.join('\n');
         return [
             ...this.env.jsdoc([doc], el.location),

@@ -11,7 +11,7 @@
 // - where a decided triage goes: an answer, a proposal (a participant's change request), the queue (the facilitator's,
 //   a Solo session's, or a message the facilitator addressed), or nowhere;
 // - the commands of the `Triage` aggregate.
-import { Collaboration, decide, decideNamed, err, ok, parseDecimal } from '../generated/index.js';
+import { Collaboration, ok, parseDecimal } from '../generated/index.js';
 import { isAi } from './ai.js';
 import { parseBody } from './body.js';
 
@@ -206,46 +206,31 @@ export function triageRoute(
 // ---- The commands ----
 
 export const triageCommands: Collaboration.TriageCommands = {
-    open: decide<Collaboration.OpenTriageDecision>(
-        Collaboration.TriageShape,
-        (params) => {
-            const { id, session, addressedBy, addressedByParticipant, openedAt } = params;
-            // the message without its evidence: the aggregate stores the base type
-            const request: Collaboration.RequestId = params.request;
-            return ok({
-                Pending: {
-                    set: { id, session, request, addressedBy, addressedByParticipant, steps: [], openedAt },
-                    events: {
-                        'Collaboration.TriageOpened': {
-                            type: 'Collaboration.TriageOpened',
-                            triageId: id,
-                            session,
-                            request,
-                            addressedBy,
-                            addressedByParticipant,
-                            openedAt,
-                        },
+    open: Collaboration.decideOpenTriage((params) => {
+        const { id, session, addressedBy, addressedByParticipant, openedAt } = params;
+        // the message without its evidence: the aggregate stores the base type
+        const request: Collaboration.RequestId = params.request;
+        return ok({
+            Pending: {
+                set: { id, session, request, addressedBy, addressedByParticipant, steps: [], openedAt },
+                events: {
+                    'Collaboration.TriageOpened': {
+                        type: 'Collaboration.TriageOpened',
+                        triageId: id,
+                        session,
+                        request,
+                        addressedBy,
+                        addressedByParticipant,
+                        openedAt,
                     },
                 },
-            });
-        },
-        {},
-        { ensures: Collaboration.checkOpenTriageEnsures },
-    ),
+            },
+        });
+    }),
 
     // a cascade stage's answer: decided when it knows (or after the last stage), still pending otherwise
-    record: decideNamed<Collaboration.RecordTriageDecision>()(
-        Collaboration.TriageShape,
-        { Pending: 'Pending', Decided: 'Decided' },
+    record: Collaboration.decideRecordTriage(
         (triage, params) => {
-            const check = Collaboration.checkRecordTriageRequiresWith({ inOrder: (t, p) => inCascadeOrder(t.steps, p.step.stage) });
-            switch (check(triage, params)) {
-                case 'cascadeStage':
-                case 'mechanicalDecidesNeither':
-                    return err({ type: 'Collaboration.InvalidTriageStep' });
-                case 'inOrder':
-                    return err({ type: 'Collaboration.TriageStepOutOfOrder' });
-            }
             const { step, recordedAt } = params;
             const steps = [...triage.steps, step];
             const recorded: Collaboration.TriageStepRecorded = { type: 'Collaboration.TriageStepRecorded', triageId: triage.id, step };
@@ -267,40 +252,26 @@ export const triageCommands: Collaboration.TriageCommands = {
                 },
             });
         },
-        { availability: Collaboration.TriageAvailability, command: 'record' },
-        { ensures: Collaboration.checkRecordTriageEnsures },
+        { checks: { inOrder: (triage, params) => inCascadeOrder(triage.steps, params.step.stage) } },
     ),
 
-    override: decide<Collaboration.OverrideTriageDecision>(
-        Collaboration.TriageShape,
-        {
-            Decided: (triage, params) => {
-                if (Collaboration.checkOverrideTriageRequires(triage, params) === 'overridable') return err({ type: 'Collaboration.TriageNotOverridable' });
-                const { step, overriddenAt } = params;
-                return ok({
-                    Decided: {
-                        set: { steps: [...triage.steps, step], kind: step.verdict, decidedBy: step.stage, decidedAt: overriddenAt },
-                        events: { 'Collaboration.TriageOverridden': { type: 'Collaboration.TriageOverridden', triageId: triage.id, step, kind: step.verdict } },
-                    },
-                });
-            },
+    override: Collaboration.decideOverrideTriage({
+        Decided: (triage, params) => {
+            const { step, overriddenAt } = params;
+            return ok({
+                Decided: {
+                    set: { steps: [...triage.steps, step], kind: step.verdict, decidedBy: step.stage, decidedAt: overriddenAt },
+                    events: { 'Collaboration.TriageOverridden': { type: 'Collaboration.TriageOverridden', triageId: triage.id, step, kind: step.verdict } },
+                },
+            });
         },
-        {},
-        { ensures: Collaboration.checkOverrideTriageEnsures },
-    ),
+    }),
 
     // plan Q6: a message judged "neither" sent again by the facilitator skips the cascade and goes on as 相談, as the
     // facilitator's (a change request it turns out to be is then queued without a proposal)
-    readdress: decide<Collaboration.ReaddressTriageDecision>(
-        Collaboration.TriageShape,
+    readdress: Collaboration.decideReaddressTriage(
         {
             Decided: (triage, params) => {
-                switch (Collaboration.checkReaddressTriageRequires(triage, params)) {
-                    case 'facilitatorReaddresses':
-                        return err({ type: 'Collaboration.FacilitatorOnly' });
-                    case 'decidedNotForAi':
-                        return err({ type: 'Collaboration.RequestAlreadyAddressed', request: triage.request });
-                }
                 const { by, readdressedAt } = params;
                 const step: Collaboration.TriageStep = { stage: 'Facilitator', verdict: 'Consultation', durationMs: zeroMs, at: readdressedAt };
                 return ok({
@@ -318,32 +289,20 @@ export const triageCommands: Collaboration.TriageCommands = {
                 });
             },
         },
-        {},
-        { ensures: Collaboration.checkReaddressTriageEnsures },
+        { rejects: { decidedNotForAi: (triage) => ({ type: 'Collaboration.RequestAlreadyAddressed', request: triage.request }) } },
     ),
 
-    conclude: decide<Collaboration.ConcludeTriageDecision>(
-        Collaboration.TriageShape,
-        {
-            Decided: (triage, params) => {
-                switch (Collaboration.checkConcludeTriageRequires(triage, params)) {
-                    case 'noOutcomeYet':
-                        return err({ type: 'Collaboration.TriageAlreadyConcluded' });
-                    case 'outcomeFits':
-                        return err({ type: 'Collaboration.TriageNotConcludable' });
-                }
-                const { to, concludedAt } = params;
-                return ok({
-                    Decided: {
-                        set: { outcome: to },
-                        events: { 'Collaboration.TriageConcluded': { type: 'Collaboration.TriageConcluded', triageId: triage.id, to, concludedAt } },
-                    },
-                });
-            },
+    conclude: Collaboration.decideConcludeTriage({
+        Decided: (triage, params) => {
+            const { to, concludedAt } = params;
+            return ok({
+                Decided: {
+                    set: { outcome: to },
+                    events: { 'Collaboration.TriageConcluded': { type: 'Collaboration.TriageConcluded', triageId: triage.id, to, concludedAt } },
+                },
+            });
         },
-        {},
-        { ensures: Collaboration.checkConcludeTriageEnsures },
-    ),
+    }),
 };
 
 const zero = Collaboration.makeMilliseconds(0);

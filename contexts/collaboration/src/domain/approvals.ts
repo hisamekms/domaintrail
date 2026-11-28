@@ -3,7 +3,7 @@
 // approved, or one of its alternatives picked (a run whose input picks it), never both. Whether an assumption can still
 // be decided is read here, pure and over plain shapes, so that the server (the factory of `DecidableAssumption`, the
 // votes' closing) and the page (the card's buttons) decide the same way.
-import { Collaboration, decide, err, ok } from '../generated/index.js';
+import { Collaboration, ok } from '../generated/index.js';
 import { laterRunOf, type MarkRun } from './marks.js';
 import { revertStatus } from './revert.js';
 
@@ -37,30 +37,24 @@ export function assumptionStatus(
 
 /** The command of an approval, checked against the generated contracts as the other aggregates' (`commands.ts`). */
 export const approvalCommands: Collaboration.AssumptionApprovalCommands = {
-    approve: decide<Collaboration.ApproveAssumptionApprovalDecision>(
-        Collaboration.AssumptionApprovalShape,
-        (params) => {
-            if (Collaboration.checkApproveAssumptionApprovalRequires(params) === 'facilitatorApproves') return err({ type: 'Collaboration.FacilitatorOnly' });
-            const { id, session, approvedBy, approvedAt } = params;
-            // the reference without its evidence: the aggregate stores the base type
-            const assumption: Collaboration.AssumptionRef = { run: params.assumption.run, assumption: params.assumption.assumption };
-            return ok({
-                Approved: {
-                    set: { id, session, assumption, approvedBy, approvedAt },
-                    events: {
-                        'Collaboration.AssumptionApproved': {
-                            type: 'Collaboration.AssumptionApproved',
-                            approvalId: id,
-                            session,
-                            assumption,
-                            approvedBy,
-                            approvedAt,
-                        },
+    approve: Collaboration.decideApproveAssumptionApproval((params) => {
+        const { id, session, approvedBy, approvedAt } = params;
+        // the reference without its evidence: the aggregate stores the base type
+        const assumption: Collaboration.AssumptionRef = { run: params.assumption.run, assumption: params.assumption.assumption };
+        return ok({
+            Approved: {
+                set: { id, session, assumption, approvedBy, approvedAt },
+                events: {
+                    'Collaboration.AssumptionApproved': {
+                        type: 'Collaboration.AssumptionApproved',
+                        approvalId: id,
+                        session,
+                        assumption,
+                        approvedBy,
+                        approvedAt,
                     },
                 },
-            });
-        },
-        {},
-        { ensures: Collaboration.checkApproveAssumptionApprovalEnsures },
-    ),
+            },
+        });
+    }),
 };

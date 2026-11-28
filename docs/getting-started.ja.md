@@ -448,19 +448,19 @@ Bun を使う場合は、`"typecheck": "bun check"` でも同じように型検�
 }
 ```
 
-### decide でコマンドを実装する
+### 生成されたコンストラクターでコマンドを実装する
 
 コマンドは**決定**（decision）として実装します。結果ごとに、設定するフィールド（`set`）と `events` を返すものです。
-生成されたランタイムの `decide` がそこから集約を作り、ほかのフィールドは入力から引き継ぎます。コンパイラはすべての
+生成されたコマンド専用のコンストラクターが集約を作り、要件をハンドラーより前に、事後条件をハンドラーの後に検査します。コンパイラはすべての
 結果を契約と照らし合わせます。イベントの不足、契約にないイベント、コマンドが変えてはいけないフィールドは、名前を挙げた
 コンパイルエラーになります。
 
 ```ts
 // src/reservation-commands.ts
-import { Booking, decide, err, ok } from '../generated/domain/index.js';
+import { Booking, ok } from '../generated/domain/index.js';
 
 export const reservationCommands: Booking.ReservationCommands = {
-    request: decide<Booking.RequestReservationDecision>(Booking.ReservationShape, ({ id, room, slot, attendees }) =>
+    request: Booking.decideRequestReservation(({ id, room, slot, attendees }) =>
         ok({
             Requested: {
                 set: { id, room, slot, attendees },
@@ -469,10 +469,8 @@ export const reservationCommands: Booking.ReservationCommands = {
         }),
     ),
 
-    confirm: decide<Booking.ConfirmReservationDecision>(Booking.ReservationShape, {
+    confirm: Booking.decideConfirmReservation({
         Requested: (reservation, params) => {
-            // 要件の式は DSL のものを使う: 生成されたチェックが評価する
-            if (Booking.checkConfirmReservationRequires(reservation, params)) return err({ type: 'Booking.RoomTooSmall' });
             const { at } = params;
             return ok({
                 Confirmed: {
@@ -487,8 +485,9 @@ export const reservationCommands: Booking.ReservationCommands = {
 
 `confirm` の決定は遷移元の状態ごとにハンドラーを 1 つ持ちます（ここでは `Requested` だけ）。複数の状態で動くコマンドも
 同じ形で書けるようにするためです。コマンドは集約のあとにパラメーターを 1 つのオブジェクトで受け取り
-（`Booking.ConfirmReservationParams`）、生成された要件のチェックにもそのまま渡します。呼び出しでは各パラメーターを名前で
-書きます（`reservationCommands.confirm(reservation, { capacity, at })`）。結果の形は `dt guide decide` で説明しています。
+（`Booking.ConfirmReservationParams`）です。バインドされたコンストラクターが生成された要件を検査し、失敗時はハンドラーを
+呼ばず宣言済みエラーを返します。呼び出しでは各パラメーターを名前で書きます
+（`reservationCommands.confirm(reservation, { capacity, at })`）。
 
 ### ドメインの値を作る
 
