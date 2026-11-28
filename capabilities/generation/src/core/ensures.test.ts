@@ -113,6 +113,30 @@ describe('postconditions in the generated TypeScript', () => {
         expect(done).toContain("if (value.Done.aggregate.by !== undefined) return { id: 'Tasks.Work:retitle->Done.unchanged.by'");
     });
 
+    test('an emitted event field compiles from the selected success outcome event map', async () => {
+        const a = await check({
+            'events.dt': `context Shop {
+  id OrderId: UUID
+  event OrderTouched { revision: Int }
+  aggregate Order {
+    id: OrderId
+    revision: Int
+    initial Draft
+    state Draft
+    command touch() Draft -> Draft
+      changes revision
+      emits OrderTouched
+      ensures { emitted.OrderTouched.revision == after.revision }
+  }
+}`,
+        });
+        expect(a.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        const code = generateFromAnalysis(a).find((f) => f.path === 'Shop.ts')!.content;
+        expect(fn(code, 'checkTouchOrderEnsures')).toContain(
+            "if (!(value.Draft.events['Shop.OrderTouched'].revision === value.Draft.aggregate.revision)) return { id: 'Shop.Order:touch.ensures', outcome: 'Draft', kind: 'ensures', source: 'emitted.OrderTouched.revision == after.revision' };",
+        );
+    });
+
     test('@ensures lines on the command and its decision', async () => {
         const code = await generated();
         const finish = ' * @ensures finished: after.tags.every(t => t != "") && before.tags.length <= after.tags.length';

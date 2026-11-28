@@ -1,0 +1,16 @@
+context Corpus {
+  id ItemId: UUID
+  event ItemConfirmed { itemId: ItemId confirmedAt: Timestamp }
+  aggregate Item {
+    id: ItemId
+    initial Draft
+    state Draft
+    state Confirmed { confirmedAt: Timestamp }
+    command confirm(at: Timestamp) {
+      outcome confirmed: Draft -> Confirmed
+        changes confirmedAt = at
+        emits ItemConfirmed
+        ensures { emitted.ItemConfirmed.itemId == after.id && emitted.ItemConfirmed.confirmedAt == at }
+    }
+  }
+}

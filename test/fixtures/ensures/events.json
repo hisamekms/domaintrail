@@ -1,0 +1,43 @@
+[
+  {
+    "command": "confirm",
+    "subject": { "state": "Draft", "id": "i1" },
+    "params": { "at": "2026-01-01T00:00:00.000Z" },
+    "value": {
+      "confirmed": {
+        "aggregate": { "state": "Confirmed", "id": "i1", "confirmedAt": "2026-01-01T00:00:00.000Z" },
+        "events": {
+          "Corpus.ItemConfirmed": {
+            "type": "Corpus.ItemConfirmed",
+            "itemId": "i1",
+            "confirmedAt": "2026-01-01T00:00:00.000Z"
+          }
+        }
+      }
+    },
+    "expected": null
+  },
+  {
+    "command": "confirm",
+    "subject": { "state": "Draft", "id": "i1" },
+    "params": { "at": "2026-01-01T00:00:00.000Z" },
+    "value": {
+      "confirmed": {
+        "aggregate": { "state": "Confirmed", "id": "i1", "confirmedAt": "2026-01-01T00:00:00.000Z" },
+        "events": {
+          "Corpus.ItemConfirmed": {
+            "type": "Corpus.ItemConfirmed",
+            "itemId": "i2",
+            "confirmedAt": "2026-01-01T00:00:00.000Z"
+          }
+        }
+      }
+    },
+    "expected": {
+      "id": "Corpus.Item:confirm->confirmed.ensures",
+      "outcome": "confirmed",
+      "kind": "ensures",
+      "source": "emitted.ItemConfirmed.itemId == after.id"
+    }
+  }
+]

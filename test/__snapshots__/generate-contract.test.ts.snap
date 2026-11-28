@@ -1414,6 +1414,7 @@ export interface ConfirmOrderParams {
  * 注文を確定する
  * @requires hasItems (明細が1件以上) else EmptyOrder: items.length > 0
  * @changes confirmedAt
+ * @ensures emitted.OrderConfirmed.orderId == after.id && emitted.OrderConfirmed.confirmedAt == at
  * @emits OrderConfirmed — exactly once when the command succeeds
  * @see sales/order.dt:52
  */
@@ -1432,6 +1433,7 @@ export type ConfirmOrderCommand = (
  * Each outcome gives the fields of \`set\`; the generated bound constructor supplies the aggregate shape, targets, availability, and contract checks.
  * @requires hasItems (明細が1件以上) else EmptyOrder: items.length > 0
  * @changes confirmedAt
+ * @ensures emitted.OrderConfirmed.orderId == after.id && emitted.OrderConfirmed.confirmedAt == at
  * Draft -> Confirmed — set: confirmedAt; carried over: id, items, customer, note
  * @see sales/order.dt:52
  */
@@ -1459,13 +1461,17 @@ export function checkConfirmOrderRequires(order: DraftOrder, _params: ConfirmOrd
  * The generated bound command constructor runs this check automatically after the handler and choice check.
  * @see sales/order.dt:52
  */
-export function checkConfirmOrderEnsures(order: DraftOrder, params: ConfirmOrderParams, value: SuccessOf<ConfirmOrderCommand>): Postcondition<'Sales.Order:confirm.changes.confirmedAt' | 'Sales.Order:confirm->Confirmed.unchanged.id' | 'Sales.Order:confirm->Confirmed.unchanged.items' | 'Sales.Order:confirm->Confirmed.unchanged.customer' | 'Sales.Order:confirm->Confirmed.unchanged.note'> | undefined {
+export function checkConfirmOrderEnsures(order: DraftOrder, params: ConfirmOrderParams, value: SuccessOf<ConfirmOrderCommand>): Postcondition<'Sales.Order:confirm.changes.confirmedAt' | 'Sales.Order:confirm->Confirmed.unchanged.id' | 'Sales.Order:confirm->Confirmed.unchanged.items' | 'Sales.Order:confirm->Confirmed.unchanged.customer' | 'Sales.Order:confirm->Confirmed.unchanged.note' | 'Sales.Order:confirm.ensures'> | undefined {
     if ('Confirmed' in value && value.Confirmed !== undefined && order.state === 'Draft') {
         if (value.Confirmed.aggregate.confirmedAt !== params.at) return { id: 'Sales.Order:confirm.changes.confirmedAt', outcome: 'Confirmed', kind: 'changes', field: 'confirmedAt', source: 'confirmedAt = at' };
         if (value.Confirmed.aggregate.id !== order.id) return { id: 'Sales.Order:confirm->Confirmed.unchanged.id', outcome: 'Confirmed', kind: 'unchanged', field: 'id', source: 'after.id == before.id' };
         if (value.Confirmed.aggregate.items !== order.items && !sameList(value.Confirmed.aggregate.items, order.items, equalOrderItem)) return { id: 'Sales.Order:confirm->Confirmed.unchanged.items', outcome: 'Confirmed', kind: 'unchanged', field: 'items', source: 'after.items == before.items' };
         if (value.Confirmed.aggregate.customer !== order.customer) return { id: 'Sales.Order:confirm->Confirmed.unchanged.customer', outcome: 'Confirmed', kind: 'unchanged', field: 'customer', source: 'after.customer == before.customer' };
         if (value.Confirmed.aggregate.note !== order.note) return { id: 'Sales.Order:confirm->Confirmed.unchanged.note', outcome: 'Confirmed', kind: 'unchanged', field: 'note', source: 'after.note == before.note' };
+        if (!('Sales.OrderConfirmed' in value.Confirmed.events)) return { id: 'Sales.Order:confirm.ensures', outcome: 'Confirmed', kind: 'ensures', source: 'emitted.OrderConfirmed.orderId == after.id' };
+        if (!(value.Confirmed.events['Sales.OrderConfirmed'].orderId === value.Confirmed.aggregate.id)) return { id: 'Sales.Order:confirm.ensures', outcome: 'Confirmed', kind: 'ensures', source: 'emitted.OrderConfirmed.orderId == after.id' };
+        if (!('Sales.OrderConfirmed' in value.Confirmed.events)) return { id: 'Sales.Order:confirm.ensures', outcome: 'Confirmed', kind: 'ensures', source: 'emitted.OrderConfirmed.confirmedAt == at' };
+        if (!(value.Confirmed.events['Sales.OrderConfirmed'].confirmedAt === params.at)) return { id: 'Sales.Order:confirm.ensures', outcome: 'Confirmed', kind: 'ensures', source: 'emitted.OrderConfirmed.confirmedAt == at' };
     }
     return undefined;
 }
@@ -1499,7 +1505,7 @@ export function decideConfirmOrder(decision: ConfirmOrderDecision): ConfirmOrder
 
 /**
  * The parameters of Order.cancel, by name.
- * @see sales/order.dt:58
+ * @see sales/order.dt:59
  */
 export interface CancelOrderParams {
     /** 取消理由 */
@@ -1511,9 +1517,10 @@ export interface CancelOrderParams {
  * 注文を取り消す
  * @requires noteForOther (その他の取消には備考が必要) else NoteRequired: !(reason == CancelReason.Other) || note != null
  * @changes reason
+ * @ensures emitted.OrderCancelled.orderId == after.id && emitted.OrderCancelled.reason == reason && match (before) { Confirmed => emitted.RefundRequested.orderId == after.id, Draft => true }
  * @emits OrderCancelled — exactly once when the command succeeds
  * @emits RefundRequested — exactly once when it comes from Confirmed
- * @see sales/order.dt:58
+ * @see sales/order.dt:59
  */
 export type CancelOrderCommand = <S extends DraftOrder | ConfirmedOrder>(
     order: S,
@@ -1543,9 +1550,10 @@ export type CancelOrderCommand = <S extends DraftOrder | ConfirmedOrder>(
  * Each outcome gives the fields of \`set\`; the generated bound constructor supplies the aggregate shape, targets, availability, and contract checks.
  * @requires noteForOther (その他の取消には備考が必要) else NoteRequired: !(reason == CancelReason.Other) || note != null
  * @changes reason
+ * @ensures emitted.OrderCancelled.orderId == after.id && emitted.OrderCancelled.reason == reason && match (before) { Confirmed => emitted.RefundRequested.orderId == after.id, Draft => true }
  * Draft -> Cancelled — set: reason; carried over: id, items, customer, note
  * Confirmed -> Cancelled — set: reason; carried over: id, items, customer, note; dropped: confirmedAt
- * @see sales/order.dt:58
+ * @see sales/order.dt:59
  */
 export type CancelOrderDecision = {
     /** @emits OrderCancelled — exactly once when the command succeeds */
@@ -1569,7 +1577,7 @@ export type CancelOrderDecision = {
 
 /**
  * The first requirement of Order.cancel that does not hold, in declaration order; \`undefined\` when all hold.
- * @see sales/order.dt:58
+ * @see sales/order.dt:59
  */
 export function checkCancelOrderRequires(order: DraftOrder | ConfirmedOrder, params: CancelOrderParams): 'noteForOther' | undefined {
     if (params.reason === 'Other' && !(order.note !== undefined)) return 'noteForOther';
@@ -1579,15 +1587,20 @@ export function checkCancelOrderRequires(order: DraftOrder | ConfirmedOrder, par
 /**
  * The first postcondition of Order.cancel that its success value violates (its \`changes\`, the fields it leaves unchanged, then its \`ensures\`); \`undefined\` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see sales/order.dt:58
+ * @see sales/order.dt:59
  */
-export function checkCancelOrderEnsures(order: DraftOrder | ConfirmedOrder, params: CancelOrderParams, value: SuccessOf<CancelOrderCommand>): Postcondition<'Sales.Order:cancel.changes.reason' | 'Sales.Order:cancel->Cancelled.unchanged.id' | 'Sales.Order:cancel->Cancelled.unchanged.items' | 'Sales.Order:cancel->Cancelled.unchanged.customer' | 'Sales.Order:cancel->Cancelled.unchanged.note'> | undefined {
+export function checkCancelOrderEnsures(order: DraftOrder | ConfirmedOrder, params: CancelOrderParams, value: SuccessOf<CancelOrderCommand>): Postcondition<'Sales.Order:cancel.changes.reason' | 'Sales.Order:cancel->Cancelled.unchanged.id' | 'Sales.Order:cancel->Cancelled.unchanged.items' | 'Sales.Order:cancel->Cancelled.unchanged.customer' | 'Sales.Order:cancel->Cancelled.unchanged.note' | 'Sales.Order:cancel.ensures'> | undefined {
     if ('Cancelled' in value && value.Cancelled !== undefined && order.state === 'Draft') {
         if (value.Cancelled.aggregate.reason !== params.reason) return { id: 'Sales.Order:cancel.changes.reason', outcome: 'Cancelled', kind: 'changes', field: 'reason', source: 'reason = reason' };
         if (value.Cancelled.aggregate.id !== order.id) return { id: 'Sales.Order:cancel->Cancelled.unchanged.id', outcome: 'Cancelled', kind: 'unchanged', field: 'id', source: 'after.id == before.id' };
         if (value.Cancelled.aggregate.items !== order.items && !sameList(value.Cancelled.aggregate.items, order.items, equalOrderItem)) return { id: 'Sales.Order:cancel->Cancelled.unchanged.items', outcome: 'Cancelled', kind: 'unchanged', field: 'items', source: 'after.items == before.items' };
         if (value.Cancelled.aggregate.customer !== order.customer) return { id: 'Sales.Order:cancel->Cancelled.unchanged.customer', outcome: 'Cancelled', kind: 'unchanged', field: 'customer', source: 'after.customer == before.customer' };
         if (value.Cancelled.aggregate.note !== order.note) return { id: 'Sales.Order:cancel->Cancelled.unchanged.note', outcome: 'Cancelled', kind: 'unchanged', field: 'note', source: 'after.note == before.note' };
+        if (!('Sales.OrderCancelled' in value.Cancelled.events)) return { id: 'Sales.Order:cancel.ensures', outcome: 'Cancelled', kind: 'ensures', source: 'emitted.OrderCancelled.orderId == after.id' };
+        if (!(value.Cancelled.events['Sales.OrderCancelled'].orderId === value.Cancelled.aggregate.id)) return { id: 'Sales.Order:cancel.ensures', outcome: 'Cancelled', kind: 'ensures', source: 'emitted.OrderCancelled.orderId == after.id' };
+        if (!('Sales.OrderCancelled' in value.Cancelled.events)) return { id: 'Sales.Order:cancel.ensures', outcome: 'Cancelled', kind: 'ensures', source: 'emitted.OrderCancelled.reason == reason' };
+        if (!(value.Cancelled.events['Sales.OrderCancelled'].reason === params.reason)) return { id: 'Sales.Order:cancel.ensures', outcome: 'Cancelled', kind: 'ensures', source: 'emitted.OrderCancelled.reason == reason' };
+        if (!(true)) return { id: 'Sales.Order:cancel.ensures', outcome: 'Cancelled', kind: 'ensures', source: 'match (before) { Confirmed => emitted.RefundRequested.orderId == after.id, Draft => true }' };
     }
     if ('Cancelled' in value && value.Cancelled !== undefined && order.state === 'Confirmed') {
         if (value.Cancelled.aggregate.reason !== params.reason) return { id: 'Sales.Order:cancel.changes.reason', outcome: 'Cancelled', kind: 'changes', field: 'reason', source: 'reason = reason' };
@@ -1595,13 +1608,19 @@ export function checkCancelOrderEnsures(order: DraftOrder | ConfirmedOrder, para
         if (value.Cancelled.aggregate.items !== order.items && !sameList(value.Cancelled.aggregate.items, order.items, equalOrderItem)) return { id: 'Sales.Order:cancel->Cancelled.unchanged.items', outcome: 'Cancelled', kind: 'unchanged', field: 'items', source: 'after.items == before.items' };
         if (value.Cancelled.aggregate.customer !== order.customer) return { id: 'Sales.Order:cancel->Cancelled.unchanged.customer', outcome: 'Cancelled', kind: 'unchanged', field: 'customer', source: 'after.customer == before.customer' };
         if (value.Cancelled.aggregate.note !== order.note) return { id: 'Sales.Order:cancel->Cancelled.unchanged.note', outcome: 'Cancelled', kind: 'unchanged', field: 'note', source: 'after.note == before.note' };
+        if (!('Sales.OrderCancelled' in value.Cancelled.events)) return { id: 'Sales.Order:cancel.ensures', outcome: 'Cancelled', kind: 'ensures', source: 'emitted.OrderCancelled.orderId == after.id' };
+        if (!(value.Cancelled.events['Sales.OrderCancelled'].orderId === value.Cancelled.aggregate.id)) return { id: 'Sales.Order:cancel.ensures', outcome: 'Cancelled', kind: 'ensures', source: 'emitted.OrderCancelled.orderId == after.id' };
+        if (!('Sales.OrderCancelled' in value.Cancelled.events)) return { id: 'Sales.Order:cancel.ensures', outcome: 'Cancelled', kind: 'ensures', source: 'emitted.OrderCancelled.reason == reason' };
+        if (!(value.Cancelled.events['Sales.OrderCancelled'].reason === params.reason)) return { id: 'Sales.Order:cancel.ensures', outcome: 'Cancelled', kind: 'ensures', source: 'emitted.OrderCancelled.reason == reason' };
+        if (!('Sales.RefundRequested' in value.Cancelled.events)) return { id: 'Sales.Order:cancel.ensures', outcome: 'Cancelled', kind: 'ensures', source: 'match (before) { Confirmed => emitted.RefundRequested.orderId == after.id, Draft => true }' };
+        if (!(value.Cancelled.events['Sales.RefundRequested'].orderId === value.Cancelled.aggregate.id)) return { id: 'Sales.Order:cancel.ensures', outcome: 'Cancelled', kind: 'ensures', source: 'match (before) { Confirmed => emitted.RefundRequested.orderId == after.id, Draft => true }' };
     }
     return undefined;
 }
 /**
  * Build the Order.cancel command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see sales/order.dt:58
+ * @see sales/order.dt:59
  */
 export function decideCancelOrder(decision: CancelOrderDecision): CancelOrderCommand {
     const targets = { 'Cancelled': 'Cancelled' } as const;
@@ -1628,7 +1647,7 @@ export function decideCancelOrder(decision: CancelOrderDecision): CancelOrderCom
 
 /**
  * The parameters of Order.changeNote, by name.
- * @see sales/order.dt:69
+ * @see sales/order.dt:71
  */
 export interface ChangeNoteOrderParams {
     /** 備考 */
@@ -1642,7 +1661,7 @@ export interface ChangeNoteOrderParams {
  * 備考が変わらなければイベントは発生しない。
  * @changes note
  * @emits NoteChanged? — at most once when the command succeeds
- * @see sales/order.dt:69
+ * @see sales/order.dt:71
  */
 export type ChangeNoteOrderCommand = <S extends DraftOrder | ConfirmedOrder>(
     order: S,
@@ -1670,7 +1689,7 @@ export type ChangeNoteOrderCommand = <S extends DraftOrder | ConfirmedOrder>(
  * @changes note
  * Draft -> Draft — set: note; carried over: id, items, customer
  * Confirmed -> Confirmed — set: note; carried over: id, items, customer, confirmedAt
- * @see sales/order.dt:69
+ * @see sales/order.dt:71
  */
 export type ChangeNoteOrderDecision = {
     /** @emits NoteChanged? — at most once when the command succeeds */
@@ -1692,7 +1711,7 @@ export type ChangeNoteOrderDecision = {
 /**
  * The first postcondition of Order.changeNote that its success value violates (its \`changes\`, the fields it leaves unchanged, then its \`ensures\`); \`undefined\` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see sales/order.dt:69
+ * @see sales/order.dt:71
  */
 export function checkChangeNoteOrderEnsures(order: DraftOrder | ConfirmedOrder, params: ChangeNoteOrderParams, value: SuccessOf<ChangeNoteOrderCommand>): Postcondition<'Sales.Order:changeNote.changes.note' | 'Sales.Order:changeNote->Draft.unchanged.id' | 'Sales.Order:changeNote->Draft.unchanged.items' | 'Sales.Order:changeNote->Draft.unchanged.customer' | 'Sales.Order:changeNote->Confirmed.unchanged.id' | 'Sales.Order:changeNote->Confirmed.unchanged.items' | 'Sales.Order:changeNote->Confirmed.unchanged.customer' | 'Sales.Order:changeNote->Confirmed.unchanged.confirmedAt'> | undefined {
     if ('Draft' in value && value.Draft !== undefined && order.state === 'Draft') {
@@ -1713,7 +1732,7 @@ export function checkChangeNoteOrderEnsures(order: DraftOrder | ConfirmedOrder, 
 /**
  * Build the Order.changeNote command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see sales/order.dt:69
+ * @see sales/order.dt:71
  */
 export function decideChangeNoteOrder(decision: ChangeNoteOrderDecision): ChangeNoteOrderCommand {
     const targets = { 'Draft': 'Draft', 'Confirmed': 'Confirmed' } as const;
@@ -1811,19 +1830,19 @@ export type ConfirmOrderFromAnyState = (
 
 /**
  * Whether Order.cancel can be called on the order in its state (Draft | Confirmed).
- * @see sales/order.dt:58
+ * @see sales/order.dt:59
  */
 export const canCancelOrder = (order: Order): order is DraftOrder | ConfirmedOrder => isAvailable(OrderAvailability, 'cancel', order);
 
 /**
  * The error of Order.cancel called through \`anyStateOrderCommands\` on the order when its state is not one of its source states.
- * @see sales/order.dt:58
+ * @see sales/order.dt:59
  */
 export type CancelOrderUnavailable = CommandUnavailable<'Sales.Order', 'cancel', 'Cancelled', 'Draft' | 'Confirmed'>;
 
 /**
  * Order.cancel for the order in any state: the command in a source state (Draft | Confirmed), and \`CancelOrderUnavailable\` in another.
- * @see sales/order.dt:58
+ * @see sales/order.dt:59
  */
 export type CancelOrderFromAnyState = (
     order: Order,
@@ -1832,19 +1851,19 @@ export type CancelOrderFromAnyState = (
 
 /**
  * Whether Order.changeNote can be called on the order in its state (Draft | Confirmed).
- * @see sales/order.dt:69
+ * @see sales/order.dt:71
  */
 export const canChangeNoteOrder = (order: Order): order is DraftOrder | ConfirmedOrder => isAvailable(OrderAvailability, 'changeNote', order);
 
 /**
  * The error of Order.changeNote called through \`anyStateOrderCommands\` on the order when its state is not one of its source states.
- * @see sales/order.dt:69
+ * @see sales/order.dt:71
  */
 export type ChangeNoteOrderUnavailable = CommandUnavailable<'Sales.Order', 'changeNote', 'Cancelled', 'Draft' | 'Confirmed'>;
 
 /**
  * Order.changeNote for the order in any state: the command in a source state (Draft | Confirmed), and \`ChangeNoteOrderUnavailable\` in another.
- * @see sales/order.dt:69
+ * @see sales/order.dt:71
  */
 export type ChangeNoteOrderFromAnyState = (
     order: Order,
@@ -1880,7 +1899,7 @@ export const availableOrderCommands = (order: Order): (keyof OrderCommandsFromAn
 
 /**
  * 注文明細
- * @see sales/order.dt:76
+ * @see sales/order.dt:78
  */
 export interface OrderItem {
     /** 注文明細ID */
@@ -1895,7 +1914,7 @@ export interface OrderItem {
 
 /**
  * Whether two OrderItem values are equal: by all their fields (ADR 0042).
- * @see sales/order.dt:76
+ * @see sales/order.dt:78
  */
 export function equalOrderItem(a: OrderItem, b: OrderItem): boolean {
     if (a === b) return true;
@@ -1905,7 +1924,7 @@ export function equalOrderItem(a: OrderItem, b: OrderItem): boolean {
 /**
  * 注文受付
  * @persistent Persisted: storing this event is part of its contract.
- * @see sales/order.dt:83
+ * @see sales/order.dt:85
  */
 export interface OrderPlaced {
     readonly type: 'Sales.OrderPlaced';
@@ -1916,7 +1935,7 @@ export interface OrderPlaced {
 /**
  * 注文確定
  * @persistent Persisted: storing this event is part of its contract.
- * @see sales/order.dt:87
+ * @see sales/order.dt:89
  */
 export interface OrderConfirmed {
     readonly type: 'Sales.OrderConfirmed';
@@ -1928,7 +1947,7 @@ export interface OrderConfirmed {
 
 /**
  * 注文取消
- * @see sales/order.dt:92
+ * @see sales/order.dt:94
  */
 export interface OrderCancelled {
     readonly type: 'Sales.OrderCancelled';
@@ -1941,7 +1960,7 @@ export interface OrderCancelled {
 /**
  * 返金依頼
  * 確定済みの注文の取消により、支払いの払い戻しが必要になった。
- * @see sales/order.dt:98
+ * @see sales/order.dt:100
  */
 export interface RefundRequested {
     readonly type: 'Sales.RefundRequested';
@@ -1951,7 +1970,7 @@ export interface RefundRequested {
 
 /**
  * 備考変更
- * @see sales/order.dt:102
+ * @see sales/order.dt:104
  */
 export interface NoteChanged {
     readonly type: 'Sales.NoteChanged';
@@ -1964,7 +1983,7 @@ export interface NoteChanged {
 /**
  * 明細なし
  * 明細が1件もない注文は確定できない。
- * @see sales/order.dt:108
+ * @see sales/order.dt:110
  */
 export interface EmptyOrder {
     readonly type: 'Sales.EmptyOrder';
@@ -1973,7 +1992,7 @@ export interface EmptyOrder {
 /**
  * 商品コードの重複
  * 追加しようとした明細と同じ商品コードの明細が、すでに注文にある。
- * @see sales/order.dt:111
+ * @see sales/order.dt:113
  */
 export interface DuplicateSku {
     readonly type: 'Sales.DuplicateSku';
@@ -1984,7 +2003,7 @@ export interface DuplicateSku {
 /**
  * 通貨の不一致
  * 追加しようとした明細の単価が、すでにある明細と違う通貨で書かれている。
- * @see sales/order.dt:116
+ * @see sales/order.dt:118
  */
 export interface CurrencyMismatch {
     readonly type: 'Sales.CurrencyMismatch';
@@ -1993,7 +2012,7 @@ export interface CurrencyMismatch {
 /**
  * 備考なし
  * 「その他」で取り消すのに、注文に備考がない。
- * @see sales/order.dt:119
+ * @see sales/order.dt:121
  */
 export interface NoteRequired {
     readonly type: 'Sales.NoteRequired';

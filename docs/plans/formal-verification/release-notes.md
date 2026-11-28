@@ -9,6 +9,11 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Changed
 
+- Outcome `ensures` can now check emitted event payloads with `emitted.Event.field`. Branch-specific events narrow with
+  `match (after)`, `match (before)` or a kind case. `E?` is an optional event and `E[0..*]` / `E[1..*]` are event lists.
+  Unavailable events report M001 with readable events and emitting branches in the hint; generated postcondition
+  checks validate the payload at runtime.
+
 - Generated contract tests now include T7 for command postconditions: `changes x = …`, fields that must remain
   unchanged, and `ensures`. Failures report the outcome, kind, field, source text, input and success value.
 

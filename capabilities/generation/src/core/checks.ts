@@ -73,6 +73,8 @@ import {
 export type DomainPrimitive = ElementOf<'id' | 'primitive'>;
 /** A value object or an entity: a type with fields. */
 export type Struct = ElementOf<'valueObject' | 'entity'>;
+/** An event payload. */
+export type Event = ElementOf<'event'>;
 
 /** The type of a value in an expression, resolved against the Typed Model. */
 export type Ty =
@@ -82,6 +84,7 @@ export type Ty =
     /** An enum value, or the discriminator of a union (both are strings). */
     | { k: 'enum' }
     | { k: 'struct'; el: Struct }
+    | { k: 'event'; el: Event }
     | { k: 'union'; el: UnionModel }
     | { k: 'list'; elem: Ty }
     | { k: 'opt'; inner: Ty }
@@ -317,6 +320,9 @@ export function tyFromIr(env: CheckEnv, type: { name: string; cardinality: strin
             case 'entity':
                 base = { k: 'struct', el };
                 break;
+            case 'event':
+                base = { k: 'event', el };
+                break;
             case 'union':
                 base = { k: 'union', el };
                 break;
@@ -458,6 +464,7 @@ export class ExprCompiler {
                 return BASE[t.name];
             case 'dp':
             case 'struct':
+            case 'event':
             case 'union':
                 return this.env.typeRef(t.el.id);
             default:
@@ -691,8 +698,7 @@ export class ExprCompiler {
     private irTy(e: ExprModel): Ty | undefined {
         const node = this.irNode(e);
         // `before` / `after` have no IR type: the frame symbol says which aggregate they are
-        if (node?.symbol?.kind === 'frame')
-            return { k: 'frame', name: node.symbol.name === 'before' ? 'before' : node.symbol.name === 'after' ? 'after' : 'this' };
+        if (node?.symbol?.kind === 'frame') return { k: 'frame', name: node.symbol.name };
         if (node?.type) {
             if (node.type.tag === true) return { k: 'enum' };
             return tyFromIr(this.env, node.type);
@@ -746,6 +752,11 @@ export class ExprCompiler {
         const r = this.compile(receiver, scope);
         const t = strip(r.ty); // an optional receiver is compared with null first (M009), or read with `?.`
         const dot = e.optional ? '?.' : '.';
+        const emittedRoot = (node: ExprModel): boolean =>
+            node.k === 'name' ? node.name === 'emitted' : node.k === 'member' ? emittedRoot(node.receiver) : false;
+        if (emittedRoot(receiver) && symbol?.kind === 'context') return { js: r.js };
+        if (emittedRoot(receiver) && symbol?.kind === 'type' && elementOf(this.env.model, symbol.id)?.kind === 'event')
+            return { js: `${r.js}[${quote(symbol.id)}]` };
         switch (t.k) {
             case 'ctx': {
                 const el = symbol?.kind === 'type' ? elementOf(this.env.model, symbol.id) : undefined;
@@ -761,9 +772,20 @@ export class ExprCompiler {
                 if (symbol?.kind !== 'discriminator') throw new Error(`union member '${m}' has no discriminator symbol`);
                 return { js: `${r.js}${dot}${m}` }; // only the discriminator is accessible (M009)
             case 'frame':
+                if (t.name === 'emitted') {
+                    const eventId = symbol?.kind === 'type' ? symbol.id : undefined;
+                    if (!eventId || elementOf(this.env.model, eventId)?.kind !== 'event') throw new Error(`emitted event '${m}' has no event type symbol`);
+                    return { js: `${r.js}[${quote(eventId)}]` };
+                }
                 // `before.x` / `after.x`: a field of the aggregate (common, of its kind or of its state)
                 if (symbol?.kind !== 'field') throw new Error(`'${t.name}.${m}' has no field symbol`);
                 return { js: `${r.js}${dot}${m}` };
+            case 'event': {
+                const separator = symbol?.kind === 'field' ? symbol.id.lastIndexOf('.') : -1;
+                const field = separator >= 0 ? t.el.fields.find((x) => x.name === symbol!.id.slice(separator + 1)) : undefined;
+                if (!field || (separator >= 0 && symbol!.id.slice(0, separator) !== t.el.id)) throw new Error(`event '${t.el.id}' has no field '${m}'`);
+                return { js: `${r.js}${dot}${m}` };
+            }
             case 'struct': {
                 const separator = symbol?.kind === 'field' ? symbol.id.lastIndexOf('.') : -1;
                 const ownerId = separator >= 0 ? symbol!.id.slice(0, separator) : undefined;
@@ -1241,6 +1263,7 @@ export class CheckWriter {
             const group = {};
             if (!c.factory) scope.set('before', aggregateBinding(subject, agg, step, 'from', group));
             scope.set('after', aggregateBinding(after, agg, step, 'to', group));
+            scope.set('emitted', { js: `${value}.${b.key}.events` });
             const entries: string[] = [];
             const violation = (id: string, kind: string, source: string, field?: string): string => {
                 ids.add(id);
@@ -1273,10 +1296,18 @@ export class CheckWriter {
                     );
             // (3) the relations of `ensures`, one conjunct at a time
             if (o.ensures)
-                for (const x of conjuncts(o.ensures.expr))
-                    entries.push(
-                        `if (${compiler.violated(x, scope, names)}) ${violation(ensuresId(b.contractId), 'ensures', compiler.sourceOf(x) ?? o.ensures.source)}`,
-                    );
+                for (const x of conjuncts(o.ensures.expr)) {
+                    const compiled = compiler.violated(x, scope, names);
+                    const source = compiler.sourceOf(x) ?? o.ensures.source;
+                    const emittedKeys = [...compiled.matchAll(/\[['"]([^'"]+)['"]\]/g)].map((match) => match[1]!);
+                    const declarations = [...c.emits, ...o.emits];
+                    for (const eventId of new Set(emittedKeys)) {
+                        const declaration = declarations.find((emit) => emit.event === eventId);
+                        if (declaration && declaration.lower >= 1)
+                            entries.push(`if (!(${quote(eventId)} in ${value}.${b.key}.events)) ${violation(ensuresId(b.contractId), 'ensures', source)}`);
+                    }
+                    entries.push(`if (${compiled}) ${violation(ensuresId(b.contractId), 'ensures', source)}`);
+                }
             // the outcome `value` holds, from this source state (and kind): narrowed for TypeScript without assertions
             const guards = [
                 `'${b.key}' in ${value}`,

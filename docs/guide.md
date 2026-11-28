@@ -885,7 +885,8 @@ the valid states and named outcomes per kind; restored data and migrations remai
   non-optional field it makes exist (all of them on create, those new in its target state on a transition), with or
   without a value (M021). `ensures { … }` after
   `changes`/`emits` states a relation the result satisfies, over the parameters, `before.x` and `after.x`; an
-  equality that determines a field alone belongs in `changes x = …` (M021). A create has no `before`. The
+  equality that determines a field alone belongs in `changes x = …` (M021). `emitted.Event.field` reads an event payload
+  in `ensures`; its branch narrowing and multiplicity follow the rules below. A create has no `before`. The
   generated `check<Command>Ensures` checks a result against them, and the fields left unchanged
   ([Generated checks](#generated-checks)).
 - Matching the aggregate's state: `match (before) { Draft => …, Confirmed { confirmedAt } => … }` in `changes x = …`
@@ -908,6 +909,13 @@ the valid states and named outcomes per kind; restored data and migrations remai
       ensures { match (before) { Draft => after.total == 0, Confirmed { total } => after.total == total } }
   }
   ```
+  In `ensures`, `emitted.Event.field` is the payload of an event named by that outcome's `emits`. For branch-specific
+  events, `match (after)` narrows target states, `match (before)` narrows source states, and a kind case narrows kinds.
+  A named outcome's own `ensures` already has that outcome's event set; use separate named outcomes for different
+  source-specific event sets. `E` is a single event, `E?` an optional event, and `E[0..*]` / `E[1..*]` lists of events. Check an
+  optional event against `null` before reading its fields; lists support list operations such as `.every` and
+  `.length`. Reading an event that is not available there is M001; its hint lists readable events and where the
+  requested event is emitted.
   With kinds ([Kinds of an aggregate](#kinds-of-an-aggregate)), the cases may name the kinds instead (one for each
   kind of the command, or of the aggregate in its invariants), reading the kind's fields: `match (this) { Store
   { hours } => hours > 0, Center => true }`. A `match` names states or kinds, never both (M009): to choose by both,
@@ -916,13 +924,16 @@ the valid states and named outcomes per kind; restored data and migrations remai
   states of that kind's case (a Store resuming from `Paused`, a Center from `Active`: `match (this) { Store => match
   (this) { Paused { reason } => … }, Center => … }`); in an invariant of the aggregate, each kind is in the states it can
   reach.
+- `emitted` is the events of the one successful outcome. It is available only in `ensures`: not in `changes`,
+  `requires` or invariants (M001). Write `emitted.OrderConfirmed.confirmedAt`, using `Context.Event` for an event from
+  another context. `emitted` cannot be a lambda parameter or binding (M021), field or command parameter (M030).
 - `this` is only a `match` subject or the argument of a function that takes the aggregate (see below): elsewhere the
   fields of the aggregate are read by name, and `this.x` is M001 (write `x`); `this` alone is M009. It is not in scope
   in `changes x = …` (write `before`) and `ensures` (write `before` or `after`; a create has only `after`), in the rules
   of a `create command` (there is no aggregate yet) or in an invariant of one state or kind (it holds in that one; read
   its fields by name): M001. A binding named like a parameter of the command, which it would hide, is M019. `this` is
   reserved: no field of an aggregate and no parameter of its commands is named `this` (M030), and no lambda parameter or
-  binding (M021).
+  binding (M021). `before`, `after` and `emitted` cannot name lambda parameters or bindings in contracts (M021).
 - Functions: `function name(p: T, …): R { expr }` in a context is a pure function of its parameters, called as
   `name(args)` from the expressions of its context and, when the context is shared, of every context. A function
   cannot call itself, directly or through others (M032). Functions are declared in a context, not inside an aggregate.
@@ -1369,6 +1380,8 @@ context Work {
 - `X when Sources -> Targets`: the entry applies only to the outcomes that match — the command starts in one of the
   sources and ends in one of the targets. Either side may be left out (`when Confirmed ->`, `when -> Completed`), not
   both; each side may list states with `|`. A multiplicity comes before `when`: `ItemAdded[1..*] when -> Draft`.
+  Named outcomes already scope their own events, so `emits X when …` inside one is M028; use separate named outcomes
+  when their event sets differ.
 - The states of `when` must be sources (left) or targets (right) of the command's transitions, and the pattern must
   match at least one of its outcomes (M006). A `create command` has no source: only `when -> X`. Commands of an
   aggregate without states take no `when`.
@@ -2187,7 +2200,7 @@ export function isOpen(o: Order): boolean {
 The postconditions of a command (ADR 0043) are checked on its success value, outcome by outcome (the key of `value`,
 from each source state): first each `changes x = e`, then the **frame** — a field the outcome does not list in
 `changes` is the input's (`after.x == before.x`), and an optional field it makes exist without listing it is absent
-(`after.x == null`), and an aggregate with kinds keeps its kind (checked first) — then each `&&`-conjunct of `ensures`. A bare `changes x` leaves the value open. Values compare
+(`after.x == null`), and an aggregate with kinds keeps its kind (checked first) — then each `&&`-conjunct of `ensures`. An `emitted.Event.field` relation checks the payload in that success outcome's `events` map; a `match (after)` case narrows the event map for target-specific events. A bare `changes x` leaves the value open. Values compare
 as `==` does: Decimals by value (`1.5` equals `1.50`), lists element by element, value objects, owned entities and
 unions by their fields, references and IDs by ID, dates and times by their canonical text. Almost every command has a
 postcondition (a carried field), so almost every command has the check; one with none (a create whose `changes` are
@@ -3763,7 +3776,7 @@ storming](#diagnostics-of-a-storming).
 | Code | Check |
 |---|---|
 | SYNTAX | lexer / parser errors (in `.dt` and `.dtes` files) |
-| M001 | types, aggregates and names in invariants and requirements resolve; `this` (the aggregate, a `match` subject) is not in scope in `changes x = …` and `ensures`, a create command's rules and the invariants of one state or kind, and the aggregate's fields are read by name, not as `this.x` |
+| M001 | types, aggregates and names in invariants and requirements resolve; `this` is not in scope in contracts, and `emitted` is only in `ensures`; an event read through `emitted` must be available in that branch (the hint lists readable events and emitting transitions/outcomes); the aggregate's fields are read by name, not as `this.x` |
 | M002 | names are unique in their scope (also across files of one context; a function among the functions and the elements of its context, and its parameters); a type on `UUID` declares no invariant named `uuid`, the generated one |
 | M003 | an entity is owned by exactly one aggregate (warning when owned by none) |
 | M004 | no ownership across aggregate boundaries (entities need `owns`, aggregates need `references`, …) |
@@ -3771,7 +3784,7 @@ storming](#diagnostics-of-a-storming).
 | M006 | command transitions: states exist; stateful: `create` has one `-> X`, others one or more `A -> B` with sources; a state is the source of one transition per command; stateless: none. `emits … when`: its states are sources / targets of the command, it matches an outcome, a factory selects by target only, stateless: no `when` |
 | M007 | `emits` / `errors` / `else` refer to existing events / errors |
 | M008 | an invariant or requirement is a Bool expression |
-| M009 | operators and operands have compatible types; a Decimal of known scale fits the `Decimal(n)` it is placed in (`x.round(n)` rounds it: a Decimal `x`, an Int literal `n` from 0 to 30); a domain primitive compares with the same one, literals, and (over `Int` / `Decimal`) `.length`; `match` has one case for each variant of a union, or for each state (kind) the aggregate can be in there (`this`, `before`, `after`), states and kinds not mixed, and `this` is only a `match` subject or a function's argument |
+| M009 | operators and operands have compatible types; optional values need a null check before field access, and emitted event values are compared by fields, not as whole values; a Decimal of known scale fits the `Decimal(n)` it is placed in (`x.round(n)` rounds it: a Decimal `x`, an Int literal `n` from 0 to 30); a domain primitive compares with the same one, literals, and (over `Int` / `Decimal`) `.length`; `match` has one case for each variant of a union, or for each state (kind) the aggregate can be in there (`this`, `before`, `after`), states and kinds not mixed, and `this` is only a `match` subject or a function's argument |
 | M010 | state-specific fields are used only in their own state's invariants, and in requirements of commands whose every source state has them; a kind's fields only inside its kind |
 | M011 | generated TypeScript names do not collide, including the events of one command (keyed by name) |
 | M012 | the ownership graph has no cycle through an entity or an aggregate; a recursive value object or union has a finite value |
@@ -3783,7 +3796,7 @@ storming](#diagnostics-of-a-storming).
 | M018 | an invariant or requirement without an expression has a label or a `///` description |
 | M019 | a parameter of a command with `requires` is not named like a field its requirements see; a binding of a case of `match` over the aggregate is not named like a parameter |
 | M020 | (warning) a `create command` has a parameter of the aggregate's ID type (commands are pure: the ID is passed in) |
-| M021 | outcome contracts: an outcome lists in `changes` every non-optional field it makes exist (a create every field, `id` included; a transition the fields new in its target, a field of another type there counting as new); `changes x = e` gives a value of `x`'s type in every target that has `x`, and some target has it; `ensures` is a Bool, an equality that determines a field alone is written `changes x = e`, and `before` / `after` name no lambda parameter or binding, and `this` none anywhere |
+| M021 | outcome contracts: an outcome lists in `changes` every non-optional field it makes exist (a create every field, `id` included; a transition the fields new in its target, a field of another type there counting as new); `changes x = e` gives a value of `x`'s type in every target that has `x`, and some target has it; `ensures` is a Bool, an equality that determines a field alone is written `changes x = e`, and `before` / `after` / `emitted` name no lambda parameter or binding, and `this` none anywhere |
 | M022 | (warning) a field of an event or error a command emits or returns, with no source of the same name and type (parameters, their fields, the aggregate's fields), while some source has its type; ID-typed, Int, Decimal and Bool fields are exempt |
 | M023 | policies: the event exists, the aggregate is one of the policy's own context, the command is one of the aggregate, the event is not of a shared context; (warning) two policies of a context state the same reaction |
 | M024 | verified types: the base and the context of `for` are value types (`for` not a verified type), no cycle; a verified type types command parameters and other verified types only, no field |
@@ -3792,7 +3805,7 @@ storming](#diagnostics-of-a-storming).
 | M027 | (warning) a field or parameter named `<stem>Id` (`ID`; `Ids` / `IDs` for several) is not typed `String`, `UUID` or the base of the ID type when `<Stem>Id` (`<Stem>ID`) is an ID type or `<Stem>` an aggregate or entity: of its context or a shared one, else of exactly one other context (none for a field of a shared context); it takes the ID type |
 | M028 | lifecycle declarations: a kind (or, without kinds, the aggregate with named outcomes) has an initial state, outcomes have valid sources and targets and change the fields of their kind, outcome names are unique, and choice and external-check annotations are well formed |
 | M029 | (warning in `dt check`, error in `dt check --for-generation`) a natural-language decision in `select`, `requires` or `invariant` needs an executable expression or a reasoned `@externalCheck`; legacy transitions with multiple targets need named outcomes and choice rules. An annotated external check is reported as an information-level obligation |
-| M030 | the kinds of an aggregate (ADR 0037): a common command has its behaviour in itself or in an `on` case of every kind, never both; an `on` case names a common command that is not a factory; the create commands are the kinds', one per kind; no field is named `kind`; with states, commands name their outcomes; no field of an aggregate and no parameter of its commands is named `this` (the aggregate in `match (this)`) |
+| M030 | the kinds of an aggregate (ADR 0037): a common command has its behaviour in itself or in an `on` case of every kind, never both; an `on` case names a common command that is not a factory; the create commands are the kinds', one per kind; no field is named `kind`; with states, commands name their outcomes; no field of an aggregate and no parameter of its commands is named `this` or `emitted` |
 | M032 | a function's body has its declared type; a call names a function of its context or of a shared context, with arguments of the parameters' types (for an aggregate parameter, that aggregate itself: `this`, `before`, `after` or such a parameter); an aggregate parameter is one aggregate of the function's context, and no function returns an aggregate; no function calls itself, directly or through others |
 | M031 | (warning) kinds that declare nothing (a readonly enum field); `on` cases of a common command that are alike in every kind (a common behaviour); a field every kind declares with the same type (a common field); a state no kind reaches; optional fields an aggregate without kinds requires only for some values of an enum field (the fields of kinds) |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |

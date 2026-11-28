@@ -11,6 +11,10 @@ a resolved, serializable view consumed by TypeScript generation and Graph IR
 `contexts/modeling/model/*.dt` with generated types, following the repository's published-language layout
 ([CONTRIBUTING.md](../../../CONTRIBUTING.md#L70-L85)).
 
+In postconditions, `emitted` has a `frame` symbol like `before` and `after`. The context qualifier in
+`emitted.Billing.Paid` has the ordinary `context` symbol (`Billing`), and `Paid` carries the event declaration's
+`type` symbol. The qualifier does not introduce a synthetic frame symbol.
+
 ## Current semantic work and duplication
 
 The source rules create visibility scopes for aggregate, state, kind, command, and requirement expressions

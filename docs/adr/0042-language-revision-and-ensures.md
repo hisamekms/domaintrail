@@ -70,6 +70,9 @@ over all of them and `o.x` reads the common fields; it is called with `this` (no
 another context and an aggregate result are rejected. See [Supervisor decisions (2026-11-29): functions of the
 aggregate](../plans/formal-verification/language-revision.md#supervisor-decisions-2026-11-29-functions-of-the-aggregate).
 
+Amended (2026-11-29): `emitted.Event.field` in `ensures` reads the payload of an event emitted by that successful
+outcome (qualified as `emitted.Context.Event` for another context). `emitted` is unavailable in `changes`, `requires` and invariants (M001). Branch-specific events narrow with `match (after)`, `match (before)` or a kind case. `E` is one event, `E?` is optional, and `E[0..*]` / `E[1..*]` are lists. Optional events narrow on null checks like optional aggregate fields. An unavailable event is M001 with a hint listing only readable events and the emitting transitions/outcomes. `emitted` is reserved against lambda parameters and bindings (M021), and aggregate fields and command parameters (M030). Its Semantic IR symbol is `frame`; a context qualifier has a `context` symbol and the event has its declaration `type` symbol. Generated checks read the selected success value's `events` map and check payload relations at runtime.
+
 ## Rejected alternatives
 
 - Freeze syntax before the AI trial, which would preempt evidence on the still-open `match` form and quantifier names.
@@ -81,7 +84,7 @@ aggregate](../plans/formal-verification/language-revision.md#supervisor-decision
 ## Consequences
 
 Migration must preserve comments, layout, and meaning, report manual work, and support the narrowed trial protocol.
-`ensures` over event payloads remains open. See [2. Decided surface
+`ensures` over event payloads follows the amendment above. See [2. Decided surface
 syntax](../plans/formal-verification/language-revision.md#2-decided-surface-syntax),
 [5. AI syntax trial](../plans/formal-verification/language-revision.md#5-ai-syntax-trial), [`ensures`:
 placement, equality and field
