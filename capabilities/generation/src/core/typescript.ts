@@ -96,6 +96,8 @@ export interface GeneratedFile {
     /** Path relative to the output directory (`/`-separated; below the context's directory when contexts are split). */
     path: string;
     content: string;
+    /** The context name on domain modules. */
+    context?: string;
 }
 
 /** First line of every generated file; also how the generator recognizes files it may replace. */
@@ -811,6 +813,7 @@ export function generateTypeScript(
         for (const ctx of contexts) {
             files.push({
                 path: posix.join(dir, `${ctx}.ts`),
+                context: ctx,
                 content: new ContextEmitter(model, ctx, (other) => moduleOf(dir, other), policies[ctx] ?? 'optional', ir).emit(),
             });
         }
@@ -831,6 +834,23 @@ export function generateTypeScript(
             ),
         );
     return files;
+}
+
+/** Identifies domain modules from the emitter's metadata or from a previous generation's domain index. */
+export function generatedContextModules(files: readonly GeneratedFile[]): Map<string, GeneratedFile> {
+    const modules = new Map<string, GeneratedFile>();
+    for (const file of files) if (file.context) modules.set(file.context, file);
+    if (modules.size) return modules;
+    const byPath = new Map(files.map((file) => [file.path, file]));
+    for (const index of files) {
+        if (posix.basename(index.path) !== 'index.ts' || !/^export type \{[^\n]+\} from '\.\/_runtime\.js';$/m.test(index.content)) continue;
+        for (const match of index.content.matchAll(/^export \* as ([\w$]+) from '\.\/\1\.js';$/gm)) {
+            const context = match[1]!;
+            const file = byPath.get(posix.join(posix.dirname(index.path), `${context}.ts`));
+            if (file) modules.set(context, file);
+        }
+    }
+    return modules;
 }
 
 /** Import specifier of the module of `ctx` in directory `to`, from a module in directory `from`. */

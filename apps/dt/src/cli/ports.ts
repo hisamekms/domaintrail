@@ -348,5 +348,5 @@ export interface GeneratedOutput {
      * manifest written in the workspace's state directory, outside it); `recorded` is false when the manifest, the file
      * `manifest`, could not be written. Rejects with `StateError` when the state directory cannot be used.
      */
-    replace(root: string, files: readonly GeneratedFile[]): Promise<{ recorded: boolean; manifest: string }>;
+    replace(root: string, files: readonly GeneratedFile[]): Promise<{ recorded: boolean; manifest: string; previous: GeneratedFile[] | undefined }>;
 }

@@ -9,6 +9,14 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Changed
 
+- M001 points invalid `.state` reads and bare state names to `match` cases where applicable. An attempted state assignment in
+  `changes` explains that the transition determines the target state.
+- `dt generate ts` reports export additions and removals per changed context after the first generation. Text lists up to 20
+  names per context and gives separate overflow counts. `--format json` includes the full changes in `exports`.
+- When config lookup finds nothing at the root or above, `check` and `generate` look up to two directories below. If they find
+  a config, `check` and `generate` with an explicit `-r` warn. With an implicit root, `generate` exits with code 2 before
+  writing. The message shows commands relative to the working directory and suggests creating `domaintrail.jsonc` at the root
+  to keep using the defaults there.
 - `dt init --apply` creates an `AGENTS.md` with concise DomainTrail guidance and a `CLAUDE.md` containing `@AGENTS.md`
   for a new workspace. If either file already exists, init preserves it and prints the section or reference line to add.
   Modeling agent prompts now summarize the pure-command, verified-evidence, generated-decision and app-layer guidance;

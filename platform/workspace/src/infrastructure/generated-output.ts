@@ -26,7 +26,7 @@ export function createGeneratedOutput(
 ): {
     symlinkOnPath(root: string, target: string): Promise<string | undefined>;
     foreignFiles(files: readonly string[]): Promise<string[]>;
-    replace(root: string, files: readonly GeneratedFile[]): Promise<{ recorded: boolean; manifest: string }>;
+    replace(root: string, files: readonly GeneratedFile[]): Promise<{ recorded: boolean; manifest: string; previous: GeneratedFile[] | undefined }>;
 } {
     return {
         symlinkOnPath,
@@ -42,10 +42,16 @@ export function createGeneratedOutput(
  * already be checked to be inside the root and free of symlinks, and `files` to be generated or missing (see
  * `foreignFiles`).
  */
-async function replace(root: string, files: readonly GeneratedFile[], marker: string, manifest: string): Promise<{ recorded: boolean; manifest: string }> {
+async function replace(
+    root: string,
+    files: readonly GeneratedFile[],
+    marker: string,
+    manifest: string,
+): Promise<{ recorded: boolean; manifest: string; previous: GeneratedFile[] | undefined }> {
     const outDirs = [...new Set(files.filter((f) => f.path.endsWith('.ts')).map((f) => path.dirname(f.file)))];
     const previous = await readManifest(manifest);
-    await removeStale(root, previous, new Set(files.map((f) => f.file)), marker);
+    const previousFiles = previous && (await readGeneratedFiles(root, previous, marker));
+    await removeStale(root, previous ?? [], new Set(files.map((f) => f.file)), marker);
     for (const dir of outDirs) await cleanGenerated(dir, marker);
     for (const f of files) await mkdir(path.dirname(f.file), { recursive: true });
     for (const f of files) await writeNew(f.file, f.content);
@@ -53,7 +59,22 @@ async function replace(root: string, files: readonly GeneratedFile[], marker: st
         manifest,
         files.map((f) => f.path),
     );
-    return { recorded, manifest };
+    return { recorded, manifest, previous: previousFiles };
+}
+
+/** Reads the prior generated files from the manifest before replacement, following only regular files inside root. */
+async function readGeneratedFiles(root: string, entries: readonly string[], marker: string): Promise<GeneratedFile[]> {
+    const result: GeneratedFile[] = [];
+    for (const rel of entries) {
+        if (!rel.endsWith('.ts')) continue;
+        const file = path.resolve(root, rel);
+        if (!isInside(root, file) || (await symlinkOnPath(root, path.dirname(file)))) continue;
+        const stat = await lstat(file).catch(() => undefined);
+        if (!stat?.isFile()) continue;
+        const content = await readFile(file, 'utf8').catch(() => undefined);
+        if (content?.startsWith(marker)) result.push({ path: rel, file, content });
+    }
+    return result;
 }
 
 /**
@@ -118,13 +139,13 @@ interface Manifest {
     files: string[];
 }
 
-async function readManifest(file: string): Promise<string[]> {
+async function readManifest(file: string): Promise<string[] | undefined> {
     try {
         const m: { version?: unknown; files?: unknown } = JSON.parse(await readFile(file, 'utf8'));
         // the file may have been crafted: entries that would leave the root are dropped
-        return m.version === 1 && Array.isArray(m.files) ? m.files.filter((f) => typeof f === 'string' && f !== '' && staysInside(f)) : [];
+        return m.version === 1 && Array.isArray(m.files) ? m.files.filter((f) => typeof f === 'string' && f !== '' && staysInside(f)) : undefined;
     } catch {
-        return [];
+        return undefined;
     }
 }
 

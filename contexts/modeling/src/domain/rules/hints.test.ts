@@ -4,6 +4,51 @@ import { check, checkSales, only } from '../../test-helpers.js';
 const hints = (a: Awaited<ReturnType<typeof check>>, code: string): (string | undefined)[] => only(a, code).map((d) => d.hint);
 
 describe('did you mean', () => {
+    test('state reads and bare state names offer match cases outside changes', async () => {
+        const a = await checkSales(`
+  id OrderId: UUID
+  aggregate Order {
+    id: OrderId
+    state Draft
+    state Paid
+    invariant member { this.state == Draft }
+    invariant bare { Draft == Draft }
+    command pay() Draft -> Paid
+      ensures { before.state == Paid && Paid == after.state }
+  }`);
+        expect(only(a, 'M001').map((d) => [d.message, d.hint])).toEqual([
+            [
+                "'this.state': the aggregate's state is chosen by matching it, not read as a field.",
+                "use a state case, e.g. 'match (this) { Draft => …, Paid => … }'",
+            ],
+            ["Cannot resolve name 'Draft'.", "state 'Draft' is a case of 'match (this)', e.g. 'match (this) { Draft => …, Paid => … }'"],
+            ["Cannot resolve name 'Draft'.", "state 'Draft' is a case of 'match (this)', e.g. 'match (this) { Draft => …, Paid => … }'"],
+            ["'before.state': the aggregate's state is chosen by matching it, not read as a field.", "use a state case, e.g. 'match (before) { Draft => … }'"],
+            ["'after.state': the aggregate's state is chosen by matching it, not read as a field.", "use a state case, e.g. 'match (after) { Paid => … }'"],
+        ]);
+        expect(only(a, 'M021')).toEqual([]);
+    });
+
+    test('changes values have no match hints and the transition determines the target state', async () => {
+        const a = await checkSales(`
+  id OrderId: UUID
+  aggregate Order {
+    id: OrderId
+    flag: Bool
+    other: Bool
+    state Draft
+    state Paid
+    command pay() Draft -> Paid
+      changes state = Paid, flag = before.state == Paid, other = Draft
+  }`);
+        expect(only(a, 'M001').map((d) => [d.message, d.hint])).toEqual([
+            ["'Paid' is not a value here; the target state comes from the transition (Draft -> Paid).", undefined],
+            ["'before.state': the aggregate's state is chosen by matching it, not read as a field.", undefined],
+            ["Cannot resolve name 'Draft'.", undefined],
+        ]);
+        expect(only(a, 'M021').map((d) => d.message)).toEqual(["'Order' has no field 'state'."]);
+    });
+
     test('types: of this context, shared contexts and primitives by simple name, other contexts qualified', async () => {
         const a = await check({
             'common.dt': 'shared context Common { value Money { amount: Decimal } }',

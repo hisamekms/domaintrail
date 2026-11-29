@@ -27,6 +27,20 @@
       "type": "array",
       "items": { "type": "string" }
     },
+    "exports": {
+      "description": "generate ts only: the export changes since the previous generation. Present when at least one context changed.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["context", "added", "removed"],
+        "properties": {
+          "context": { "type": "string" },
+          "added": { "type": "array", "items": { "type": "string" } },
+          "removed": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
     "hints": {
       "description": "generate ts only: advice about the project, as the lines that --format text prints after 'hint: ' (e.g. no lint rule against casts to domain types; see dt guide lint).",
       "type": "array",
