@@ -48,6 +48,7 @@ import {
     quote,
     type DomainPrimitive,
 } from './checks.js';
+import { emittedModule, type GeneratedExport } from './export-metadata.js';
 import { generateTests, type TestsOptions } from './tests.js';
 import {
     AGGREGATE_TYPE,
@@ -109,8 +110,10 @@ export interface GeneratedFile {
     /** Path relative to the output directory (`/`-separated; below the context's directory when contexts are split). */
     path: string;
     content: string;
-    /** The context name on domain modules. */
+    /** The context name on domain and tests modules. */
     context?: string;
+    module?: 'domain' | 'tests';
+    exports?: GeneratedExport[];
 }
 
 /** First line of every generated file; also how the generator recognizes files it may replace. */
@@ -826,8 +829,7 @@ export function generateTypeScript(
         for (const ctx of contexts) {
             files.push({
                 path: posix.join(dir, `${ctx}.ts`),
-                context: ctx,
-                content: new ContextEmitter(model, ctx, (other) => moduleOf(dir, other), policies[ctx] ?? 'optional', ir).emit(),
+                ...new ContextEmitter(model, ctx, (other) => moduleOf(dir, other), policies[ctx] ?? 'optional', ir).emit(),
             });
         }
         const index = [
@@ -852,7 +854,7 @@ export function generateTypeScript(
 /** Identifies domain modules from the emitter's metadata or from a previous generation's domain index. */
 export function generatedContextModules(files: readonly GeneratedFile[]): Map<string, GeneratedFile> {
     const modules = new Map<string, GeneratedFile>();
-    for (const file of files) if (file.context) modules.set(file.context, file);
+    for (const file of files) if (file.context && file.module === 'domain') modules.set(file.context, file);
     if (modules.size) return modules;
     const byPath = new Map(files.map((file) => [file.path, file]));
     for (const index of files) {
@@ -955,6 +957,24 @@ class ContextEmitter {
     /** Contexts named by a `{@link}` in a doc comment; imported for types only, so that the link resolves in editors. */
     private readonly linked = new Set<string>();
     private readonly out: string[] = [];
+    private readonly owners = new Map<number, string>();
+    private readonly declarations = new Map<number, number>();
+    private element: string;
+    private declarationStart?: number;
+
+    private withElement(element: string, emit: () => void): void {
+        const previous = this.element;
+        this.element = element;
+        emit();
+        this.element = previous;
+    }
+
+    private endDeclaration(): void {
+        if (this.declarationStart === undefined) return;
+        this.declarations.set(this.declarationStart, this.out.length - this.declarationStart);
+        this.declarationStart = undefined;
+    }
+
     private readonly checks: CheckWriter;
     /** The `…Input` types written, once each. */
     private readonly inputs = new Set<string>();
@@ -967,6 +987,7 @@ class ContextEmitter {
         private readonly policies: PolicyMode,
         private readonly ir: SemanticIR,
     ) {
+        this.element = ctx;
         this.checks = new CheckWriter({
             model,
             ctx,
@@ -990,69 +1011,72 @@ class ContextEmitter {
 
     /** Lines of generated checks, after a blank line (nothing when there are none). */
     private push(lines: string[]): void {
-        if (lines.length) this.out.push('', ...lines);
+        if (!lines.length) return;
+        this.out.push('');
+        for (const text of lines) this.line(text);
     }
 
-    emit(): string {
-        for (const el of elementsIn(this.model, this.ctx)) {
-            switch (el.kind) {
-                case 'id':
-                case 'primitive':
-                    this.primitive(el);
-                    break;
-                case 'verified':
-                    this.verified(el);
-                    break;
-                case 'enum':
-                    this.jsdoc([...describedLines(el), seeLine(el.location)]);
-                    if (!el.values.length) {
-                        this.line(`export type ${el.name} = never;`);
-                    } else if (el.values.some((v) => v.label)) {
-                        this.line(`export type ${el.name} =`);
-                        el.values.forEach((v, i) => {
-                            this.line(`    | '${v.name}'${i === el.values.length - 1 ? ';' : ''}${v.label ? ` // ${oneLine(v.label)}` : ''}`);
-                        });
-                    } else {
-                        this.line(`export type ${el.name} = ${el.values.map((v) => `'${v.name}'`).join(' | ')};`);
-                    }
-                    break;
-                case 'valueObject':
-                case 'entity':
-                    this.jsdoc([...describedLines(el), ...fieldInvariantLines(el), seeLine(el.location)]);
-                    this.iface(el.name, this.fieldSets(el), [], ownFields(el));
-                    this.push(this.checks.equality(el));
-                    this.push(this.checks.struct(el));
-                    break;
-                case 'fieldSet':
-                    this.jsdoc([...describedLines(el), `Fields taken on with \`with ${el.name}\`.`, seeLine(el.location)]);
-                    this.iface(el.name, [], [], el.fields);
-                    break;
-                case 'union':
-                    this.union(el);
-                    if (el.variants.length) this.push(this.checks.equality(el));
-                    this.push(this.checks.union(el));
-                    break;
-                case 'event':
-                case 'error':
-                    this.jsdoc([...describedLines(el), ...(el.kind === 'event' && el.persistent ? [PERSISTENT_LINE] : []), seeLine(el.location)]);
-                    this.iface(el.name, this.fieldSets(el), [`readonly ${EVENT_TAG}: '${el.id}';`], ownFields(el));
-                    break;
-                case 'aggregate':
-                    this.aggregate(el);
-                    break;
-                case 'policy':
-                    this.policy(el);
-                    break;
-            }
-            this.out.push('');
-        }
+    emit(): ReturnType<typeof emittedModule> {
+        for (const el of elementsIn(this.model, this.ctx))
+            this.withElement(el.id, () => {
+                switch (el.kind) {
+                    case 'id':
+                    case 'primitive':
+                        this.primitive(el);
+                        break;
+                    case 'verified':
+                        this.verified(el);
+                        break;
+                    case 'enum':
+                        this.jsdoc([...describedLines(el), seeLine(el.location)]);
+                        if (!el.values.length) {
+                            this.line(`export type ${el.name} = never;`);
+                        } else if (el.values.some((v) => v.label)) {
+                            this.line(`export type ${el.name} =`);
+                            el.values.forEach((v, i) => {
+                                this.line(`    | '${v.name}'${i === el.values.length - 1 ? ';' : ''}${v.label ? ` // ${oneLine(v.label)}` : ''}`);
+                            });
+                        } else {
+                            this.line(`export type ${el.name} = ${el.values.map((v) => `'${v.name}'`).join(' | ')};`);
+                        }
+                        break;
+                    case 'valueObject':
+                    case 'entity':
+                        this.jsdoc([...describedLines(el), ...fieldInvariantLines(el), seeLine(el.location)]);
+                        this.iface(el.name, this.fieldSets(el), [], ownFields(el));
+                        this.push(this.checks.equality(el));
+                        this.push(this.checks.struct(el));
+                        break;
+                    case 'fieldSet':
+                        this.jsdoc([...describedLines(el), `Fields taken on with \`with ${el.name}\`.`, seeLine(el.location)]);
+                        this.iface(el.name, [], [], el.fields);
+                        break;
+                    case 'union':
+                        this.union(el);
+                        if (el.variants.length) this.push(this.checks.equality(el));
+                        this.push(this.checks.union(el));
+                        break;
+                    case 'event':
+                    case 'error':
+                        this.jsdoc([...describedLines(el), ...(el.kind === 'event' && el.persistent ? [PERSISTENT_LINE] : []), seeLine(el.location)]);
+                        this.iface(el.name, this.fieldSets(el), [`readonly ${EVENT_TAG}: '${el.id}';`], ownFields(el));
+                        break;
+                    case 'aggregate':
+                        this.aggregate(el);
+                        break;
+                    case 'policy':
+                        this.policy(el);
+                        break;
+                }
+                this.out.push('');
+            });
         // the functions of the context (pure, expression-bodied; M032)
-        for (const f of this.model.contexts.find((c) => c.name === this.ctx)?.functions ?? []) this.push(this.checks.fn(f));
+        for (const f of this.model.contexts.find((c) => c.name === this.ctx)?.functions ?? [])
+            this.withElement(`${this.ctx}.${f.name}`, () => this.push(this.checks.fn(f)));
         this.persistentEvents();
         this.unions();
         this.policyHandlers();
         this.commandErrors();
-        const body = this.out.join('\n');
         // names in doc comments (labels, descriptions) are not uses
         const code = this.out
             .flatMap((chunk) => chunk.split('\n'))
@@ -1115,7 +1139,11 @@ class ContextEmitter {
                 `import ${this.valueImports.has(c) ? '' : 'type '}* as ${c} from '${this.moduleOf(c)}';`,
             ]),
         ];
-        return [HEADER, ...imports, '', body].join('\n');
+        const body = this.out.map((text, i) => {
+            const element = this.owners.get(i);
+            return element ? { text, element, declarationChunks: this.declarations.get(i) } : text;
+        });
+        return emittedModule(this.ctx, 'domain', [HEADER, ...imports, ''], body);
     }
 
     /** Declared decision errors, keyed by aggregate and command, including commands that cannot return an error. */
@@ -1172,7 +1200,7 @@ class ContextEmitter {
         const input = inputTypeName(agg, c);
         if (!this.inputs.has(input)) {
             this.inputs.add(input);
-            this.input(agg, c);
+            this.withElement(`${agg.id}.${c.name}`, () => this.input(agg, c));
             this.out.push('');
         }
         const target = `${agg.name}.${c.name}`;
@@ -1199,12 +1227,14 @@ class ContextEmitter {
         ]);
         const lines = [...self, ...c.params.flatMap((f) => this.property(f))];
         if (!lines.length) {
-            this.line(`export interface ${inputTypeName(agg, c)} {}`);
+            this.line(`export interface ${inputTypeName(agg, c)} {}`, true);
+            this.endDeclaration();
             return;
         }
-        this.line(`export interface ${inputTypeName(agg, c)} {`);
+        this.line(`export interface ${inputTypeName(agg, c)} {`, true);
         for (const l of lines) this.line(`    ${l}`);
         this.line('}');
+        this.endDeclaration();
     }
 
     /** With `required` policies: every policy of the context with its handler, implemented by your code. */
@@ -1343,7 +1373,9 @@ class ContextEmitter {
             for (const s of states) {
                 this.out.push('');
                 this.jsdoc([...describedLines(s), ...fieldInvariantLines(s), seeLine(s.location)]);
-                this.iface(stateTypeName(agg, s), [commonTypeName(agg)], [`readonly ${STATE_TAG}: '${s.name}';`], s.fields);
+                this.withElement(`${agg.id}.${s.name}`, () =>
+                    this.iface(stateTypeName(agg, s), [commonTypeName(agg)], [`readonly ${STATE_TAG}: '${s.name}';`], s.fields),
+                );
             }
             this.out.push('');
             this.jsdoc([...describedLines(agg), seeLine(agg.location)]);
@@ -1358,19 +1390,26 @@ class ContextEmitter {
         this.line(`export const restore${agg.name} = (trusted: ${agg.name}): ${agg.name} => trusted;`);
         this.out.push('');
         this.shape(agg);
-        this.push(this.checks.aggregate(agg));
+        const checks = this.checks.aggregate(agg);
+        if (checks.some(({ lines }) => lines.length)) this.out.push('');
+        for (const { lines, state } of checks)
+            this.withElement(state ? `${agg.id}.${state}` : agg.id, () => {
+                for (const line of lines) this.line(line);
+            });
 
         const commands = agg.commands;
-        for (const c of commands) {
-            this.out.push('');
-            if (c.legacy) this.command(agg, c);
-            else this.commandNamed(agg, c);
-            this.push(c.legacy ? this.requiresCheck(agg, c) : this.checks.namedRequirements(agg, c));
-            if (!c.legacy) this.push(this.checks.choices(agg, c));
-            this.push(this.checks.ensures(agg, c));
-            this.boundDecision(agg, c);
-            this.out.push('');
-        }
+        for (const c of commands)
+            this.withElement(`${agg.id}.${c.name}`, () => {
+                this.out.push('');
+                if (c.legacy) this.command(agg, c);
+                else this.commandNamed(agg, c);
+                this.endDeclaration();
+                this.push(c.legacy ? this.requiresCheck(agg, c) : this.checks.namedRequirements(agg, c));
+                if (!c.legacy) this.push(this.checks.choices(agg, c));
+                this.push(this.checks.ensures(agg, c));
+                this.boundDecision(agg, c);
+                this.out.push('');
+            });
         if (commands.length > 0) {
             this.out.push('');
             this.jsdoc([
@@ -1796,71 +1835,74 @@ class ContextEmitter {
         this.line('    },');
         this.line('};');
 
-        for (const c of commands) {
-            const own = commandKinds(agg, c);
-            const input = stateless ? own.map((k) => typeOf(k, undefined)) : own.flatMap((k) => sources(c, k).map((s) => typeOf(k, s)));
-            const params = c.params.length ? [`${paramsArgName(agg)}: ${paramsTypeName(agg, c)}`] : [];
-            const unavailable = stateless
-                ? []
-                : own.flatMap((k) => {
-                      const from = sources(c, k);
-                      const others = valid(k).filter((s) => !from.includes(s));
-                      // no source state for a kind that has the command: it can never be called on that kind (a caller's bug)
-                      if (!from.length || !others.length) return [];
-                      const kind = hasKinds ? `, ${quote(k)}` : '';
-                      return [`CommandUnavailable<${quote(agg.id)}, ${quote(c.name)}, ${lit(others)}, ${lit(from)}${kind}>`];
-                  });
-            const without = hasKinds ? kinds.filter((k) => !own.includes(k)) : [];
-            const where = stateless
-                ? `kind ${own.join(' | ')}`
-                : hasKinds
-                  ? own.map((k) => `${k}: ${sources(c, k).join(' | ') || 'none'}`).join('; ')
-                  : sources(c, '*').join(' | ');
-            this.out.push('');
-            this.jsdoc([
-                `Whether ${agg.name}.${c.name} can be called on the ${self} in its ${stateless ? 'kind' : hasKinds ? 'kind and state' : 'state'} (${where}).`,
-                seeLine(c.location),
-            ]);
-            this.line(
-                `export const ${canName(agg, c)} = (${self}: ${agg.name}): ${self} is ${input.join(' | ') || 'never'} => isAvailable(${availabilityName(agg)}, ${quote(c.name)}, ${self});`,
-            );
-            if (!stateless) {
+        for (const c of commands)
+            this.withElement(`${agg.id}.${c.name}`, () => {
+                const own = commandKinds(agg, c);
+                const input = stateless ? own.map((k) => typeOf(k, undefined)) : own.flatMap((k) => sources(c, k).map((s) => typeOf(k, s)));
+                const params = c.params.length ? [`${paramsArgName(agg)}: ${paramsTypeName(agg, c)}`] : [];
+                const unavailable = stateless
+                    ? []
+                    : own.flatMap((k) => {
+                          const from = sources(c, k);
+                          const others = valid(k).filter((s) => !from.includes(s));
+                          // no source state for a kind that has the command: it can never be called on that kind (a caller's bug)
+                          if (!from.length || !others.length) return [];
+                          const kind = hasKinds ? `, ${quote(k)}` : '';
+                          return [`CommandUnavailable<${quote(agg.id)}, ${quote(c.name)}, ${lit(others)}, ${lit(from)}${kind}>`];
+                      });
+                const without = hasKinds ? kinds.filter((k) => !own.includes(k)) : [];
+                const where = stateless
+                    ? `kind ${own.join(' | ')}`
+                    : hasKinds
+                      ? own.map((k) => `${k}: ${sources(c, k).join(' | ') || 'none'}`).join('; ')
+                      : sources(c, '*').join(' | ');
                 this.out.push('');
                 this.jsdoc([
-                    `The error of ${agg.name}.${c.name} called through \`${anyStateFunctionName(agg)}\` on the ${self} when its state is not one of its source states.`,
-                    seeLine(c.location),
-                ]);
-                this.line(`export type ${unavailableTypeName(agg, c)} = ${unavailable.join(' | ') || 'never'};`);
-            }
-            if (hasKinds) {
-                this.out.push('');
-                this.jsdoc([
-                    `The error of ${agg.name}.${c.name} called through \`${anyStateFunctionName(agg)}\` on the ${self} of a kind that does not have it${without.length ? ` (${without.join(', ')})` : ''}: it never can be.`,
+                    `Whether ${agg.name}.${c.name} can be called on the ${self} in its ${stateless ? 'kind' : hasKinds ? 'kind and state' : 'state'} (${where}).`,
                     seeLine(c.location),
                 ]);
                 this.line(
-                    `export type ${notForKindTypeName(agg, c)} = ${without.length ? `CommandNotForKind<${quote(agg.id)}, ${quote(c.name)}, ${lit(without)}, ${lit(own)}>` : 'never'};`,
+                    `export const ${canName(agg, c)} = (${self}: ${agg.name}): ${self} is ${input.join(' | ') || 'never'} => isAvailable(${availabilityName(agg)}, ${quote(c.name)}, ${self});`,
                 );
-            }
-            this.out.push('');
-            this.jsdoc([
-                hasKinds
-                    ? `${agg.name}.${c.name} for the ${self} of any kind${stateless ? '' : ' in any state'}: the command where it can be called (${where})${stateless ? '' : `, \`${unavailableTypeName(agg, c)}\` in another state`}, \`${notForKindTypeName(agg, c)}\` for another kind.`
-                    : `${agg.name}.${c.name} for the ${self} in any state: the command in a source state (${where}), and \`${unavailableTypeName(agg, c)}\` in another.`,
-                seeLine(c.location),
-            ]);
-            // a kind that has the command but no source state of it never can have it called (the kind is fixed): not accepted
-            const callable = hasKinds ? kinds.filter((k) => !own.includes(k) || stateless || sources(c, k).length) : kinds.filter((k) => sources(c, k).length);
-            const subject =
-                callable.length === kinds.length
-                    ? agg.name
-                    : callable.flatMap((k) => (stateless ? [typeOf(k, undefined)] : valid(k).map((s) => typeOf(k, s)))).join(' | ') || 'never';
-            const errors = [...(stateless ? [] : [`Err<${unavailableTypeName(agg, c)}>`]), ...(hasKinds ? [`Err<${notForKindTypeName(agg, c)}>`] : [])];
-            this.line(`export type ${anyStateTypeName(agg, c)} = (`);
-            this.line(`    ${self}: ${subject},`);
-            for (const p of params) this.line(`    ${p},`);
-            this.line(`) => ReturnType<${commandTypeName(agg, c)}> | ${errors.join(' | ')};`);
-        }
+                if (!stateless) {
+                    this.out.push('');
+                    this.jsdoc([
+                        `The error of ${agg.name}.${c.name} called through \`${anyStateFunctionName(agg)}\` on the ${self} when its state is not one of its source states.`,
+                        seeLine(c.location),
+                    ]);
+                    this.line(`export type ${unavailableTypeName(agg, c)} = ${unavailable.join(' | ') || 'never'};`);
+                }
+                if (hasKinds) {
+                    this.out.push('');
+                    this.jsdoc([
+                        `The error of ${agg.name}.${c.name} called through \`${anyStateFunctionName(agg)}\` on the ${self} of a kind that does not have it${without.length ? ` (${without.join(', ')})` : ''}: it never can be.`,
+                        seeLine(c.location),
+                    ]);
+                    this.line(
+                        `export type ${notForKindTypeName(agg, c)} = ${without.length ? `CommandNotForKind<${quote(agg.id)}, ${quote(c.name)}, ${lit(without)}, ${lit(own)}>` : 'never'};`,
+                    );
+                }
+                this.out.push('');
+                this.jsdoc([
+                    hasKinds
+                        ? `${agg.name}.${c.name} for the ${self} of any kind${stateless ? '' : ' in any state'}: the command where it can be called (${where})${stateless ? '' : `, \`${unavailableTypeName(agg, c)}\` in another state`}, \`${notForKindTypeName(agg, c)}\` for another kind.`
+                        : `${agg.name}.${c.name} for the ${self} in any state: the command in a source state (${where}), and \`${unavailableTypeName(agg, c)}\` in another.`,
+                    seeLine(c.location),
+                ]);
+                // a kind that has the command but no source state of it never can have it called (the kind is fixed): not accepted
+                const callable = hasKinds
+                    ? kinds.filter((k) => !own.includes(k) || stateless || sources(c, k).length)
+                    : kinds.filter((k) => sources(c, k).length);
+                const subject =
+                    callable.length === kinds.length
+                        ? agg.name
+                        : callable.flatMap((k) => (stateless ? [typeOf(k, undefined)] : valid(k).map((s) => typeOf(k, s)))).join(' | ') || 'never';
+                const errors = [...(stateless ? [] : [`Err<${unavailableTypeName(agg, c)}>`]), ...(hasKinds ? [`Err<${notForKindTypeName(agg, c)}>`] : [])];
+                this.line(`export type ${anyStateTypeName(agg, c)} = (`);
+                this.line(`    ${self}: ${subject},`);
+                for (const p of params) this.line(`    ${p},`);
+                this.line(`) => ReturnType<${commandTypeName(agg, c)}> | ${errors.join(' | ')};`);
+            });
 
         this.out.push('');
         this.jsdoc([
@@ -1916,11 +1958,13 @@ class ContextEmitter {
             for (const s of valid) {
                 this.out.push('');
                 this.jsdoc([`${k.label ?? k.name} in ${s.label ?? s.name}.`, ...fieldInvariantLines(k), ...fieldInvariantLines(s), seeLine(s.location)]);
-                this.iface(
-                    this.pairType(agg, k.name, s.name),
-                    [commonTypeName(agg)],
-                    [`readonly ${STATE_TAG}: '${s.name}';`, kindTag],
-                    [...k.fields, ...s.fields],
+                this.withElement(`${agg.id}.${s.name}`, () =>
+                    this.iface(
+                        this.pairType(agg, k.name, s.name),
+                        [commonTypeName(agg)],
+                        [`readonly ${STATE_TAG}: '${s.name}';`, kindTag],
+                        [...k.fields, ...s.fields],
+                    ),
                 );
             }
             this.out.push('');
@@ -1931,7 +1975,7 @@ class ContextEmitter {
             const pairs = agg.kinds.filter((k) => validStatesFor(agg, k.name).includes(s.name)).map((k) => this.pairType(agg, k.name, s.name));
             this.out.push('');
             this.jsdoc([...describedLines(s), seeLine(s.location)]);
-            this.line(`export type ${stateTypeName(agg, s)} = ${pairs.join(' | ') || 'never'};`);
+            this.withElement(`${agg.id}.${s.name}`, () => this.line(`export type ${stateTypeName(agg, s)} = ${pairs.join(' | ') || 'never'};`));
         }
         this.out.push('');
         this.jsdoc([...describedLines(agg), seeLine(agg.location)]);
@@ -1978,9 +2022,10 @@ class ContextEmitter {
         const byKindInputs = hasKinds ? [...new Set(inputs.map((x) => x.kind))].map((kind) => ({ kind, inputs: inputs.filter((x) => x.kind === kind) })) : [];
         if (c.params.length) {
             this.jsdoc([`The parameters of ${agg.name}.${c.name}, by name.`, seeLine(c.location)]);
-            this.line(`export interface ${paramsTypeName(agg, c)} {`);
+            this.line(`export interface ${paramsTypeName(agg, c)} {`, true);
             for (const l of c.params.flatMap((f) => this.property(f))) this.line(`    ${l}`);
             this.line('}');
+            this.endDeclaration();
             this.out.push('');
         }
         this.jsdoc([
@@ -2061,7 +2106,7 @@ class ContextEmitter {
                     : this.setType(outcomeFields(agg, c, undefined, o.to, o).set);
                 return { key: o.name, first: `set: ${set}`, emits: [...o.emits] };
             });
-            this.line(`export type ${decisionTypeName(agg, c)} = (`);
+            this.line(`export type ${decisionTypeName(agg, c)} = (`, true);
             for (const p of params) this.line(`    ${p},`);
             this.result(') => ', decisionOutcomes, errors, '', ';');
         } else if (hasKinds) {
@@ -2075,12 +2120,12 @@ class ContextEmitter {
                     emits: [...o.emits],
                 }));
             if (inputs.length === 1) {
-                this.line(`export type ${decisionTypeName(agg, c)} = (`);
+                this.line(`export type ${decisionTypeName(agg, c)} = (`, true);
                 this.line(`    ${self}: ${input},`);
                 for (const p of params) this.line(`    ${p},`);
                 this.result(') => ', resultOf(inputs[0]), errors, '', ';');
             } else {
-                this.line(`export type ${decisionTypeName(agg, c)} = <S extends ${input}>(`);
+                this.line(`export type ${decisionTypeName(agg, c)} = <S extends ${input}>(`, true);
                 this.line(`    ${self}: S,`);
                 for (const p of params) this.line(`    ${p},`);
                 this.line(') =>');
@@ -2131,7 +2176,7 @@ class ContextEmitter {
         const inputOf = (g: (typeof groups)[number]): string => g.inputs.map((x) => x.type).join(' | ') || 'never';
         if (groups.length <= 1) {
             const g = groups[0] ?? { kind: '', inputs: [] };
-            this.line(`export type ${name} = (`);
+            this.line(`export type ${name} = (`, decision);
             this.line(`    ${self}: ${inputOf(g)},`);
             for (const p of params) this.line(`    ${p},`);
             if (!g.inputs.length) this.line(') => never;');
@@ -2139,7 +2184,7 @@ class ContextEmitter {
             return;
         }
         if (decision) {
-            this.line(`export type ${name} = {`);
+            this.line(`export type ${name} = {`, true);
             for (const g of groups)
                 this.result(`    readonly ${g.kind}: (${[`${self}: ${inputOf(g)}`, ...params].join(', ')}) => `, outcomesOf(g), errors, '    ', ';');
             this.line('};');
@@ -2221,9 +2266,10 @@ class ContextEmitter {
             : transitions.map((t) => `${t.from.join(' | ')} -> ${t.to.join(' | ')}`).join('; ');
         if (c.params.length) {
             this.jsdoc([`The parameters of ${agg.name}.${c.name}, by name.`, seeLine(c.location)]);
-            this.line(`export interface ${paramsTypeName(agg, c)} {`);
+            this.line(`export interface ${paramsTypeName(agg, c)} {`, true);
             for (const l of c.params.flatMap((f) => this.property(f))) this.line(`    ${l}`);
             this.line('}');
+            this.endDeclaration();
             this.out.push('');
         }
         this.jsdoc([
@@ -2266,12 +2312,12 @@ class ContextEmitter {
             seeLine(c.location),
         ]);
         if (!keyed) {
-            this.line(`export type ${decisionTypeName(agg, c)} = (`);
+            this.line(`export type ${decisionTypeName(agg, c)} = (`, true);
             for (const p of [...(c.factory ? [] : [`${self}: ${input}`]), ...params]) this.line(`    ${p},`);
             this.result(') => ', outcomes(undefined, first?.to ?? [], true), errors, '', ';');
             return;
         }
-        this.line(`export type ${decisionTypeName(agg, c)} = {`);
+        this.line(`export type ${decisionTypeName(agg, c)} = {`, true);
         for (const { from, to } of sources) {
             this.memberDoc(this.emitsLines(this.emitsFrom(c, from, to)));
             this.result(
@@ -2709,7 +2755,11 @@ class ContextEmitter {
         else this.out.push('/**', ...all.map((l) => ` * ${l}`.trimEnd()), ' */');
     }
 
-    private line(text: string): void {
+    private line(text: string, declaration = false): void {
+        if (text.startsWith('export ')) {
+            this.owners.set(this.out.length, this.element);
+            if (declaration) this.declarationStart = this.out.length;
+        }
         this.out.push(text);
     }
 }

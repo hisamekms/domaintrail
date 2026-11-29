@@ -1186,6 +1186,27 @@ function subjectType(agg: AggregateModel, c: CommandModel): string {
     return c.kind ? kindTypeName(agg, c.kind) : agg.name;
 }
 
+type AggregateCheckBlock = { lines: string[]; state?: string };
+
+class AggregateCheckBlocks {
+    private readonly blocks: AggregateCheckBlock[] = [];
+    private current: AggregateCheckBlock = { lines: [] };
+
+    push(...lines: string[]): void {
+        this.current.lines.push(...lines);
+    }
+
+    begin(state?: string): void {
+        if (this.current.lines.length) this.blocks.push(this.current);
+        this.current = { lines: [], state };
+    }
+
+    finish(): AggregateCheckBlock[] {
+        this.begin();
+        return this.blocks;
+    }
+}
+
 /** Writes the generated checks of one context module. */
 export class CheckWriter {
     private readonly compiler: ExprCompiler;
@@ -1706,7 +1727,7 @@ export class CheckWriter {
      * The checks of an aggregate. With states: of the common part (the aggregate's invariants, also without any), per
      * state (the common part's and the state's) and for any state.
      */
-    aggregate(agg: AggregateModel): string[] {
+    aggregate(agg: AggregateModel): AggregateCheckBlock[] {
         if (agg.kinds.length) return this.kindsAggregate(agg);
         const all = aggregateInvariants(agg);
         const checked = all.length > 0 || aggregateHasIntegerFields(agg);
@@ -1720,7 +1741,7 @@ export class CheckWriter {
         const declared = hasDeclared(all);
         const model = this.env.model;
         const slotArgs = (stateType: string) => `${subject}: ${stateType}`;
-        const out: string[] = [];
+        const out = new AggregateCheckBlocks();
         if (declared) {
             const slots = [
                 ...agg.invariants.filter((i) => !i.expr).map((i) => ({ name: i.name, args: slotArgs(states.length ? commonTypeName(agg) : agg.name) })),
@@ -1740,7 +1761,7 @@ export class CheckWriter {
                     collect(commonItems, ''),
                 ),
             );
-            return out;
+            return out.finish();
         }
         // An invariant of the aggregate holds in every state: it, and the slot of one without an expression, sees the common part.
         const common = commonTypeName(agg);
@@ -1756,10 +1777,11 @@ export class CheckWriter {
                 collect(commonItems, ''),
             ),
         );
-        if (!checked) return out;
+        if (!checked) return out.finish();
         out.push('');
         const commonCall = commonDeclared ? `${checkWithName(common)}(checks)(${subject})` : `${checkName(common)}(${subject})`;
         for (const s of states) {
+            out.begin(s.name);
             const type = stateTypeName(agg, s);
             const scope = fieldScope(model, subject, [...agg.fields, ...s.fields]);
             const stateItems = [...integerFields(s.fields, subject), ...items(this.compiler, s.invariants, scope, subject)];
@@ -1779,6 +1801,7 @@ export class CheckWriter {
                 '',
             );
         }
+        out.begin();
         const call = (s: { name: string }): string =>
             declared ? `${checkWithName(stateTypeName(agg, s))}(checks)(${subject})` : `${checkName(stateTypeName(agg, s))}(${subject})`;
         out.push(
@@ -1792,7 +1815,7 @@ export class CheckWriter {
                 [`switch (${subject}.state) {`, ...states.map((s) => `    case '${s.name}': return ${call(s)};`), '}'],
             ),
         );
-        return out;
+        return out.finish();
     }
 
     /**
@@ -1800,7 +1823,7 @@ export class CheckWriter {
      * the common ones (`check<Kind><Agg>`), those of a state with the common ones (`check<State><Agg>`), and all that
      * apply to an aggregate in its kind and state (`check<Agg>`).
      */
-    private kindsAggregate(agg: AggregateModel): string[] {
+    private kindsAggregate(agg: AggregateModel): AggregateCheckBlock[] {
         const all = aggregateInvariants(agg);
         const subject = subjectName(agg.name);
         const commonItems = [...integerFields(agg.fields, subject), ...items(this.compiler, agg.invariants, this.selfScope(agg, subject), subject)];
@@ -1812,7 +1835,7 @@ export class CheckWriter {
         const model = this.env.model;
         const common = commonTypeName(agg);
         const commonDeclared = hasDeclared(agg.invariants);
-        const out: string[] = [];
+        const out = new AggregateCheckBlocks();
         if (declared) {
             const slot = (type: string) => `${subject}: ${type}`;
             out.push(
@@ -1857,6 +1880,7 @@ export class CheckWriter {
             );
         }
         for (const s of states) {
+            out.begin(s.name);
             const type = stateTypeName(agg, s);
             const scope = fieldScope(model, subject, [...agg.fields, ...s.fields]);
             const stateItems = [...integerFields(s.fields, subject), ...items(this.compiler, s.invariants, scope, subject)];
@@ -1874,6 +1898,7 @@ export class CheckWriter {
                 '',
             );
         }
+        out.begin();
         // the state's check (with the common invariants), then the invariants of the aggregate's kind
         const init = states.length
             ? `${states.map((s) => `${subject}.${STATE_TAG} === '${s.name}' ? ${call(stateTypeName(agg, s), true)}`).join(' : ')} : []`
@@ -1895,7 +1920,7 @@ export class CheckWriter {
                 init,
             ),
         );
-        return out;
+        return out.finish();
     }
 
     /**

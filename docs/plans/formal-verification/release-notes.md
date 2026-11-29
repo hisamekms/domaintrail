@@ -32,8 +32,13 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   for a new workspace. If either file already exists, init preserves it and prints the section or reference line to add.
   Modeling agent prompts now summarize the pure-command, verified-evidence, generated-decision and app-layer guidance;
   `dt guide` remains canonical.
-- The `AGENTS.md` guidance from `dt init --apply` now gives agents a model-first workflow, directs them to search
-  generated TypeScript by name, and recommends looking up guide topics or diagnostic codes as needed.
+- The `AGENTS.md` guidance from `dt init --apply` now gives agents a model-first workflow, directs them to look up
+  generated TypeScript with `dt show <Element>`, and recommends looking up guide topics or diagnostic codes as needed.
+- With `generate.ts` configured, `dt show <Element>` lists generated TypeScript exports as `kind Name :line` under their module paths,
+  shows command implementation declarations, and flags stale or missing modules. Context lookups show module
+  paths and export counts. JSON includes the metadata in `ts`.
+- `dt guide` now prints a short introduction, the same five-step change loop as `dt init`, and grouped topic names.
+  Use `dt guide quick` for the syntax cheat sheet.
 - The guide has an `app-layer` topic covering generated command-availability helpers, application I/O, failures and
   generated tests, with examples from `examples/shop`. Shop use cases now use generated availability helpers; the
   guide distinguishes those checks from state narrowing used to read a state's fields. The shop policy keeps its

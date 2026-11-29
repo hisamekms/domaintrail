@@ -3,8 +3,8 @@
 [English](getting-started.md)
 
 このページでは、DomainTrail が何かを知るところから、AI エージェントがドメインモデルとコードを書き、人がそのモデルを
-ブラウザでレビューする、という一巡を動かすところまでを案内します。人に向けたページです。エージェントが読むリファレンス
-（必要なときに人も引けます）はガイドで、ターミナルの `dt guide` と [guide.md](guide.md) は同じ内容です。
+ブラウザでレビューする、という一巡を動かすところまでを案内します。人に向けたページです。エージェントは `dt guide` で
+トピックを探し、必要な項目を読めます。ガイドの全文は [guide.md](guide.md) または `dt guide --all` で読めます。
 
 DomainTrail はドメインモデルを書くための言語（`.dt` ファイル）と、その CLI `dt` です。モデルにはドメインの**構造と
 契約**——境界づけられたコンテキスト、集約とその状態、要件とイベントを持つコマンド、不変条件——を書き、モデルがそれらの
@@ -15,7 +15,7 @@ TypeScript の型・コマンドの契約・不変条件のチェック・実装
 ## AI エージェントと進める
 
 DomainTrail はこの使い方を前提にしています。とにかく始めたいなら、インストールし（`npm i -D domaintrail`、
-[インストール](#インストール)を参照）、下のブロックをエージェントの指示ファイルに加え、`npx dt open` を起動して、
+[インストール](#インストール)を参照）、`npx dt init --apply` でエージェントの指示ファイルを用意し、`npx dt open` を起動して、
 エージェントに何かをモデリングするよう頼んでください。このページの残りは、エージェントがすることを手で追っていくので、
 エージェントの作業を理解しながら見守れるようになります。
 
@@ -32,36 +32,11 @@ DomainTrail はこの使い方を前提にしています。とにかく始め�
 
 新しいプロジェクトでは `npx dt init --apply` を実行してください。`AGENTS.md` に `## DomainTrail` セクションを、
 `CLAUDE.md` に `@AGENTS.md` の1行を作成します。どちらかが既にあれば上書きせず、追加する内容を表示します。
-生成されるセクションを基本にし、プロジェクトに合わせて指示を調整してください。`dt guide` とエラーメッセージは英語なので、
-ブロックも英語のままにしています。
+生成されるセクションを基本にし、プロジェクトに合わせて指示を調整してください。
 
-```markdown
-## DomainTrail
-
-The `.dt` model is the source of truth for states, commands, requirements, events and policies. Generated TypeScript
-comes from it and is never edited by hand.
-
-The loop for a change:
-1. Read the relevant `.dt` files and the hand-written code the change touches.
-2. Change the model first when the change is about states, transitions, requirements, events or policies.
-3. `npx dt fmt`, then `npx dt check` until it reports no errors.
-4. `npx dt generate ts`. After the first generation it lists the exports each context gained and lost; use those
-   names instead of reading the generated files.
-5. Update the hand-written code until the type check passes: the compiler points at the handlers, policies and views whose
-   types the model change affects; the tests catch the rest. Then run the tests (read only the failures).
-
-Saving effort:
-- `npx dt guide` prints a short quick reference. Read one topic only when you need it (`npx dt guide <topic>`, or
-  `npx dt guide <code>` for an error such as `M028`).
-- Do not read generated files in full; search them for the name you need.
-- Copy the patterns of the existing hand-written code.
-
-Keep the model's rules in the model: do not copy thresholds or state checks into the application; use the generated
-decisions and `can…` helpers.
-```
-
-`dt guide` はクイックリファレンス（作業の流れ、DSL の概要、コマンド）とトピックの一覧を表示します。
-エージェントは必要に応じてトピックや診断コードを調べられます。`dt --help` もガイドを案内します。
+`dt guide` は `dt init` と同じ変更手順と、グループごとのトピック名を表示します。エージェントは `dt guide <topic>` で
+個別のトピックを読み、`dt guide M028` などで診断ルールを確認できます。構文の早見表は `dt guide quick` で読めます。
+`dt --help` もガイドを案内します。
 
 ### セッションの始め方
 

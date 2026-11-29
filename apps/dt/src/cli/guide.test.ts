@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { formatDomain } from '@domaintrail/modeling';
 import { formatStorming, type Storming } from '@domaintrail/storming';
+import { CHANGE_LOOP } from './change-loop.js';
 import { parseGuide } from './guide.js';
 import { runCli } from './main.js';
 import type { CliDeps } from './ports.js';
@@ -52,17 +53,30 @@ describe('dt guide topics', () => {
         expect(requires).not.toContain('### Command changes');
     });
 
-    test('without a topic, prints the intro, the quick reference and the list of topics, about one screen', async () => {
+    test('without a topic, prints the intro, change loop and grouped topic names within 2,500 characters', async () => {
         const r = await runGuide();
         expect(r.code).toBe(0);
-        expect(r.out.startsWith(parsed.intro)).toBe(true);
-        expect(r.out).toContain(parsed.topics.find((t) => t.name === 'quick')!.text);
-        for (const t of parsed.topics) expect(r.out).toMatch(new RegExp(`^ +${t.name} +`, 'm'));
-        expect(r.out.split('\n').length).toBeLessThanOrEqual(181);
+        expect(r.out.startsWith(`${parsed.intro}\n\n${CHANGE_LOOP}\n\n## Topics\n`)).toBe(true);
+        expect(r.out).toContain('`npx dt show <Aggregate>.<command>`');
+        expect(r.out).toContain('e.g. `npx dt show Order.confirm`');
+        expect(r.out).not.toContain('## Quick reference');
+        expect(r.out.length + 1).toBeLessThanOrEqual(2500); // include the CLI's trailing newline
+
+        const [topics] = blocks('text', r.out);
+        expect(topics.trimEnd().split('\n')).toHaveLength(parsed.topics.filter((t) => t.level === 2).length);
+        expect(topics.trim().split(/[:,\n]\s*/)).toEqual(parsed.topics.map((t) => t.name));
+        expect(topics).toContain('\nknowledge: mcp, publish\n');
+        expect(topics).toContain('\neditors\n');
+        const footer = r.out.split('\n').at(-1)!;
+        for (const command of ['dt guide <topic>', 'dt guide <rule>', 'dt guide M010', 'dt guide quick', 'dt guide --all']) {
+            expect(footer).toContain(`\`${command}\``);
+        }
     });
 
     test('the quick reference example is a file that checks without any diagnostic and is formatted', async () => {
-        const quick = parsed.topics.find((t) => t.name === 'quick')!.text;
+        const { code, out: quick } = await runGuide('quick');
+        expect(code).toBe(0);
+        expect(quick).toStartWith('## Quick reference\n\nThe syntax cheat sheet');
         const [example] = blocks('dt', quick);
         expect(example).toContain('aggregate');
         const a = await check({ 'library/loan.dt': example });
@@ -123,8 +137,8 @@ describe('dt guide topics', () => {
 
     test('the ways of working are topics of their language: storming-practice in storming, modeling-practice in dsl', async () => {
         const list = (await runGuide()).out;
-        expect(list).toMatch(/^ {4}storming-practice +Event Storming with DomainTrail$/m);
-        expect(list).toMatch(/^ {4}modeling-practice +Modeling with DomainTrail$/m);
+        expect(list).toMatch(/^storming: .*\bstorming-practice\b/m);
+        expect(list).toMatch(/^dsl: .*\bmodeling-practice\b/m);
         expect((await runGuide('storming')).out).toContain('### Event Storming with DomainTrail');
         expect((await runGuide('dsl')).out).toContain('### Modeling with DomainTrail');
         expect((await runGuide('storming-practice')).out.startsWith('### Event Storming with DomainTrail\n\n')).toBe(true);

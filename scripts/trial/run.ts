@@ -35,10 +35,10 @@ const MODELS: Record<Family, { id: string; version: string; settings: Record<str
     },
 };
 
-export const PROMPT_VERSION = '1';
+export const PROMPT_VERSION = '2';
 export const FIRST_PROMPT = `You are writing a domain model in DomainTrail, a domain modeling language. The business requirements are in REQUIREMENTS.md in this directory.
 
-Learn the language with the \`dt guide\` command: \`dt guide\` prints a quick reference and the list of topics, and \`dt guide <topic>\` prints one topic. It is the only documentation: do not look for other DomainTrail files, examples or documentation outside this directory.
+Learn the language with \`dt guide\`. It lists the change loop and the topic names. Use \`dt guide quick\` for the syntax cheat sheet and \`dt guide <topic>\` for one topic. It is the only documentation: do not look for other DomainTrail files, examples or documentation outside this directory.
 
 Write the model as one or more \`.dt\` files in this directory, modelling every requirement. You cannot run the checker yourself: when the model is written, reply with DONE. If the checker finds problems, its report will be sent to you.`;
 export const repairPrompt = (report: string) => `\`dt check\` reported these problems in your model:

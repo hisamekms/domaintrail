@@ -64,6 +64,7 @@ test('remeasure context (c) dry run stages built dt init guidance and passes the
         expect(initialized.exitCode, initialized.stdout.toString() + initialized.stderr.toString()).toBe(0);
         const run = JSON.parse(await readFile(resolve(runDir, 'run.json'), 'utf8')) as {
             phase: string;
+            build: { cli: string };
             context_c: { claude_file: string; claude_content: string };
             schedule: { id: string; arm: string; family: string }[];
         };
@@ -74,11 +75,18 @@ test('remeasure context (c) dry run stages built dt init guidance and passes the
         expect(run.schedule.filter((a) => a.family === 'Claude')).toHaveLength(1);
         expect(run.schedule.filter((a) => a.family === 'Codex')).toHaveLength(2);
 
+        const guide = call(run.build.cli, ['guide']);
+        const overview = guide.stdout.toString();
+        expect(guide.exitCode, guide.stderr.toString()).toBe(0);
+        expect(overview.length).toBeLessThanOrEqual(2500);
+        const loop = overview.split('\n\n').find((section) => section.startsWith('The loop for a change:\n'));
+        if (!loop) throw new Error('The built guide did not print the change loop');
+
         const dryRun = call(runScript, ['run', runDir, '--dry-run-reference']);
         expect(dryRun.exitCode, dryRun.stdout.toString() + dryRun.stderr.toString()).toBe(0);
         for (const attempt of run.schedule) {
             const work = resolve(runDir, 'attempts', attempt.id, 'work');
-            expect(await readFile(resolve(work, 'AGENTS.md'), 'utf8')).toContain('The loop for a change');
+            expect((await readFile(resolve(work, 'AGENTS.md'), 'utf8')).split('\n\n')).toContain(loop);
             if (attempt.family === 'Claude') expect(await readFile(resolve(work, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n');
             else
                 expect(

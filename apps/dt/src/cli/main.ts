@@ -7,6 +7,7 @@ import {
     analyzeDomain,
     completeChanges,
     DOMAIN_LANGUAGE,
+    type DomainModel,
     semanticIROf,
     contextNames,
     formatDomain,
@@ -31,7 +32,7 @@ import { compareDiagnostics, formatDiagnostic, jsonDiagnostic, type JsonDiagnost
 import { JOURNEY_FILE, journeyDiagnostics, journeyNames } from '@domaintrail/collaboration';
 import { KNOWLEDGE_DIR, knowledgeDiagnostics, readKnowledgeFiles } from '@domaintrail/knowledge';
 import { checkTestsTypes, checkTsContexts, ConfigError, type ResolvedConfig, withLanguage } from '../config/config.js';
-import { guideTopic, parseGuide, practiceOf, quickReference } from './guide.js';
+import { guideOverview, guideTopic, parseGuide, practiceOf } from './guide.js';
 import {
     AGENT_ROLES,
     type AgentOptions,
@@ -48,6 +49,7 @@ import {
 } from './ports.js';
 import { checkSvgOptions, exportSvg, SvgExportError, type SvgExportOptions } from './export-svg.js';
 import { lookup, showJson, showText } from './show.js';
+import { showTypeScript, showTypeScriptText } from './show-typescript.js';
 import {
     approveSettings,
     checkApproved,
@@ -268,7 +270,8 @@ Examples:
   dt export svg --storming S -o s.svg   a diagram as the Live View's 書き出し → SVG saves it, without a browser
 
 New to this project, or an AI agent? Run \`dt init --format json\` to inspect its layout and unresolved decisions.
-Then run \`dt guide\` for the workflow and topics to read with \`dt guide <topic>\` when you need one.`,
+Then run \`dt guide\` for the change loop and topic names. Read one with \`dt guide <topic>\` or use
+\`dt guide quick\` for the syntax cheat sheet.`,
         );
 
     program
@@ -457,10 +460,7 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
                 cfg,
                 a.model.elements.map((e) => e.id),
             );
-            const defaultOut = path.resolve(cfg.root, opts.out ?? cfg.tsOut);
-            const outOf = (ctx: string): string => (ctx in cfg.tsContexts ? path.resolve(cfg.root, cfg.tsContexts[ctx]) : defaultOut);
-            // contract tests (ADR 0020) only when configured; by default in `tests` below the output directory
-            const testsOut = cfg.tsTests && path.resolve(cfg.root, cfg.tsTests.out ?? path.join(opts.out ?? cfg.tsOut, 'tests'));
+            const { defaultOut, testsOut, dirs, tests } = tsOutputs(cfg, a.model, opts.out);
             // No output directory may leave the project through a symlink, --out included.
             for (const dir of new Set([defaultOut, ...Object.values(cfg.tsContexts).map((d) => path.resolve(cfg.root, d)), ...(testsOut ? [testsOut] : [])])) {
                 const linked = await deps.generatedOutput.symlinkOnPath(cfg.root, dir);
@@ -469,7 +469,6 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
                     return;
                 }
             }
-            const dirs = Object.fromEntries(contextNames(a.model).map((c) => [c, toPosix(path.relative(cfg.root, outOf(c)))]));
             if (cfg.tsDomain?.length) {
                 const matchesDomain = sourceMatcher(cfg.tsDomain);
                 const generatedDirs = new Set([defaultOut, ...Object.values(dirs).map((dir) => path.resolve(cfg.root, dir))]);
@@ -481,14 +480,6 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
                 if (generatedPaths.some(matchesDomain))
                     io.err('Warning: generate.ts.domain matches generated TypeScript output; keep generated output outside the domain globs or ignore it.');
             }
-            const tests = testsOut
-                ? {
-                      dir: toPosix(path.relative(cfg.root, testsOut)),
-                      ...(cfg.tsTests?.runner && { runner: cfg.tsTests.runner }),
-                      ...(cfg.tsTests?.maxRecursionDepth !== undefined && { maxRecursionDepth: cfg.tsTests.maxRecursionDepth }),
-                      ...(cfg.tsTests?.types && { types: cfg.tsTests.types }),
-                  }
-                : undefined;
             const policies = policyModes(cfg, contextNames(a.model));
             const ir = semanticIROf(a);
             if (tests) for (const w of testsWarnings(a.model, ir, tests.types)) io.err(`Warning: ${w}`);
@@ -1413,8 +1404,8 @@ Examples:
 
     program
         .command('show')
-        .description('Print the resolved model of one element, state, command or context (all contexts without a name).')
-        .argument('[name]', 'Sales.Order, Order, Sales, Sales.Order.confirm (a command), Sales.Order.Confirmed (a state)')
+        .description('Print the resolved model of one element, state, command, function or context (all contexts without a name).')
+        .argument('[name]', 'Sales.Order, Order, Sales, Sales.Order.confirm (command), Sales.Order.Confirmed (state), Sales.isBulk (function)')
         .addOption(formatOption())
         .addHelpText(
             'after',
@@ -1427,9 +1418,21 @@ otherwise the candidates are listed. With --format json, prints one JSON documen
 gives their count; see \`dt check\`). Exits 0 when the name was found, whatever the diagnostics, 1 when it was not found
 or is ambiguous, 2 on an invalid config.
 
+For a generatable model, a named lookup lists TypeScript exports as \`kind Name :line\` under each module's
+cwd-relative path. A context lists its functions, its context-owned exports and the counts of other exports.
+The aggregate summary leaves out per-command helper types (Unavailable, FromAnyState and NotForKind) that
+\`dt show <Aggregate>.<command>\` lists alongside compact implementation declarations.
+The up-to-date check compares with the configured output paths (or the defaults). Output written only to a
+custom \`generate ts --out\` path is reported as out of date.
+JSON adds ts.upToDate, ts.modules (kind, path, exportCount and, for a context, otherExportCount),
+ts.exports (kind, name, path, line, element) and, for command contracts, ts.declarations (name, text).
+Line numbers start at 1 and refer to the output from the current model, even when regeneration is needed.
+If errors prevent the TypeScript lookup, JSON includes tsOmittedReason in place of ts.
+
 Examples:
   dt show
   dt show Sales.Order
+  dt show Sales.isBulk
   dt show Order.confirm --format json
   dt -r domain show Sales`,
         )
@@ -1455,29 +1458,51 @@ Examples:
                 return;
             }
             const target = found?.found;
+            const model = a.model;
+            let ts;
+            let tsOmittedReason: string | undefined;
+            if (target) {
+                if (errors) tsOmittedReason = 'not shown while the model has errors (dt check)';
+                else if (targetCapabilityDiagnostics(model, 'ts').some((d) => d.severity === 'error'))
+                    tsOmittedReason = 'not shown while the TypeScript target has errors (dt generate ts)';
+                else {
+                    const { dirs, tests } = tsOutputs(cfg, model);
+                    const files = generateTypeScript(model, dirs, tests, policyModes(cfg, contextNames(model)), cfg.tsModules, { ir: semanticIROf(a) });
+                    ts = await showTypeScript(cfg.root, target, files);
+                }
+            }
             if (json) {
-                io.out(JSON.stringify({ ...showJson(a.model, target), ...(errors && { modelErrors: errors }) }, null, 2));
+                io.out(
+                    JSON.stringify(
+                        { ...showJson(model, target), ...(ts && { ts }), ...(tsOmittedReason && { tsOmittedReason }), ...(errors && { modelErrors: errors }) },
+                        null,
+                        2,
+                    ),
+                );
                 return;
             }
-            for (const line of showText(a.model, target)) io.out(line);
+            for (const line of showText(model, target)) io.out(line);
+            if (ts && target) for (const line of showTypeScriptText(ts, target, rootArgument(cfg.root))) io.out(line);
+            if (tsOmittedReason) io.out(`ts: ${tsOmittedReason}`);
             if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
         });
 
     program
         .command('guide')
-        .description('Print the guide (Markdown): a quick reference and the topics, one topic, or all of it.')
+        .description('Print the change loop and topic names, one topic or rule, or the full guide (Markdown).')
         .argument('[topic]', 'a topic (workflow, dsl, requires, decide, …) or a rule code (M010)')
         .option('--all', 'print the whole guide')
         .addHelpText(
             'after',
             `
-Without a topic, prints the quick reference (the workflow, the DSL at a glance, the commands) and the list of
-topics. With a topic, prints that section of the guide (a ## section with its ### sections); with a rule code, the
-rule and the topics that explain it. An unknown topic is an error with suggestions (exit 1). With --all, prints the
-whole guide, the same text as docs/guide.md in the repository.
+Without a topic, prints a short introduction, the change loop from dt init, and grouped topic names.
+With a topic, prints that section of the guide (a ## section with its ### sections). With a rule code, prints the
+rule and the topics that explain it. An unknown topic is an error with suggestions (exit 1).
+Use dt guide quick for the syntax cheat sheet or --all for the full guide from docs/guide.md.
 
 Examples:
   dt guide
+  dt guide quick
   dt guide requires
   dt guide M010
   dt guide --all > domaintrail-guide.md`,
@@ -1492,7 +1517,7 @@ Examples:
                 return;
             }
             const parsed = parseGuide(text);
-            if (!topic) return io.out(quickReference(parsed));
+            if (!topic) return io.out(guideOverview(parsed));
             const found = guideTopic(parsed, topic);
             if ('error' in found) throw new CliError(found.error);
             io.out(found.text);
@@ -1766,12 +1791,26 @@ function configCandidateMessage(cfg: ResolvedConfig, command: 'check' | 'generat
     };
     visit(root, 0);
     if (!found.size) return undefined;
-    const commands = [...found].sort().map((dir) => {
-        const relative = dir.startsWith('-') ? `./${dir}` : dir;
-        const arg = /^[\w./-]+$/.test(relative) ? relative : "'" + relative.replaceAll("'", "'\\''") + "'";
-        return `\`dt -r ${arg} ${command}\``;
-    });
+    const commands = [...found].sort().map((dir) => `\`dt -r ${shellArgument(dir)} ${command}\``);
     return `Config not found; try ${commands.join(' or ')}, or create domaintrail.jsonc here to use the defaults at this root.`;
+}
+
+function shellArgument(argument: string): string {
+    const relative = argument.startsWith('-') ? `./${argument}` : argument;
+    return /^[\w./-]+$/.test(relative) ? relative : "'" + relative.replaceAll("'", "'\\''") + "'";
+}
+
+const rootArgument = (root: string): string => shellArgument(toPosix(path.relative(process.cwd(), root)) || '.');
+
+function tsOutputs(cfg: ResolvedConfig, model: DomainModel, out = cfg.tsOut) {
+    const defaultOut = path.resolve(cfg.root, out);
+    const relative = (dir: string): string => toPosix(path.relative(cfg.root, dir));
+    const dirs = Object.fromEntries(
+        contextNames(model).map((c) => [c, relative(c in cfg.tsContexts ? path.resolve(cfg.root, cfg.tsContexts[c]) : defaultOut)]),
+    );
+    const testsOut = cfg.tsTests && path.resolve(cfg.root, cfg.tsTests.out ?? path.join(out, 'tests'));
+    const tests = cfg.tsTests && testsOut ? { ...cfg.tsTests, dir: relative(testsOut) } : undefined;
+    return { defaultOut, dirs, testsOut, tests };
 }
 
 /** A context module's public names, from its generated source. */
