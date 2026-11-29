@@ -1,6 +1,7 @@
 {
   // `oxlint --type-aware` (with oxlint-tsgolint): no cast to a domain type (see `dt guide lint`)
   "plugins": ["typescript"],
+  "extends": ["./generated/domain/oxlint.domain.json"],
   "rules": {
     "typescript/no-unsafe-type-assertion": "error"
   },

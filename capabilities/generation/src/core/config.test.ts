@@ -23,6 +23,12 @@ describe('the generation sections', () => {
             tsModules: {},
             tsPolicies: { project: 'optional', contexts: {} },
         });
+        expect(resolveGenerationConfig({ generate: { ts: { domain: 'src/domain/**/*.ts' } } }).tsDomain).toEqual(['src/domain/**/*.ts']);
+        expect(resolveGenerationConfig({ generate: { ts: { domain: ['src/domain/**/*.ts', 'domain/**/*.tsx'] } } }).tsDomain).toEqual([
+            'src/domain/**/*.ts',
+            'domain/**/*.tsx',
+        ]);
+        expect(resolveGenerationConfig({ generate: { ts: { domain: [] } } }).tsDomain).toEqual([]);
     });
 
     test('generate.ts.contexts maps context names to output directories and policies', () => {
@@ -80,6 +86,18 @@ describe('the generation sections', () => {
         [{ generate: { ts: { out: '../elsewhere' } } }, "'generate.ts.out' must stay inside the directory of the config file: '../elsewhere'"],
         [{ generate: { ts: { out: '/tmp/x' } } }, "'generate.ts.out' must stay inside the directory of the config file: '/tmp/x'"],
         [{ generate: { ts: { out: 1 } } }, "'generate.ts.out' must be a string"],
+        [{ generate: { ts: { domain: 2 } } }, "'generate.ts.domain' must be a glob or an array of globs"],
+        [{ generate: { ts: { domain: '' } } }, "'generate.ts.domain' globs must not be empty"],
+        [{ generate: { ts: { domain: '   ' } } }, "'generate.ts.domain' globs must not be empty"],
+        [{ generate: { ts: { domain: '!src/domain/**/*.ts' } } }, "'generate.ts.domain' globs must include files and must not start with '!'"],
+        [
+            { generate: { ts: { domain: '/src/domain/**/*.ts' } } },
+            "'generate.ts.domain' globs must stay inside the directory of the config file: '/src/domain/**/*.ts'",
+        ],
+        [
+            { generate: { ts: { domain: '../shared/**/*.ts' } } },
+            "'generate.ts.domain' globs must stay inside the directory of the config file: '../shared/**/*.ts'",
+        ],
         [{ generate: { ts: { outDir: 'x' } } }, "unknown key 'generate.ts.outDir'"],
         [{ generate: { ts: { contexts: [] } } }, "'generate.ts.contexts' must be an object keyed by context name"],
         [{ generate: { ts: { contexts: { C: 'x' } } } }, "'generate.ts.contexts.C' must be an object"],

@@ -1427,6 +1427,26 @@ A check that needs more than the aggregate and the parameters — no other custo
 before the command, and the command takes its evidence as a parameter: a verified type (see
 [Verified types](#verified-types)).
 
+#### Lint the domain layer
+
+Set `generate.ts.domain` in `domaintrail.jsonc` to the handwritten domain glob(s), relative to the oxlint config that
+extends the generated file. Put that config beside `domaintrail.jsonc` so the paths line up. In a monorepo, use paths
+from that config's directory (for example `apps/shop/src/domain/**/*.ts` from a root config). `dt generate ts` writes
+`<generate.ts.out>/oxlint.domain.json` only when `domain` is set to a non-empty glob or glob array; absent or `[]` opts
+out silently. The file always goes to `generate.ts.out`, even when `dt generate ts --out` redirects generated TypeScript.
+Keep generated output outside the domain globs or ignore it. Extend the file so the purity rules apply only to those files.
+Existing project settings remain yours to maintain:
+
+```jsonc
+// .oxlintrc.json
+{ "extends": ["./generated/domain/oxlint.domain.json"] }
+```
+
+For example, `{ "generate": { "ts": { "domain": "src/domain/**/*.ts" } } }`. The config forbids clock, randomness, I/O globals and imports outside the domain and
+generated runtime; pass those values in as command parameters. `Date` is banned as a global, so even deterministic
+`new Date(milliseconds)` and `Date.parse` are unavailable; pass a time value in instead. ESLint users can keep their equivalent local rules;
+generated ESLint configuration is deferred.
+
 <!-- topic: verified -->
 ### Verified types
 
@@ -2171,6 +2191,12 @@ with the contract tests and a demo.
 
 <!-- topic: lint -->
 ### Linting your code
+
+When `generate.ts.domain` is configured, run `dt generate ts` before linting; it creates `<generate.ts.out>/oxlint.domain.json`.
+Extend that file from your oxlint config (see [Pure commands](#pure-commands)). Keep tests outside the domain source
+directory, or use explicit source-file globs that omit colocated `*.test.ts` files. Run oxlint with `--type-aware` and
+`oxlint-tsgolint` installed to enable
+`typescript/no-unsafe-type-assertion`.
 
 A domain type is a brand: `Sales.OrderId` is a `string` the compiler tells apart, `Common.Amount` a `Decimal` that holds
 its invariants, `Sales.AvailableEmail` the evidence of a check. A cast (`'x' as Sales.OrderId`, `amount as

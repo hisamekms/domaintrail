@@ -12,7 +12,7 @@ export const DEFAULT_POLICIES: PolicyMode = 'optional';
 export const GENERATION_CONFIG_KEYS: Readonly<Record<string, readonly string[]>> = {
     '': ['lintHint', 'generate'],
     generate: ['ts'],
-    'generate.ts': ['out', 'policies', 'contexts', 'tests'],
+    'generate.ts': ['out', 'policies', 'contexts', 'tests', 'domain'],
     'generate.ts.contexts.*': ['out', 'policies', 'module'],
     'generate.ts.tests': ['out', 'runner', 'maxRecursionDepth', 'types'],
     'generate.ts.tests.types.*': ['maxRecursionDepth'],
@@ -33,6 +33,8 @@ export interface GenerationConfigFile {
              */
             contexts?: Record<string, { out?: string; module?: string; policies?: PolicyMode }>;
             tests?: TestsConfig;
+            /** Opt-in domain layer glob(s), matched relative to the oxlint config that extends the generated config. */
+            domain?: string | string[];
         };
     };
 }
@@ -71,6 +73,8 @@ export interface ResolvedGenerationConfig {
      * recursive types (absent: the default), overall and per type.
      */
     tsTests?: TestsConfig;
+    /** Domain-layer globs; the purity lint config is emitted only for a non-empty list. */
+    tsDomain?: string[];
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -87,6 +91,17 @@ export function validateGenerationConfig(config: Record<string, unknown>, fail: 
     const tsKeys = isObject(ts) ? ts : {};
     for (const key of Object.keys(tsKeys)) if (!GENERATION_CONFIG_KEYS['generate.ts'].includes(key)) fail(`unknown key 'generate.ts.${key}'`);
     checkOut(tsKeys.out, 'generate.ts.out', fail);
+    if (tsKeys.domain !== undefined) {
+        const domain = tsKeys.domain;
+        if (!(typeof domain === 'string' || (Array.isArray(domain) && domain.every((v) => typeof v === 'string'))))
+            fail("'generate.ts.domain' must be a glob or an array of globs");
+        const globs = typeof domain === 'string' ? [domain] : domain;
+        for (const glob of globs) {
+            if (glob.trim() === '') fail("'generate.ts.domain' globs must not be empty");
+            if (glob.startsWith('!')) fail("'generate.ts.domain' globs must include files and must not start with '!'");
+            if (!staysInside(glob)) fail(`'generate.ts.domain' globs must stay inside the directory of the config file: '${glob}'`);
+        }
+    }
     checkPolicies(tsKeys.policies, 'generate.ts.policies', fail);
     const tests = tsKeys.tests;
     if (tests !== undefined) {
@@ -134,6 +149,9 @@ export function resolveGenerationConfig(config: GenerationConfigFile = {}): Reso
     return {
         lintHint: config.lintHint ?? true,
         tsOut: config.generate?.ts?.out ?? DEFAULT_TS_OUT,
+        ...(config.generate?.ts?.domain !== undefined && {
+            tsDomain: typeof config.generate.ts.domain === 'string' ? [config.generate.ts.domain] : config.generate.ts.domain,
+        }),
         tsContexts: Object.fromEntries(contexts.flatMap(([ctx, c]) => (c.out !== undefined ? [[ctx, c.out]] : []))),
         tsModules: Object.fromEntries(contexts.flatMap(([ctx, c]) => (c.module !== undefined ? [[ctx, c.module]] : []))),
         tsPolicies: {

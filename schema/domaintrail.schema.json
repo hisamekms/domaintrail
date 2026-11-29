@@ -44,6 +44,10 @@
               "type": "string",
               "default": "generated/domain"
             },
+            "domain": {
+              "description": "Opt-in domain-layer file glob or globs. Globs are resolved relative to the oxlint config that extends the generated oxlint.domain.json; place that config beside domaintrail.jsonc so paths are relative to this file's directory. Keep generated output outside the domain globs or ignore it. An absent value or [] opts out.",
+              "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }]
+            },
             "policies": {
               "description": "Whether the policies of a context must be implemented (ADR 0022): 'optional', a handler type per policy that nothing requires; 'required', also <Context>PolicyHandlers, which the contract tests of the context require. A context's own 'policies' (in 'contexts') overrides this.",
               "enum": ["optional", "required"],
