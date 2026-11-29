@@ -1957,6 +1957,14 @@ class ExprChecker {
             );
             return ERROR;
         }
+        if (name === 'this') {
+            this.rules.error(
+                'M001',
+                "'this' is the aggregate: it is only in scope in its invariants, its commands' 'requires' and 'select', as a 'match' subject or a function's argument.",
+                node.at,
+            );
+            return ERROR;
+        }
         if (this.redundantStateNames.has(node)) return ERROR;
         const assignment = scope.changes?.stateAssignment;
         if (assignment?.states.some((state) => state.name === name)) {

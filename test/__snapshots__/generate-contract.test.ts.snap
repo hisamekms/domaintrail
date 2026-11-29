@@ -1097,6 +1097,7 @@ export type CancelReason =
 
 /**
  * 数量
+ * @invariant integer: value is an integer
  * @invariant valid: value in 1..999
  * Make it with \`makeQuantity\`; never \`as Quantity\` (see dt guide lint).
  * @see sales/order.dt:7
@@ -1111,7 +1112,7 @@ export interface InvalidQuantity {
     readonly type: 'Sales.InvalidQuantity';
     readonly value: number;
     /** The violated invariant. */
-    readonly invariant: 'valid';
+    readonly invariant: 'integer' | 'valid';
 }
 
 /**
@@ -1121,11 +1122,12 @@ export interface InvalidQuantity {
 export type MakeQuantity = (value: number) => Result<Quantity, InvalidQuantity>;
 
 /**
- * The invariants of Quantity that a value violates, in declaration order; empty when it is a Quantity.
+ * The invariants of Quantity that a value violates, in declaration order after 'integer'; empty when it is a Quantity.
  * @see sales/order.dt:7
  */
 export function checkQuantity(value: number): readonly InvalidQuantity['invariant'][] {
     const violated: InvalidQuantity['invariant'][] = [];
+    if (!Number.isInteger(value)) return ['integer'];
     if (!(1 <= value && value <= 999)) violated.push('valid');
     return violated;
 }
@@ -3573,7 +3575,7 @@ export function contract(impl: Implementation, options: Options = {}): testing.S
                 type: 'Sales.Quantity',
                 base: 'Int',
                 hints: { ge: 1, le: 999 },
-                invariants: ['valid'],
+                invariants: ['integer', 'valid'],
                 declared: [],
                 check: () => Sales.checkQuantity,
                 make: impl.make.Quantity,

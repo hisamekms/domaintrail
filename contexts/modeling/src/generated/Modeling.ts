@@ -60,6 +60,9 @@ export function equalDependency(a: Dependency, b: Dependency): boolean {
 
 /**
  * A dependency between two contexts with all its uses.
+ * @invariant integer.ids: ids contains only integers
+ * @invariant integer.types: types contains only integers
+ * @invariant integer.events: events contains only integers
  * @see contexts/modeling/model/analysis.dt:31
  */
 export interface ContextDependency {
@@ -79,6 +82,18 @@ export interface ContextDependency {
 export function equalContextDependency(a: ContextDependency, b: ContextDependency): boolean {
     if (a === b) return true;
     return a.from === b.from && a.to === b.to && sameList(a.uses, b.uses, equalDependency) && a.ids === b.ids && a.types === b.types && a.events === b.events;
+}
+
+/**
+ * The invariants of ContextDependency that a value violates, in declaration order; empty when it holds them all.
+ * @see contexts/modeling/model/analysis.dt:31
+ */
+export function checkContextDependency(contextDependency: ContextDependency): readonly ('integer.ids' | 'integer.types' | 'integer.events')[] {
+    const violated: ('integer.ids' | 'integer.types' | 'integer.events')[] = [];
+    if (!Number.isInteger(contextDependency.ids)) violated.push('integer.ids');
+    if (!Number.isInteger(contextDependency.types)) violated.push('integer.types');
+    if (!Number.isInteger(contextDependency.events)) violated.push('integer.events');
+    return violated;
 }
 
 /**
@@ -255,6 +270,7 @@ export type ExprModel =
           readonly k: 'bool';
           readonly value: boolean;
       }
+    /** @invariant integer.value: value contains only integers */
     | {
           readonly k: 'int';
           readonly value: number;
@@ -476,6 +492,16 @@ export function equalExprModel(a: ExprModel, b: ExprModel): boolean {
 }
 
 /**
+ * The invariants of ExprModel (those of the variant a value is in) that a value violates; empty when it holds them all.
+ * @see contexts/modeling/model/expressions.dt:26
+ */
+export function checkExprModel(exprModel: ExprModel): readonly 'integer.value'[] {
+    const violated: 'integer.value'[] = [];
+    if (exprModel.k === 'int' && !Number.isInteger(exprModel.value)) violated.push('integer.value');
+    return violated;
+}
+
+/**
  * A model: its bounded contexts and their elements, in declaration order.
  * @see contexts/modeling/model/model.dt:3
  */
@@ -579,7 +605,10 @@ export type PrimitiveName = 'String' | 'Int' | 'Decimal' | 'Bool' | 'Timestamp' 
  * @see contexts/modeling/model/model.dt:48
  */
 export type ElementModel =
-    /** `id X: T { … }`: a domain primitive that identifies an aggregate or entity. */
+    /**
+     * `id X: T { … }`: a domain primitive that identifies an aggregate or entity.
+     * @invariant integer.scale: scale contains only integers
+     */
     | {
           readonly kind: 'id';
           readonly id: ElementId;
@@ -592,7 +621,10 @@ export type ElementModel =
           readonly scale?: number;
           readonly invariants: readonly InvariantModel[];
       }
-    /** `primitive X: T { … }`: a single value wrapping a primitive type, with invariants on `value`. */
+    /**
+     * `primitive X: T { … }`: a single value wrapping a primitive type, with invariants on `value`.
+     * @invariant integer.scale: scale contains only integers
+     */
     | {
           readonly kind: 'primitive';
           readonly id: ElementId;
@@ -791,6 +823,17 @@ export function equalElementModel(a: ElementModel, b: ElementModel): boolean {
 }
 
 /**
+ * The invariants of ElementModel (those of the variant a value is in) that a value violates; empty when it holds them all.
+ * @see contexts/modeling/model/model.dt:48
+ */
+export function checkElementModel(elementModel: ElementModel): readonly 'integer.scale'[] {
+    const violated: 'integer.scale'[] = [];
+    if (elementModel.kind === 'id' && elementModel.scale !== undefined && !Number.isInteger(elementModel.scale)) violated.push('integer.scale');
+    if (elementModel.kind === 'primitive' && elementModel.scale !== undefined && !Number.isInteger(elementModel.scale)) violated.push('integer.scale');
+    return violated;
+}
+
+/**
  * A value of an enum, with its Japanese name.
  * @see contexts/modeling/model/model.dt:192
  */
@@ -813,7 +856,10 @@ export function equalEnumValueModel(a: EnumValueModel, b: EnumValueModel): boole
  * @see contexts/modeling/model/model.dt:198
  */
 export type TypeExpr =
-    /** `scale`: the digits after the point of a `Decimal(n)`, absent when not declared. */
+    /**
+     * `scale`: the digits after the point of a `Decimal(n)`, absent when not declared.
+     * @invariant integer.scale: scale contains only integers
+     */
     | {
           readonly kind: 'primitive';
           readonly name: PrimitiveName;
@@ -846,6 +892,16 @@ export function equalTypeExpr(a: TypeExpr, b: TypeExpr): boolean {
         return a.ref === y.ref && a.text === y.text && sameOptional(a.target, y.target, ($94: string, $95: string) => $94 === $95);
     }
     return true;
+}
+
+/**
+ * The invariants of TypeExpr (those of the variant a value is in) that a value violates; empty when it holds them all.
+ * @see contexts/modeling/model/model.dt:198
+ */
+export function checkTypeExpr(typeExpr: TypeExpr): readonly 'integer.scale'[] {
+    const violated: 'integer.scale'[] = [];
+    if (typeExpr.kind === 'primitive' && typeExpr.scale !== undefined && !Number.isInteger(typeExpr.scale)) violated.push('integer.scale');
+    return violated;
 }
 
 /**
@@ -1186,6 +1242,8 @@ export function equalOutcomePatternModel(a: OutcomePatternModel, b: OutcomePatte
 /**
  * An entry of `emits`: the command emits `event` as often as its multiplicity says (once without one), for the
  * outcomes that match `when` (every outcome without it). On failure it emits nothing.
+ * @invariant integer.lower: lower contains only integers
+ * @invariant integer.upper: upper contains only integers
  * @see contexts/modeling/model/model.dt:358
  */
 export interface EmitModel {
@@ -1208,6 +1266,17 @@ export interface EmitModel {
 export function equalEmitModel(a: EmitModel, b: EmitModel): boolean {
     if (a === b) return true;
     return a.event === b.event && a.cardinality === b.cardinality && a.multiplicity === b.multiplicity && a.lower === b.lower && sameOptional(a.upper, b.upper, ($152: number, $153: number) => $152 === $153) && sameOptional(a.when, b.when, equalOutcomePatternModel);
+}
+
+/**
+ * The invariants of EmitModel that a value violates, in declaration order; empty when it holds them all.
+ * @see contexts/modeling/model/model.dt:358
+ */
+export function checkEmitModel(emitModel: EmitModel): readonly ('integer.lower' | 'integer.upper')[] {
+    const violated: ('integer.lower' | 'integer.upper')[] = [];
+    if (!Number.isInteger(emitModel.lower)) violated.push('integer.lower');
+    if (emitModel.upper !== undefined && !Number.isInteger(emitModel.upper)) violated.push('integer.upper');
+    return violated;
 }
 
 /**
@@ -1340,7 +1409,13 @@ export type SemanticProvenanceKind = 'parameter' | 'explicitAssignment' | 'carri
 /** @see contexts/modeling/model/semantic.dt:62 */
 export type SemanticSelectKind = 'executable' | 'naturalLanguage' | 'externalCheck' | 'absent';
 
-/** @see contexts/modeling/model/semantic.dt:64 */
+/**
+ * @invariant integer.startLine: startLine contains only integers
+ * @invariant integer.startColumn: startColumn contains only integers
+ * @invariant integer.endLine: endLine contains only integers
+ * @invariant integer.endColumn: endColumn contains only integers
+ * @see contexts/modeling/model/semantic.dt:64
+ */
 export interface SemanticSpan {
     readonly file: string;
     readonly startLine: number;
@@ -1358,7 +1433,23 @@ export function equalSemanticSpan(a: SemanticSpan, b: SemanticSpan): boolean {
     return a.file === b.file && a.startLine === b.startLine && a.startColumn === b.startColumn && a.endLine === b.endLine && a.endColumn === b.endColumn;
 }
 
-/** @see contexts/modeling/model/semantic.dt:72 */
+/**
+ * The invariants of SemanticSpan that a value violates, in declaration order; empty when it holds them all.
+ * @see contexts/modeling/model/semantic.dt:64
+ */
+export function checkSemanticSpan(semanticSpan: SemanticSpan): readonly ('integer.startLine' | 'integer.startColumn' | 'integer.endLine' | 'integer.endColumn')[] {
+    const violated: ('integer.startLine' | 'integer.startColumn' | 'integer.endLine' | 'integer.endColumn')[] = [];
+    if (!Number.isInteger(semanticSpan.startLine)) violated.push('integer.startLine');
+    if (!Number.isInteger(semanticSpan.startColumn)) violated.push('integer.startColumn');
+    if (!Number.isInteger(semanticSpan.endLine)) violated.push('integer.endLine');
+    if (!Number.isInteger(semanticSpan.endColumn)) violated.push('integer.endColumn');
+    return violated;
+}
+
+/**
+ * @invariant integer.scale: scale contains only integers
+ * @see contexts/modeling/model/semantic.dt:72
+ */
 export interface SemanticType {
     readonly name: string;
     readonly cardinality: SemanticCardinality;
@@ -1374,6 +1465,16 @@ export interface SemanticType {
 export function equalSemanticType(a: SemanticType, b: SemanticType): boolean {
     if (a === b) return true;
     return a.name === b.name && a.cardinality === b.cardinality && a.tag === b.tag && sameOptional(a.scale, b.scale, ($168: number, $169: number) => $168 === $169);
+}
+
+/**
+ * The invariants of SemanticType that a value violates, in declaration order; empty when it holds them all.
+ * @see contexts/modeling/model/semantic.dt:72
+ */
+export function checkSemanticType(semanticType: SemanticType): readonly 'integer.scale'[] {
+    const violated: 'integer.scale'[] = [];
+    if (semanticType.scale !== undefined && !Number.isInteger(semanticType.scale)) violated.push('integer.scale');
+    return violated;
 }
 
 /** @see contexts/modeling/model/semantic.dt:80 */
@@ -1658,6 +1759,7 @@ export function equalSemanticAggregate(a: SemanticAggregate, b: SemanticAggregat
 
 /**
  * @internal Beta Semantic IR; its shape has no compatibility promise before 1.0.
+ * @invariant integer.version: version contains only integers
  * @see contexts/modeling/model/semantic.dt:210
  */
 export interface SemanticIR {
@@ -1681,4 +1783,14 @@ export interface SemanticIR {
 export function equalSemanticIR(a: SemanticIR, b: SemanticIR): boolean {
     if (a === b) return true;
     return a.version === b.version && sameList(a.declarations, b.declarations, equalSemanticDeclaration) && sameList(a.expressions, b.expressions, equalSemanticExpression) && sameList(a.scopes, b.scopes, equalSemanticScopeFact) && sameList(a.presence, b.presence, equalSemanticPresenceFact) && sameList(a.aggregates, b.aggregates, equalSemanticAggregate) && sameList(a.obligations, b.obligations, equalSemanticObligation) && sameList(a.unspecified, b.unspecified, equalSemanticUnspecified) && sameList(a.provenance, b.provenance, equalSemanticProvenance) && sameList(a.cycles, b.cycles, equalSemanticValueCycle);
+}
+
+/**
+ * The invariants of SemanticIR that a value violates, in declaration order; empty when it holds them all.
+ * @see contexts/modeling/model/semantic.dt:210
+ */
+export function checkSemanticIR(semanticIR: SemanticIR): readonly 'integer.version'[] {
+    const violated: 'integer.version'[] = [];
+    if (!Number.isInteger(semanticIR.version)) violated.push('integer.version');
+    return violated;
 }

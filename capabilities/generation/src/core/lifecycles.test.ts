@@ -330,7 +330,7 @@ test('named requirement and choice expressions resolve fields of their source st
     const files = generateFromAnalysis(result);
     const code = files.find((f) => f.path === 'X.ts')!.content;
     expect(code).toContain('checkFinishRunRequires(run: RunningRun, params: FinishRunParams)');
-    expect(code).toContain('checkFinishRunChoice(checks: FinishRunChoiceChecks): (run: RunningRun, params: FinishRunParams)');
+    expect(code).toContain('checkFinishRunChoice(_checks: FinishRunChoiceChecks): (run: RunningRun, params: FinishRunParams)');
     expect(code).toContain('params.resultRevision === run.baseRevision');
     const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-state-expression-'));
     try {

@@ -390,6 +390,81 @@ describe('postcondition checks in the generated TypeScript', () => {
     });
 });
 
+test('generated ensures compare scalar fields after literal and conditional changes', async () => {
+    const model = await check({
+        'literal.dt': `context Literal {
+  id ItemId: UUID
+  enum Color { Red Blue Green }
+  aggregate Item {
+    id: ItemId
+    x: String
+    y: String
+    count: Int
+    flag: Bool
+    color: Color
+    note: String?
+    initial Ready
+    state Ready
+    command change(note: String?, chooseBlue: Bool) {
+      outcome changed: Ready -> Ready
+        changes x = "a", y = "b", count = 1, flag = true, color = chooseBlue ? Color.Blue : Color.Green, note = note
+        ensures {
+          after.x != after.y && after.color != Color.Red &&
+          (after.x == "b" || after.x != "c" || after.count == 2 || after.count != 3 || false == after.flag)
+        }
+    }
+  }
+}`,
+    });
+    expect(model.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-literal-ensures-'));
+    try {
+        const files = generateFromAnalysis(model);
+        for (const file of files) {
+            const target = path.join(dir, file.path);
+            await mkdir(path.dirname(target), { recursive: true });
+            await writeFile(target, file.content);
+        }
+        const source = files.find((file) => file.path === 'Literal.ts')!.content;
+        expect(source).toContain('(value.changed.aggregate.x as string) === (value.changed.aggregate.y as string)');
+        expect(source).toContain("(value.changed.aggregate.color as Color) === 'Red'");
+        expect(source).toContain("(value.changed.aggregate.x as string) === 'b'");
+        expect(source).toContain('(value.changed.aggregate.count as number) === 2');
+        expect(source).toContain('(value.changed.aggregate.count as number) === 3');
+        expect(source).toContain('false === (value.changed.aggregate.flag as boolean)');
+        const { checkChangeItemEnsures } = await import(path.join(dir, 'Literal.ts'));
+        const item = { state: 'Ready', id: CART, x: 'a', y: 'b', count: 1, flag: true, color: 'Blue' };
+        expect(checkChangeItemEnsures(item, { chooseBlue: true }, { changed: { aggregate: item, events: {} } })).toBeUndefined();
+        expect(checkChangeItemEnsures(item, { chooseBlue: true }, { changed: { aggregate: { ...item, note: 'undefined' }, events: {} } })).toMatchObject({
+            kind: 'changes',
+            field: 'note',
+        });
+        const r = Bun.spawnSync(
+            [
+                process.execPath,
+                TSC,
+                '--noEmit',
+                '--strict',
+                '--noUnusedParameters',
+                '--target',
+                'ES2023',
+                '--module',
+                'preserve',
+                '--moduleResolution',
+                'bundler',
+                '--lib',
+                'ES2023,DOM',
+                ...files.map((file) => file.path),
+            ],
+            { cwd: dir },
+        );
+        expect(r.stdout.toString() + r.stderr.toString()).toBe('');
+        expect(r.exitCode).toBe(0);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
 const CART = '00000000-0000-4000-8000-000000000001';
 const OTHER = '00000000-0000-4000-8000-000000000009';
 const SITE = '00000000-0000-4000-8000-000000000003';

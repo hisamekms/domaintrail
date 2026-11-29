@@ -391,7 +391,7 @@ context Sales {
   `references name: IdType -> Aggregate` (other aggregates, by ID only). Entities are owned by exactly one aggregate.
   An ID is held by its ID type: a `customerId: String` (or `UUID`) while `CustomerId` or `Customer` exists is a warning
   (M027).
-- Primitive types: `String`, `Int`, `Decimal`, `Bool`, `UUID`, `Timestamp` (an instant), `Date`, `Time`, `YearMonth`
+- Primitive types: `String`, `Int` (integers only), `Decimal`, `Bool`, `UUID`, `Timestamp` (an instant), `Date`, `Time`, `YearMonth`
   (no time zone; see [Dates and times](#dates-and-times)).
 - Multiplicity after the type: `?` (also `[0..1]`, which `dt fmt` writes as `?`), `[0..*]`, `[1..*]`, `[n..m]`.
 - Aggregate members: fields, `invariant`, `state` (with its own fields and invariants), `command`, `kind` (with its own
@@ -446,6 +446,9 @@ context Sales {
   version. Its constructor checks it as the invariant `uuid`, before those declared, so `makeOrderId('order-1')` is an
   `InvalidOrderId`; an invariant of its own cannot be named `uuid` (M002). A plain field or parameter of type `UUID` is
   a `string`, unchecked.
+- An ID or domain primitive on `Int` checks the generated invariant `integer` before those declared. M002 reserves
+  that name for the generated check. Inline `Int` fields have `integer.<field>` checks that also cover optional and
+  repeated values. Transition validation checks inline `Int` parameters and emitted event fields too.
 - The generated code includes the constructor: `makeQuantity` checks the invariants and returns the first one
   violated (`makeSkuWith(checks)` when an invariant has no expression); see [Generated checks](#generated-checks).
 
@@ -2264,11 +2267,11 @@ the string's `length`, Decimals (carried as strings) and Ints compared as number
 
 | Generated | For | Returns |
 |---|---|---|
-| `check<Name>(value)` | a domain primitive with invariants or on `UUID` | the violated invariants, in declaration order after `uuid` (empty: valid) |
-| `make<Name>` | every domain primitive and ID | implements `Make<Name>`: `Invalid<Name>` with the **first** violated invariant (on `UUID`, `uuid` when the value is not a UUID) |
-| `check<Name>(x)` | a value object, entity or union with invariants (a union: those of its variant) | the violated invariants |
-| `check<State><Aggregate>(x)`, `check<Aggregate>(x)` | an aggregate with invariants | per state, the aggregate's and the state's violated invariants; `check<Aggregate>` for any state |
-| `check<Aggregate>Common(x)` | every aggregate with states, also without invariants | the aggregate's own violated invariants, once (the check of each state reports them first) |
+| `check<Name>(value)` | an ID or domain primitive with declared invariants or based on `Int` or `UUID` | violated invariants in declaration order after the built-in `integer` or `uuid` check, when applicable |
+| `make<Name>` | every domain primitive and ID | implements `Make<Name>`. Returns a `Result` for types with declared or built-in invariants. `Invalid<Name>` carries the first violated invariant, including `integer` or `uuid` when applicable. Other constructors return the value itself |
+| `check<Name>(x)` | a value object, entity or union with invariants or inline `Int` fields | the violated invariants, including `integer.<field>` entries. A union checks the active variant |
+| `check<State><Aggregate>(x)`, `check<Aggregate>(x)` | an aggregate with invariants or inline `Int` fields | the violated invariants for the applicable state and kind, including `integer.<field>` entries |
+| `check<Aggregate>Common(x)` | every aggregate with states or kinds | the violated invariants of the common part, including its `integer.<field>` entries. Each state or kind check reports these first |
 | `check<Command>Requires(aggregate, params)` | a command with requirements (a factory: `(params)`) | the name of the first requirement that does not hold, or `undefined`; it takes the command's parameters object as it is |
 | `check<Command>Ensures(aggregate, params, value)` | a command with a postcondition (a factory: `(params, value)`; without parameters, no `params`) | the first `Postcondition` its success value `value` violates, or `undefined` (see below) |
 | `equal<Name>(a, b)` | every value object, entity and union | the equality of `==`, `unique` and `contains` |
@@ -4069,7 +4072,7 @@ storming](#diagnostics-of-a-storming).
 |---|---|
 | SYNTAX | lexer / parser errors (in `.dt` and `.dtes` files) |
 | M001 | types, aggregates and names in invariants and requirements resolve; `this` is not in scope in contracts, and `emitted` is only in `ensures`; an event read through `emitted` must be available in that branch (the hint lists readable events and emitting transitions/outcomes); the aggregate's fields are read by name, not as `this.x` |
-| M002 | names are unique in their scope (also across files of one context; a function among the functions and the elements of its context, and its parameters); a type on `UUID` declares no invariant named `uuid`, the generated one |
+| M002 | names are unique in their scope (also across files of one context; a function among the functions and the elements of its context, and its parameters); types based on `UUID` and `Int` reserve their generated invariant names `uuid` and `integer`, respectively |
 | M003 | an entity is owned by exactly one aggregate (warning when owned by none) |
 | M004 | no ownership across aggregate boundaries (entities need `owns`, aggregates need `references`, …) |
 | M005 | a reference's ID type matches the identity of the target aggregate |

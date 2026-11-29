@@ -54,6 +54,34 @@ function scramble(text: string): string {
 }
 
 describe('formatDomain', () => {
+    test('keeps spaces around conditional operators in every expression context', () => {
+        const input = `context T {
+  id ItemId: UUID
+  error Bad
+  function choose(flag: Bool): String { flag?"a":flag?"b":"c" }
+  aggregate Item {
+    id: ItemId
+    x: String
+    invariant valid { true?x=="a":x=="b" }
+    command change(flag: Bool) {
+      requires allowed { flag?x=="a":x=="b" } else Bad
+      outcome changed: Ready -> Ready
+        changes x=flag?"a":"b"
+        ensures { flag?after.x=="a":after.x=="b" }
+    }
+    state Ready
+  }
+}
+`;
+        const once = formatDomain(input);
+        expect(once).toContain('flag ? "a" : flag ? "b" : "c"');
+        expect(once).toContain('true ? x == "a" : x == "b"');
+        expect(once).toContain('flag ? x == "a" : x == "b"');
+        expect(once).toContain('x = flag ? "a" : "b"');
+        expect(once).toContain('flag ? after.x == "a" : after.x == "b"');
+        expect(formatDomain(once)).toBe(once);
+    });
+
     test('the guide examples and examples/shop are formatted', async () => {
         for (const [name, text] of Object.entries({ ...guideFiles(), ...(await shopFiles()) })) {
             expect(`${name}\n${formatDomain(text)}`).toBe(`${name}\n${text}`);

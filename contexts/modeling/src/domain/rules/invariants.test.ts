@@ -98,6 +98,24 @@ describe('invariant types', () => {
         const a = await model('', '', 'value Range { lo: Int hi: Int invariant ordered { lo <= hi } invariant bad { lo } }');
         expect(codes(a)).toEqual(['M008']);
     });
+
+    test('match (this) is only available in aggregate requires and invariants', async () => {
+        const a = await checkSales(`
+  id EntityId: UUID
+  entity Entity { id: EntityId invariant self { match (this) { A => true } } }
+  value Value { n: Int invariant self { match (this) { A => true } } }
+`);
+        expect(only(a, 'M001').map((d) => [d.message, d.hint])).toEqual([
+            [
+                "'this' is the aggregate: it is only in scope in its invariants, its commands' 'requires' and 'select', as a 'match' subject or a function's argument.",
+                undefined,
+            ],
+            [
+                "'this' is the aggregate: it is only in scope in its invariants, its commands' 'requires' and 'select', as a 'match' subject or a function's argument.",
+                undefined,
+            ],
+        ]);
+    });
 });
 
 describe('unique and contains', () => {

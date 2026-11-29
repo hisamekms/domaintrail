@@ -139,8 +139,9 @@ describe('functions of the aggregate in the generated TypeScript', () => {
         const code = await generated();
         expect(fn(code, 'checkOrderCommon')).toBe(
             [
-                "export function checkOrderCommon(order: Order): readonly 'closedHasNoTotal'[] {",
-                "    const violated: 'closedHasNoTotal'[] = [];",
+                "export function checkOrderCommon(order: Order): readonly ('integer.total' | 'closedHasNoTotal')[] {",
+                "    const violated: ('integer.total' | 'closedHasNoTotal')[] = [];",
+                "    if (!Number.isInteger(order.total)) violated.push('integer.total');",
                 "    if (!(isOpen(order) || (order.total === 0))) violated.push('closedHasNoTotal');",
                 '    return violated;',
                 '}',
@@ -280,7 +281,7 @@ describe('functions of the aggregate: the generated code type-checks and runs', 
         }
         expect(thrown).toBeInstanceOf(Error);
         expect((thrown as Error).message).toBe(
-            'DomainTrail postcondition violated: Shop.Order:cancel->cancelled.changes.reason: reason = openTotal(before, at) > 0? why: "empty"',
+            'DomainTrail postcondition violated: Shop.Order:cancel->cancelled.changes.reason: reason = openTotal(before, at) > 0 ? why : "empty"',
         );
     });
 });

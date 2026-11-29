@@ -34,6 +34,7 @@ import {
     declaredChecksName,
     declaredRequiresName,
     hasDeclared,
+    primitiveInvariantNames,
     primitiveInvariants,
     quote,
     requiresName,
@@ -465,7 +466,7 @@ class TestsEmitter {
                 case 'primitive': {
                     const raw = `testing.collide(testing.cast<${this.type(el.name)}>(testing.base('${el.base}', ${literal(hintsOf(el.invariants, this.irIndex))})), seed)`;
                     const invs = primitiveInvariants(el);
-                    add(el.name, valid(el.name, raw, invs.length ? this.holds(el.name, el.name, invs) : undefined));
+                    add(el.name, valid(el.name, raw, invs.length || el.base === 'Int' ? this.holds(el.name, el.name, invs) : undefined));
                     break;
                 }
                 case 'verified': {
@@ -609,14 +610,15 @@ class TestsEmitter {
 
     private primitiveCase(p: DomainPrimitive): string {
         const invs = primitiveInvariants(p);
+        const names = primitiveInvariantNames(p);
         const declared = invs.filter((i) => !i.expr).map((i) => `'${i.name}'`);
-        const check = !invs.length ? '() => () => []' : declared.length ? `${this.ctx}.${checkWithName(p.name)}` : `() => ${this.ctx}.${checkName(p.name)}`;
+        const check = !names.length ? '() => () => []' : declared.length ? `${this.ctx}.${checkWithName(p.name)}` : `() => ${this.ctx}.${checkName(p.name)}`;
         return [
             `...(impl.make.${p.name} ? testing.primitiveCases({`,
             `    type: '${this.ctx}.${p.name}',`,
             `    base: '${p.base}',`,
             `    hints: ${literal(hintsOf(p.invariants, this.irIndex))},`,
-            `    invariants: [${invs.map((i) => `'${i.name}'`).join(', ')}],`,
+            `    invariants: [${names.map((name) => `'${name}'`).join(', ')}],`,
             `    declared: [${declared.join(', ')}],`,
             `    check: ${check},`,
             `    make: impl.make.${p.name},`,
