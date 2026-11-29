@@ -10,7 +10,8 @@ test('the generated purity rules report no domain violations', () => {
     if (!oxlint) throw new Error(`oxlint executable not found; tried ${candidates.join(', ')}`);
     const result = Bun.spawnSync([oxlint, '--config', path.join(root, '.oxlintrc.json'), path.join(root, 'src/domain'), '--deny-warnings'], { cwd: root });
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString() + result.stderr.toString()).toBe('');
+    // oxlint prints a summary line when stdout is not a terminal (CI); no finding (file:line:col) may appear
+    expect(result.stdout.toString() + result.stderr.toString()).not.toMatch(/\.ts:\d+:\d+/);
 
     const temp = mkdtempSync(path.join(os.tmpdir(), 'domaintrail-shop-purity-'));
     try {
