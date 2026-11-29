@@ -861,6 +861,7 @@ describe('generated Order model against bound decisions', () => {
                             {
                                 property: 'rejections',
                                 seed,
+                                endOnFailure: true,
                                 ...(deepCase
                                     ? { runs: name.startsWith('addItem when Confirmed') ? 100 : 20, maxCommands: 30 }
                                     : { runs: runs ?? 20, maxCommands: 12 }),

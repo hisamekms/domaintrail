@@ -118,8 +118,8 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   runs reachable command sequences; `rejections` injects an invalid command into a generated prefix. Both properties
   shrink variable-length command descriptors, report the property seed and replay path in `ModelBasedError.mbt`, and
   accept `{ property, seed, path }` to replay a failure. `weights` controls command selection and weight `0` disables
-  a command. Run details report successful transition steps and how often availability or requirements rejected
-  candidates.
+  a command. `endOnFailure: true` skips shrinking for kill-only checks and reports the first failing case. Run details
+  report successful transition steps and how often availability or requirements rejected candidates.
 - Coverage in `ModelBasedReport` distinguishes `verified`, `failed`, `unverified`, and `unreachable` transitions,
   outcomes, and stable check IDs. Requires checks count held and enforced evidence; outcome checks count evaluation for
   the observed branch, choices count when evaluated for a declared outcome, and invariants count on resulting

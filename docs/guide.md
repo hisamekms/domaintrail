@@ -2463,6 +2463,9 @@ arbitrary, so replay uses the seed and path unchanged. Selection is uniform by d
 `weights: { addItem: 8 }` to favor a self-loop command when useful states require many repetitions; unspecified weights
 are 1 and a weight of 0 disables that command in generated steps. Uniform choice makes states that need many repeats
 unlikely. Weights apply to both properties and are included in `onRunDetails`; supply the same options to replay a run.
+By default, fast-check shrinks a failing case to a smaller counterexample. Set `endOnFailure: true` to stop at the first
+failure without shrinking; this is useful for mutation checks that only need to establish that a defect is detected.
+The reported failing case may be longer, and its replay path refers to that unshrunk case.
 Params are drawn deterministically from
 each command's generated arbitrary, so the same seed and replay path reconstruct the same run. Creates are ordinary
 prefix commands: every create command is considered, and its own params arbitrary supplies its factory input. A create

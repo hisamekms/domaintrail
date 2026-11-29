@@ -160,6 +160,8 @@ export interface ModelBasedSpec<
 
 export interface ModelBasedOptions extends RunOptions {
     readonly maxCommands?: number;
+    /** Stop after the first failing generated case instead of shrinking it. Useful for kill-only mutation checks. */
+    readonly endOnFailure?: boolean;
     /** Relative command-selection weights. Defaults to 1; zero omits a command from generated steps. */
     readonly weights?: Readonly<Partial<Record<string, number>>>;
     /** fast-check replay path from a previous failure, paired with its seed. */
@@ -1012,6 +1014,7 @@ export async function modelBased<
                         seed: propertySeed,
                         ...(options.property === property && options.path !== undefined ? { path: options.path } : {}),
                         numRuns: options.runs ?? (property === 'rejections' ? Math.round(DEFAULT_RUNS * 1.5) : DEFAULT_RUNS),
+                        ...(options.endOnFailure ? { endOnFailure: true } : {}),
                         includeErrorInReport: true,
                     },
                 );
