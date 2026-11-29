@@ -43,10 +43,11 @@ export function createGeneratedOutput(
  * `foreignFiles`).
  */
 async function replace(root: string, files: readonly GeneratedFile[], marker: string, manifest: string): Promise<{ recorded: boolean; manifest: string }> {
-    const outDirs = [...new Set(files.map((f) => path.dirname(f.file)))];
+    const outDirs = [...new Set(files.filter((f) => f.path.endsWith('.ts')).map((f) => path.dirname(f.file)))];
     const previous = await readManifest(manifest);
     await removeStale(root, previous, new Set(files.map((f) => f.file)), marker);
     for (const dir of outDirs) await cleanGenerated(dir, marker);
+    for (const f of files) await mkdir(path.dirname(f.file), { recursive: true });
     for (const f of files) await writeNew(f.file, f.content);
     const recorded = await writeManifest(
         manifest,
@@ -105,7 +106,7 @@ async function writeNew(file: string, content: string, mode?: number): Promise<v
 async function cleanGenerated(outDir: string, marker: string): Promise<void> {
     await mkdir(outDir, { recursive: true });
     for (const entry of await readdir(outDir, { withFileTypes: true })) {
-        if (!entry.isFile() || !entry.name.endsWith('.ts')) continue;
+        if (!entry.isFile() || !(entry.name.endsWith('.ts') || entry.name === 'oxlint.domain.json')) continue;
         const file = path.join(outDir, entry.name);
         if ((await readFile(file, 'utf8')).startsWith(marker)) await rm(file);
     }
@@ -148,7 +149,8 @@ async function writeManifest(target: string, files: string[]): Promise<boolean> 
 async function removeStale(root: string, previous: string[], written: Set<string>, marker: string): Promise<void> {
     for (const rel of previous) {
         const file = path.resolve(root, rel);
-        if (written.has(file) || !file.endsWith('.ts') || !staysInside(rel) || !isInside(root, file)) continue;
+        if (written.has(file) || !(file.endsWith('.ts') || path.basename(file) === 'oxlint.domain.json') || !staysInside(rel) || !isInside(root, file))
+            continue;
         const dir = path.dirname(file);
         if (await symlinkOnPath(root, dir)) continue;
         const stat = await lstat(file).catch(() => undefined);

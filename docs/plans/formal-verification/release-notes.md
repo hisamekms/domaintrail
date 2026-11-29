@@ -125,6 +125,10 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Added
 
+- Opt-in generated domain purity lint (ADR 0047): set `generate.ts.domain`, run `dt generate ts`, then extend
+  `<generate.ts.out>/oxlint.domain.json` from the project's oxlint config. It checks the selected files for effectful
+  imports, clock/randomness/I/O globals and unsafe type assertions.
+
 - Model-based aggregate tests use generated specs and an adapter to exercise implementations. The `sequences` property
   runs reachable command sequences; `rejections` injects an invalid command into a generated prefix. Both properties
   shrink variable-length command descriptors, report the property seed and replay path in `ModelBasedError.mbt`, and
@@ -175,6 +179,10 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 - The Semantic IR gives `before` and `after` a `frame` symbol (they have no IR type).
 
 ## Upgrading
+
+- Domain purity lint is opt-in. To enable it, set `generate.ts.domain` to domain source glob(s), run `dt generate ts`
+  before linting, then extend the generated `oxlint.domain.json` from your oxlint config. The generated file is absent
+  until generation runs with a non-empty domain glob.
 
 - Regenerate generated TypeScript and contract tests with `dt generate ts` to refresh the model specs and their metadata.
 - **Bound command constructors (ADR 0046):** regenerate TypeScript and replace generic runtime calls with the

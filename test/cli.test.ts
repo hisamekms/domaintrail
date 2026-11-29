@@ -188,7 +188,11 @@ describe('--format json', () => {
         expect(json(ok)).toEqual({
             diagnostics: [],
             summary: { files: 8, errors: 0, warnings: 0 },
-            written: [path.relative(process.cwd(), path.join(dir, 'gen')), path.relative(process.cwd(), path.join(dir, 'gen', 'tests'))],
+            written: [
+                path.relative(process.cwd(), path.join(dir, 'gen')),
+                path.relative(process.cwd(), path.join(dir, 'gen', 'tests')),
+                path.relative(process.cwd(), path.join(dir, 'generated', 'domain')),
+            ],
         });
 
         const invalid = await run('-r', await invalidWorkspace(), 'generate', 'ts', '--format', 'json');
@@ -198,6 +202,17 @@ describe('--format json', () => {
         const target = await run('-r', dir, 'generate', 'js', '--format', 'json');
         expect(target.code).toBe(2);
         expect(json(target)).toEqual({ error: "Unknown target 'js'. Supported: ts" });
+    });
+
+    test('generate ts warns once when the domain glob includes generated output', async () => {
+        const dir = await tempCopyOfExamples();
+        dirs.push(dir);
+        const config = path.join(dir, 'domaintrail.jsonc');
+        const text = await readFile(config, 'utf8');
+        await writeFile(config, text.replace('src/domain/**/*.ts', 'generated/**/*.ts'));
+        const result = await run('-r', dir, 'generate', 'ts');
+        expect(result.code).toBe(0);
+        expect(result.err.filter((line) => line.startsWith('Warning: generate.ts.domain matches generated TypeScript output'))).toHaveLength(1);
     });
 
     test('an unknown format is a usage error', async () => {

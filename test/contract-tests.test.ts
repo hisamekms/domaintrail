@@ -487,7 +487,7 @@ describe('the shop example', () => {
         const r = Bun.spawnSync([process.execPath, 'test'], { cwd: shop });
         const output = r.stdout.toString() + r.stderr.toString();
         expect(output).toContain(' 0 fail');
-        expect(output).toMatch(/Ran \d+ tests across 4 files/);
+        expect(output).toMatch(/Ran \d+ tests across 5 files/);
         expect(r.exitCode).toBe(0);
         const demo = Bun.spawnSync([process.execPath, 'src/demo.ts'], { cwd: shop });
         expect(demo.stderr.toString()).toBe('');

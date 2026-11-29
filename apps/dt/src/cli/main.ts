@@ -16,8 +16,8 @@ import {
     migrateEntityComparisons,
 } from '@domaintrail/modeling';
 import { declarations, formatStorming, isStormingFile, migrateStorming, openGaps } from '@domaintrail/storming';
-import { generateTypeScript, policyModes, staysInside, targetCapabilityDiagnostics, testsWarnings } from '@domaintrail/generation';
-import { type Analysis, analyze } from '@domaintrail/analysis';
+import { domainLintConfig, generateTypeScript, policyModes, staysInside, targetCapabilityDiagnostics, testsWarnings } from '@domaintrail/generation';
+import { type Analysis, analyze, sourceMatcher } from '@domaintrail/analysis';
 import { compareDiagnostics, formatDiagnostic, jsonDiagnostic, type JsonDiagnostic } from '@domaintrail/kernel';
 import { JOURNEY_FILE, journeyDiagnostics, journeyNames } from '@domaintrail/collaboration';
 import { KNOWLEDGE_DIR, knowledgeDiagnostics, readKnowledgeFiles } from '@domaintrail/knowledge';
@@ -395,7 +395,10 @@ Type-check your own code against the output with \`tsc --noEmit\`. Without a lin
 
 Examples:
   dt generate ts
-  dt generate ts --out src/domain/generated`,
+  dt generate ts --out src/domain/generated
+
+Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.domain.json\` is written to the default
+\`generate.ts.out\` and ignores \`--out\`; extend it from your oxlint config and run \`dt generate ts\` before linting.`,
         )
         .action(async (target: string, opts: { out?: string; format: Format }) => {
             if (opts.format === 'json') report = {};
@@ -445,6 +448,17 @@ Examples:
                 }
             }
             const dirs = Object.fromEntries(contextNames(a.model).map((c) => [c, toPosix(path.relative(cfg.root, outOf(c)))]));
+            if (cfg.tsDomain?.length) {
+                const matchesDomain = sourceMatcher(cfg.tsDomain);
+                const generatedDirs = new Set([defaultOut, ...Object.values(dirs).map((dir) => path.resolve(cfg.root, dir))]);
+                const generatedPaths = [...generatedDirs].flatMap((dir) => [
+                    path.relative(cfg.root, path.join(dir, '_runtime.ts')),
+                    path.relative(cfg.root, path.join(dir, 'tests', '_register.ts')),
+                ]);
+                if (testsOut) generatedPaths.push(path.relative(cfg.root, path.join(testsOut, '_register.ts')));
+                if (generatedPaths.some(matchesDomain))
+                    io.err('Warning: generate.ts.domain matches generated TypeScript output; keep generated output outside the domain globs or ignore it.');
+            }
             const tests = testsOut
                 ? {
                       dir: toPosix(path.relative(cfg.root, testsOut)),
@@ -460,6 +474,12 @@ Examples:
                 ...f,
                 file: path.resolve(cfg.root, f.path),
             }));
+            if (cfg.tsDomain?.length)
+                files.push({
+                    ...domainLintConfig(cfg.tsDomain),
+                    path: toPosix(path.join(cfg.tsOut, 'oxlint.domain.json')),
+                    file: path.resolve(cfg.root, cfg.tsOut, 'oxlint.domain.json'),
+                });
             // Every directory written to, those the generator chose included (the contract tests of a context with a
             // `module`, in <its out>/tests), checked the same way before anything is written.
             for (const dir of new Set(files.map((f) => path.dirname(f.file)))) {

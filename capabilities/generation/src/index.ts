@@ -4,6 +4,7 @@
 
 // ---- use cases: the TypeScript generator -----------------------------------------------------------------------
 export { GENERATED_MARKER, generateTypeScript, type GeneratedFile, type PolicyMode } from './core/typescript.js';
+export { domainLintConfig } from './core/domain-lint.js';
 export { aggregateParamName } from './core/naming.js';
 // the warnings of `dt generate ts` about the contract tests' settings (a per-type depth of a type that is not recursive)
 export { testsWarnings, type TypeTestsOptions } from './core/tests.js';

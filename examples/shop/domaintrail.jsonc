@@ -8,6 +8,7 @@
     // with an adapter for bun:test (src/contract.test.ts)
     "ts": {
       "out": "generated/domain",
+      "domain": "src/domain/**/*.ts",
       // Billing's policies must be implemented (Billing.BillingPolicyHandlers), and the contract tests run them;
       // the other contexts keep the default, "optional"
       "contexts": { "Billing": { "policies": "required" } },
