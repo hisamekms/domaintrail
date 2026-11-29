@@ -1,10 +1,11 @@
+// oxlint-disable typescript/no-unsafe-type-assertion -- These tests deliberately create malformed transitions and specs to verify runtime guards.
 import { describe, expect, test } from 'bun:test';
 import * as fc from 'fast-check';
-import { ModelBasedError, modelBased, pureAdapter, type ModelAdapter, type ModelBasedOptions } from '../testing/index';
-import { Sales } from '../examples/shop/generated/domain/index';
-import { err } from '../examples/shop/generated/domain/_runtime';
-import * as SalesTests from '../examples/shop/generated/domain/tests/Sales';
-import { orderCommands } from '../examples/shop/src/domain/order-commands';
+import { ModelBasedError, modelBased, pureAdapter, type ModelAdapter, type ModelBasedOptions } from 'domaintrail/testing';
+import { Sales } from '../generated/domain/index.js';
+import { err } from '../generated/domain/_runtime.js';
+import { Sales as SalesTests } from '../generated/domain/tests/index.js';
+import { orderCommands } from './domain/order-commands.js';
 
 type Order = Sales.Order;
 type Id = Sales.Order['id'];
