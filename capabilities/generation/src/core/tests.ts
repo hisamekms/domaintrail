@@ -7,6 +7,7 @@ import type {
     ExprModel,
     FieldModel,
     InvariantModel,
+    OutcomeModel,
     PolicyElement,
     SemanticIR,
 } from '@domaintrail/modeling';
@@ -25,7 +26,7 @@ import {
     outcomesOfCommand,
     validStatesFor,
 } from '@domaintrail/modeling';
-import { hasEnsuresCheck, type DomainPrimitive } from './checks.js';
+import { hasEnsuresCheck, postconditionIds, postconditionIdsByOutcome, type DomainPrimitive } from './checks.js';
 import {
     aggregateInvariants,
     checkName,
@@ -822,9 +823,23 @@ class TestsEmitter {
         const params = agg.commands.map((c) => `${c.name}: ${c.params.length ? `${this.ctx}.${paramsTypeName(agg, c)}` : '{}'}`).join('; ');
         const validation = `validate${agg.name}Transition`;
         const checksType = `NonNullable<Parameters<typeof ${this.ctx}.${validation}>[1]>`;
+        const states = agg.states.map((state) => quote(state.name));
+        const invariantIds = aggregateInvariants(agg).map((invariant) => `${agg.id}:invariant:${invariant.name}`);
         const commands = agg.commands.map((c) => {
             const stem = commandStem(agg, c);
-            const reqs = c.legacy ? c.requires : [...c.requires, ...agg.kinds.flatMap((k) => kindCase(agg, k.name, c.name)?.requires ?? [])];
+            const requirements = c.legacy
+                ? c.requires.map((requirement) => ({ requirement, kind: undefined as string | undefined }))
+                : [
+                      ...c.requires.map((requirement) => ({ requirement, kind: undefined as string | undefined })),
+                      ...agg.kinds.flatMap(
+                          (kind) =>
+                              kindCase(agg, kind.name, c.name)?.requires.map((requirement) => ({
+                                  requirement: { ...requirement, name: `${kind.name}_${requirement.name}` },
+                                  kind: kind.name,
+                              })) ?? [],
+                      ),
+                  ];
+            const reqs = requirements.map(({ requirement }) => requirement);
             const external = reqs.some((r) => !r.expr);
             const args = [...(!c.factory ? ['aggregate'] : []), ...(c.params.length ? ['params'] : [])].join(', ');
             const req = reqs.length
@@ -847,7 +862,47 @@ class TestsEmitter {
                 c.factory && id && c.params.some((p) => p.name === id.name)
                     ? ` idFromParams: (params: ${this.ctx}.${paramsTypeName(agg, c)}) => params.${id.name},`
                     : '';
-            return `${c.name}: { create: ${c.factory}, params: ${paramsArb}, available: (aggregate) => ${availability},${createId}${reqs.length ? ` requires: (aggregate, ${c.params.length ? 'params' : '_params'}, ${external ? 'checks' : '_checks'}) => ${external ? `checks === undefined ? undefined : ${requirement}` : requirement},` : ''} },`;
+            const commandOutcomes: (OutcomeModel & { readonly kind?: string })[] =
+                agg.kinds.length && !c.legacy
+                    ? commandKinds(agg, c).flatMap((kind) => applicableOutcomes(agg, c, kind).map((outcome) => ({ ...outcome, kind })))
+                    : outcomesOfCommand(c, agg.states.length > 0);
+            const uniqueOutcomes = commandOutcomes.filter(
+                (outcome, index, all) =>
+                    all.findIndex((candidate) => candidate.name === outcome.name && candidate.to === outcome.to && candidate.kind === outcome.kind) === index,
+            );
+            const resultKey = (outcome: (typeof uniqueOutcomes)[number]): string => (!agg.states.length && outcome.name === '*' ? agg.name : outcome.name);
+            const sourceStates = [...new Set(commandOutcomes.flatMap((outcome) => outcome.from))];
+            const requirementIds = requirements.map(({ requirement }) => `${agg.id}:${c.name}:requires:${requirement.name}`);
+            const choiceIds = !c.legacy && uniqueOutcomes.length ? [c.name] : [];
+            const ensuresIds = postconditionIds(agg, c);
+            const outcomeEnsuresIds = postconditionIdsByOutcome(agg, c);
+            const metadata = `kind: '${c.factory ? 'create' : 'transition'}', sourceStates: [${sourceStates.map(quote).join(', ')}], outcomes: [${uniqueOutcomes
+                .map((outcome) => {
+                    const from = [
+                        ...new Set(
+                            commandOutcomes
+                                .filter((candidate) => candidate.name === outcome.name && candidate.to === outcome.to && candidate.kind === outcome.kind)
+                                .flatMap((candidate) => candidate.from),
+                        ),
+                    ];
+                    const branchIds = outcomeEnsuresIds.get(`${outcome.kind ?? ''}\0${outcome.name}\0${outcome.to ?? ''}`) ?? [];
+                    const branchRequirementIds = requirements
+                        .filter(({ kind }) => kind === undefined || kind === outcome.kind)
+                        .map(({ requirement }) => `${agg.id}:${c.name}:requires:${requirement.name}`);
+                    const branchInvariantIds = aggregateInvariants(agg)
+                        .filter(
+                            (invariant) =>
+                                agg.invariants.includes(invariant) ||
+                                (outcome.to !== undefined && agg.states.find((state) => state.name === outcome.to)?.invariants.includes(invariant)) ||
+                                (outcome.kind !== undefined && agg.kinds.find((kind) => kind.name === outcome.kind)?.invariants.includes(invariant)),
+                        )
+                        .map((invariant) => `${agg.id}:invariant:${invariant.name}`);
+                    return `{ name: ${quote(resultKey(outcome))},${outcome.kind ? ` kind: ${quote(outcome.kind)},` : ''}${outcome.to ? ` targetState: ${quote(outcome.to)},` : ''} sourceStates: [${from.map(quote).join(', ')}], checkIds: { requires: [${branchRequirementIds.map(quote).join(', ')}], ensures: [${branchIds.map(quote).join(', ')}], invariant: [${branchInvariantIds.map(quote).join(', ')}] } }`;
+                })
+                .join(
+                    ', ',
+                )}], checkIds: { requires: [${requirementIds.map(quote).join(', ')}], choice: [${choiceIds.map(quote).join(', ')}], ensures: [${ensuresIds.map(quote).join(', ')}], invariant: [${invariantIds.map(quote).join(', ')}] },`;
+            return `${c.name}: { create: ${c.factory}, ${metadata} params: ${paramsArb}, available: (aggregate) => ${availability},${createId}${reqs.length ? ` requires: (aggregate, ${c.params.length ? 'params' : '_params'}, ${external ? 'checks' : '_checks'}) => ${external ? `checks === undefined ? undefined : ${requirement}` : requirement},` : ''} },`;
         });
         const external =
             agg.commands.some((c) =>
@@ -868,6 +923,8 @@ class TestsEmitter {
             `/** Model-based transition spec for ${agg.name}, composed from the generated contracts and arbitraries. */`,
             `export const ${agg.name}ModelSpec: testing.ModelBasedSpec<${this.ctx}.${agg.name}, ${this.ctx}.${agg.name}['id'], ReturnType<typeof ${this.ctx}.${validation}>, { ${params} }, ${checksType}, ${this.ctx}.${agg.name}Transition> = {`,
             `    aggregate: '${this.ctx}.${agg.name}',`,
+            `    states: [${states.join(', ')}],`,
+            ...(agg.kinds.length ? [`    kindOf: (aggregate) => aggregate.${KIND_TAG},`] : []),
             `    commands: { ${commands.join(' ')} },`,
             `    checksRequired: ${external},`,
             `    idOf: (aggregate) => aggregate.${id?.name ?? 'id'},`,

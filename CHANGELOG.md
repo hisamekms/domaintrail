@@ -13,25 +13,6 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ### Added
 
-- Model-based tests for aggregate implementations: generated `<Aggregate>ModelSpec`s, descriptor-generated reachable
-  sequences and rejection cases, and `pureAdapter(commands, spec)` for in-memory domain runs. Adapters return the domain
-  command result unchanged; successful event lists are sorted by type and compared by full payload, retaining order for
-  events of the same type. Failures report the property, exact per-property replay seed/path, target IDs, and violations
-  in human-readable output and `ModelBasedError.mbt`; replay with `{ property, seed, path }` using the reported seed
-  unchanged. Both properties shrink variable-length descriptor arrays; rejection prefixes can use any declared
-  factory and inject one invalid command at a generated position biased toward the end. Run details fire once per
-  property and report successful non-create sequence steps, create success ratio, effective step ratio, and the
-  fraction of checked target/params pairs rejected by availability or requirements. `weights` can favor commands that
-  need repeated execution to reach deeper states; zero disables a command, and run details include the effective
-  weights. Unknown names and invalid weights fail early. Sequence no-ops are marked. Violations distinguish oracle,
-  availability, requires, rejection-side-effect, stray-change, persistence, event, and drift failures, with model sites
-  at the top level when available. A rejected command's state or event side effect is always `rejection-side-effect`;
-  unknown weight keys are errors. The default sequence length limit is 12, with 100 sequence cases and 150 rejection
-  cases. Both properties use shrinkable variable-length descriptors, and only the selected command's parameters are
-  generated during each step. The runner reads the post-command snapshot after draining published events.
-  `pureAdapter` fabricates `CommandUnavailable` for unavailable transitions without calling the bound decision. The
-  harness can only detect stray changes to IDs it knows, and the generated validator does not currently verify the
-  `command` and `state` fields of a `CommandUnavailable` result. See `dt guide model-based`.
 - Kinds of an aggregate: `kind Name { … }` declares a kind the aggregate is made as and keeps for its life, with its own
   fields, invariants, commands (its create commands among them) and `on` cases that decide a common command for it. The
   aggregate is a sum of its kinds with a common part, not inheritance: a kind adds to the common fields, invariants and

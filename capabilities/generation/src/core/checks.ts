@@ -1059,6 +1059,48 @@ export function hasEnsuresCheck(agg: AggregateModel, c: CommandModel): boolean {
     });
 }
 
+/** The stable IDs the generated postcondition checker can emit for this command. */
+export function postconditionIds(agg: AggregateModel, c: CommandModel): string[] {
+    const ids = new Set<string>();
+    for (const branch of ensuresBranches(agg, c)) {
+        const { set, carried } = outcomeFields(agg, c, branch.from, branch.to, branch.outcome, branch.kind);
+        for (const assignment of branch.outcome.assignments) {
+            if ([...set, ...carried].some((field) => field.name === assignment.field)) ids.add(changeId(branch.contractId, assignment.field));
+        }
+        for (const field of carried) ids.add(unchangedId(branch.outcomeId, field.name));
+        const listed = new Set(branch.outcome.changes);
+        for (const field of set) {
+            if (field.cardinality === 'optional' && !listed.has(field.name)) ids.add(unchangedId(branch.outcomeId, field.name));
+        }
+        if (branch.outcome.ensures) ids.add(ensuresId(branch.contractId));
+        if (branch.kind !== undefined) ids.add(c.factory ? changeId(branch.contractId, KIND_TAG) : unchangedId(branch.outcomeId, KIND_TAG));
+    }
+    return [...ids];
+}
+
+/** The postcondition IDs checked for one generated outcome branch, grouped by outcome and kind. */
+export function postconditionIdsByOutcome(agg: AggregateModel, c: CommandModel): Map<string, string[]> {
+    const ids = new Map<string, Set<string>>();
+    const keyOf = (branch: EnsuresBranch): string => `${branch.kind ?? ''}\0${branch.outcome.name}\0${branch.to ?? ''}`;
+    for (const branch of ensuresBranches(agg, c)) {
+        const key = keyOf(branch);
+        const outcomeIds = ids.get(key) ?? new Set<string>();
+        const { set, carried } = outcomeFields(agg, c, branch.from, branch.to, branch.outcome, branch.kind);
+        for (const assignment of branch.outcome.assignments) {
+            if ([...set, ...carried].some((field) => field.name === assignment.field)) outcomeIds.add(changeId(branch.contractId, assignment.field));
+        }
+        for (const field of carried) outcomeIds.add(unchangedId(branch.outcomeId, field.name));
+        const listed = new Set(branch.outcome.changes);
+        for (const field of set) {
+            if (field.cardinality === 'optional' && !listed.has(field.name)) outcomeIds.add(unchangedId(branch.outcomeId, field.name));
+        }
+        if (branch.outcome.ensures) outcomeIds.add(ensuresId(branch.contractId));
+        if (branch.kind !== undefined) outcomeIds.add(c.factory ? changeId(branch.contractId, KIND_TAG) : unchangedId(branch.outcomeId, KIND_TAG));
+        ids.set(key, outcomeIds);
+    }
+    return new Map([...ids].map(([key, values]) => [key, [...values]]));
+}
+
 /**
  * Whether two values of type `t` (and `u`) are equal exactly when they are `===`: scalars other than Decimals (whose
  * text may differ in trailing zeros), present or absent.

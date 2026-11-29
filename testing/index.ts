@@ -106,6 +106,26 @@ export interface ModelAdapter<A, Id, Transition extends { readonly result: { rea
 
 export interface ModelCommand<A, P = unknown, Checks = unknown> {
     readonly create: boolean;
+    /** Static transition metadata emitted from the domain model. */
+    readonly kind?: 'create' | 'transition';
+    readonly sourceStates?: readonly string[];
+    readonly outcomes?: readonly {
+        readonly name: string;
+        readonly kind?: string;
+        readonly targetState?: string;
+        readonly sourceStates?: readonly string[];
+        readonly checkIds?: {
+            readonly requires?: readonly string[];
+            readonly ensures: readonly string[];
+            readonly invariant?: readonly string[];
+        };
+    }[];
+    readonly checkIds?: {
+        readonly requires: readonly string[];
+        readonly choice: readonly string[];
+        readonly ensures: readonly string[];
+        readonly invariant: readonly string[];
+    };
     readonly params: fc.Arbitrary<P>;
     /** Extract the candidate ID from factory params to detect writes after a rejected create. */
     readonly idFromParams?: (params: never) => unknown;
@@ -122,6 +142,9 @@ export interface ModelBasedSpec<
     Transition extends { readonly result: { readonly ok: boolean } } = { command: string; before?: A; params: unknown; result: { readonly ok: boolean } },
 > {
     readonly aggregate: string;
+    readonly states?: readonly string[];
+    /** Reads the model's kind discriminator. Present only when the aggregate declares kinds. */
+    readonly kindOf?: (aggregate: A) => string;
     readonly commands: { readonly [K in keyof Params]: ModelCommand<A, Params[K], Checks> };
     readonly idOf: (aggregate: A) => Id;
     readonly validate: (transition: Transition, checks?: Checks) => V;
@@ -145,6 +168,182 @@ export interface ModelBasedOptions extends RunOptions {
     readonly property?: 'sequences' | 'rejections';
     /** Called with generation and precondition statistics after the properties run (also on failure). */
     readonly onRunDetails?: (details: ModelBasedRunDetails) => void;
+    readonly coverage?: { readonly file?: string };
+}
+
+export interface ModelCoverageItem {
+    readonly status: 'verified' | 'failed' | 'unverified' | 'unreachable';
+    readonly kind: 'transition' | 'outcome' | 'check';
+    readonly id: string;
+    readonly source: string;
+    readonly evidence?: CoverageEvidence;
+    readonly checkGroup?: 'requires' | 'choice' | 'ensures' | 'invariant';
+}
+export interface CoverageEvidence {
+    readonly held: number;
+    readonly enforced: number;
+    readonly evaluated: number;
+}
+export interface ModelBasedPropertyReport {
+    readonly coverage: readonly ModelCoverageItem[];
+    readonly details: ModelBasedRunDetails;
+}
+export interface ModelBasedReport {
+    readonly properties: { readonly sequences?: ModelBasedPropertyReport; readonly rejections?: ModelBasedPropertyReport };
+    readonly coverage: readonly ModelCoverageItem[];
+}
+export function formatCoverage(report: ModelBasedReport): string {
+    return [
+        'status | kind | id | source',
+        ...report.coverage.map((x) => `${x.status}${x.evidence ? ` (${evidenceText(x.checkGroup, x.evidence)})` : ''} | ${x.kind} | ${x.id} | ${x.source}`),
+    ].join('\n');
+}
+
+function evidenceText(group: ModelCoverageItem['checkGroup'], evidence: CoverageEvidence): string {
+    if (group !== 'requires') return `evaluated ${evidence.evaluated}`;
+    if (evidence.held > 0 && evidence.enforced > 0) return `held ${evidence.held}, enforced ${evidence.enforced}`;
+    if (evidence.held > 0) return 'held only';
+    if (evidence.enforced > 0) return 'enforced only';
+    return 'held 0, enforced 0';
+}
+
+interface StaticCoverageItem extends ModelCoverageItem {
+    readonly key: string;
+    readonly command: string;
+    readonly sourceState: string;
+    readonly outcomeName?: string;
+    readonly checkGroup?: 'requires' | 'choice' | 'ensures' | 'invariant';
+    readonly outcomeKind?: string;
+}
+
+function staticCoverage<A, Id, V, Params extends Record<string, unknown>, Checks, Transition extends { readonly result: { readonly ok: boolean } }>(
+    spec: ModelBasedSpec<A, Id, V, Params, Checks, Transition>,
+): StaticCoverageItem[] {
+    const commands = Object.entries(spec.commands) as [string, ModelCommand<A, unknown, Checks>][];
+    const stateKey = (state: string, kind?: string): string => `${state}\0${kind ?? ''}`;
+    const reachable = new Set<string>();
+    for (const [, command] of commands) {
+        if (!command.create) continue;
+        for (const outcome of command.outcomes ?? []) {
+            if (outcome.targetState) reachable.add(stateKey(outcome.targetState, outcome.kind));
+            else if (!spec.states?.length) reachable.add(stateKey('*', outcome.kind));
+        }
+    }
+    let changed = true;
+    while (changed) {
+        changed = false;
+        for (const [, command] of commands) {
+            for (const outcome of command.outcomes ?? []) {
+                const sourceStates = outcome.sourceStates?.length ? outcome.sourceStates : command.sourceStates?.length ? command.sourceStates : ['*'];
+                if (command.create || !sourceStates.some((state) => reachable.has(stateKey(state, outcome.kind)))) continue;
+                const target = outcome.targetState ?? (!spec.states?.length ? '*' : undefined);
+                if (target && !reachable.has(stateKey(target, outcome.kind))) {
+                    reachable.add(stateKey(target, outcome.kind));
+                    changed = true;
+                }
+            }
+        }
+    }
+    const items: StaticCoverageItem[] = [];
+    const byKey = new Map<string, number>();
+    const add = (item: Omit<StaticCoverageItem, 'key'>): void => {
+        const key = `${item.kind}\0${item.id}`;
+        const existingIndex = byKey.get(key);
+        if (existingIndex !== undefined) {
+            const existing = items[existingIndex]!;
+            const status = existing.status === 'unreachable' && item.status === 'unverified' ? 'unverified' : existing.status;
+            const sources = [...new Set([...existing.source.split('; '), ...item.source.split('; ')])];
+            items[existingIndex] = { ...existing, status, source: sources.join('; ') };
+            return;
+        }
+        byKey.set(key, items.length);
+        items.push({ ...item, key });
+    };
+    for (const [name, command] of commands) {
+        const outcomes = command.outcomes ?? [];
+        const sourceStates: string[] = command.create ? ['create'] : command.sourceStates?.length ? [...command.sourceStates] : ['*'];
+        for (const outcome of outcomes) {
+            const branchSources = command.create ? ['create'] : outcome.sourceStates?.length ? [...outcome.sourceStates] : sourceStates;
+            const target = outcome.targetState ?? '*';
+            const tag = outcome.kind ? `[${outcome.kind}]` : '';
+            for (const sourceState of branchSources) {
+                const sourceReachable = sourceState === 'create' || reachable.has(stateKey(sourceState, outcome.kind));
+                add({
+                    status: sourceReachable ? 'unverified' : 'unreachable',
+                    kind: 'transition',
+                    id: `${name}${tag}:${sourceState}->${outcome.name}:${target}`,
+                    source: `${name}${tag} from ${sourceState} -> ${outcome.name} (${target})`,
+                    command: name,
+                    sourceState,
+                    outcomeName: outcome.name,
+                    ...(outcome.kind ? { outcomeKind: outcome.kind } : {}),
+                });
+                add({
+                    status: sourceReachable ? 'unverified' : 'unreachable',
+                    kind: 'outcome',
+                    id: `${name}${tag}->${outcome.name}`,
+                    source: `${name}${tag} outcome ${outcome.name} -> ${target}`,
+                    command: name,
+                    sourceState,
+                    outcomeName: outcome.name,
+                    ...(outcome.kind ? { outcomeKind: outcome.kind } : {}),
+                });
+            }
+        }
+        const ids = command.checkIds;
+        if (!ids) continue;
+        for (const group of ['requires', 'choice', 'ensures', 'invariant'] as const) {
+            for (const id of ids[group]) {
+                const suffix = group === 'requires' ? id.slice(id.lastIndexOf(':requires:') + 10) : id;
+                const branchOutcomes = outcomes.filter((outcome) =>
+                    group === 'requires'
+                        ? outcome.checkIds?.requires?.includes(id)
+                        : group === 'ensures'
+                          ? outcome.checkIds?.ensures.includes(id)
+                          : group === 'invariant'
+                            ? outcome.checkIds?.invariant?.includes(id)
+                            : true,
+                );
+                const hasBranchMetadata = outcomes.some((outcome) =>
+                    group === 'requires'
+                        ? outcome.checkIds?.requires !== undefined
+                        : group === 'ensures'
+                          ? outcome.checkIds?.ensures !== undefined
+                          : group === 'invariant'
+                            ? outcome.checkIds?.invariant !== undefined
+                            : false,
+                );
+                if (hasBranchMetadata && branchOutcomes.length === 0) continue;
+                const branches = branchOutcomes.length ? branchOutcomes : [undefined];
+                for (const branch of branches) {
+                    const states = command.create ? ['create'] : branch?.sourceStates?.length ? branch.sourceStates : sourceStates;
+                    const reachableCheck = states.some((state) => state === 'create' || reachable.has(stateKey(state, branch?.kind)));
+                    const isReachable = branch ? reachableCheck : sourceStates.some((state) => state === 'create' || reachable.has(stateKey(state)));
+                    add({
+                        status: isReachable ? 'unverified' : 'unreachable',
+                        kind: 'check',
+                        id,
+                        source: `${name}${branch?.kind ? `[${branch.kind}]` : ''} ${group}${group === 'requires' ? ` ${suffix}` : ''}`,
+                        command: name,
+                        sourceState: states[0] ?? '*',
+                        checkGroup: group,
+                    });
+                }
+            }
+        }
+    }
+    return items;
+}
+
+function publicCoverageItem(item: StaticCoverageItem, status: ModelCoverageItem['status'], evidence?: CoverageEvidence): ModelCoverageItem {
+    return {
+        status,
+        kind: item.kind,
+        id: item.id,
+        source: item.source,
+        ...(item.checkGroup ? { checkGroup: item.checkGroup } : {}),
+        ...(evidence ? { evidence: { ...evidence } } : {}),
+    };
 }
 
 export interface ModelBasedRunDetails {
@@ -186,6 +385,7 @@ export class ModelBasedError extends Error {
         readonly sequence: readonly unknown[];
         readonly violations: readonly unknown[];
         readonly runDetails: ModelBasedRunDetails;
+        readonly coverage?: ModelBasedReport;
     };
     constructor(message: string, mbt: ModelBasedError['mbt']) {
         super(message);
@@ -237,7 +437,11 @@ export async function modelBased<
     Params extends Record<string, unknown> = Record<string, unknown>,
     Checks = unknown,
     Transition extends { readonly result: { readonly ok: boolean } } = { command: string; before?: A; params: unknown; result: { readonly ok: boolean } },
->(spec: ModelBasedSpec<A, Id, V, Params, Checks, Transition>, adapter: ModelAdapter<A, Id, Transition>, options: ModelBasedOptions = {}): Promise<void> {
+>(
+    spec: ModelBasedSpec<A, Id, V, Params, Checks, Transition>,
+    adapter: ModelAdapter<A, Id, Transition>,
+    options: ModelBasedOptions = {},
+): Promise<ModelBasedReport> {
     const seed = options.seed ?? DEFAULT_SEED;
     const maxCommands = options.maxCommands ?? 12;
     const commandNames = Object.keys(spec.commands);
@@ -283,6 +487,120 @@ export async function modelBased<
         },
     });
     const zeroWeightNames = Object.keys(weights).filter((name) => weights[name] === 0);
+    const coverageBase = staticCoverage(spec);
+    const coverageItemsByCommand = new Map<string, StaticCoverageItem[]>();
+    const checkItemsById = new Map<string, StaticCoverageItem[]>();
+    for (const item of coverageBase) {
+        if (item.command) coverageItemsByCommand.set(item.command, [...(coverageItemsByCommand.get(item.command) ?? []), item]);
+        if (item.kind === 'check') checkItemsById.set(item.id, [...(checkItemsById.get(item.id) ?? []), item]);
+    }
+    type Evidence = { held: number; enforced: number; evaluated: number };
+    type CoverageRecord = { status: ModelCoverageItem['status']; evidence?: Evidence };
+    const initialRecord = (item: StaticCoverageItem): CoverageRecord => ({
+        status: item.status,
+        ...(item.kind === 'check' ? { evidence: { held: 0, enforced: 0, evaluated: 0 } } : {}),
+    });
+    const coverageStatuses: Record<'sequences' | 'rejections', Map<string, CoverageRecord>> = {
+        sequences: new Map(coverageBase.map((item) => [item.key, initialRecord(item)])),
+        rejections: new Map(coverageBase.map((item) => [item.key, initialRecord(item)])),
+    };
+    const propertyDetails: Partial<Record<'sequences' | 'rejections', ModelBasedRunDetails>> = {};
+    const statusFor = (item: StaticCoverageItem, record: CoverageRecord): ModelCoverageItem['status'] => {
+        if (record.status === 'failed') return 'failed';
+        if (item.kind !== 'check') return record.status;
+        const evidence = record.evidence!;
+        if (item.checkGroup === 'requires') return evidence.held > 0 && evidence.enforced > 0 ? 'verified' : item.status;
+        if (item.checkGroup === 'ensures') return evidence.evaluated > 0 && evidence.held > 0 ? 'verified' : item.status;
+        return evidence.evaluated > 0 ? 'verified' : item.status;
+    };
+    const setCoverage = (property: 'sequences' | 'rejections', item: StaticCoverageItem, status: ModelCoverageItem['status']): void => {
+        const statuses = coverageStatuses[property];
+        const record = statuses.get(item.key) ?? initialRecord(item);
+        if (record.status === 'failed') return;
+        if (record.status === 'unreachable' && status === 'verified') return;
+        if (status === 'failed' || status === 'verified') record.status = status;
+        statuses.set(item.key, record);
+    };
+    const updateEvidence = (property: 'sequences' | 'rejections', item: StaticCoverageItem, field: keyof Evidence): void => {
+        const record = coverageStatuses[property].get(item.key) ?? initialRecord(item);
+        if (!record.evidence) return;
+        record.evidence[field]++;
+        if (record.status !== 'failed' && item.status !== 'unreachable') record.status = statusFor(item, record);
+        coverageStatuses[property].set(item.key, record);
+    };
+    const buildReport = (active?: { property: 'sequences' | 'rejections'; details: ModelBasedRunDetails }): ModelBasedReport => {
+        const propertyReport = (
+            property: 'sequences' | 'rejections',
+            details = propertyDetails[property] ?? (active?.property === property ? active.details : undefined),
+        ) => {
+            if (!details) return undefined;
+            return {
+                details,
+                coverage: coverageBase.map((item) => {
+                    const record = coverageStatuses[property].get(item.key) ?? initialRecord(item);
+                    return publicCoverageItem(item, statusFor(item, record), record.evidence);
+                }),
+            };
+        };
+        const sequences = propertyReport('sequences');
+        const rejections = propertyReport('rejections');
+        const properties = { ...(sequences ? { sequences } : {}), ...(rejections ? { rejections } : {}) };
+        const merged = coverageBase.map((item) => {
+            const propertiesRan = (['sequences', 'rejections'] as const).filter(
+                (property) => property === active?.property || propertyDetails[property] !== undefined,
+            );
+            const evidence = propertiesRan.reduce<Evidence>(
+                (total, property) => {
+                    const current = coverageStatuses[property].get(item.key)?.evidence;
+                    if (current) {
+                        total.held += current.held;
+                        total.enforced += current.enforced;
+                        total.evaluated += current.evaluated;
+                    }
+                    return total;
+                },
+                { held: 0, enforced: 0, evaluated: 0 },
+            );
+            const failed = propertiesRan.some((property) => coverageStatuses[property].get(item.key)?.status === 'failed');
+            const verified = propertiesRan.some((property) => statusFor(item, coverageStatuses[property].get(item.key) ?? initialRecord(item)) === 'verified');
+            const mergedRecord: CoverageRecord = {
+                status: failed ? 'failed' : verified ? 'verified' : item.status,
+                ...(item.kind === 'check' ? { evidence } : {}),
+            };
+            const status = statusFor(item, mergedRecord);
+            return publicCoverageItem(item, status, item.kind === 'check' ? evidence : undefined);
+        });
+        return { properties, coverage: merged };
+    };
+    const writeCoverage = async (report: ModelBasedReport): Promise<void> => {
+        if (!options.coverage?.file) return;
+        const fs = (await import('node:' + 'fs/promises')) as { writeFile(path: string, contents: string, encoding: 'utf8'): Promise<void> };
+        await fs.writeFile(options.coverage.file, JSON.stringify(report, null, 2) + '\n', 'utf8');
+    };
+    const checkKindMatches = (group: StaticCoverageItem['checkGroup'], violationKind: unknown): boolean => {
+        if (group === 'requires') return violationKind === 'requires';
+        if (group === 'choice') return violationKind === 'choice';
+        if (group === 'invariant') return violationKind === 'invariant';
+        return violationKind === 'ensures' || violationKind === 'changes' || violationKind === 'unchanged';
+    };
+    const markFailedCheck = (violation: { readonly id?: unknown; readonly kind?: unknown }): void => {
+        const checkId = String(violation.id);
+        for (const item of checkItemsById.get(checkId) ?? []) {
+            if (!checkKindMatches(item.checkGroup, violation.kind)) continue;
+            setCoverage(activeProperty, item, 'failed');
+        }
+    };
+    const writeCoverageWithoutMasking = async (report: ModelBasedReport, error: ModelBasedError): Promise<void> => {
+        try {
+            await writeCoverage(report);
+        } catch (writeError) {
+            const note = `Coverage report write failed: ${writeError instanceof Error ? writeError.message : show(writeError)}`;
+            error.message += `\n${note}`;
+            const notes = (error as Error & { notes?: string[] }).notes ?? [];
+            notes.push(note);
+            (error as Error & { notes?: string[] }).notes = notes;
+        }
+    };
     const perform = async (
         name: string,
         params: unknown,
@@ -314,7 +632,12 @@ export async function modelBased<
             const observation = { command: name, ...(expectedBefore === undefined ? {} : { before: expectedBefore }), params, result };
             if (!spec.isTransition(observation)) throw new Error(`Could not form the generated transition for ${name}`);
             const validation = spec.validate(observation, spec.checks);
-            if (validation && typeof validation === 'object' && 'ok' in validation && (validation as { ok: boolean }).ok === false) {
+            const validationOk = !(validation && typeof validation === 'object' && 'ok' in validation && (validation as { ok: boolean }).ok === false);
+            const validationViolations =
+                validation && typeof validation === 'object' && 'violations' in validation
+                    ? ((validation as { violations?: readonly { id?: unknown; kind?: unknown }[] }).violations ?? [])
+                    : [];
+            if (!validationOk) {
                 violations.push({
                     id,
                     kind: 'oracle',
@@ -327,14 +650,104 @@ export async function modelBased<
                     actual: validation,
                 });
             }
+            const sourceState = command.create
+                ? 'create'
+                : expectedBefore && typeof expectedBefore === 'object' && 'state' in expectedBefore
+                  ? String((expectedBefore as { state: unknown }).state)
+                  : '*';
+            const sourceKind = expectedBefore === undefined || spec.kindOf === undefined ? undefined : spec.kindOf(expectedBefore);
+            const resultValue = (result as { readonly ok: boolean; readonly value?: unknown }).value;
+            const outcomeName =
+                result.ok && resultValue && typeof resultValue === 'object'
+                    ? Object.keys(resultValue as Record<string, unknown>).find((key) => (resultValue as Record<string, unknown>)[key] !== undefined)
+                    : undefined;
+            const resultAggregate = result.ok ? spec.aggregateOf(result) : undefined;
+            const outcomeKind = sourceKind ?? (resultAggregate === undefined || spec.kindOf === undefined ? undefined : spec.kindOf(resultAggregate));
+            const matchingOutcomes = (command.outcomes ?? []).filter(
+                (outcome) =>
+                    outcome.name === outcomeName &&
+                    outcome.kind === outcomeKind &&
+                    (command.create || !outcome.sourceStates?.length || outcome.sourceStates.includes(sourceState)),
+            );
+            const requirementOutcomes = (command.outcomes ?? []).filter(
+                (outcome) =>
+                    (command.create || !outcome.sourceStates?.length || outcome.sourceStates.includes(sourceState)) &&
+                    (command.create || outcome.kind === sourceKind),
+            );
+            const markExecutedTransition = (status: ModelCoverageItem['status']): void => {
+                for (const item of coverageItemsByCommand.get(name) ?? []) {
+                    if (item.outcomeName !== outcomeName || item.outcomeKind !== outcomeKind) continue;
+                    if (item.kind === 'transition' && item.sourceState === sourceState) setCoverage(activeProperty, item, status);
+                    if (item.kind === 'outcome') setCoverage(activeProperty, item, status);
+                }
+            };
+            const commandChecks = [
+                ...new Map(
+                    (Object.values(command.checkIds ?? {}).flat() as string[])
+                        .flatMap((checkId) => checkItemsById.get(checkId) ?? [])
+                        .map((item) => [item.key, item]),
+                ).values(),
+            ];
+            const commandRequirementIds = new Set(commandChecks.filter((item) => item.checkGroup === 'requires').map((item) => item.id));
+            const validRequirementIds = new Set(matchingOutcomes.flatMap((outcome) => outcome.checkIds?.requires ?? [...commandRequirementIds]));
+            const rejectedRequirementIds = new Set(requirementOutcomes.flatMap((outcome) => outcome.checkIds?.requires ?? [...commandRequirementIds]));
+            const pendingEvidence: { readonly item: StaticCoverageItem; readonly field: keyof Evidence }[] = [];
+            const queueEvidence = (item: StaticCoverageItem, field: keyof Evidence): void => {
+                pendingEvidence.push({ item, field });
+            };
+            if (validationOk) {
+                const available = command.available(expectedBefore);
+                const failedRequirement = available ? command.requires?.(expectedBefore, params as never, spec.checks) : undefined;
+                if (result.ok && !rejected && available && failedRequirement === undefined) {
+                    for (const item of commandChecks) {
+                        if (item.checkGroup === 'requires' && validRequirementIds.has(item.id)) queueEvidence(item, 'held');
+                    }
+                } else if (available && rejected && rejectedBy === 'requires' && !result.ok && failedRequirement !== undefined) {
+                    for (const item of commandChecks) {
+                        if (item.checkGroup === 'requires' && rejectedRequirementIds.has(item.id) && item.id.endsWith(`:requires:${String(failedRequirement)}`))
+                            queueEvidence(item, 'enforced');
+                    }
+                }
+                if (result.ok && !rejected && matchingOutcomes.length > 0) {
+                    if (!spec.checksRequired || spec.checks !== undefined) {
+                        for (const item of commandChecks)
+                            if (item.checkGroup === 'choice') {
+                                queueEvidence(item, 'evaluated');
+                                queueEvidence(item, 'held');
+                            }
+                    }
+                    const evaluatedEnsures = new Set(matchingOutcomes.flatMap((outcome) => outcome.checkIds?.ensures ?? []));
+                    const evaluatedInvariants = new Set(matchingOutcomes.flatMap((outcome) => outcome.checkIds?.invariant ?? []));
+                    for (const item of commandChecks) {
+                        if (item.checkGroup === 'ensures' && evaluatedEnsures.has(item.id)) {
+                            queueEvidence(item, 'evaluated');
+                            queueEvidence(item, 'held');
+                        }
+                        if (item.checkGroup === 'invariant' && evaluatedInvariants.has(item.id)) {
+                            queueEvidence(item, 'evaluated');
+                            queueEvidence(item, 'held');
+                        }
+                    }
+                }
+            }
+            if (!validationOk) {
+                markExecutedTransition('failed');
+                for (const violation of validationViolations) markFailedCheck(violation);
+            }
             if (result.ok) {
                 if (rejected) {
                     const first =
                         validation && typeof validation === 'object' && 'violations' in validation
                             ? (validation as { violations?: readonly { site?: { file: string; line: number } }[] }).violations?.[0]
                             : undefined;
+                    const failedRequirement = command.available(expectedBefore) ? command.requires?.(expectedBefore, params as never, spec.checks) : undefined;
+                    const rejectedCheckId =
+                        rejectedBy === 'requires'
+                            ? (commandChecks.find((item) => item.checkGroup === 'requires' && item.id.endsWith(`:requires:${String(failedRequirement)}`))?.id ??
+                              name)
+                            : name;
                     violations.push({
-                        id,
+                        id: rejectedCheckId,
                         kind: rejectedBy ?? 'oracle',
                         source: 'implementation accepted a command rejected by the model',
                         ...(first?.site ? { site: first.site } : {}),
@@ -421,9 +834,13 @@ export async function modelBased<
                 }
             }
             if (violations.length) {
+                markExecutedTransition('failed');
+                for (const violation of violations) markFailedCheck(violation);
                 failureTrace = { sequence: [...sequence], violations: [...violations] };
                 throw new ModelViolationError('Model-based violation', { sequence: [...sequence], violations: [...violations] });
             }
+            for (const evidence of pendingEvidence) updateEvidence(activeProperty, evidence.item, evidence.field);
+            if (result.ok) markExecutedTransition('verified');
             if (!command.create && !rejected) {
                 effectiveSequenceSteps++;
                 propertySequenceSteps++;
@@ -554,6 +971,7 @@ export async function modelBased<
         await perform(choices[picked.commandIndex]![0], candidate.params, target.id, true, candidate.rejectedBy);
         return true;
     };
+    let successfulReport: ModelBasedReport | undefined;
     try {
         const runProperty = async (
             property: ModelBasedRunDetails['property'],
@@ -616,7 +1034,15 @@ export async function modelBased<
                                 : 'no invalid candidate was generated; check for a command with an availability rule or requirement that can reject an input';
                         const weightsNote = zeroWeightNames.length ? ` Commands excluded by weights of 0: ${zeroWeightNames.join(', ')}.` : '';
                         const disable = property === 'sequences' ? 'rejections' : 'sequences';
-                        const mbt = { property, seed: propertySeed, sequence: [], violations: [], runDetails: runDetails() };
+                        const activeDetails = runDetails();
+                        const mbt = {
+                            property,
+                            seed: propertySeed,
+                            sequence: [],
+                            violations: [],
+                            runDetails: activeDetails,
+                            coverage: buildReport({ property, details: activeDetails }),
+                        };
                         throw new ModelBasedError(
                             `Model-based ${property} property for ${spec.aggregate} executed zero effective cases: ${reason}.${weightsNote} Disable it with { property: '${disable}' } or run only the other property.`,
                             mbt,
@@ -635,13 +1061,15 @@ export async function modelBased<
                     sequence: reported?.sequence ?? sequence,
                     violations: reported?.violations ?? violations,
                     runDetails: runDetails(),
+                    coverage: buildReport({ property, details: runDetails() }),
                 };
                 throw new ModelBasedError(
                     `Model-based ${property} property for ${spec.aggregate} failed (seed ${propertySeed}, path ${String(path ?? 'unavailable').slice(0, 200)}).\nSequence: ${show(mbt.sequence)}\nViolations: ${show(mbt.violations)}\n${message}`,
                     mbt,
                 );
             } finally {
-                options.onRunDetails?.(runDetails());
+                propertyDetails[property] = runDetails();
+                options.onRunDetails?.(propertyDetails[property]!);
             }
         };
         if (options.property !== 'rejections') {
@@ -660,7 +1088,15 @@ export async function modelBased<
                 propertySequenceSteps = 0;
                 propertyBAttempts = 0;
                 propertyBPre = 0;
-                const mbt = { property: 'rejections' as const, seed: activeSeed, sequence: [], violations: [], runDetails: runDetails() };
+                const activeDetails = runDetails();
+                const mbt = {
+                    property: 'rejections' as const,
+                    seed: activeSeed,
+                    sequence: [],
+                    violations: [],
+                    runDetails: activeDetails,
+                    coverage: buildReport({ property: 'rejections', details: activeDetails }),
+                };
                 const weightsNote = zeroWeightNames.length ? ` Commands excluded by weights of 0: ${zeroWeightNames.join(', ')}.` : '';
                 try {
                     throw new ModelBasedError(
@@ -686,8 +1122,16 @@ export async function modelBased<
                 if (insertion === prefix.length) await tryInvalid(candidate);
             });
         }
+        successfulReport = buildReport();
     } catch (error) {
-        if (error instanceof ModelBasedError) throw error;
+        if (error instanceof ModelBasedError) {
+            const report = error.mbt.coverage ?? buildReport({ property: activeProperty, details: runDetails() });
+            if (!error.mbt.coverage) {
+                (error.mbt as { coverage?: ModelBasedReport }).coverage = report;
+            }
+            await writeCoverageWithoutMasking(report, error);
+            throw error;
+        }
         const message = error instanceof Error ? error.message : show(error);
         const path = /path: "([^"]+)"/.exec(message)?.[1];
         const reportedViolations = [...(failureTrace?.violations ?? violations)];
@@ -701,6 +1145,7 @@ export async function modelBased<
                 }
             }
         }
+        const report = buildReport({ property: activeProperty, details: runDetails() });
         const mbt = {
             property: activeProperty,
             seed: activeSeed,
@@ -708,12 +1153,25 @@ export async function modelBased<
             sequence: [...(failureTrace?.sequence ?? sequence)],
             violations: reportedViolations,
             runDetails: runDetails(),
+            coverage: report,
         };
-        throw new ModelBasedError(
+        const modelError = new ModelBasedError(
             `Model-based ${activeProperty} property for ${spec.aggregate} failed (seed ${activeSeed}, path ${String(mbt.path ?? 'unavailable').slice(0, 200)}).\nSequence: ${show(mbt.sequence)}\nViolations: ${show(mbt.violations)}\n${message}`,
             mbt,
         );
+        await writeCoverageWithoutMasking(report, modelError);
+        throw modelError;
     }
+    if (!successfulReport) throw new Error(`Model-based run for ${spec.aggregate} completed without a report.`);
+    if (options.coverage?.file) {
+        try {
+            await writeCoverage(successfulReport);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : show(error);
+            throw new Error(`Could not write model-based coverage file "${options.coverage.file}": ${message}`, { cause: error });
+        }
+    }
+    return successfulReport;
 }
 
 /** Creates an in-memory adapter from generated bound command decisions and their generated model spec. */

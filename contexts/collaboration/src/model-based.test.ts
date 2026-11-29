@@ -18,7 +18,7 @@ describe('Collaboration model-based tests', () => {
         const spec = { ...Contract.TriageModelSpec, checks };
         const details: Parameters<NonNullable<ModelBasedOptions['onRunDetails']>>[0][] = [];
 
-        await modelBased(spec, pureAdapter(triageCommands, spec), {
+        const report = await modelBased(spec, pureAdapter(triageCommands, spec), {
             property: 'sequences',
             seed: 45,
             runs: 200,
@@ -29,6 +29,9 @@ describe('Collaboration model-based tests', () => {
         expect(details).toHaveLength(1);
         expect(details[0]?.property).toBe('sequences');
         expect(details[0]?.sequenceSteps).toBeGreaterThan(0);
+        const triageTransitions = report.coverage.filter((item) => item.kind === 'transition' && /^(record|conclude|readdress|override)(\[|:)/.test(item.id));
+        expect(triageTransitions.length).toBeGreaterThan(0);
+        for (const item of triageTransitions) expect(item, `unverified Triage transition: ${item.id}`).toMatchObject({ status: 'verified' });
     });
 
     test('detects a wrongly wired Triage requirement check', async () => {

@@ -2524,6 +2524,73 @@ transition it fabricates a `CommandUnavailable` result from the model's availabi
 bound decision. Use an application adapter to test the application's own unavailable-command handling, persistence,
 and event publishing.
 
+`modelBased` resolves to a `ModelBasedReport`:
+
+```ts
+interface ModelBasedReport {
+    properties: {
+        sequences?: { coverage: ModelCoverageItem[]; details: ModelBasedRunDetails };
+        rejections?: { coverage: ModelCoverageItem[]; details: ModelBasedRunDetails };
+    };
+    coverage: ModelCoverageItem[]; // the merged view of the properties that ran
+}
+
+interface ModelCoverageItem {
+    status: 'verified' | 'failed' | 'unverified' | 'unreachable';
+    kind: 'transition' | 'outcome' | 'check';
+    id: string;
+    source: string;
+    evidence?: { held: number; enforced: number; evaluated: number };
+    checkGroup?: 'requires' | 'choice' | 'ensures' | 'invariant';
+}
+```
+
+Transitions use generated command/source/outcome metadata, outcomes identify each command outcome, and checks use the
+same stable IDs and kinds as `validate<Aggregate>Transition` violations: requires, choice, ensures, changes,
+unchanged, and invariant. Check items include evidence counters for `held`, `enforced`, and `evaluated`. Each generated
+outcome carries its own source states, kind, and postcondition IDs. This keeps kind and state branches separate, such
+as `changeNote: Draft -> Draft` and `changeNote: Confirmed -> Confirmed`. Shared invariant items list all commands
+that can evaluate them.
+
+Static reachability starts at every create outcome target and follows transition branches to a fixed point, keeping
+kind along each edge. An item without a source branch reachable from a create is `unreachable`; a reachable item that
+was not exercised with its relevant check evaluation is `unverified`. A transition and outcome become `verified` only
+after the result passes the generated transition oracle and persistence and event checks. A validator violation marks
+a check `failed` only when both its stable ID and violation kind match; it marks the executed transition failed too.
+
+Requires checks need both kinds of evidence: `held` increments only after a successful result whose outcome matches
+the branch, when the command was available and the requirement held;
+`enforced` increments when the command was available, that requirement failed, and the application rejected it with
+the matching error. A requires check is `verified` only when both counters are nonzero. An availability-only rejection
+does not count. Ensures, changes, and unchanged checks are evaluated only for the executed outcome; they are verified
+after that outcome passes validation. A choice is verified only when validation evaluates it (an external choice needs
+supplied checks). An invariant is verified when validation evaluates it on a resulting aggregate. Evidence counters
+are committed only after the whole step passes validation, persistence, event, and side-effect checks. Violations
+with a matching ID and kind are `failed`; otherwise missing evidence leaves a check `unverified`.
+
+The merged report adds evidence from every property that ran, so held and enforced evidence can complete a requires
+check across `sequences` and `rejections`. Any failure keeps the merged item failed; merged check status is otherwise
+decided from the combined evidence. For transitions and outcomes, merged status is failed if either property failed it,
+verified if either property verified it, and otherwise retains its static unverified or unreachable status. Only
+properties that ran appear in `properties`; each contains its coverage and `ModelBasedRunDetails`.
+
+`formatCoverage(report)` returns a text table with one row per merged item (`status | kind | id | source`). Check rows
+show requires evidence in the status column, including `held only` and `enforced only`; other check groups show their
+evaluated count.
+Pass `coverage: { file: 'coverage.json' }` to write the same report as JSON through Node's filesystem API. On failure,
+`ModelBasedError.mbt.coverage` contains the property reports and merged coverage, including failed items. A failure to
+write this report on a failed run is attached as a note without replacing the original model-based error; on a
+successful run, a write failure is a plain error that names the requested file. Generated specs expose `kindOf` only
+for aggregates that declare kinds, so a domain field named `kind` is never mistaken for the aggregate kind.
+
+The shop example's [Order model adapter](../examples/shop/src/app/model-adapter.ts) drives the actual use cases,
+in-memory repositories, and event store. It supplies generated IDs and command time through the application's
+providers, maps use-case results to the domain result shape expected by the generated spec, reads snapshots from the
+Order repository, and drains events observed on the event bus. Its e2e test runs both properties with default options
+and asserts that every Order transition, outcome, and check is verified, including held and enforced evidence for
+each requires check. Its mutants drop items on repository save, save a wrong confirmation timestamp, or publish an
+event after a rejected `addItem`; each is expected to fail on seeds 1 through 10.
+
 <!-- topic: metadata -->
 ### Technical metadata
 
