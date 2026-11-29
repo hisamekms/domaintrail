@@ -2,7 +2,7 @@
 # the unit tests next to the code (contexts, capabilities, platform, shared, apps) and the integration tests in test/
 # (CONTRIBUTING.md, Tests);
 # examples/shop runs its own tests (contract and application) itself (test/contract-tests.test.ts)
-pathIgnorePatterns = ["examples/**", "dist/**", "tree-sitter-domaintrail/**", "editors/**"]
+pathIgnorePatterns = ["examples/**", "dist/**", "tree-sitter-domaintrail/**", "editors/**", "docs/**"]
 # the approvals of security-relevant settings go to a directory of the test run's, never the user's (test/preload.ts)
 preload = ["./test/preload.ts"]
 

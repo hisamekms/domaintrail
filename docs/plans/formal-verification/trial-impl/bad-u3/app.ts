@@ -1,0 +1,32 @@
+import type { Dependencies, Result } from '../app';
+import * as domain from './domain';
+export async function registerCustomer(d: Dependencies, x: { id: string; email: string }): Promise<Result<{ id: string; email: string }>> {
+    if (await d.repository.findCustomerByEmail(x.email)) return { ok: false, reason: 'email-in-use' };
+    const r = domain.register(x);
+    if (!r.ok) return r;
+    await d.repository.saveCustomer(r.value);
+    return r;
+}
+export async function changeEmail(d: Dependencies, x: { customerId: string; email: string }): Promise<Result<{ id: string; email: string }>> {
+    const c = await d.repository.findCustomerById(x.customerId);
+    if (!c) return { ok: false, reason: 'customer-not-found' };
+    const owner = await d.repository.findCustomerByEmail(x.email);
+    if (owner && owner.id !== c.id) return { ok: false, reason: 'email-in-use' };
+    const r = domain.changeEmail(c, x.email);
+    if (!r.ok) return r;
+    await d.repository.saveCustomer(r.value);
+    return r;
+}
+export async function confirmOrder(d: Dependencies, x: { orderId: string }): Promise<Result<{ orderId: string; confirmed: true }>> {
+    const o = await d.repository.findOrderById(x.orderId);
+    if (!o) return { ok: false, reason: 'order-not-found' };
+    const stock = await d.inventory.hasStock(o.items);
+    if (o.amount >= 100000) {
+        const c = await d.credit.requestApproval(o.customerId, o.amount);
+        if (c.kind !== 'approved') return { ok: false, reason: 'credit-refused' };
+        if (c.customerId !== o.customerId) return { ok: false, reason: 'credit-customer-mismatch' };
+    }
+    if (!stock) return { ok: false, reason: 'insufficient-stock' };
+    await d.repository.saveOrder(domain.confirm(o));
+    return { ok: true, value: { orderId: o.id, confirmed: true } };
+}

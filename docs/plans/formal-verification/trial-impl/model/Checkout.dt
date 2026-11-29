@@ -1,0 +1,52 @@
+context Checkout {
+  id CustomerId "顧客ID": String
+  id OrderId "注文ID": String
+
+  primitive EmailAddress "メールアドレス": String
+  verified AvailableEmail "利用可能なメールアドレス" of EmailAddress for CustomerId? errors EmailTaken
+
+  value CreditApproval "与信承認" {
+    customer: CustomerId
+    amount: Decimal
+    approvalId: String
+  }
+
+  aggregate Customer "顧客" {
+    id: CustomerId
+    email: EmailAddress
+
+    create command register(id: CustomerId, email: AvailableEmail) "顧客を登録する"
+      changes id = id, email = email
+
+    command changeEmail(email: AvailableEmail) "メールアドレスを変更する"
+      changes email = email
+  }
+
+  aggregate Order "注文" {
+    id: OrderId
+    references customer: CustomerId -> Customer
+    items: String[0..*]
+    amount: Decimal
+
+    create command place(id: OrderId, customer: CustomerId, items: String[0..*], amount: Decimal) "注文を作成する"
+      -> Draft
+      changes id = id, customer = customer, items = items, amount = amount
+
+    state Draft "下書き"
+    state Confirmed "確定済み" {
+      confirmedAt: Timestamp
+    }
+
+    command confirm(at: Timestamp, stockAvailable: Bool, approval: CreditApproval?) "注文を確定する"
+      Draft -> Confirmed
+      requires stockAvailable "在庫がある" { stockAvailable } else InsufficientStock
+      requires properApproval "金額に応じた与信承認がある" {
+        amount < 100000 || (approval != null && approval.customer == customer && approval.amount >= amount)
+      } else CreditNotApproved
+      changes confirmedAt = at
+  }
+
+  error EmailTaken "メールアドレスは使用済み" { email: EmailAddress }
+  error InsufficientStock "在庫不足"
+  error CreditNotApproved "与信承認がないか対象が異なる"
+}
