@@ -1404,8 +1404,8 @@ Examples:
 
     program
         .command('show')
-        .description('Print the resolved model of one element, state, command or context (all contexts without a name).')
-        .argument('[name]', 'Sales.Order, Order, Sales, Sales.Order.confirm (a command), Sales.Order.Confirmed (a state)')
+        .description('Print the resolved model of one element, state, command, function or context (all contexts without a name).')
+        .argument('[name]', 'Sales.Order, Order, Sales, Sales.Order.confirm (command), Sales.Order.Confirmed (state), Sales.isBulk (function)')
         .addOption(formatOption())
         .addHelpText(
             'after',
@@ -1418,18 +1418,21 @@ otherwise the candidates are listed. With --format json, prints one JSON documen
 gives their count; see \`dt check\`). Exits 0 when the name was found, whatever the diagnostics, 1 when it was not found
 or is ambiguous, 2 on an invalid config.
 
-With generate.ts configured and a generatable model, a named lookup lists TypeScript exports as \`kind Name :line\`
-under each module's cwd-relative path. Aggregate summaries omit per-command Unavailable and FromAnyState types;
-command lookups include them and show compact implementation declarations. A context shows only module paths
-and export counts.
-JSON adds ts.upToDate, ts.modules (kind, path, exportCount), ts.exports (kind, name, path, line, element)
-and, for commands with implementation contracts, ts.declarations (name, text). Line numbers start at 1 and
-refer to the current model's generated output, even when the files on disk need regeneration.
+For a generatable model, a named lookup lists TypeScript exports as \`kind Name :line\` under each module's
+cwd-relative path. A context lists its functions, its context-owned exports and the counts of other exports.
+The aggregate summary leaves out per-command helper types (Unavailable, FromAnyState and NotForKind) that
+\`dt show <Aggregate>.<command>\` lists alongside compact implementation declarations.
+The up-to-date check compares with the configured output paths (or the defaults). Output written only to a
+custom \`generate ts --out\` path is reported as out of date.
+JSON adds ts.upToDate, ts.modules (kind, path, exportCount and, for a context, otherExportCount),
+ts.exports (kind, name, path, line, element) and, for command contracts, ts.declarations (name, text).
+Line numbers start at 1 and refer to the output from the current model, even when regeneration is needed.
+If errors prevent the TypeScript lookup, JSON includes tsOmittedReason in place of ts.
 
 Examples:
   dt show
   dt show Sales.Order
-  dt show PurchaseOrder.place
+  dt show Sales.isBulk
   dt show Order.confirm --format json
   dt -r domain show Sales`,
         )
@@ -1457,17 +1460,30 @@ Examples:
             const target = found?.found;
             const model = a.model;
             let ts;
-            if (target && cfg.tsConfigured && !errors && !targetCapabilityDiagnostics(model, 'ts').some((d) => d.severity === 'error')) {
-                const { dirs, tests } = tsOutputs(cfg, model);
-                const files = generateTypeScript(model, dirs, tests, policyModes(cfg, contextNames(model)), cfg.tsModules, { ir: semanticIROf(a) });
-                ts = await showTypeScript(cfg.root, target, files);
+            let tsOmittedReason: string | undefined;
+            if (target) {
+                if (errors) tsOmittedReason = 'not shown while the model has errors (dt check)';
+                else if (targetCapabilityDiagnostics(model, 'ts').some((d) => d.severity === 'error'))
+                    tsOmittedReason = 'not shown while the TypeScript target has errors (dt generate ts)';
+                else {
+                    const { dirs, tests } = tsOutputs(cfg, model);
+                    const files = generateTypeScript(model, dirs, tests, policyModes(cfg, contextNames(model)), cfg.tsModules, { ir: semanticIROf(a) });
+                    ts = await showTypeScript(cfg.root, target, files);
+                }
             }
             if (json) {
-                io.out(JSON.stringify({ ...showJson(model, target), ...(ts && { ts }), ...(errors && { modelErrors: errors }) }, null, 2));
+                io.out(
+                    JSON.stringify(
+                        { ...showJson(model, target), ...(ts && { ts }), ...(tsOmittedReason && { tsOmittedReason }), ...(errors && { modelErrors: errors }) },
+                        null,
+                        2,
+                    ),
+                );
                 return;
             }
             for (const line of showText(model, target)) io.out(line);
             if (ts && target) for (const line of showTypeScriptText(ts, target, rootArgument(cfg.root))) io.out(line);
+            if (tsOmittedReason) io.out(`ts: ${tsOmittedReason}`);
             if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
         });
 

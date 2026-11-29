@@ -57,7 +57,8 @@ describe('dt guide topics', () => {
         const r = await runGuide();
         expect(r.code).toBe(0);
         expect(r.out.startsWith(`${parsed.intro}\n\n${CHANGE_LOOP}\n\n## Topics\n`)).toBe(true);
-        expect(r.out).toContain('`dt show PurchaseOrder.place` shows');
+        expect(r.out).toContain('`npx dt show <Aggregate>.<command>`');
+        expect(r.out).toContain('e.g. `npx dt show Order.confirm`');
         expect(r.out).not.toContain('## Quick reference');
         expect(r.out.length + 1).toBeLessThanOrEqual(2500); // include the CLI's trailing newline
 

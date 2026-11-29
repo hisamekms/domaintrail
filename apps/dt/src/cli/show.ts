@@ -18,6 +18,7 @@ import {
     fieldSetUsers,
     fieldUses,
     fieldUseText,
+    type FunctionModel,
     identityOf,
     type InvariantModel,
     type OutcomeModel,
@@ -40,13 +41,14 @@ import { aggregateParamName } from '@domaintrail/generation';
 import { type Candidate, closest, didYouMean, type Location } from '@domaintrail/kernel';
 
 /**
- * `dt show`: the resolved model of one element (or a context, a state, a command), from the Typed Model.
+ * `dt show`: the resolved model of one element (or a context, a state, a command, a function), from the Typed Model.
  * Names are dotted: `Sales`, `Sales.Order`, `Sales.Order.Confirmed` (a state), `Sales.Order.confirm` (a command); any
  * trailing part of one (`Order`, `Order.confirm`) is accepted when it names one thing only.
  */
 
 export type ShowTarget =
     | { kind: 'context'; name: string }
+    | { kind: 'function'; context: string; fn: FunctionModel }
     | { kind: 'element'; el: ElementModel }
     | { kind: 'state'; agg: AggregateModel; state: StateModel }
     | { kind: 'command'; agg: AggregateModel; command: CommandModel };
@@ -56,6 +58,9 @@ export type Lookup = { found: ShowTarget } | { ambiguous: string[] } | { unknown
 /** Every showable thing by its dotted name, in declaration order. */
 function entries(model: DomainModel): { name: string; target: ShowTarget }[] {
     const out: { name: string; target: ShowTarget }[] = contextNames(model).map((name) => ({ name, target: { kind: 'context', name } }));
+    for (const context of model.contexts) {
+        for (const fn of context.functions) out.push({ name: `${context.name}.${fn.name}`, target: { kind: 'function', context: context.name, fn } });
+    }
     for (const el of model.elements) {
         out.push({ name: el.id, target: { kind: 'element', el } });
         if (el.kind !== 'aggregate') continue;
@@ -212,6 +217,7 @@ export interface ContextSummary {
     doc?: string;
     shared: boolean;
     terms: readonly TermModel[];
+    functions: readonly Omit<FunctionModel, 'expr'>[];
     elements: { id: string; kind: ElementKind; name: string; label?: string; location: Location }[];
 }
 
@@ -219,6 +225,7 @@ export interface ContextSummary {
 export type ShowJson =
     | { show: 'overview'; contexts: ContextSummary[] }
     | { show: 'context'; context: ContextSummary }
+    | { show: 'function'; context: string; function: Omit<FunctionModel, 'expr'> }
     | { show: 'element'; element: ElementJson; usedBy: UsedBy }
     | { show: 'state'; aggregate: string; state: StateModel; enteredBy: Move[]; leftBy: Move[] }
     | { show: 'command'; aggregate: string; command: CommandJson };
@@ -245,6 +252,7 @@ function contextSummary(model: DomainModel, name: string): ContextSummary {
         ...(context?.doc && { doc: context.doc }),
         shared: context?.shared ?? false,
         terms: context?.terms ?? [],
+        functions: context?.functions ?? [],
         elements: elementsIn(model, name).map((e) => ({ id: e.id, kind: e.kind, name: e.name, ...(e.label && { label: e.label }), location: e.location })),
     };
 }
@@ -282,6 +290,8 @@ function showJsonOf(model: DomainModel, target: ShowTarget | undefined): ShowJso
     switch (target.kind) {
         case 'context':
             return { show: 'context', context: contextSummary(model, target.name) };
+        case 'function':
+            return { show: 'function', context: target.context, function: target.fn };
         case 'element': {
             const el = target.el;
             let element: ElementJson;
@@ -415,6 +425,7 @@ function contextText(model: DomainModel, ctx: string): string[] {
         contextHeader(model, ctx),
         ...docLines(context?.doc, '  '),
         ...(terms.length ? [`  terms ${terms.map((t) => `${t.name}${quoted(t.label)}`).join(', ')}`] : []),
+        ...(context?.functions ?? []).map((fn) => `  ${functionLine(fn, ctx, fn.name)}`),
         ...elementsIn(model, ctx).map((e) => elementLine(e, '  ')),
     ];
 }
@@ -424,7 +435,15 @@ const reactionText = (p: PolicyElement): string =>
     `when ${nameFrom(p.context, p.policy.event)} -> ${nameFrom(p.context, p.policy.aggregate)}.${p.policy.command}`;
 
 /** `place(id: OrderId, customer: CustomerId)` with the parameters' labels. */
-const signature = (c: CommandModel, ctx: string): string => `${c.name}(${c.params.map((p) => fieldText(p, ctx)).join(', ')})`;
+const signature = (c: CommandModel, ctx: string): string => `${c.name}${parameters(c.params, ctx)}`;
+
+const parameters = (params: readonly FieldModel[], ctx: string): string => `(${params.map((p) => fieldText(p, ctx)).join(', ')})`;
+
+const RETURN_SUFFIX = { one: '', optional: '?', many: '[0..*]', nonEmpty: '[1..*]' };
+
+function functionLine(fn: FunctionModel, ctx: string, name: string): string {
+    return `function ${name}${quoted(fn.label)}${parameters(fn.params, ctx)}: ${typeExprText(fn.returns, ctx)}${RETURN_SUFFIX[fn.cardinality]}${at(fn.location)}`;
+}
 
 const outcomeName = (o: { name?: string; outcome?: string; from?: string; to?: string }): string =>
     `${(o.name ?? o.outcome) ? `${o.name ?? o.outcome}: ` : ''}${o.to === undefined ? 'always' : `${o.from ?? ''} -> ${o.to}`.trim()}`;
@@ -614,6 +633,8 @@ export function showText(model: DomainModel, target: ShowTarget | undefined): st
     switch (target.kind) {
         case 'context':
             return contextText(model, target.name);
+        case 'function':
+            return [...docLines(target.fn.doc, ''), functionLine(target.fn, target.context, `${target.context}.${target.fn.name}`)];
         case 'element':
             return elementText(model, target.el);
         case 'state':

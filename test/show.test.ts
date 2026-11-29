@@ -19,6 +19,12 @@ async function run(...args: string[]): Promise<{ code: number; out: string[]; er
 
 const shop = (...args: string[]) => run('-r', EXAMPLES, 'show', ...args);
 
+function tsIndex(out: string[]): number {
+    const index = out.findIndex((line) => line === 'ts');
+    expect(index).toBeGreaterThanOrEqual(0);
+    return index;
+}
+
 async function workspace(files: Record<string, string>): Promise<string> {
     const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-show-'));
     dirs.push(dir);
@@ -46,7 +52,7 @@ describe('dt show', () => {
         expect(r.out).toContain('      Confirmed -> Cancelled: emits OrderCancelled, RefundRequested');
         expect(r.out).toContain('    emits NoteChanged?');
         expect(r.out).toContain('    errors DuplicateSku, CurrencyMismatch');
-        expect(r.out.slice(r.out.indexOf('used by'), r.out.indexOf('ts') - 1)).toEqual([
+        expect(r.out.slice(r.out.indexOf('used by'), tsIndex(r.out) - 1)).toEqual([
             'used by',
             '  referenced by: Billing.Invoice.order',
             '  ID used by: Billing.Invoice.issue(order), Sales.Order.place(id), Sales.OrderPlaced.orderId, Sales.OrderConfirmed.orderId, Sales.OrderCancelled.orderId, Sales.RefundRequested.orderId, Sales.NoteChanged.orderId',
@@ -60,7 +66,13 @@ describe('dt show', () => {
         });
         const r = await run('-r', dir, 'show', 'Sales');
         expect(r.code).toBe(0);
-        expect(r.out).toEqual(['context Sales', '  /// Selling to customers.', '  value Customer  // customer.dt:3', '  value Invoice  // invoice.dt:3']);
+        expect(r.out).toEqual([
+            'context Sales',
+            '  /// Selling to customers.',
+            '  value Customer  // customer.dt:3',
+            '  value Invoice  // invoice.dt:3',
+            'ts: not shown while the model has errors (dt check)',
+        ]);
         expect(r.err).toEqual(['note: the model has 1 error(s) (see `dt check`); shown as far as it resolves.']);
     });
 
@@ -72,7 +84,7 @@ describe('dt show', () => {
     test('a command: its full contract, with events per outcome and the fields each outcome sets', async () => {
         const r = await shop('Order.confirm');
         expect(r.code).toBe(0);
-        expect(r.out.slice(0, r.out.indexOf('ts') - 1)).toEqual([
+        expect(r.out.slice(0, tsIndex(r.out) - 1)).toEqual([
             'command Sales.Order.confirm(at: Timestamp "日時" (from term)) "注文を確定する"  // sales/order.dt:52',
             '  Draft -> Confirmed',
             '  requires hasItems "明細が1件以上" { items.length > 0 } else EmptyOrder',
@@ -95,7 +107,7 @@ describe('dt show', () => {
     test('a state: its fields, invariants and the commands that enter and leave it', async () => {
         const r = await shop('Sales.Order.Confirmed');
         expect(r.code).toBe(0);
-        expect(r.out.slice(0, r.out.indexOf('ts') - 1)).toEqual([
+        expect(r.out.slice(0, tsIndex(r.out) - 1)).toEqual([
             'state Sales.Order.Confirmed "確定済み"  // sales/order.dt:33',
             '  /// 顧客が注文を確定した日時。キャンセル可否の判定に使う。',
             '  confirmedAt: Timestamp "確定日時" (from term)',
@@ -108,7 +120,7 @@ describe('dt show', () => {
 
     test('a context: its elements, one line each', async () => {
         const r = await shop('Billing');
-        expect(r.out.slice(0, r.out.indexOf('ts') - 1)).toEqual([
+        expect(r.out.slice(0, tsIndex(r.out) - 1)).toEqual([
             'context Billing "請求"',
             '  /// 注文への請求と支払いを扱う。',
             '  terms paidAt "支払日時", invoiceId "請求書ID"',
@@ -188,10 +200,13 @@ describe('dt show', () => {
         const r = await run('-r', dir, 'show', 'Order');
         expect(r.code).toBe(0);
         expect(r.out).toContain('  total: Mony (unresolved)');
+        expect(r.out.filter((line) => line.startsWith('ts'))).toEqual(['ts: not shown while the model has errors (dt check)']);
         expect(r.err).toEqual(['note: the model has 2 error(s) (see `dt check`); shown as far as it resolves.']);
         const json = await run('-r', dir, 'show', 'Order', '--format', 'json');
         expect(json.code).toBe(0);
-        expect(JSON.parse(json.out.join('\n')).modelErrors).toBe(2);
+        const doc = JSON.parse(json.out.join('\n'));
+        expect(doc).toMatchObject({ modelErrors: 2, tsOmittedReason: 'not shown while the model has errors (dt check)' });
+        expect(doc).not.toHaveProperty('ts');
     });
 
     test('a model with syntax errors, no .dt file, a bad config', async () => {
@@ -286,7 +301,7 @@ describe('dt show --format json', () => {
 });
 
 describe('dt show generated TypeScript', () => {
-    const tsText = (out: string[]): string => out.slice(out.indexOf('ts')).join('\n');
+    const tsText = (out: string[]): string => out.slice(tsIndex(out)).join('\n');
     const json = async (dir: string, name: string) => {
         const r = await run('-r', dir, 'show', name, '--format', 'json');
         expect(r.code).toBe(0);
@@ -344,17 +359,139 @@ describe('dt show generated TypeScript', () => {
         expect(ts).not.toHaveProperty('declarations');
     });
 
-    test('a context shows just the module paths and counts', async () => {
+    test('a context groups its own exports by module and counts the other exports', async () => {
         const text = tsText((await shop('Billing')).out);
-        expect(text).toMatch(/domain .+\/Billing\.ts \(41 exports\)/);
-        expect(text).toMatch(/tests .+\/Billing\.ts \(9 exports\)/);
+        expect(text).toMatch(/domain .+\/Billing\.ts \(36 other exports\)\n    type PersistentEvent :\d+/);
+        expect(text).toMatch(/    type DomainEvent :\d+\n    type Aggregate :\d+\n    interface BillingPolicyHandlers :\d+\n    const commandErrors :\d+/);
+        expect(text).toMatch(/tests .+\/Billing\.ts \(1 other export\)/);
+        expect(text).toMatch(/interface Implementation :\d+/);
+        expect(text).toMatch(/function arbitraries :\d+/);
+        expect(text).toMatch(/function contract :\d+/);
         expect(text).not.toContain('InvoiceModelSpec');
         const { ts } = await json(EXAMPLES, 'Billing');
         expect(ts.modules).toEqual([
-            { kind: 'domain', path: expect.stringMatching(/domain\/Billing\.ts$/), exportCount: 41 },
-            { kind: 'tests', path: expect.stringMatching(/tests\/Billing\.ts$/), exportCount: 9 },
+            { kind: 'domain', path: expect.stringMatching(/domain\/Billing\.ts$/), exportCount: 41, otherExportCount: 36 },
+            { kind: 'tests', path: expect.stringMatching(/tests\/Billing\.ts$/), exportCount: 9, otherExportCount: 1 },
         ]);
-        expect(ts.exports).toEqual([]);
+        expect(ts.exports.map(({ name }: { name: string }) => name)).toEqual([
+            'PersistentEvent',
+            'DomainEvent',
+            'Aggregate',
+            'BillingPolicyHandlers',
+            'commandErrors',
+            'Arbitraries',
+            'DeclaredChecks',
+            'Examples',
+            'Generation',
+            'Options',
+            'Implementation',
+            'arbitraries',
+            'contract',
+        ]);
+        for (const entry of ts.exports) {
+            expect(entry.element).toBe('Billing');
+            const source = (await readFile(entry.path, 'utf8')).split('\n');
+            expect(source[entry.line - 1]).toStartWith(`export ${entry.kind} ${entry.name}`);
+        }
+    });
+
+    test('state checks in a kinds aggregate belong to their state and command helpers belong to their command', async () => {
+        const dir = await workspace({
+            'delivery.dt': `context Delivery {
+  id RequestId: UUID
+  aggregate Request {
+    id: RequestId
+    state Pending { count: Int invariant positive { count > 0 } }
+    state Delivered
+    kind Standard {
+      create command openStandard(id: RequestId, count: Int) {
+        outcome opened: -> Pending changes id = id, count = count
+      }
+    }
+    kind Express {
+      create command openExpress(id: RequestId, count: Int) {
+        outcome opened: -> Pending changes id = id, count = count
+      }
+      command deliver() { outcome delivered: Pending -> Delivered }
+    }
+  }
+}`,
+        });
+        const { ts } = await json(dir, 'Request.Pending');
+        expect(ts.exports).toContainEqual(expect.objectContaining({ name: 'checkPendingRequest', element: 'Delivery.Request.Pending' }));
+        const { ts: aggregate } = await json(dir, 'Request');
+        expect(aggregate.exports).toContainEqual(expect.objectContaining({ name: 'checkRequest', element: 'Delivery.Request' }));
+        expect(aggregate.exports).toContainEqual(expect.objectContaining({ name: 'DeliverRequestNotForKind', element: 'Delivery.Request.deliver' }));
+        const text = tsText((await run('-r', dir, 'show', 'Request')).out);
+        expect(text).not.toContain('DeliverRequestNotForKind');
+        const command = tsText((await run('-r', dir, 'show', 'Request.deliver')).out);
+        expect(command).toMatch(/type DeliverRequestNotForKind :\d+/);
+    });
+
+    test('an aggregate shows its domain and tests across a split multi-package configuration', async () => {
+        const dir = await workspace({
+            'domaintrail.jsonc': JSON.stringify({
+                generate: {
+                    ts: {
+                        contexts: {
+                            Common: { out: 'packages/common/domain', module: '@test/common' },
+                            Tasks: { out: 'packages/tasks/domain', module: '@test/tasks' },
+                        },
+                        tests: { runner: 'bun' },
+                    },
+                },
+            }),
+            'common.dt': 'shared context Common { primitive Title: String }',
+            'tasks.dt': `context Tasks {
+  id WorkId: UUID
+  aggregate Work {
+    id: WorkId
+    title: Title
+    create command open(id: WorkId, title: Title) changes id = id, title = title
+  }
+}`,
+        });
+        expect((await run('-r', dir, 'generate', 'ts')).code).toBe(0);
+        const relativeRoot = path.relative(process.cwd(), dir);
+        const r = await run('-r', dir, 'show', 'Work');
+        expect(r.code).toBe(0);
+        const text = tsText(r.out);
+        expect(text).toContain(`  domain ${relativeRoot}/packages/tasks/domain/Tasks.ts`);
+        expect(text).toMatch(/aggregate: interface Work :\d+/);
+        expect(text).toContain(`  tests ${relativeRoot}/packages/tasks/domain/tests/Tasks.ts`);
+        expect(text).toMatch(/specs: const WorkModelSpec :\d+/);
+        expect(text).not.toContain('packages/common');
+        expect(text).not.toContain('out of date');
+    });
+
+    test('a context function has qualified and short names, a signature, a location and its own export', async () => {
+        const dir = await workspace({
+            'sales.dt': `context Sales {
+  value OrderItem { sku: String }
+  /// More than fifty items.
+  function isBulk(items: OrderItem[0..*]): Bool { items.length > 50 }
+}`,
+        });
+        const qualified = await run('-r', dir, 'show', 'Sales.isBulk');
+        expect(qualified.code).toBe(0);
+        expect(qualified.out.slice(0, tsIndex(qualified.out) - 1)).toEqual([
+            '/// More than fifty items.',
+            'function Sales.isBulk(items: OrderItem[0..*]): Bool  // sales.dt:4',
+        ]);
+        expect(tsText(qualified.out)).toMatch(/function isBulk :\d+/);
+        expect(await run('-r', dir, 'show', 'isBulk')).toEqual(qualified);
+        const context = await run('-r', dir, 'show', 'Sales');
+        expect(context.out).toContain('  function isBulk(items: OrderItem[0..*]): Bool  // sales.dt:4');
+        expect(tsText(context.out)).not.toContain('isBulk');
+        const doc = await json(dir, 'Sales.isBulk');
+        expect(doc).toMatchObject({
+            show: 'function',
+            context: 'Sales',
+            function: { name: 'isBulk', source: 'items.length > 50', location: { file: 'sales.dt', line: 4 } },
+            ts: { exports: [{ kind: 'function', name: 'isBulk', element: 'Sales.isBulk' }] },
+        });
+        expect(doc.function).not.toHaveProperty('expr');
+        expect((await json(dir, 'Sales')).context.functions).toEqual([doc.function]);
     });
 
     test('missing and modified modules use the current model’s locations and give one regeneration command', async () => {
@@ -378,11 +515,15 @@ describe('dt show generated TypeScript', () => {
         expect(stale.out.filter((line) => line.includes('out of date'))).toEqual([`  generated code is out of date: run dt -r ${relativeRoot} generate ts`]);
     });
 
-    test('an explicit config without a TS target omits ts', async () => {
+    test('a config without a TS block uses the default output', async () => {
         const dir = await workspace({ 'domaintrail.jsonc': '{"generate": {}}', 'tasks.dt': 'context Tasks { value Item { name: String } }' });
         const text = await run('-r', dir, 'show', 'Item');
         expect(text.code).toBe(0);
-        expect(text.out).not.toContain('ts');
-        expect(await json(dir, 'Item')).not.toHaveProperty('ts');
+        expect(tsText(text.out)).toMatch(/domain .+\/generated\/domain\/Tasks\.ts\n    interface Item :\d+/);
+        expect((await json(dir, 'Item')).ts.upToDate).toBe(false);
+        expect((await run('-r', dir, 'generate', 'ts', '--out', 'custom')).code).toBe(0);
+        expect((await json(dir, 'Item')).ts.upToDate).toBe(false);
+        expect((await run('-r', dir, 'generate', 'ts')).code).toBe(0);
+        expect((await json(dir, 'Item')).ts.upToDate).toBe(true);
     });
 });

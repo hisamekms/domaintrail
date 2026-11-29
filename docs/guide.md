@@ -1,8 +1,9 @@
 # DomainTrail guide
 
 DomainTrail describes domain structure and contracts in `.dt` files. The `dt` CLI checks the model and generates
-TypeScript types and command contracts for your business logic.
-`dt guide` shows the change loop and topic names. Read a section with `dt guide <topic>`, such as `dt guide requires`.
+TypeScript types and command contracts. The DSL never holds business logic, which you write against the generated types.
+In a terminal, `dt guide` prints the change loop and topic names. Read a section with `dt guide <topic>`, such as
+`dt guide requires`.
 
 <!-- topic: quick -->
 ## Quick reference
@@ -4191,16 +4192,28 @@ resolved), the full error union, a verified type's `of`, `for` and `errors`, a `
 
 ```bash
 dt show                         # the contexts and their elements
-dt show Sales                   # a context: terms and one line per element
+dt show Sales                   # a context: terms, functions and one line per element
 dt show Sales.Order             # an element (Order alone is enough when no other context has one)
 dt show Sales.Order.confirm     # a command: its contract, the fields each outcome sets / carries / drops, payloads
 dt show Sales.Order.Confirmed   # a state: its fields, invariants, the commands that enter and leave it
+dt show Sales.isBulk            # a function: its signature and location (isBulk also works when unique)
 ```
 
-A name may leave out leading parts (`Order`, `Order.confirm`) when it names one thing only; when it names several, they
+A name may leave out leading parts (`Order`, `Order.confirm`, `isBulk`) when it names one thing only; when it names several, they
 are listed (exit 1); an unknown name gets `did you mean …?` (exit 1). It works on a model with semantic errors as far
 as it resolves (unresolved types are marked `(unresolved)`, and a note on stderr gives the number of errors): the exit
 code is 0 whenever the name was found, whatever the diagnostics. A model with syntax errors cannot be shown (exit 1).
+
+A named lookup also prints a `ts` section for a generatable model. It lists exports as `kind Name :line` under the
+generated domain and test module paths, relative to the working directory. A context lists its own exports and counts
+the other exports per module. An aggregate summary leaves out per-command helper types (`Unavailable`,
+`FromAnyState` and `NotForKind`). `dt show <Aggregate>.<command>` lists those types and compact implementation
+declarations. Line numbers start at 1 and refer to the output from the current model.
+
+The up-to-date check compares the generated modules with the configured output paths (or the defaults). If a file is
+missing or differs, the section says `generated code is out of date` and gives the regeneration command. Output
+written only to a custom `generate ts --out` path is reported as out of date. If the model has errors, the lookup
+prints `ts: not shown while the model has errors (dt check)`.
 
 `--format json` prints one JSON document, the Typed Model of what was found, keyed by `show`:
 
@@ -4213,9 +4226,17 @@ code is 0 whenever the name was found, whatever the diagnostics. A model with sy
   (verified types of it), `contextOf` (verified types whose `for` it is), `discriminatorOf` and `reactedToBy` (the
   policies that react to the event), as dotted paths (`Billing.Invoice.order`, `Sales.Order.addItem(item)`). Each
   command has `triggeredBy`: the policies that run it.
-- `{"show": "command", "aggregate", "command"}` (with `outcomes` and `triggeredBy`), `{"show": "state", "aggregate", "state", "enteredBy",
-  "leftBy"}`, `{"show": "context", "context"}` and `{"show": "overview", "contexts"}` (name, label, doc, shared, terms
-  and the elements with their location).
+- `{"show": "command", "aggregate", "command"}` (with `outcomes` and `triggeredBy`) and
+  `{"show": "state", "aggregate", "state", "enteredBy", "leftBy"}`.
+- `{"show": "function", "context", "function"}` includes the context name and the function's parameters, return
+  type and cardinality, source expression and location. `{"show": "context", "context"}` and
+  `{"show": "overview", "contexts"}` include context names, labels, docs, shared status, terms, functions and elements.
+- `ts` for a named lookup includes `upToDate` (boolean), `modules` (entries with `kind`, `path`, `exportCount`
+  and, for a context lookup, `otherExportCount`), and `exports` (entries with `kind`, `name`, `path`, `line`
+  and the dotted owner name in `element`). Aggregate JSON includes its per-command helper types. For a command with
+  implementation contracts, `declarations` contains the full declaration text as entries with `name` and `text`.
+- `tsOmittedReason` replaces `ts` when errors prevent the TypeScript lookup, for example
+  `"not shown while the model has errors (dt check)"`.
 - `"modelErrors": n` when the model has errors; `{"error": "...", "candidates": [...]}` when the name is unknown
   (the suggestions) or ambiguous (the matches).
 

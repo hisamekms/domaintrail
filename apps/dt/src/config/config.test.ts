@@ -142,7 +142,6 @@ describe('config file', () => {
             sources: ['domain/**/*.dt'],
             respectGitignore: true,
             lintHint: true,
-            tsConfigured: true,
             tsOut: 'src/gen',
             tsContexts: { C: 'shared/gen' },
             tsModules: {},

@@ -5,27 +5,28 @@ import type { ShowTarget } from './show.js';
 
 interface ShowTypeScript {
     upToDate: boolean;
-    modules: { kind: 'domain' | 'tests'; path: string; exportCount: number }[];
+    modules: { kind: 'domain' | 'tests'; path: string; exportCount: number; otherExportCount?: number }[];
     exports: (Omit<GeneratedExport, 'declaration'> & { path: string })[];
     declarations?: { name: string; text: string }[];
 }
 
-function targetName(target: ShowTarget): string {
+function targetScope(target: ShowTarget): { name: string; context: string } {
     switch (target.kind) {
         case 'context':
-            return target.name;
+            return { name: target.name, context: target.name };
+        case 'function':
+            return { name: `${target.context}.${target.fn.name}`, context: target.context };
         case 'element':
-            return target.el.id;
+            return { name: target.el.id, context: target.el.context };
         case 'state':
-            return `${target.agg.id}.${target.state.name}`;
+            return { name: `${target.agg.id}.${target.state.name}`, context: target.agg.context };
         case 'command':
-            return `${target.agg.id}.${target.command.name}`;
+            return { name: `${target.agg.id}.${target.command.name}`, context: target.agg.context };
     }
 }
 
 export async function showTypeScript(root: string, target: ShowTarget, files: readonly GeneratedFile[]): Promise<ShowTypeScript> {
-    const name = targetName(target);
-    const context = target.kind === 'context' ? target.name : target.kind === 'element' ? target.el.context : target.agg.context;
+    const { name, context } = targetScope(target);
     const aggregate = target.kind === 'element' && target.el.kind === 'aggregate';
     const view: ShowTypeScript = { upToDate: true, modules: [], exports: [] };
     const statuses: Promise<boolean>[] = [];
@@ -33,13 +34,16 @@ export async function showTypeScript(root: string, target: ShowTarget, files: re
         if (file.context !== context || !file.module || !file.exports) continue;
         const absolute = path.resolve(root, file.path);
         const relative = path.relative(process.cwd(), absolute).split(path.sep).join('/');
-        view.modules.push({ kind: file.module, path: relative, exportCount: file.exports.length });
-        if (target.kind !== 'context') {
-            for (const { declaration, ...entry } of file.exports) {
-                if (entry.element !== name && !(aggregate && entry.element.startsWith(`${name}.`))) continue;
-                view.exports.push({ ...entry, path: relative });
-                if (declaration && target.kind === 'command') (view.declarations ??= []).push({ name: entry.name, text: declaration });
-            }
+        const exports = file.exports.filter((entry) => entry.element === name || (aggregate && entry.element.startsWith(`${name}.`)));
+        view.modules.push({
+            kind: file.module,
+            path: relative,
+            exportCount: file.exports.length,
+            ...(target.kind === 'context' && { otherExportCount: file.exports.length - exports.length }),
+        });
+        for (const { declaration, ...entry } of exports) {
+            view.exports.push({ ...entry, path: relative });
+            if (declaration && target.kind === 'command') (view.declarations ??= []).push({ name: entry.name, text: declaration });
         }
         statuses.push(moduleMatches(absolute, file.content));
     }
@@ -64,7 +68,11 @@ export function showTypeScriptText(ts: ShowTypeScript, target: ShowTarget, root:
     for (const module of ts.modules) {
         const exports = ts.exports.filter((entry) => entry.path === module.path);
         if (target.kind === 'context') {
-            lines.push(`  ${module.kind} ${module.path} (${module.exportCount} exports)`);
+            const other = module.exportCount - exports.length;
+            lines.push(
+                `  ${module.kind} ${module.path} (${other} other export${other === 1 ? '' : 's'})`,
+                ...exports.map((entry) => `    ${exportName(entry)}`),
+            );
         } else if (exports.length || module.kind === 'domain') {
             lines.push(`  ${module.kind} ${module.path}`);
             if (target.kind === 'element' && target.el.kind === 'aggregate') {
@@ -74,7 +82,7 @@ export function showTypeScriptText(ts: ShowTypeScript, target: ShowTarget, root:
                 let omittedAvailabilityTypes = false;
                 for (const entry of exports) {
                     const command = entry.element !== agg.id && !states.has(entry.element);
-                    if (module.kind === 'domain' && command && entry.kind === 'type' && /(?:Unavailable|FromAnyState)$/.test(entry.name)) {
+                    if (module.kind === 'domain' && command && entry.kind === 'type' && /(?:Unavailable|FromAnyState|NotForKind)$/.test(entry.name)) {
                         omittedAvailabilityTypes = true;
                         continue;
                     }

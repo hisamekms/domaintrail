@@ -55,7 +55,7 @@ describe('AI-first init', () => {
         expect(instructions).toContain('`npx dt guide` prints the change loop and topic names.');
         expect(instructions).toContain('`npx dt guide <rule>`');
         expect(instructions).toContain('`npx dt guide quick` for the syntax cheat sheet.');
-        expect(instructions).toContain('`dt show PurchaseOrder.place` shows');
+        expect(instructions).toContain('`npx dt show <Aggregate>.<command>`');
         expect(instructions).not.toContain('npx dt guide app-layer');
         expect(await readFile(path.join(root, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n');
         const again = await run(root, '--apply');
