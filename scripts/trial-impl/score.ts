@@ -9,7 +9,7 @@ const HIDDEN = path.join(PACKET, 'hidden/acceptance.test.ts');
 type Metric = number | null;
 type Attempt = {
     id: string;
-    arm: 'a' | 'b';
+    arm: 'a' | 'b' | 'c';
     family: string;
     model: string;
     exit_code: number | null;
@@ -114,6 +114,7 @@ try {
   const comparisons = new Set([SyntaxKind.EqualsEqualsToken, SyntaxKind.EqualsEqualsEqualsToken, SyntaxKind.ExclamationEqualsToken, SyntaxKind.ExclamationEqualsEqualsToken]);
   const shortCircuit = new Set([SyntaxKind.AmpersandAmpersandToken, SyntaxKind.BarBarToken, SyntaxKind.QuestionQuestionToken]);
   const branchKinds = new Set([SyntaxKind.IfStatement, SyntaxKind.ConditionalExpression, SyntaxKind.ForStatement, SyntaxKind.ForInStatement, SyntaxKind.ForOfStatement, SyntaxKind.WhileStatement, SyntaxKind.DoStatement]);
+  // Keep this unchanged across phases: it counts explicit comparisons and narrowing to a state's fields.
   const stateName = (node) => (node.kind === SyntaxKind.StringLiteral || node.kind === SyntaxKind.NoSubstitutionTemplateLiteral) && ['Draft', 'Confirmed'].includes(node.text);
   const lineOf = (sf, node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
   const relative = (f) => path.relative(process.env.TRIAL_WORK_ROOT, f).split(path.sep).join('/');
@@ -263,7 +264,7 @@ function isAttempt(value: unknown): value is Attempt {
     const tokens = Reflect.get(value, 'tokens');
     return (
         typeof Reflect.get(value, 'id') === 'string' &&
-        (Reflect.get(value, 'arm') === 'a' || Reflect.get(value, 'arm') === 'b') &&
+        (Reflect.get(value, 'arm') === 'a' || Reflect.get(value, 'arm') === 'b' || Reflect.get(value, 'arm') === 'c') &&
         typeof Reflect.get(value, 'family') === 'string' &&
         typeof Reflect.get(value, 'model') === 'string' &&
         typeof tokens === 'object' &&
@@ -330,8 +331,8 @@ async function scoreAttempt(attemptDir: string): Promise<{ metrics: Metrics; det
         unnecessary_credit_calls_after_stock_shortage: io?.creditCallsAfterStockShortage ?? na,
         threshold_literal_leaks: totals?.threshold ?? na,
         app_threshold_literal_leaks: totals?.appThreshold ?? na,
-        state_comparison_leaks: attempt.arm === 'b' ? (totals?.state ?? na) : na,
-        app_state_comparison_leaks: attempt.arm === 'b' ? (totals?.appState ?? na) : na,
+        state_comparison_leaks: attempt.arm === 'b' || attempt.arm === 'c' ? (totals?.state ?? na) : na,
+        app_state_comparison_leaks: attempt.arm === 'b' || attempt.arm === 'c' ? (totals?.appState ?? na) : na,
         app_loc: totals?.loc ?? na,
         app_branches: totals?.branches ?? na,
     };
@@ -344,8 +345,8 @@ async function scoreAttempt(attemptDir: string): Promise<{ metrics: Metrics; det
         app_files: totals?.appFiles ?? [],
         threshold_hits: totals?.thresholdHits ?? [],
         app_threshold_hits: totals?.appThresholdHits ?? [],
-        state_comparison_hits: attempt.arm === 'b' ? (totals?.stateHits ?? []) : [],
-        app_state_comparison_hits: attempt.arm === 'b' ? (totals?.appStateHits ?? []) : [],
+        state_comparison_hits: attempt.arm === 'b' || attempt.arm === 'c' ? (totals?.stateHits ?? []) : [],
+        app_state_comparison_hits: attempt.arm === 'b' || attempt.arm === 'c' ? (totals?.appStateHits ?? []) : [],
     };
     await writeFile(path.join(attemptDir, 'score.json'), `${JSON.stringify(details, null, 2)}\n`);
     return { metrics: result, details };
@@ -424,7 +425,9 @@ async function main(runDir: string): Promise<void> {
         '| Arm | Metric | Mean | Median |',
         '|---|---|---:|---:|',
     ];
-    for (const arm of ['a', 'b'] as const) {
+    const hasC = rows.some((row) => row.arm === 'c');
+    const arms: readonly string[] = hasC ? ['a', 'b', 'c'] : ['a', 'b'];
+    for (const arm of arms) {
         const group = rows.filter((r) => r.arm === arm);
         for (const measure of measures) {
             const values = group.map((r) => r[measure]).filter((v): v is number => typeof v === 'number');
@@ -433,7 +436,7 @@ async function main(runDir: string): Promise<void> {
     }
     summary.push(
         '',
-        'Leak totals scan all non-generated TypeScript files in each attempt. App-layer metrics scan the root `app.ts` and recursively imported non-domain files. State-name comparisons are reported for arm b only. `score.json` records each leak as file and line. Per-requirement pass results come from Bun JUnit test cases grouped by U1–U4. Missing entry files and unavailable measurements are `NA`.',
+        `Leak totals scan all non-generated TypeScript files in each attempt. App-layer metrics scan the root \`app.ts\` and recursively imported non-domain files. The unchanged state-comparison metric counts narrowing to read a state's fields as well as command-availability checks; it is reported for arm b${hasC ? ' and c' : ''}. \`score.json\` records each leak as file and line. Per-requirement pass results come from Bun JUnit test cases grouped by U1–U4. Missing entry files and unavailable measurements are \`NA\`.`,
         '',
     );
     await writeFile(path.join(dir, 'summary.md'), `${summary.join('\n')}\n`);

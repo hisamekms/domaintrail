@@ -28,6 +28,7 @@ export function billingPolicies({ loadOrder, newInvoiceId }: PolicyDeps): Billin
         // a confirmed order is billed for its total
         BillConfirmedOrder: async (event) => {
             const order = await loadOrder(event.orderId);
+            // The event implies Confirmed; this narrows the state for its fields, not command availability.
             if (order?.state !== 'Confirmed') throw new Error(`order ${event.orderId} is ${order ? order.state : 'not found'}, not Confirmed`);
             return { id: newInvoiceId(), order: order.id, billedAmount: orderTotal(order) };
         },

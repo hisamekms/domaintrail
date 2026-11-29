@@ -7,6 +7,14 @@ import { DOMAIN_LANGUAGE } from '@domaintrail/modeling';
 const CONFIG = 'domaintrail.jsonc';
 const SOURCES = ['model/**/*.dt', 'stormings/**/*.dtes'];
 const SKIP = new Set(['.git', 'node_modules', '.next', 'dist', 'build', 'coverage', 'generated', 'model', 'stormings', 'knowledge']);
+const AGENT_GUIDANCE = `## DomainTrail
+
+- The \`.dt\` model is the source of truth; never edit generated files.
+- Read \`npx dt guide app-layer\`, \`npx dt guide pure\`, \`npx dt guide verified\`, \`npx dt guide decide\`, and \`npx dt guide your-code\` before implementing application code.
+- Keep model rules in the model; do not copy their conditions or thresholds into the application.
+- Run \`npx dt check\`, \`npx dt generate ts\`, and the generated contract and model-based tests after changes.
+`;
+const CLAUDE_REFERENCE = '@AGENTS.md\n';
 
 export interface InitPlan {
     version: 1;
@@ -25,6 +33,7 @@ export interface InitPlan {
     };
     reasons: string[];
     decisions: string[];
+    agentInstructions?: { create: { path: string; content: string }[]; additions: { path: string; content: string }[] };
     changes: { action: 'create'; path: string; content: string }[];
     next: string[];
     applied: boolean;
@@ -53,6 +62,7 @@ const relative = (root: string, file: string): string => path.relative(root, fil
 /** A read-only, deterministic assessment. No layout is inferred from package names alone. */
 export async function initPlan(root: string, config: ResolvedConfig, deps: Pick<CliDeps, 'findDomainFiles'>): Promise<InitPlan> {
     const found = await markers(root);
+    const rootFiles = new Set(await readdir(root));
     const existingSources = (await deps.findDomainFiles(root, ['**/*.dt', '**/*.dtes'], true)).sort();
     const nestedConfigs = found.configs.filter((file) => file.includes(path.sep)).map((file) => file.split(path.sep).join('/'));
     const packages = found.packages.filter((file) => file !== 'package.json').map((file) => file.split(path.sep).join('/'));
@@ -127,6 +137,29 @@ export async function initPlan(root: string, config: ResolvedConfig, deps: Pick<
         plan.decisions.push('Choose the generated TypeScript owner and per-context module exports before applying a configuration.');
     } else {
         plan.reasons.push('No existing model or configuration was found; the default single-package layout is unambiguous.');
+        const hasAgents = rootFiles.has('AGENTS.md');
+        const hasClaude = rootFiles.has('CLAUDE.md');
+        const create =
+            !hasAgents && !hasClaude
+                ? [
+                      { path: 'AGENTS.md', content: AGENT_GUIDANCE },
+                      { path: 'CLAUDE.md', content: CLAUDE_REFERENCE },
+                  ]
+                : [];
+        const additions = create.length
+            ? []
+            : hasAgents && hasClaude
+              ? [
+                    { path: 'AGENTS.md', content: AGENT_GUIDANCE },
+                    { path: 'CLAUDE.md', content: CLAUDE_REFERENCE },
+                ]
+              : hasAgents
+                ? [{ path: 'CLAUDE.md', content: CLAUDE_REFERENCE }]
+                : [
+                      { path: 'AGENTS.md', content: AGENT_GUIDANCE },
+                      { path: 'CLAUDE.md', content: CLAUDE_REFERENCE },
+                  ];
+        plan.agentInstructions = { create, additions };
         const content = `${JSON.stringify(
             {
                 $schema: './node_modules/domaintrail/schema/domaintrail.schema.json',
@@ -140,6 +173,7 @@ export async function initPlan(root: string, config: ResolvedConfig, deps: Pick<
             2,
         )}\n`;
         plan.changes.push({ action: 'create', path: CONFIG, content });
+        for (const file of create) plan.changes.push({ action: 'create', ...file });
     }
     plan.next =
         plan.status === 'ready'
@@ -174,6 +208,10 @@ export function initPlanText(plan: InitPlan): string {
         ...Object.entries(plan.layout.contextOutputs).map(([name, target]) => `Context ${name}: ${target.out}${target.module ? ` via ${target.module}` : ''}`),
         ...plan.reasons.map((reason) => `Reason: ${reason}`),
         ...plan.decisions.map((decision) => `Decision: ${decision}`),
+        ...(plan.agentInstructions?.additions.flatMap(({ path: file, content }) => [
+            `Add this ${content.startsWith('##') ? 'section' : 'line'} to ${file}:`,
+            content.trimEnd(),
+        ]) ?? []),
         ...plan.changes.map((change) => `${plan.applied ? 'Created' : 'Would create'}: ${change.path}`),
         `Next: ${plan.next.join(' → ')}`,
     ];

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { resolve } from 'node:path';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 
 const root = resolve(import.meta.dir, '..');
 const suite = 'docs/plans/formal-verification/trial-impl/hidden/acceptance.test.ts';
@@ -34,3 +35,74 @@ test('private implementation suite distinguishes reference implementations and r
         if ('failure' in implementation) expect(`${stdout}\n${stderr}`).toContain('fail');
     }
 });
+
+test('remeasure context (c) dry run stages built dt init guidance and passes the unchanged hidden suite', async () => {
+    const harnessRoot = process.env.TMPDIR ?? tmpdir();
+    await mkdir(harnessRoot, { recursive: true });
+    const runDir = await mkdtemp(resolve(harnessRoot, 'trial-remeasure-'));
+    const runScript = resolve(root, 'scripts/trial-impl/run.ts');
+    const scoreScript = resolve(root, 'scripts/trial-impl/score.ts');
+    const call = (script: string, args: string[]) =>
+        Bun.spawnSync([process.execPath, script, ...args], {
+            cwd: root,
+            env: process.env,
+            stdout: 'pipe',
+            stderr: 'pipe',
+        });
+    try {
+        const initialized = call(runScript, [
+            'init',
+            runDir,
+            '--phase',
+            'remeasure',
+            '--seed',
+            '123',
+            '--allow-dirty',
+            '--build-dir',
+            resolve(runDir, 'build-cli'),
+        ]);
+        expect(initialized.exitCode, initialized.stdout.toString() + initialized.stderr.toString()).toBe(0);
+        const run = JSON.parse(await readFile(resolve(runDir, 'run.json'), 'utf8')) as {
+            phase: string;
+            context_c: { claude_file: string; claude_content: string };
+            schedule: { id: string; arm: string; family: string }[];
+        };
+        expect(run.phase).toBe('remeasure');
+        expect(run.context_c).toEqual({ claude_file: 'CLAUDE.md', claude_content: '@AGENTS.md\n' });
+        expect(run.schedule).toHaveLength(3);
+        expect(run.schedule.every((a) => a.arm === 'c')).toBe(true);
+        expect(run.schedule.filter((a) => a.family === 'Claude')).toHaveLength(1);
+        expect(run.schedule.filter((a) => a.family === 'Codex')).toHaveLength(2);
+
+        const dryRun = call(runScript, ['run', runDir, '--dry-run-reference']);
+        expect(dryRun.exitCode, dryRun.stdout.toString() + dryRun.stderr.toString()).toBe(0);
+        for (const attempt of run.schedule) {
+            const work = resolve(runDir, 'attempts', attempt.id, 'work');
+            expect(await readFile(resolve(work, 'AGENTS.md'), 'utf8')).toContain('dt guide app-layer');
+            if (attempt.family === 'Claude') expect(await readFile(resolve(work, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n');
+            else
+                expect(
+                    await readFile(resolve(work, 'CLAUDE.md'), 'utf8').then(
+                        () => true,
+                        () => false,
+                    ),
+                ).toBe(false);
+            expect(await readFile(resolve(work, 'app.ts'), 'utf8')).toContain('export async function');
+        }
+
+        const scored = call(scoreScript, [runDir]);
+        expect(scored.exitCode, scored.stdout.toString() + scored.stderr.toString()).toBe(0);
+        for (const attempt of run.schedule) {
+            const score = JSON.parse(await readFile(resolve(runDir, 'attempts', attempt.id, 'score.json'), 'utf8')) as {
+                hidden_pass: number;
+                U1_pass: number;
+                U2_pass: number;
+                U3_pass: number;
+                U4_pass: number;
+            };
+            expect(score).toMatchObject({ hidden_pass: 1, U1_pass: 1, U2_pass: 1, U3_pass: 1, U4_pass: 1 });
+        }
+    } finally {
+        await rm(runDir, { recursive: true, force: true });
+    }
+}, 60_000);

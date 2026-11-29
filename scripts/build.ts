@@ -11,7 +11,7 @@ import * as path from 'node:path';
 import pkg from '../package.json' with { type: 'json' };
 
 const ROOT = path.join(import.meta.dir, '..');
-const DIST = path.join(ROOT, 'dist');
+const DIST = path.resolve(process.env.DOMAINTRAIL_BUILD_OUT ?? path.join(ROOT, 'dist'));
 // a package and its subpaths (`langium/lsp`, `elkjs/lib/elk-api.js`)
 const EXTERNAL = Object.keys(pkg.dependencies).flatMap((name) => [name, `${name}/*`]);
 

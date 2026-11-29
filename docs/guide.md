@@ -191,6 +191,9 @@ generated/domain/            TypeScript written by dt generate ts; never edit it
 This is a convention, not a rule: `check` neither requires nor warns about any layout. `dt init` preserves existing
 configurations and source files; `dt init --apply` creates `domaintrail.jsonc` only for a new single-package project
 without an existing model. In a monorepo, settle ownership, then edit the configuration using `dt guide output-dirs`.
+For that new project it also creates an `AGENTS.md` with DomainTrail guidance and a one-line `CLAUDE.md` containing
+`@AGENTS.md`. If either instruction file already exists, init leaves it untouched and prints the section or reference
+line to add; it never overwrites either file.
 
 <!-- topic: dsl -->
 ## DSL
@@ -1216,7 +1219,8 @@ context Purchasing {
 }
 ```
 
-- Not supported: arithmetic in expressions (`limit * 2`, sums over a collection). Use (4) when a rule needs it.
+- Arithmetic in expressions is supported: arithmetic operators and collection operations such as `.sum` and `.map` are
+  available (see [Invariant expressions](#invariant-expressions)).
 - Other aggregates cannot be read from an expression: the policy is a value passed in or kept, never looked up.
 - **A rule across aggregates** is written as one of: the values it needs passed as parameters and checked with
   `requires` (2); the evidence of a check made outside the aggregate, a verified type (`dt guide verified`); a reaction
@@ -1634,6 +1638,7 @@ export function billingPolicies({ loadOrder, newInvoiceId }: PolicyDeps): Billin
         // a confirmed order is billed for its total
         BillConfirmedOrder: async (event) => {
             const order = await loadOrder(event.orderId);
+            // The event implies Confirmed; this narrows the state for its fields, not command availability.
             if (order?.state !== 'Confirmed') throw new Error(`order ${event.orderId} is ${order ? order.state : 'not found'}, not Confirmed`);
             return { id: newInvoiceId(), order: order.id, billedAmount: orderTotal(order) };
         },
@@ -1849,6 +1854,71 @@ export type ChangeNoteOrderCommand = <S extends DraftOrder | ConfirmedOrder>(
     }, never>;
 }[S['state']];
 ```
+
+<!-- topic: app-layer -->
+### Application layer
+
+Keep a use case as the boundary around a pure command: load the aggregate, obtain values from repositories or services,
+call the command adapter implemented with generated `decide<Command><Aggregate>`, then save the result and publish its
+events. The application handles I/O and translates raw input into domain values; it does not restate the model's
+business rules.
+
+Use generated availability helpers to decide whether a command can be called; do not compare `state` by hand for that
+decision. `can<Command><Aggregate>` narrows the aggregate to its source state, while
+`anyState<Aggregate>Commands` returns the typed `CommandUnavailable` error when a command is unavailable. Comparing
+`state` to narrow an aggregate so you can read fields of a particular state is fine. The shop uses the type guard while
+retaining its application-level `NotAllowed` response:
+
+```ts
+// examples/shop/src/app/use-cases.ts
+if (!Sales.canConfirmOrder(order)) return notAllowed('confirm', order.state);
+```
+
+The command adapter binds the handler to the generated decision:
+
+```ts
+// examples/shop/src/domain/order-commands.ts
+confirm: Sales.decideConfirmOrder({
+```
+
+A reference to another aggregate is only an ID. If the use case must ensure that the referenced aggregate exists, load
+it in the application before calling the command, as `placeOrder` does. That existence check is application I/O, not a
+state rule to duplicate in the model. A policy for `OrderConfirmed` may narrow the loaded order to read its confirmed
+fields; it is not checking command availability:
+
+```ts
+// examples/shop/src/app/policies.ts
+if (order?.state !== 'Confirmed') throw new Error(`order ${event.orderId} is ${order ? order.state : 'not found'}, not Confirmed`);
+```
+
+Do not copy a requirement's thresholds or conditions into the application to decide whether to fetch evidence. A
+generated `check<Command><Aggregate>Requires` helper returns only the first failing requirement in declaration order;
+it needs the full parameter object and an aggregate narrowed to a source state. In the trial packet, for example,
+`Checkout.checkConfirmOrderRequires` takes `order: Checkout.DraftOrder` and all of `ConfirmOrderParams`. Its optional
+`approval` parameter lets the app query with the evidence absent:
+
+```ts
+// With `order: Checkout.DraftOrder` and `params: Checkout.ConfirmOrderParams`:
+const failed = Checkout.checkConfirmOrderRequires(order, { ...params, approval: undefined });
+```
+
+Choose among these approaches:
+
+1. When the evidence parameter is optional, call the helper without the evidence and fetch it when that requirement's
+   ID is returned. This is valid only if no earlier requirement can fail, or after earlier requirements are handled;
+   the helper returns the first failure, so `stockAvailable` masks `properApproval` when stock is unavailable.
+2. Fetch the evidence unconditionally.
+3. If you copy the condition into the application, add a test comparing that retrieval decision with the model's
+   condition.
+
+Do not rely on a planned API.
+
+There are two kinds of failure. A domain rejection is a `Result` error declared by the model; return it to the caller.
+An application contract violation or bug, such as a policy handler that cannot produce its required input, is an
+application failure and should throw or be handled at the application edge. Do not turn an infrastructure failure
+into a domain error.
+
+Run `dt check`, `dt generate ts`, and the generated contract and model-based tests after changing application code.
 
 <!-- topic: decide -->
 ### Bound command constructors
