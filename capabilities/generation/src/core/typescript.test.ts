@@ -398,3 +398,81 @@ describe('command parameters as one object (ADR 0028)', () => {
         expect(code).toContain("if (!(!(parameters.newNote === ''))) return 'filled';");
     });
 });
+
+describe('generated export metadata', () => {
+    test('every context module export has the emitted name, kind and line, and the element that owns it', async () => {
+        const a = await analyzeForGeneration(await exampleSources());
+        const files = generateFromAnalysis(a, {}, { dir: 'tests' }, { Billing: 'required' });
+        for (const file of files.filter((file) => file.module)) {
+            const emitted = file.content.split('\n').flatMap((text, i) => {
+                const match = /^export (function|type|interface|const) (\w+)/.exec(text);
+                return match ? [{ kind: match[1], name: match[2], line: i + 1 }] : [];
+            });
+            expect(emitted).toEqual(file.exports?.map(({ kind, name, line }) => ({ kind, name, line })) ?? []);
+        }
+        const owners = {
+            Billing: ['PersistentEvent', 'DomainEvent', 'Aggregate', 'BillingPolicyHandlers', 'commandErrors'],
+            'Billing.InvoiceId': ['InvoiceId', 'InvalidInvoiceId', 'MakeInvoiceId', 'checkInvoiceId', 'makeInvoiceId'],
+            'Billing.BillConfirmedOrder': ['BillConfirmedOrderPolicy'],
+            'Billing.InvoicePaid': ['InvoicePaid'],
+            'Billing.Invoice.Open': ['OpenInvoice'],
+            'Billing.Invoice.Paid': ['PaidInvoice'],
+            'Billing.Invoice': [
+                'InvoiceCommon',
+                'Invoice',
+                'restoreInvoice',
+                'InvoiceShape',
+                'checkInvoiceCommon',
+                'InvoiceCommands',
+                'InvoiceEvent',
+                'InvoiceAvailability',
+                'InvoiceCommandsFromAnyState',
+                'anyStateInvoiceCommands',
+                'availableInvoiceCommands',
+                'InvoiceTransition',
+                'validateInvoiceTransition',
+            ],
+            'Billing.Invoice.issue': [
+                'IssueInvoiceInput',
+                'IssueInvoiceParams',
+                'IssueInvoiceCommand',
+                'IssueInvoiceDecision',
+                'checkIssueInvoiceEnsures',
+                'decideIssueInvoice',
+            ],
+            'Billing.Invoice.pay': [
+                'PayInvoiceParams',
+                'PayInvoiceCommand',
+                'PayInvoiceDecision',
+                'checkPayInvoiceEnsures',
+                'decidePayInvoice',
+                'canPayInvoice',
+                'PayInvoiceUnavailable',
+                'PayInvoiceFromAnyState',
+            ],
+        };
+        const billing = files.find((file) => file.path === 'Billing.ts')!;
+        expect(Object.fromEntries(billing.exports!.map(({ name, element }) => [name, element]))).toEqual(
+            Object.fromEntries(Object.entries(owners).flatMap(([element, names]) => names.map((name) => [name, element]))),
+        );
+        const tests = files.find((file) => file.path === 'tests/Billing.ts')!;
+        expect(tests.exports!.filter(({ element }) => element !== 'Billing')).toEqual([
+            { name: 'InvoiceModelSpec', kind: 'const', line: expect.any(Number), element: 'Billing.Invoice' },
+        ]);
+        const sales = files.find((file) => file.path === 'Sales.ts')!;
+        expect(sales.exports).toContainEqual({ name: 'checkConfirmedOrder', kind: 'function', element: 'Sales.Order.Confirmed', line: expect.any(Number) });
+        expect(billing.exports!.find(({ name }) => name === 'IssueInvoiceInput')?.declaration).toBe(
+            'export interface IssueInvoiceInput {\n    readonly id: InvoiceId;\n    readonly order: Sales.OrderId;\n    readonly billedAmount: Common.Money;\n}',
+        );
+        expect(sales.exports!.find(({ name }) => name === 'ConfirmOrderDecision')?.declaration).toBe(
+            `export type ConfirmOrderDecision = {
+    readonly Draft: (order: DraftOrder, params: ConfirmOrderParams) => Result<{
+        readonly Confirmed: {
+            readonly set: { readonly confirmedAt: Timestamp };
+            readonly events: { readonly 'Sales.OrderConfirmed': OrderConfirmed };
+        };
+    }, EmptyOrder>;
+};`,
+        );
+    });
+});

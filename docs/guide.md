@@ -1,15 +1,13 @@
 # DomainTrail guide
 
-`dt` checks domain models written in the DomainTrail DSL (`.dt` files) and generates TypeScript types and command
-contracts from them. The DSL describes domain **structure and contracts** only — never business logic, which is written
-by hand against the generated types.
-
-This guide is written for people and AI agents using `dt` without other documentation. `dt guide` prints the quick
-reference below and the list of topics, `dt guide <topic>` one section (the name in the `<!-- topic: … -->` line above
-its heading, e.g. `dt guide requires`), `dt guide <rule>` one rule (`dt guide M010`), and `dt guide --all` all of it.
+DomainTrail describes domain structure and contracts in `.dt` files. The `dt` CLI checks the model and generates
+TypeScript types and command contracts for your business logic.
+`dt guide` shows the change loop and topic names. Read a section with `dt guide <topic>`, such as `dt guide requires`.
 
 <!-- topic: quick -->
 ## Quick reference
+
+The syntax cheat sheet for `.dt` models and the CLI commands used with them.
 
 **The loop.** Edit `.dt` files → `dt fmt` → `dt check` until it exits 0 → `dt generate ts` → implement each command
 with `decide` against its generated `<Command><Aggregate>Decision` type → type-check your code (`tsc --noEmit` or
@@ -94,7 +92,8 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 **The commands:**
 
 - `dt init` — propose source, knowledge and TypeScript output locations (`--format json` for AI; `--apply` writes them).
-- `dt guide [topic]` — this reference, one section, or `--all`.
+- `dt guide` — the change loop and topic names. Use `dt guide quick` for this reference, `dt guide <topic>` for one
+  section, `dt guide <rule>` for a rule (e.g. `dt guide M010`), or `dt guide --all` for the full guide.
 - `dt fmt` — format the `.dt` and `.dtes` files in place (`--check` for CI).
 - `dt migrate dtes` — rewrite `.dtes` files of earlier versions (v0.1: `actor`, `target` in a command → `by`,
   `handledBy`; 0.8: the `reads` of a command a policy issues → that policy's `reads`).
@@ -193,8 +192,8 @@ configurations and source files; `dt init --apply` creates `domaintrail.jsonc` o
 without an existing model. In a monorepo, settle ownership, then edit the configuration using `dt guide output-dirs`.
 For that new project it also creates an `AGENTS.md` with DomainTrail guidance and a one-line `CLAUDE.md` containing
 `@AGENTS.md`. The guidance walks the agent through editing the model, running `dt fmt` and `dt check`, regenerating
-TypeScript, then updating and testing the hand-written code. It tells agents to use the export change summary and
-search generated files by name, and to consult a guide topic or diagnostic code as needed. If either instruction file
+TypeScript, then updating and testing the hand-written code. It points agents to the export change summary,
+`dt show <Element>` for implementation contracts, and guide topics or diagnostic codes. If either instruction file
 already exists, init leaves it untouched and prints the section or reference line to add.
 
 <!-- topic: dsl -->
@@ -2159,6 +2158,13 @@ error. The bound constructor supplies availability and checks the kind and sourc
 
 <!-- topic: your-code -->
 ### Generated code and your code
+
+Use `dt show Order.confirm` to see the generated export names, locations and the Decision and Params declarations.
+`dt show Order` groups the aggregate's exports and includes its model-based test spec when configured. For a
+command's `Unavailable` and `FromAnyState` types, use the command lookup or `--format json`.
+Each module's path is relative to the working directory. Its exports appear as `kind Name :line`, with line numbers
+from the current model's generated output. If the files on disk differ, `dt show` gives the command to regenerate them.
+Use `--format json` for full declarations and individual export paths.
 
 The generated files are the **contract**, your code is the **implementation**:
 

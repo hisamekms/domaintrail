@@ -37,6 +37,7 @@ describe('the generation sections', () => {
         const c = resolveGenerationConfig({ lintHint: false, generate: { ts } });
         expect(c).toEqual({
             lintHint: false,
+            tsConfigured: true,
             tsOut: 'gen',
             tsContexts: { B: 'b' },
             tsModules: {},

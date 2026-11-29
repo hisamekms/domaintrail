@@ -1,4 +1,5 @@
 import { didYouMean } from '@domaintrail/kernel';
+import { CHANGE_LOOP } from './change-loop.js';
 
 /** A section of the guide, named by the `<!-- topic: name -->` line above its heading. */
 export interface GuideTopic {
@@ -47,22 +48,23 @@ export function parseGuide(markdown: string): Guide {
     return { intro: body(0, starts[0]?.line ?? lines.length), topics };
 }
 
-/** The list of topics as printed by `dt guide`: one line each, `###` topics indented under their `##`. */
-export function topicList(guide: Guide): string[] {
-    const width = Math.max(...guide.topics.map((t) => t.name.length + 2 * (t.level - 2)));
-    return guide.topics.map((t) => {
-        const name = '  '.repeat(t.level - 1) + t.name;
-        return `${name.padEnd(width + 2)}  ${t.title.replace(/`/g, '')}${t.parent ? ' (with its indented topics)' : ''}`;
-    });
+/** One line of topic names per `##` section, including its `###` sections. */
+function topicList(guide: Guide): string[] {
+    const groups: { name: string; children: string[] }[] = [];
+    for (const topic of guide.topics) {
+        if (topic.level === 2) groups.push({ name: topic.name, children: [] });
+        else groups.at(-1)?.children.push(topic.name);
+    }
+    return groups.map(({ name, children }) => (children.length ? `${name}: ${children.join(', ')}` : name));
 }
 
-/** What `dt guide` prints: the intro, the quick reference and the list of topics. */
-export function quickReference(guide: Guide): string {
-    const quick = guide.topics.find((t) => t.name === 'quick');
+/** The introduction, change loop and topic list printed by `dt guide`. */
+export function guideOverview(guide: Guide): string {
     return [
-        [guide.intro, quick?.text].filter((part) => part !== undefined).join('\n'),
-        '## Topics\n`dt guide <topic>` prints one, `dt guide <rule>` one rule (`dt guide M010`), `dt guide --all` the whole guide.',
-        ['```text', ...topicList(guide), '```'].join('\n'),
+        guide.intro,
+        CHANGE_LOOP,
+        ['## Topics', '```text', ...topicList(guide), '```'].join('\n'),
+        '`dt guide <topic>` reads one topic, `dt guide <rule>` one rule (e.g. `dt guide M010`), `dt guide quick` the syntax cheat sheet, `dt guide --all` the full guide.',
     ].join('\n\n');
 }
 

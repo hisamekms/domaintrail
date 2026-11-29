@@ -50,10 +50,12 @@ describe('AI-first init', () => {
         const instructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
         expect(instructions).toContain('The `.dt` model is the source of truth');
         expect(instructions).toContain('`npx dt fmt`, then `npx dt check`');
-        expect(instructions).toContain('`npx dt generate ts`. After the first generation it lists the exports each context gained and lost');
+        expect(instructions).toContain('`npx dt generate ts`. It lists export changes after the first run.');
         expect(instructions).toContain('`npx dt guide <topic>`');
-        expect(instructions).toContain('`npx dt guide <code>`');
-        expect(instructions).toContain('Do not read generated files in full; search them for the name you need.');
+        expect(instructions).toContain('`npx dt guide` prints the change loop and topic names.');
+        expect(instructions).toContain('`npx dt guide <rule>`');
+        expect(instructions).toContain('`npx dt guide quick` for the syntax cheat sheet.');
+        expect(instructions).toContain('`dt show PurchaseOrder.place` shows');
         expect(instructions).not.toContain('npx dt guide app-layer');
         expect(await readFile(path.join(root, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n');
         const again = await run(root, '--apply');

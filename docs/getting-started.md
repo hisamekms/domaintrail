@@ -3,8 +3,8 @@
 [日本語](getting-started.ja.md)
 
 This page takes you from "what is this" to a working loop: an AI agent writes the domain model and the code, and you
-review the model in the browser. It is written for people. The reference that agents read, and that you can look up
-when you need the details, is the guide: `dt guide` in the terminal, the same text as [guide.md](guide.md).
+review the model in the browser. It is written for people. Agents can find topics with `dt guide` and read them as
+needed. The full reference is available in [guide.md](guide.md) and through `dt guide --all`.
 
 DomainTrail is a language for domain models (`.dt` files) and a CLI, `dt`. The model states the **structure and the
 contracts** of a domain — bounded contexts, aggregates and their states, commands with their requirements and events,
@@ -16,7 +16,7 @@ generated types, and the compiler and the tests hold it to the model.
 ## Working with an AI agent
 
 This is the way DomainTrail is meant to be used. If you only want to get going: install it (`npm i -D domaintrail`,
-see [Install](#install)), add the block below to your agent's instructions, run `npx dt open`, and ask the agent to
+see [Install](#install)), set up the agent instructions with `npx dt init --apply`, run `npx dt open`, and ask the agent to
 model something. The rest of the page walks through by hand what the agent does, so that you can follow its work.
 
 ### Who does what
@@ -33,36 +33,12 @@ model something. The rest of the page walks through by hand what the agent does,
 ### Tell the agent how to work
 
 On a new project, run `npx dt init --apply`: it writes the `## DomainTrail` section to `AGENTS.md` and a `CLAUDE.md`
-containing `@AGENTS.md`. If either file exists already, init prints what to add without overwriting it. The generated
-section below is a starting point you can adapt to your project.
+containing `@AGENTS.md`. If either file exists already, init prints what to add without overwriting it. Use the
+generated section as a starting point and adapt it to your project.
 
-```markdown
-## DomainTrail
-
-The `.dt` model is the source of truth for states, commands, requirements, events and policies. Generated TypeScript
-comes from it and is never edited by hand.
-
-The loop for a change:
-1. Read the relevant `.dt` files and the hand-written code the change touches.
-2. Change the model first when the change is about states, transitions, requirements, events or policies.
-3. `npx dt fmt`, then `npx dt check` until it reports no errors.
-4. `npx dt generate ts`. After the first generation it lists the exports each context gained and lost; use those
-   names instead of reading the generated files.
-5. Update the hand-written code until the type check passes: the compiler points at the handlers, policies and views whose
-   types the model change affects; the tests catch the rest. Then run the tests (read only the failures).
-
-Saving effort:
-- `npx dt guide` prints a short quick reference. Read one topic only when you need it (`npx dt guide <topic>`, or
-  `npx dt guide <code>` for an error such as `M028`).
-- Do not read generated files in full; search them for the name you need.
-- Copy the patterns of the existing hand-written code.
-
-Keep the model's rules in the model: do not copy thresholds or state checks into the application; use the generated
-decisions and `can…` helpers.
-```
-
-`dt guide` prints a quick reference with the workflow, DSL overview and commands, followed by the topic list.
-The agent can look up a topic or diagnostic code as needed. `dt --help` points agents to the guide.
+`dt guide` shows the same change loop as `dt init` and lists topic names by group. The agent can use
+`dt guide <topic>` to read one topic, `dt guide M028` to look up a diagnostic rule, or `dt guide quick` for the
+syntax cheat sheet. `dt --help` points agents to the guide.
 
 ### Start a session
 

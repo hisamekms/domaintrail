@@ -52,6 +52,8 @@ export interface TestsConfig {
 /** The sections resolved: every default applied. */
 export interface ResolvedGenerationConfig {
     lintHint: boolean;
+    /** The workspace explicitly configures generate.ts. */
+    tsConfigured?: true;
     tsOut: string;
     /** Output directories of contexts written elsewhere than `tsOut`, by context name. */
     tsContexts: Record<string, string>;
@@ -148,6 +150,7 @@ export function resolveGenerationConfig(config: GenerationConfigFile = {}): Reso
     const contexts = Object.entries(config.generate?.ts?.contexts ?? {});
     return {
         lintHint: config.lintHint ?? true,
+        ...(config.generate?.ts && { tsConfigured: true }),
         tsOut: config.generate?.ts?.out ?? DEFAULT_TS_OUT,
         ...(config.generate?.ts?.domain !== undefined && {
             tsDomain: typeof config.generate.ts.domain === 'string' ? [config.generate.ts.domain] : config.generate.ts.domain,
