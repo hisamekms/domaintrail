@@ -9,6 +9,9 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Changed
 
+- M029 quotes the transition with several target states. When the source and target sets match, it suggests one
+  self-transition per state. Otherwise, it suggests named outcomes and prompts the user to replace each `…` in
+  `select { … }` with the condition for that outcome.
 - M001 points invalid `.state` reads and bare state names to `match` cases where applicable. An attempted state assignment in
   `changes` explains that the transition determines the target state.
 - `dt generate ts` reports export additions and removals per changed context after the first generation. Text lists up to 20

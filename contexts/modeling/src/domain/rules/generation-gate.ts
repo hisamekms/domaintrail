@@ -1,6 +1,24 @@
 import type { Diagnostic } from '@domaintrail/kernel';
 import { RuleSink } from '../diagnostics.js';
-import { commandsOf, kindsOf, invariantsOf, statesOf, type AggregateDecl, type SourceModel } from '../source-model.js';
+import { commandsOf, kindsOf, invariantsOf, statesOf, type AggregateDecl, type SourceModel, type TransitionDecl } from '../source-model.js';
+
+function transitionHint(transition: TransitionDecl): string {
+    const sources = new Set(transition.from.map((r) => r.text));
+    const targets = new Set(transition.to.map((r) => r.text));
+    const keepsState = sources.size === targets.size && [...targets].every((target) => sources.has(target));
+    if (keepsState) {
+        const perState = [...sources].map((state) => `${state} -> ${state}`).join(', ');
+        return `to keep the state, write one transition per state: '${perState}'`;
+    }
+    const from = sources.size ? `${[...sources].join(' | ')} ` : '';
+    return [
+        'use named outcomes and replace each … with the condition for that outcome:',
+        '{',
+        ...[...targets].map((state) => `  outcome to${state}: ${from}-> ${state} select { … }`),
+        '}',
+        'see: dt guide kinds',
+    ].join('\n');
+}
 
 /** Extra checks required before any generator writes a file. M029 is reserved for unexpressed decisions. */
 export function generationGateDiagnostics(model: SourceModel): Diagnostic[] {
@@ -28,7 +46,13 @@ export function generationGateDiagnostics(model: SourceModel): Diagnostic[] {
             const outcomes = [...c.outcomes, ...groups.flatMap((g) => g.cases.filter((x) => x.command.text === c.name).flatMap((x) => x.outcomes))];
             for (const o of outcomes) if (o.select?.text !== undefined) decision('Choice rule', o.name, o.select.expr, o.select.externalReason, o.select.at);
             for (const t of c.transitions)
-                if (t.to.length > 1) rules.error('M029', `Legacy transition of command '${c.name}' has multiple targets without named choice rules.`, t.at);
+                if (t.to.length > 1)
+                    rules.error(
+                        'M029',
+                        `Transition '${t.text}' of command '${c.name}' has several target states; generation needs named outcomes with choice rules to tell which one applies.`,
+                        t.at,
+                        transitionHint(t),
+                    );
         }
         for (const g of groups) for (const c of g.cases) for (const r of c.requirements) decision('Requirement', r.name, r.expr, r.externalReason, r.at);
     }

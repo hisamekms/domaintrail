@@ -61,6 +61,44 @@ describe('generation gate CLI', () => {
         expect(await readdir(dir)).toEqual(['model.dt']);
     });
 
+    test('the named outcomes printed by M029 need real conditions to pass the generation gate', async () => {
+        const transition = 'Draft -> Draft | Placed';
+        const source = `context Sales {
+  id OrderId: UUID
+  aggregate Order {
+    id: OrderId
+    state Draft
+    state Placed
+    initial Draft
+    command place(shouldPlace: Bool) ${transition}
+  }
+}`;
+        const dir = await project(source);
+        const ordinary = await run(dir, 'check', '--format', 'json');
+        expect(ordinary.code).toBe(0);
+        expect(JSON.parse(ordinary.out.join('\n')).diagnostics).toEqual([]);
+
+        const strict = await run(dir, 'check', '--for-generation');
+        expect(strict.code).toBe(1);
+        expect(strict.err.filter((line) => line.includes('error M029:'))).toHaveLength(1);
+        expect(strict.err.join('\n')).toContain('hint: use named outcomes and replace each … with the condition for that outcome:');
+        expect(strict.err.join('\n')).not.toContain('to keep the state');
+        expect(strict.err).toContain('  see: dt guide kinds');
+        const example = strict.err.join('\n').match(/^  \{\n[\s\S]+?^  \}$/m)?.[0];
+        expect(example).toBeDefined();
+        const withPlaceholders = source.replace(transition, example!.trimStart());
+        await writeFile(path.join(dir, 'model.dt'), withPlaceholders);
+
+        const copied = await run(dir, 'check', '--for-generation', '--format', 'json');
+        expect(copied.code).toBe(1);
+        expect(JSON.parse(copied.out.join('\n')).diagnostics).toContainEqual(expect.objectContaining({ code: 'SYNTAX', severity: 'error' }));
+
+        await writeFile(path.join(dir, 'model.dt'), withPlaceholders.replace('…', '!shouldPlace').replace('…', 'shouldPlace'));
+        const fixed = await run(dir, 'check', '--for-generation', '--format', 'json');
+        expect(fixed.code).toBe(0);
+        expect(JSON.parse(fixed.out.join('\n')).diagnostics).toEqual([]);
+    });
+
     test('a fully expressed model passes the generation gate', async () => {
         const dir = await project(
             DECLARED.replace('invariant decidedElsewhere "The caller must check the business rule."', 'invariant decidedElsewhere { true }'),

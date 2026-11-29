@@ -102,6 +102,7 @@ export interface TransitionDecl {
     from: Ref<StateDecl>[];
     to: Ref<StateDecl>[];
     at: Site;
+    text: string;
 }
 
 /** `when A | B -> C` of an `emits` entry. */

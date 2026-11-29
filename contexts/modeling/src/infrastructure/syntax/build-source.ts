@@ -376,7 +376,7 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
             id: commandId(aggId, c.name),
             factory: c.factory,
             params: c.params.map(param),
-            transitions: c.transitions.map(transition),
+            transitions: c.transitions.map((t) => ({ ...transition(t), text: t.$cstNode?.text.replace(/\s*\r?\n\s*/g, ' ') ?? '' })),
             transitionsAt: c.transitions.map((_, i) => site(c, 'transitions', i)),
             requirements: c.requirements.map(requirement),
             changes: c.changes.map((ch, i) => ({ name: ch.field, at: site(c, 'changes', i), ...(ch.value && { value: expr(ch.value) }) })),

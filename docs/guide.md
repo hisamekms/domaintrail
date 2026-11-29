@@ -81,7 +81,9 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `invariant name { expr }` — holds whenever the aggregate (or, inside a `state`, that state) exists.
 - `state S { … }` — what changes in its life (own fields); `kind K { … }` — what is fixed at creation (`dt guide kinds`).
 - `create command c(…) -> S` — makes a new aggregate; it takes the new ID as a parameter (commands are pure).
-- `A | B -> C | D` — the command runs in `A` or `B` and ends in `C` or `D`; one transition per source state.
+- `A | B -> C` — the command runs in `A` or `B` and ends in `C`.
+- `Issued -> Issued, Paid -> Paid` — write one transition per state when the command keeps the current state.
+- Several target states for the same input need named outcomes with `select` choice rules for generation (`dt guide kinds`).
 - `requires name { expr } else E` — the command is accepted only if; otherwise it returns `E` (the first one failing).
 - A rule over a changeable policy: an invariant over a policy kept on the aggregate, or `requires` (`dt guide policies`).
 - `changes a, b` — the fields it may change; without `changes`, no common field (a target state's new fields are set).
@@ -401,13 +403,12 @@ context Sales {
 - A command is written in this order: parameters and label, transitions, `requires` (see
   [Command requirements](#command-requirements)), `changes` (see [Command changes](#command-changes)), `emits` (see
   [Command events](#command-events)), `errors`.
-- Transitions: `A | B -> C | D` means "in `A` or `B`, the command ends in `C` or `D`". Separate several transitions by
-  line breaks or commas (`dt fmt` writes one per line). A state may be the source of one transition of a command only,
-  so the input state decides the possible outputs; for several possible outcomes, list them on the right: `InProgress ->
-  InProgress | Completed`.
-- In an aggregate with states, a `create command` makes a new aggregate and has exactly one transition without
-  sources (`-> Draft`, or `-> A | B`); every other command has one or more transitions, each with sources. Without
-  states, commands have no transitions. A command that keeps the state writes it out: `Draft -> Draft`.
+- `A | B -> C` takes either source state to the same target. Separate transitions by line breaks or commas
+  (`dt fmt` writes one per line). Each source state can appear in one transition per command. To keep the current
+  state, write one transition per state (`Issued -> Issued, Paid -> Paid`). Several targets for the same input
+  need named outcomes with `select` choice rules for generation (see [Kinds of an aggregate](#kinds-of-an-aggregate)).
+- In an aggregate with states, a `create command` makes a new aggregate. Its transition (`-> Draft`) or named
+  outcomes have no sources. Other commands specify their source states. Without states, commands have no transitions.
 - `value`, `state`, `event` and `error` bodies are optional (`state Draft`, `error EmptyOrder`).
 - Other contexts' elements are referenced with qualified names: `Sales.OrderId`, `-> Sales.Order`.
 - Keywords as names: a field, parameter, term, command, discriminator or lambda parameter may be named with a
@@ -876,8 +877,10 @@ never passes: the kind is fixed), apart from `CommandUnavailable` for a state (i
 command's own type, another kind is a caller's bug and throws. See [Bound command constructors](#bound-command-constructors).
 
 Each `outcome` has a stable name, source states, one target state, and its own `changes` and `emits`. If a command has
-multiple outcomes from the same source, each needs `select { Boolean expression }`. A decision that depends on an
-external system can use `select "decision" @externalCheck("why it is external")`; the application must supply that
+multiple outcomes from the same source (or several create outcomes), each needs `select { Boolean expression }`.
+Write named outcomes inside the command body. When converting a command, move its transitions, changes and events
+into the applicable outcomes, and declare the aggregate's starting states with `initial` if it has no kinds.
+A decision that depends on an external system can use `select "decision" @externalCheck("why it is external")`; the application must supply that
 check. An unexpressed `select`, `requires`, or `invariant` appears as a warning in `dt check` and blocks
 `dt check --for-generation` unless annotated with `@externalCheck`. The annotation records an obligation; it is not
 proof that a check ran. The State View can filter by kind and marks each outcome's selection status. `dt show` lists
@@ -1142,6 +1145,7 @@ context Purchasing {
     policy: ApprovalPolicy // the policy when the request was submitted
     approvedBy: PersonId[0..*]
     state Pending
+    initial Pending
     state Approved {
       invariant enoughApprovals { approvedBy.length >= policy.requiredApprovals }
     }
@@ -1149,9 +1153,18 @@ context Purchasing {
     create command submit(id: RequestId, policy: ApprovalPolicy)
       -> Pending
       changes id = id, policy = policy, approvedBy
-    command approve(person: PersonId)
-      Pending -> Pending | Approved
-      changes approvedBy
+    command approve(person: PersonId) {
+      outcome pending: Pending -> Pending
+        select {
+          approvedBy.length + 1 < policy.requiredApprovals
+        }
+        changes approvedBy
+      outcome approved: Pending -> Approved
+        select {
+          approvedBy.length + 1 >= policy.requiredApprovals
+        }
+        changes approvedBy
+    }
   }
 }
 ```
@@ -1340,6 +1353,7 @@ context Work {
   aggregate Work {
     id: WorkId
     state Draft
+    initial Draft
     state InProgress
     state Completed {
       completedAt: Timestamp
@@ -1356,11 +1370,18 @@ context Work {
       Draft -> Draft
       emits Renamed? // not when the title is the same
     command start() Draft -> InProgress
-    command progress(step: StepId, at: Timestamp)
-      InProgress -> InProgress | Completed
-      changes completedAt
-      emits StepRecorded,
-            WorkCompleted when -> Completed // only when it ends in Completed
+    command progress(step: StepId, completedAt: Timestamp?) {
+      outcome recorded: InProgress -> InProgress
+        select { completedAt == null }
+        emits StepRecorded
+      outcome completed: InProgress -> Completed
+        select {
+          completedAt != null
+        }
+        changes completedAt
+        emits StepRecorded,
+              WorkCompleted
+    }
   }
 
   event WorkOpened {
@@ -1410,7 +1431,7 @@ context Work {
 not have to guess where a value comes from: a parameter (`step` above), a field of a parameter (`sku` from
 `item: OrderItem`), or a field of the aggregate after the command (`completedAt` of `Completed`). A value computed in
 the implementation (a total, the days overdue) needs no source. A field that has no source of the same name and type,
-while some source has its type, is a warning (M022): `progress(step: StepId, at: Timestamp)` emitting
+while some source has its type, is a warning (M022): `progress(step: StepId, completedAt: Timestamp?)` emitting
 `StepRecorded { recordedAt: Timestamp }` would be one — name the parameter `recordedAt`. Exempt are fields of the
 aggregate's ID type (M017) and of type Int, Decimal or Bool (counts, sums and flags are mostly computed). Types match
 by base type, optionality aside; a collection only a collection of the same element type. An error's sources are the
@@ -4108,7 +4129,7 @@ storming](#diagnostics-of-a-storming).
 | M026 | (warning) a union has a variant with fields; one whose variants have none is an `enum` |
 | M027 | (warning) a field or parameter named `<stem>Id` (`ID`; `Ids` / `IDs` for several) is not typed `String`, `UUID` or the base of the ID type when `<Stem>Id` (`<Stem>ID`) is an ID type or `<Stem>` an aggregate or entity: of its context or a shared one, else of exactly one other context (none for a field of a shared context); it takes the ID type |
 | M028 | lifecycle declarations: a kind (or, without kinds, the aggregate with named outcomes) has an initial state, outcomes have valid sources and targets and change the fields of their kind, outcome names are unique, and choice and external-check annotations are well formed |
-| M029 | (warning in `dt check`, error in `dt check --for-generation`) a natural-language decision in `select`, `requires` or `invariant` needs an executable expression or a reasoned `@externalCheck`; legacy transitions with multiple targets need named outcomes and choice rules. An annotated external check is reported as an information-level obligation |
+| M029 | A natural-language decision in `select`, `requires` or `invariant` needs an executable expression or a reasoned `@externalCheck` (warning in `dt check`, error in `dt check --for-generation`). An annotated external check is reported as an information-level obligation. For generation, several targets for the same input need named outcomes with choice rules. In the suggested `select { … }` blocks, replace each `…` with the condition for that outcome. When the source and target sets match and the command should keep its state, write one transition per state (`Issued -> Issued, Paid -> Paid`). See [Kinds of an aggregate](#kinds-of-an-aggregate) |
 | M030 | the kinds of an aggregate (ADR 0037): a common command has its behaviour in itself or in an `on` case of every kind, never both; an `on` case names a common command that is not a factory; the create commands are the kinds', one per kind; no field is named `kind`; with states, commands name their outcomes; no field of an aggregate and no parameter of its commands is named `this` or `emitted` |
 | M032 | a function's body has its declared type; a call names a function of its context or of a shared context, with arguments of the parameters' types (for an aggregate parameter, that aggregate itself: `this`, `before`, `after` or such a parameter); an aggregate parameter is one aggregate of the function's context, and no function returns an aggregate; no function calls itself, directly or through others |
 | M031 | (warning) kinds that declare nothing (a readonly enum field); `on` cases of a common command that are alike in every kind (a common behaviour); a field every kind declares with the same type (a common field); a state no kind reaches; optional fields an aggregate without kinds requires only for some values of an enum field (the fields of kinds) |
