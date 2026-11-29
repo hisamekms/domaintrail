@@ -1,3 +1,4 @@
+import { outcomeHint } from './outcome-hint.js';
 import type { RuleSink } from '../diagnostics.js';
 import {
     commonCommandsOf,
@@ -63,7 +64,7 @@ export function checkKinds(model: SourceModel, rules: RuleSink): void {
                     'M030',
                     `Command '${cmd.name}' of '${agg.name}' uses the transition shorthand; with kinds and states, a command names its outcomes.`,
                     cmd.transitionsAt[0]!,
-                    `write '${cmd.name}(…) { outcome <name>: ${cmd.transitions[0]!.from.map((r) => r.text).join(' | ')} -> ${cmd.transitions[0]!.to.map((r) => r.text).join(' | ')} … }'`,
+                    outcomeHint(agg, cmd, true),
                 );
         checkIdioms(agg, kinds, rules);
     }

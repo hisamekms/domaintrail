@@ -11,45 +11,31 @@ async function checkTransition(transition: string) {
         state Cancelled
         command cancelLine() ${transition}
       }`);
-    expect(a.diagnostics).toEqual([]);
+    expect(a.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
     return generationGateDiagnostics(a.sourceModel!);
 }
 
-test('M029 quotes the written transition and suggests one transition per kept state', async () => {
-    const transition = 'Issued|Paid -> Issued | Paid';
-    expect(await checkTransition(transition)).toEqual([
+test('M029 quotes the state references and gives both options when the states can stay the same', async () => {
+    const diagnostics = await checkTransition('Issued|Paid -> // explanation\n Issued | Paid');
+    expect(diagnostics).toEqual([
         expect.objectContaining({
             code: 'M029',
             severity: 'error',
-            message: `Transition '${transition}' of command 'cancelLine' has several target states; generation needs named outcomes with choice rules to tell which one applies.`,
-            hint: "to keep the state, write one transition per state: 'Issued -> Issued, Paid -> Paid'",
+            message:
+                "Transition 'Issued | Paid -> Issued | Paid' of command 'cancelLine' has several target states; generation needs named outcomes with choice rules to tell which one applies.",
         }),
     ]);
+    expect(diagnostics[0]?.hint).toContain("if no state changes: 'Issued -> Issued, Paid -> Paid'; otherwise use named outcomes:");
+    expect(diagnostics[0]?.hint).toContain('outcome toPaid: Issued | Paid -> Paid select { … }');
 });
 
-test('M029 suggests named outcomes when a source cannot keep its state', async () => {
-    const diagnostics = await checkTransition('Issued -> Paid | Cancelled');
-    expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]?.hint?.split('\n')).toEqual([
-        'use named outcomes and replace each … with the condition for that outcome:',
-        '{',
-        '  outcome toPaid: Issued -> Paid select { … }',
-        '  outcome toCancelled: Issued -> Cancelled select { … }',
-        '}',
-        'see: dt guide kinds',
-    ]);
-});
-
-test('M029 suggests only named outcomes when a target is outside the source set', async () => {
+test('M029 only suggests named outcomes when the source and target sets differ', async () => {
     const diagnostics = await checkTransition('Issued | Paid -> Issued | Paid | Cancelled');
     expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]?.hint?.split('\n')).toEqual([
-        'use named outcomes and replace each … with the condition for that outcome:',
-        '{',
-        '  outcome toIssued: Issued | Paid -> Issued select { … }',
-        '  outcome toPaid: Issued | Paid -> Paid select { … }',
-        '  outcome toCancelled: Issued | Paid -> Cancelled select { … }',
-        '}',
-        'see: dt guide kinds',
-    ]);
+    expect(diagnostics[0]?.hint).not.toContain('if no state changes');
+    expect(diagnostics[0]?.hint).toContain('outcome toCancelled: Issued | Paid -> Cancelled select { … }');
+});
+
+test('a duplicate target alone does not trigger M029', async () => {
+    expect(await checkTransition('Issued -> Paid | Paid')).toEqual([]);
 });

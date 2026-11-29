@@ -81,8 +81,10 @@ describe('generation gate CLI', () => {
         const strict = await run(dir, 'check', '--for-generation');
         expect(strict.code).toBe(1);
         expect(strict.err.filter((line) => line.includes('error M029:'))).toHaveLength(1);
-        expect(strict.err.join('\n')).toContain('hint: use named outcomes and replace each … with the condition for that outcome:');
-        expect(strict.err.join('\n')).not.toContain('to keep the state');
+        expect(strict.err.join('\n')).toContain(
+            "hint: replace the command's transitions, requires, changes and emits with this body and replace each … with the condition for that outcome:",
+        );
+        expect(strict.err.join('\n')).not.toContain('if no state changes');
         expect(strict.err).toContain('  see: dt guide kinds');
         const example = strict.err.join('\n').match(/^  \{\n[\s\S]+?^  \}$/m)?.[0];
         expect(example).toBeDefined();
@@ -98,6 +100,171 @@ describe('generation gate CLI', () => {
         expect(fixed.code).toBe(0);
         expect(JSON.parse(fixed.out.join('\n')).diagnostics).toEqual([]);
     });
+
+    const order = (members: string) => `context Sales {
+  id OrderId: UUID
+  error NotReady
+  error Closed
+  event PlacedEvent { orderId: OrderId }
+  aggregate Order {
+    id: OrderId
+    note: String
+    state Draft
+    state Placed { reason: String }
+    state Done
+${members}
+  }
+}`;
+    const open = 'create command open(id: OrderId) -> Draft changes id = id, note';
+    const cases = [
+        {
+            name: 'factory with multiple targets and an existing create command',
+            members: `    create command open(id: OrderId) -> Done changes id = id, note
+    create command fastOpen(id: OrderId, now: Bool) -> Draft | Placed changes id = id, note, reason`,
+            tail: '-> Draft | Placed changes id = id, note, reason',
+            conditions: ['!now', 'now'],
+            initials: ['Done', 'Draft', 'Placed'],
+            bodyHas: ['outcome toDraft: -> Draft select { … }\n    changes id = id, note\n', 'changes id = id, note, reason'],
+        },
+        {
+            name: 'requirements, state-specific changes, filtered events, ensures and errors',
+            members: `    ${open}
+    command place(go: Bool, n: String)
+      Draft -> Draft | Placed
+      requires ok { n.length > 0 } else NotReady
+      changes note = n /* copyable */, reason = "two  spaces"
+      emits PlacedEvent when -> Placed
+      ensures { after.note.length > 0 }
+      errors Closed`,
+            tail: `Draft -> Draft | Placed
+      requires ok { n.length > 0 } else NotReady
+      changes note = n /* copyable */, reason = "two  spaces"
+      emits PlacedEvent when -> Placed
+      ensures { after.note.length > 0 }
+      errors Closed`,
+            conditions: ['!go', 'go'],
+            initials: ['Draft'],
+            bodyHas: [
+                'requires ok { n.length > 0 } else NotReady\n  outcome',
+                'changes note = n\n    ensures { after.note.length > 0 }\n  outcome',
+                'changes note = n, reason = "two  spaces"\n    emits PlacedEvent\n    ensures { after.note.length > 0 }\n  errors Closed',
+            ],
+        },
+        {
+            name: 'several transitions and targets repeated across transitions',
+            members: `    initial Draft
+    ${open}
+    command step(x: Bool, n: String)
+      Draft -> Draft | Placed
+      Placed -> Placed | Done
+      Done -> Done
+      changes reason = n`,
+            tail: `Draft -> Draft | Placed
+      Placed -> Placed | Done
+      Done -> Done
+      changes reason = n`,
+            conditions: ['!x', 'x', '!x', 'x'],
+            initials: [],
+            bodyHas: ['outcome draftToPlaced:', 'outcome placedToPlaced:', 'outcome placedToDone:', 'outcome doneToDone: Done -> Done\n'],
+        },
+        {
+            name: 'an event filter that matches only some of the sources',
+            members: `    initial Draft
+    initial Placed
+    ${open}
+    command step(x: Bool)
+      Draft | Placed -> Draft | Done
+      emits PlacedEvent when Placed -> Done
+      ensures {
+        match (after) {
+          Draft => true,
+          Done => match (before) { Draft => true, Placed => emitted.PlacedEvent.orderId == after.id }
+        }
+      }`,
+            tail: `Draft | Placed -> Draft | Done
+      emits PlacedEvent when Placed -> Done
+      ensures {
+        match (after) {
+          Draft => true,
+          Done => match (before) { Draft => true, Placed => emitted.PlacedEvent.orderId == after.id }
+        }
+      }`,
+            conditions: ['!x', 'x', 'x'],
+            initials: [],
+            bodyHas: [
+                'outcome toDraft: Draft | Placed -> Draft',
+                'outcome draftToDone: Draft -> Done select { … }\n    ensures',
+                'Done => match (before) { Draft => true }',
+                'outcome placedToDone: Placed -> Done select { … }\n    emits PlacedEvent',
+                'Done => match (before) { Placed => emitted.PlacedEvent.orderId == after.id }',
+            ],
+        },
+        {
+            name: 'kinds with matching source and target sets',
+            members: `    command suspend(x: Bool, n: String) Draft | Placed -> Draft | Placed changes reason = n
+    command complete() { outcome completed: Placed -> Done }
+    kind Store {
+      create command register(id: OrderId) { outcome registered: -> Draft changes id = id, note }
+    }
+    kind Center {
+      create command enroll(id: OrderId) { outcome enrolled: -> Draft changes id = id, note }
+    }`,
+            tail: 'Draft | Placed -> Draft | Placed changes reason = n',
+            conditions: ['!x', 'x'],
+            initials: [],
+            bodyHas: ['outcome toDraft: Draft | Placed -> Draft select { … }', 'outcome toPlaced: Draft | Placed -> Placed select { … }'],
+            code: 'M030',
+        },
+        {
+            name: 'a repeated target alongside a real choice',
+            members: `    initial Draft
+    ${open}
+    command finish(x: Bool) Draft -> Draft | Draft | Done`,
+            tail: 'Draft -> Draft | Draft | Done',
+            conditions: ['!x', 'x'],
+            initials: [],
+            bodyHas: ['outcome keepDraft: Draft -> Draft select { … }\n  outcome toDone: Draft -> Done select { … }'],
+        },
+        {
+            name: 'legacy sources without a path from an initial state',
+            members: `    command finish(x: Bool) Draft -> Draft | Done, Placed -> Placed changes reason`,
+            tail: 'Draft -> Draft | Done, Placed -> Placed changes reason',
+            conditions: ['!x', 'x'],
+            initials: ['Draft', 'Placed'],
+            bodyHas: ['outcome keepPlaced: Placed -> Placed\n    changes reason'],
+        },
+    ];
+
+    for (const fixture of cases) {
+        test(`round-trips the printed command body for ${fixture.name}`, async () => {
+            const source = order(fixture.members);
+            const dir = await project(source);
+            const strict = await run(dir, 'check', '--for-generation', '--format', 'json');
+            expect(strict.code).toBe(1);
+            const report = JSON.parse(strict.out.join('\n'));
+            const conversions = report.diagnostics.filter((d: { code: string }) => ['M029', 'M030'].includes(d.code));
+            expect(conversions).toHaveLength(1);
+            expect(conversions[0].code).toBe(fixture.code ?? 'M029');
+            const hint: string = conversions[0].hint;
+            expect(hint).not.toContain('if no state changes');
+            expect(hint).not.toContain(' when ');
+            const body = hint.match(/^\{\n[\s\S]+?^\}$/m)?.[0];
+            expect(body).toBeDefined();
+            for (const line of fixture.bodyHas) expect(body).toContain(line);
+            const initials = [...hint.matchAll(/^  initial (\w+)$/gm)].map((match) => match[1]);
+            expect(initials).toEqual(fixture.initials);
+            const choices = [...fixture.conditions];
+            const filled = body!.replaceAll('select { … }', () => `select { ${choices.shift()} }`);
+            expect(choices).toEqual([]);
+            const fixedSource = source
+                .replace(fixture.tail, filled)
+                .replace('    state Done\n', `    state Done\n${initials.map((state) => `    initial ${state}\n`).join('')}`);
+            await writeFile(path.join(dir, 'model.dt'), fixedSource);
+            const fixed = await run(dir, 'check', '--for-generation', '--format', 'json');
+            expect(JSON.parse(fixed.out.join('\n')).diagnostics).toEqual([]);
+            expect(fixed.code).toBe(0);
+        });
+    }
 
     test('a fully expressed model passes the generation gate', async () => {
         const dir = await project(

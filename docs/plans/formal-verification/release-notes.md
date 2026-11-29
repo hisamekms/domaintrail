@@ -9,9 +9,12 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Changed
 
-- M029 quotes the transition with several target states. When the source and target sets match, it suggests one
-  self-transition per state. Otherwise, it suggests named outcomes and prompts the user to replace each `…` in
-  `select { … }` with the condition for that outcome.
+- M029 prints one named-outcome body per command with a choice of target states and lists any required
+  `initial` declarations for aggregates without kinds. Fill in each `select { … }` with the condition for its
+  outcome. When the command can keep its state, the hint also shows the self-transitions. M030 prints the same
+  named-outcome conversion for commands in aggregates with kinds.
+- M006 explains that a repeated source state needs one transition per source or named outcomes with choice rules
+  when the command can end in several states.
 - M001 points invalid `.state` reads and bare state names to `match` cases where applicable. An attempted state assignment in
   `changes` explains that the transition determines the target state.
 - `dt generate ts` reports export additions and removals per changed context after the first generation. Text lists up to 20

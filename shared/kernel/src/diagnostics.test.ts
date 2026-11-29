@@ -29,6 +29,14 @@ describe('output of a diagnostic', () => {
         });
         expect(jsonDiagnostic({ ...d, hint: 'x' }).hint).toBe('x');
     });
+
+    test('multiline hints keep their relative indentation in text and their line breaks in JSON', () => {
+        const hint = 'replace the tail with this body:\n{\n  outcome done: Draft -> Done\n}\nsee: dt guide kinds';
+        expect(formatDiagnostic({ ...d, hint })).toBe(
+            "sales/order.dt:8:32 - error M009: count() requires a collection, but got 'Money'.\n  hint: replace the tail with this body:\n  {\n    outcome done: Draft -> Done\n  }\n  see: dt guide kinds",
+        );
+        expect(jsonDiagnostic({ ...d, hint }).hint).toBe(hint);
+    });
 });
 
 describe('dedupeDiagnostics', () => {

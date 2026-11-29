@@ -12,7 +12,7 @@ export function hasErrors(diagnostics: readonly Diagnostic[]): boolean {
     return diagnostics.some((d) => d.severity === 'error');
 }
 
-/** `file:line:col - severity CODE: message`, followed by the indented hint, if present. */
+/** `file:line:col - severity CODE: message`, followed by the indented hint, which may span several lines. */
 export function formatDiagnostic(d: Diagnostic): string {
     const line = `${d.file}:${d.start.line}:${d.start.column} - ${d.severity} ${d.code}: ${d.message}`;
     return d.hint ? `${line}\n  hint: ${d.hint.replaceAll('\n', '\n  ')}` : line;
