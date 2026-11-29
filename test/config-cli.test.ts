@@ -34,6 +34,110 @@ async function run(...args: string[]) {
 }
 
 describe('CLI with a config', () => {
+    test('generate compares domain exports even when the contract directory has a custom name', async () => {
+        const dir = await project({
+            'domaintrail.json': '{ "generate": { "ts": { "out": "gen", "tests": { "out": "contract" } } } }',
+            's.dt': MODEL,
+            't.dt': 'context T { enum Colour { Red } }',
+        });
+        const generate = (...args: string[]) => run('-r', dir, 'generate', 'ts', ...args);
+        const exportLines = (result: Awaited<ReturnType<typeof run>>) => result.out.filter((line) => line.startsWith('Exports ('));
+        const first = await generate();
+        expect(first.code).toBe(0);
+        expect(await readdir(path.join(dir, 'contract'))).toContain('S.ts');
+        expect(exportLines(first)).toEqual([]);
+        const unchanged = await generate();
+        expect(unchanged.code).toBe(0);
+        expect(exportLines(unchanged)).toEqual([]);
+
+        const renamed = 'context S { id AId: UUID aggregate B { id: AId } }';
+        await writeFile(path.join(dir, 's.dt'), renamed);
+        const second = await generate();
+        expect(second.code).toBe(0);
+        expect(exportLines(second)).toEqual([expect.stringMatching(/^Exports \(S\): \+ B, .*; − A, /)]);
+
+        await writeFile(path.join(dir, 's.dt'), MODEL);
+        const json = await generate('--format', 'json');
+        expect(json.code).toBe(0);
+        expect(JSON.parse(json.out.join('\n')).exports).toEqual([
+            { context: 'S', added: expect.arrayContaining(['A']), removed: expect.arrayContaining(['B']) },
+        ]);
+
+        // A fresh state directory may still have the old generated files on disk.
+        await rm(path.join(workspaceDirs(dir).state, 'generated.json'));
+        await writeFile(path.join(dir, 's.dt'), renamed);
+        const fresh = await generate('--format', 'json');
+        expect(fresh.code).toBe(0);
+        expect(JSON.parse(fresh.out.join('\n'))).not.toHaveProperty('exports');
+    });
+
+    test('generate counts omitted additions and removals separately after 20 names', async () => {
+        const names = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}${String(i).padStart(2, '0')}`);
+        const model = (exports: string[]) => `context S { ${exports.map((name) => `enum ${name} { Value }`).join(' ')} }`;
+        const removed = names('Old', 3);
+        const added = names('New', 32);
+        const dir = await project({ 's.dt': model(removed) });
+        expect((await run('-r', dir, 'generate', 'ts')).code).toBe(0);
+        await writeFile(path.join(dir, 's.dt'), model(added));
+        const next = await run('-r', dir, 'generate', 'ts');
+        expect(next.code).toBe(0);
+        expect(next.out).toContain(`Exports (S): + ${added.slice(0, 20).join(', ')}; … 12 more added, 3 more removed.`);
+    });
+
+    test('a config two levels below the root blocks implicit generation and warns with an explicit root', async () => {
+        const dir = await project({ 'proj/packages/a/domaintrail.jsonc': '{}', 'proj/model/s.dt': MODEL });
+        const cwd = process.cwd();
+        const message = (root: string, command: string) =>
+            `Config not found; try \`dt -r ${root} ${command}\`, or create domaintrail.jsonc here to use the defaults at this root.`;
+        process.chdir(path.join(dir, 'proj'));
+        try {
+            expect(await run('generate', 'ts')).toEqual({ code: 2, out: [], err: [message('packages/a', 'generate ts')] });
+            expect((await readdir('.')).sort()).toEqual(['model', 'packages']);
+
+            expect(await run('check')).toMatchObject({ code: 0, err: [`Warning: ${message('packages/a', 'check')}`] });
+            expect(await run('-r', '.', 'generate', 'ts')).toMatchObject({ code: 0, err: [`Warning: ${message('packages/a', 'generate ts')}`] });
+            expect(await readdir('generated/domain')).toContain('S.ts');
+
+            process.chdir(dir);
+            expect(await run('--root', 'proj', 'generate', 'ts')).toMatchObject({
+                code: 0,
+                err: [`Warning: ${message('proj/packages/a', 'generate ts')}`],
+            });
+            process.chdir(path.join(dir, 'proj/packages/a'));
+            expect(await run('-r', '../..', 'generate', 'ts')).toMatchObject({ code: 0, err: [`Warning: ${message('.', 'generate ts')}`] });
+            process.chdir(dir);
+
+            await writeFile('proj/packages/a/s.dt', MODEL);
+            expect(await run('-r', 'proj/packages/a', 'generate', 'ts')).toMatchObject({ code: 0, err: [] });
+            await rm('proj/packages/a/s.dt');
+
+            process.chdir(path.join(dir, 'proj'));
+            await writeFile('domaintrail.jsonc', '{}');
+            expect(await run('generate', 'ts')).toMatchObject({ code: 0, err: [] });
+        } finally {
+            process.chdir(cwd);
+        }
+    });
+
+    test('config scanning skips ignored directories and paths deeper than two levels', async () => {
+        const dir = await project({
+            'model/s.dt': MODEL,
+            'node_modules/domaintrail.jsonc': '{}',
+            '.git/domaintrail.jsonc': '{}',
+            'generated/domaintrail.jsonc': '{}',
+            'packages/a/deeper/domaintrail.json': '{}',
+        });
+        const cwd = process.cwd();
+        process.chdir(dir);
+        try {
+            expect(await run('check')).toMatchObject({ code: 0, err: [] });
+            expect(await run('generate', 'ts')).toMatchObject({ code: 0, err: [] });
+            expect((await readdir('generated/domain')).sort()).toEqual(['S.ts', '_runtime.ts', 'index.ts']);
+        } finally {
+            process.chdir(cwd);
+        }
+    });
+
     test('check and generate use sources and generate.ts.out from the config found in a parent', async () => {
         const dir = await project({
             'domaintrail.jsonc': '{ // model lives in domain/\n "sources": ["domain/**/*.dt"], "generate": { "ts": { "out": "src/generated" } } }',

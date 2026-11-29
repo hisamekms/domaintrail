@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import * as path from 'node:path';
@@ -16,7 +16,16 @@ import {
     migrateEntityComparisons,
 } from '@domaintrail/modeling';
 import { declarations, formatStorming, isStormingFile, migrateStorming, openGaps } from '@domaintrail/storming';
-import { domainLintConfig, generateTypeScript, policyModes, staysInside, targetCapabilityDiagnostics, testsWarnings } from '@domaintrail/generation';
+import {
+    domainLintConfig,
+    generatedContextModules,
+    generateTypeScript,
+    type GeneratedFile,
+    policyModes,
+    staysInside,
+    targetCapabilityDiagnostics,
+    testsWarnings,
+} from '@domaintrail/generation';
 import { type Analysis, analyze, sourceMatcher } from '@domaintrail/analysis';
 import { compareDiagnostics, formatDiagnostic, jsonDiagnostic, type JsonDiagnostic } from '@domaintrail/kernel';
 import { JOURNEY_FILE, journeyDiagnostics, journeyNames } from '@domaintrail/collaboration';
@@ -89,6 +98,8 @@ interface JsonReport {
     summary?: { files: number; errors: number; warnings: number; infos?: number };
     /** Output directories written by `generate ts`, relative to the working directory. */
     written?: string[];
+    /** Public names added or removed since the previous generation, grouped by context. */
+    exports?: ExportChange[];
     /** `generate ts`: advice about the project (what text mode prints after `hint: `). */
     hints?: string[];
     /** Why the command failed, unless only because of the diagnostics of `check`. */
@@ -359,7 +370,10 @@ Examples:
                 if ((opts.storming || opts.timeline) && !opts.stormingLevel)
                     throw new CliError('--storming and --timeline require --storming-level design-level.', 2);
                 if (opts.timeline && !opts.storming) throw new CliError('--timeline requires --storming <id>.', 2);
-                const a = await runCheck(await config(), io, deps, report, {
+                const cfg = await config();
+                const candidateMessage = configCandidateMessage(cfg, 'check');
+                if (candidateMessage) io.err(`Warning: ${candidateMessage}`);
+                const a = await runCheck(cfg, io, deps, report, {
                     forGeneration: opts.forGeneration,
                     noKnowledge: opts.knowledge === false,
                     scope: opts.scope === 'dtes' ? 'dtes' : undefined,
@@ -407,6 +421,14 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
                 return;
             }
             const cfg = await config();
+            const candidateMessage = configCandidateMessage(cfg, 'generate ts');
+            if (candidateMessage) {
+                if (program.getOptionValueSource('root') === 'default') {
+                    fail(candidateMessage, 2);
+                    return;
+                }
+                io.err(`Warning: ${candidateMessage}`);
+            }
             if (opts.out !== undefined && !staysInside(opts.out)) {
                 throw new ConfigError(`--out must stay inside ${cfg.root} (the directory of the config file, else the root): '${opts.out}'`);
             }
@@ -496,7 +518,7 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
                 return;
             }
             const outDirs = [...new Set(files.map((f) => path.dirname(f.file)))];
-            const { recorded, manifest } = await deps.generatedOutput.replace(cfg.root, files);
+            const { recorded, manifest, previous } = await deps.generatedOutput.replace(cfg.root, files);
             if (!recorded)
                 io.err(
                     `Warning: generated files not recorded in ${manifest}, which is not a plain file in a plain directory; they will not be removed automatically.`,
@@ -504,11 +526,14 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
             const written = outDirs.map((d) => path.relative(process.cwd(), d) || '.');
             const hint = cfg.lintHint ? await deps.castLintHint(cfg.root) : undefined;
             const hints = hint ? [hint] : [];
+            const exports = previous ? exportChanges(previous, files) : [];
             if (report) {
                 report.written = written;
+                if (exports.length) report.exports = exports;
                 if (hints.length) report.hints = hints;
             } else {
                 io.out(`TypeScript written to ${written.join(', ')}`);
+                for (const change of exports) io.out(formatExportChange(change));
                 for (const h of hints) io.out(`hint: ${h}`);
             }
         });
@@ -1717,6 +1742,84 @@ function parseDays(value: string): number {
 function shownHome(p: string, home: string = homedir()): string {
     const rel = path.relative(home, p);
     return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${toPosix(rel)}` : p;
+}
+
+/** Config files at most two directories below a root where config lookup found nothing. */
+function configCandidateMessage(cfg: ResolvedConfig, command: 'check' | 'generate ts'): string | undefined {
+    if (cfg.file || cfg.localFile) return undefined;
+    const { root } = cfg;
+    const names = new Set(['domaintrail.jsonc', 'domaintrail.json']);
+    const ignored = new Set(['node_modules', '.git', 'generated']);
+    const found = new Set<string>();
+    const visit = (dir: string, depth: number): void => {
+        let entries;
+        try {
+            entries = readdirSync(dir, { withFileTypes: true });
+        } catch {
+            return;
+        }
+        if (depth > 0 && entries.some((entry) => entry.isFile() && names.has(entry.name))) found.add(toPosix(path.relative(process.cwd(), dir)) || '.');
+        if (depth === 2) return;
+        for (const entry of entries) {
+            if (entry.isDirectory() && !ignored.has(entry.name)) visit(path.join(dir, entry.name), depth + 1);
+        }
+    };
+    visit(root, 0);
+    if (!found.size) return undefined;
+    const commands = [...found].sort().map((dir) => {
+        const relative = dir.startsWith('-') ? `./${dir}` : dir;
+        const arg = /^[\w./-]+$/.test(relative) ? relative : "'" + relative.replaceAll("'", "'\\''") + "'";
+        return `\`dt -r ${arg} ${command}\``;
+    });
+    return `Config not found; try ${commands.join(' or ')}, or create domaintrail.jsonc here to use the defaults at this root.`;
+}
+
+/** A context module's public names, from its generated source. */
+function exportedNames(source: string): Set<string> {
+    const names = new Set<string>();
+    for (const match of source.matchAll(/^\s*export\s+(?:declare\s+)?(?:abstract\s+)?(?:class|const|enum|function|interface|let|type|var)\s+([\w$]+)/gm))
+        names.add(match[1]!);
+    for (const match of source.matchAll(/^\s*export\s*\{([^}]+)\}/gm)) {
+        for (const item of match[1]!.split(',')) {
+            const parts = item.trim().split(/\s+as\s+/);
+            if (parts.at(-1)) names.add(parts.at(-1)!);
+        }
+    }
+    return names;
+}
+
+interface ExportChange {
+    context: string;
+    added: string[];
+    removed: string[];
+}
+
+function exportChanges(previous: readonly GeneratedFile[], current: readonly GeneratedFile[]): ExportChange[] {
+    const byContext = (files: readonly GeneratedFile[]) =>
+        new Map([...generatedContextModules(files)].map(([context, file]) => [context, exportedNames(file.content)]));
+    const before = byContext(previous);
+    const after = byContext(current);
+    const contexts = [...new Set([...after.keys(), ...before.keys()])].sort();
+    const changes: ExportChange[] = [];
+    for (const context of contexts) {
+        const oldNames = before.get(context) ?? new Set<string>();
+        const newNames = after.get(context) ?? new Set<string>();
+        const added = [...newNames].filter((name) => !oldNames.has(name)).sort();
+        const removed = [...oldNames].filter((name) => !newNames.has(name)).sort();
+        if (added.length || removed.length) changes.push({ context, added, removed });
+    }
+    return changes;
+}
+
+function formatExportChange({ context, added, removed }: ExportChange): string {
+    const shownAdded = added.slice(0, 20);
+    const shownRemoved = removed.slice(0, 20 - shownAdded.length);
+    const detail = [...(shownAdded.length ? [`+ ${shownAdded.join(', ')}`] : []), ...(shownRemoved.length ? [`− ${shownRemoved.join(', ')}`] : [])];
+    const moreAdded = added.length - shownAdded.length;
+    const moreRemoved = removed.length - shownRemoved.length;
+    const omitted = [...(moreAdded ? [`${moreAdded} more added`] : []), ...(moreRemoved ? [`${moreRemoved} more removed`] : [])];
+    if (omitted.length) detail.push(`… ${omitted.join(', ')}`);
+    return `Exports (${context}): ${detail.join('; ')}.`;
 }
 
 function parsePort(value: string): number {

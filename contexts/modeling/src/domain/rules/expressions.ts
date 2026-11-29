@@ -114,6 +114,7 @@ interface Scope {
      * about the aggregate as it is (`requires`, choice rules, the aggregate's own invariants).
      */
     frames?: ReadonlyMap<string, Ty>;
+    changes?: { stateAssignment?: { states: readonly StateDecl[]; transition: string } };
 }
 
 interface Hidden {
@@ -139,6 +140,20 @@ const pairFields = (kind: KindDecl | undefined, state: StateDecl | undefined): M
 /** The states (on the frame's side) and the kinds of a frame's pairs, each once, in order. */
 const frameStates = (a: AggregateFrame): StateDecl[] => [...new Set(a.pairs.flatMap((p) => p[a.side] ?? []))];
 const frameKinds = (a: AggregateFrame): KindDecl[] => [...new Set(a.pairs.flatMap((p) => p.kind ?? []))];
+
+function stateMatchExample(subject: string, states: readonly StateDecl[]): string {
+    return `'match (${subject}) { ${states.map(({ name }) => `${name} => …`).join(', ')} }'`;
+}
+
+/** An unresolved state name can point to a case of a visible aggregate frame. */
+function stateValueHint(name: string, scope: Scope): string | undefined {
+    for (const [subject, ty] of scope.frames ?? []) {
+        if (ty.k !== 'frame' || !ty.aggregate || (ty.param && scope.lambdas.some(([n]) => n === subject))) continue;
+        const states = frameStates(ty.aggregate);
+        if (states.some((state) => state.name === name)) return `state '${name}' is a case of 'match (${subject})', e.g. ${stateMatchExample(subject, states)}`;
+    }
+    return undefined;
+}
 
 /**
  * The aggregate as a `before`, `after` or `this` frame, or as a function's parameter (`param`): the common fields and
@@ -660,7 +675,13 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
         if (ensures) shadowing(ensures);
         for (const c of changes) {
             if (!c.value) continue;
-            const t = new ExprChecker(model, rules, sink).check(c.value, scope(before ? [['before', before]] : [], 'changes'));
+            const valueScope = scope(before ? [['before', before]] : [], 'changes');
+            valueScope.changes = {};
+            if (c.name === 'state' && states.length) {
+                const steps = transitions.flatMap(([source, target]) => (target ? [`${source?.name ?? ''} -> ${target.name}`.trim()] : []));
+                valueScope.changes.stateAssignment = { states, transition: steps.length ? ` (${[...new Set(steps)].join(', ')})` : '' };
+            }
+            const t = new ExprChecker(model, rules, sink).check(c.value, valueScope);
             // the field in each target that has it (the shorthand form may have several targets): each takes the value
             const common = base.get(c.name);
             const fields = common ? [common] : to.flatMap((s) => (stateFields(s).has(c.name) ? [stateFields(s).get(c.name)!] : []));
@@ -704,6 +725,7 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
                     : c.right.k === 'member' && c.right.receiver.k === 'name' && c.right.receiver.name === 'after'
                       ? [c.right, c.left]
                       : [];
+            if (field?.k === 'member' && field.member === 'state' && states.length) continue;
             if (field?.k === 'member' && other && !mentionsAfter(other) && !mentionsEmitted(other))
                 rules.error('M021', `'${c.text}' determines '${field.member}': write 'changes ${field.member} = ${other.text}' instead.`, c.at);
         }
@@ -1039,6 +1061,8 @@ type ExprOf<K extends Expr['k']> = Extract<Expr, { k: K }>;
 class ExprChecker {
     private readonly symbols = new WeakMap<Expr, NonNullable<ExpressionFact['symbol']>>();
     private readonly comparisons = new WeakMap<Expr, NonNullable<ExpressionFact['comparison']>>();
+    private readonly invalidStateReads = new WeakMap<Expr, AggregateFrame>();
+    private readonly redundantStateNames = new WeakSet<Expr>();
     /** The subjects of `match`, where `this` may stand. */
     private readonly matchSubjects = new WeakSet<Expr>();
     /** The arguments of a function's aggregate parameter (`isOpen(this)`), where `this` may stand too. */
@@ -1749,8 +1773,14 @@ class ExprChecker {
             const joined = joinScale(l.inner, right);
             return r.k === 'opt' ? { k: 'opt', inner: joined } : joined;
         }
-        const l = this.check(e.left, scope);
-        const r = this.check(e.right, scope);
+        // Diagnose a state read before its comparison to a bare state name, in either operand order.
+        const reversed = e.left.k === 'name' && e.right.k === 'member' && e.right.member === 'state';
+        const [first, second] = reversed ? [e.right, e.left] : [e.left, e.right];
+        const firstType = this.check(first, scope);
+        const frame = this.invalidStateReads.get(first);
+        if (frame && second.k === 'name' && statesOf(frame.agg).some((state) => state.name === second.name)) this.redundantStateNames.add(second);
+        const secondType = this.check(second, scope);
+        const [l, r] = reversed ? [secondType, firstType] : [firstType, secondType];
         if (l.k === 'error' || r.k === 'error') return BOOL;
         if ((l.k === 'emitted' || l.k === 'event') && (r.k === 'emitted' || r.k === 'event')) {
             this.rules.error('M009', `Operator '${op}' cannot compare emitted event values; compare their fields instead.`, e.at);
@@ -1927,7 +1957,14 @@ class ExprChecker {
             );
             return ERROR;
         }
-        this.rules.error('M001', `Cannot resolve name '${name}'.`, node.at, didYouMean(name, this.namesIn(scope)));
+        if (this.redundantStateNames.has(node)) return ERROR;
+        const assignment = scope.changes?.stateAssignment;
+        if (assignment?.states.some((state) => state.name === name)) {
+            this.rules.error('M001', `'${name}' is not a value here; the target state comes from the transition${assignment.transition}.`, node.at);
+            return ERROR;
+        }
+        const stateHint = scope.changes ? undefined : stateValueHint(name, scope);
+        this.rules.error('M001', `Cannot resolve name '${name}'.`, node.at, stateHint ?? didYouMean(name, this.namesIn(scope)));
         return ERROR;
     }
 
@@ -1952,6 +1989,15 @@ class ExprChecker {
         if (r.k === 'name' && r.name === 'this' && !scope.lambdas.some(([n]) => n === 'this') && !scope.fields.has('this')) {
             const hidden = scope.hidden.get('this');
             if (scope.frames?.has('this')) {
+                const frame = scope.frames.get('this');
+                if (
+                    e.member === 'state' &&
+                    frame?.k === 'frame' &&
+                    !frame.fields.has('state') &&
+                    frame.aggregate &&
+                    this.invalidStateRead(e, frame.aggregate, 'this', scope)
+                )
+                    return ERROR;
                 this.rules.error('M001', `'this.${e.member}': the fields of the aggregate are read by name here.`, e.at, `write '${e.member}'`);
                 return ERROR;
             }
@@ -1970,6 +2016,15 @@ class ExprChecker {
         }
         const t = this.memberOf(e, recv.inner, scope);
         return t.k === 'error' || t.k === 'opt' ? t : { k: 'opt', inner: t };
+    }
+
+    private invalidStateRead(e: ExprOf<'member'>, frame: AggregateFrame, subject: string, scope: Scope): boolean {
+        if (!statesOf(frame.agg).length) return false;
+        const states = frameStates(frame);
+        const hint = !scope.changes && states.length ? `use a state case, e.g. ${stateMatchExample(subject, states)}` : undefined;
+        this.invalidStateReads.set(e, frame);
+        this.rules.error('M001', `'${subject}.state': the aggregate's state is chosen by matching it, not read as a field.`, e.memberAt, hint);
+        return true;
     }
 
     private memberOf(e: ExprOf<'member'>, recv: Ty, scope: Scope): Ty {
@@ -2033,6 +2088,7 @@ class ExprChecker {
             case 'frame': {
                 // `before.x` / `after.x`: a field the aggregate has before / after the outcome
                 const f = recv.fields.get(m);
+                if (!f && m === 'state' && recv.aggregate && this.invalidStateRead(e, recv.aggregate, recv.name, scope)) return ERROR;
                 if (!f && recv.param && recv.aggregate) {
                     this.paramFieldMissing(e, recv, recv.aggregate);
                     return ERROR;

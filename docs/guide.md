@@ -103,7 +103,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   entity comparisons → `id` forms), then records that version.
 - `dt check` — check model, stormings, journey and file knowledge (`--format json` for JSON). `--no-knowledge` skips knowledge;
   `--scope dtes` reports only stormings, reads `.dt` for refs, skips journey/knowledge and fails if `.dt` cannot parse. Combining flags adds nothing.
-- `dt generate ts` — check, then write the TypeScript (and the contract tests, if configured).
+- `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
 - `dt show <name>` — one element, command or state resolved, with who uses it; read it instead of the `.dt` files.
 - `dt lsp` — language server over stdio: the diagnostics of `dt check`, definitions, references, hover, rename.
 - `dt knowledge` — list, show and manage items (`dt guide knowledge`); `dt mcp` — read-only knowledge over stdio (`dt guide mcp`).
@@ -902,7 +902,8 @@ the valid states and named outcomes per kind; restored data and migrations remai
   transition: in a case of one, the other is narrowed with it. With `Draft -> Draft` and `Confirmed -> Confirmed`,
   `match (after) { Confirmed => match (before) { Confirmed => … }, Draft => … }` has only `Confirmed` for `before`
   there, and `before.confirmedAt` is readable. A case for a missing state, a state that is not among them, or one named
-  twice, is M009, as is a case of another type than the others.
+  twice, is M009, as is a case of another type than the others. State names are match cases, not values to compare
+  with `.state`: use `match (before) { Draft => …, Paid => … }`.
   ```dt
   invariant reasonGiven { match (this) { Draft => true, Confirmed => total > 0, Cancelled { reason } => reason != "" } }
   command cancel(why: String, at: Timestamp) {
@@ -4339,7 +4340,9 @@ order and exit codes (JSON Schema: `schema/diagnostics.schema.json` in the packa
 ```
 
 `endLine` / `endColumn` point just past the problem; `hint` is present only when there is one. `generate ts` adds
-`written` (the output directories). A failure other than the diagnostics (missing root, invalid config, no `.dt` or `.dtes` file,
+`written` (the output directories) and, when exports changed since the previous generation, `exports` (an array of
+objects with `context`, `added` and `removed`). Text output lists up to 20 names per changed context and gives separate
+counts for any remaining additions and removals. A failure other than the diagnostics (missing root, invalid config, no `.dt` or `.dtes` file,
 generation refused) is an `error` message in the document, e.g. `{ "error": "Root directory not found: domain" }`;
 `diagnostics` and `summary` are there whenever the check ran.
 
@@ -4347,7 +4350,7 @@ generation refused) is an `error` message in the document, e.g. `{ "error": "Roo
 |---|---|
 | 0 | success (`check`: no errors; warnings are allowed) |
 | 1 | the model or a storming has errors, no `.dt` or `.dtes` file was found, generation was refused, `show` did not find the name (or it is ambiguous), `guide` got an unknown topic, `export svg` has no such diagram, or the root / a file could not be read |
-| 2 | invalid configuration (`domaintrail.jsonc` / `--config`, including a context name in `generate.ts.contexts` or a type in `generate.ts.tests.types` that the model does not have), an unknown `generate` target, or `export svg` options that do not go together |
+| 2 | invalid configuration (`domaintrail.jsonc` / `--config`, including a context name in `generate.ts.contexts` or a type in `generate.ts.tests.types` that the model does not have), an implicit `generate` root with config only below it, an unknown `generate` target, or `export svg` options that do not go together |
 
 <!-- topic: config -->
 ## Configuration
@@ -4355,7 +4358,11 @@ generation refused) is an `error` message in the document, e.g. `{ "error": "Roo
 `domaintrail.jsonc` (comments and trailing commas allowed) or `domaintrail.json` is looked up in `--root` (`-r`,
 default `.`) and its parents, like `tsconfig.json`; `--config <file>` (`-c`) picks one explicitly. All paths in it are
 relative to the config file, and its directory becomes the root. Without a config file, the defaults apply with
-`--root` as the root. Every key is optional.
+`--root` as the root. When config lookup finds nothing, `check` and `generate` search up to two directories below the
+root, skipping `node_modules`, `.git` and `generated`. If they find a candidate, `check` and `generate` with an explicit
+`-r` warn. With an implicit root, `generate` exits with code 2 before writing. The message gives commands relative to
+the working directory, such as `dt -r proj/packages/a generate ts`. To keep using the defaults at the root, create
+`domaintrail.jsonc` there containing `{}`. When there are no candidates, commands use the defaults. Every key is optional.
 
 **Your own settings: `domaintrail.local.jsonc`.** A local override beside the config file — `domaintrail.local.jsonc`
 (or `domaintrail.local.json`), and `<name>.local.<ext>` beside a `-c <name>.<ext>` — holds the settings that are yours
