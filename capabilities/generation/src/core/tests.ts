@@ -45,6 +45,9 @@ import {
     choiceCheckName,
     commandStem,
     commandTypeName,
+    paramsTypeName,
+    canName,
+    requiresCheckName,
     ensuresName,
     commandsInterfaceName,
     kindTypeName,
@@ -426,6 +429,14 @@ class TestsEmitter {
             written.add(cycle);
             cycles.push(this.cycleDef(cycle));
         }
+        for (const agg of this.els.filter((el): el is AggregateModel => el.kind === 'aggregate')) {
+            for (const command of agg.commands.filter((c) => c.params.length > 0)) {
+                const name = paramsTypeName(agg, command);
+                members.push(`readonly ${name}: fc.Arbitrary<${this.type(name)}>;`);
+                const record = this.record([], command.params);
+                defs.push(`${name}: () => testing.cast<${this.type(name)}>(${record}),`);
+            }
+        }
         return { members, defs, cycles };
     }
 
@@ -805,6 +816,71 @@ class TestsEmitter {
         ].join('\n');
     }
 
+    /** A typed state model for each aggregate, using this module's generated arbitraries and domain oracles. */
+    private modelSpec(agg: AggregateModel): string {
+        const id = agg.fields.find((f) => f.name === 'id');
+        const params = agg.commands.map((c) => `${c.name}: ${c.params.length ? `${this.ctx}.${paramsTypeName(agg, c)}` : '{}'}`).join('; ');
+        const validation = `validate${agg.name}Transition`;
+        const checksType = `NonNullable<Parameters<typeof ${this.ctx}.${validation}>[1]>`;
+        const commands = agg.commands.map((c) => {
+            const stem = commandStem(agg, c);
+            const reqs = c.legacy ? c.requires : [...c.requires, ...agg.kinds.flatMap((k) => kindCase(agg, k.name, c.name)?.requires ?? [])];
+            const external = reqs.some((r) => !r.expr);
+            const args = [...(!c.factory ? ['aggregate'] : []), ...(c.params.length ? ['params'] : [])].join(', ');
+            const req = reqs.length
+                ? external
+                    ? `${this.ctx}.${requiresWithName(stem)}(checks.requires.${c.name})(${args})`
+                    : `${this.ctx}.${requiresCheckName(stem)}(${args})`
+                : 'undefined';
+            const availability = c.factory
+                ? 'aggregate === undefined'
+                : agg.states.length || agg.kinds.length
+                  ? `aggregate !== undefined && ${this.ctx}.${canName(agg, c)}(aggregate)`
+                  : 'aggregate !== undefined';
+            const requirement = c.factory
+                ? req
+                : agg.states.length || agg.kinds.length
+                  ? `aggregate === undefined || !${this.ctx}.${canName(agg, c)}(aggregate) ? undefined : ${req}`
+                  : `aggregate === undefined ? undefined : ${req}`;
+            const paramsArb = c.params.length ? `arbitraries().${paramsTypeName(agg, c)}` : 'fc.constant({})';
+            const createId =
+                c.factory && id && c.params.some((p) => p.name === id.name)
+                    ? ` idFromParams: (params: ${this.ctx}.${paramsTypeName(agg, c)}) => params.${id.name},`
+                    : '';
+            return `${c.name}: { create: ${c.factory}, params: ${paramsArb}, available: (aggregate) => ${availability},${createId}${reqs.length ? ` requires: (aggregate, ${c.params.length ? 'params' : '_params'}, ${external ? 'checks' : '_checks'}) => ${external ? `checks === undefined ? undefined : ${requirement}` : requirement},` : ''} },`;
+        });
+        const external =
+            agg.commands.some((c) =>
+                (c.legacy ? c.requires : [...c.requires, ...agg.kinds.flatMap((k) => kindCase(agg, k.name, c.name)?.requires ?? [])]).some((r) => !r.expr),
+            ) ||
+            agg.commands.some(
+                (c) =>
+                    !c.legacy &&
+                    commandKinds(agg, c)
+                        .flatMap((k) => applicableOutcomes(agg, c, k))
+                        .some((o) => o.select?.kind === 'external'),
+            ) ||
+            [...agg.invariants, ...agg.states.flatMap((s) => s.invariants), ...agg.kinds.flatMap((k) => k.invariants)].some((i) => !i.expr);
+        const validate = external
+            ? `validate: (transition, checks) => checks === undefined ? { ok: false, violations: [] } : ${this.ctx}.${validation}(transition, checks),`
+            : `validate: (transition) => ${this.ctx}.${validation}(transition),`;
+        return [
+            `/** Model-based transition spec for ${agg.name}, composed from the generated contracts and arbitraries. */`,
+            `export const ${agg.name}ModelSpec: testing.ModelBasedSpec<${this.ctx}.${agg.name}, ${this.ctx}.${agg.name}['id'], ReturnType<typeof ${this.ctx}.${validation}>, { ${params} }, ${checksType}, ${this.ctx}.${agg.name}Transition> = {`,
+            `    aggregate: '${this.ctx}.${agg.name}',`,
+            `    commands: { ${commands.join(' ')} },`,
+            `    checksRequired: ${external},`,
+            `    idOf: (aggregate) => aggregate.${id?.name ?? 'id'},`,
+            `    isTransition: (value): value is ${this.ctx}.${agg.name}Transition => typeof value === 'object' && value !== null && 'command' in value && typeof value.command === 'string' && Object.hasOwn({ ${agg.commands.map((c) => `${quote(c.name)}: true`).join(', ')} }, value.command) && 'params' in value && 'result' in value,`,
+            `    isResult: (value): value is ${this.ctx}.${agg.name}Transition['result'] => typeof value === 'object' && value !== null && 'ok' in value && typeof value.ok === 'boolean',`,
+            `    aggregateOf: (result) => { if (!result.ok) throw new Error('Cannot extract an aggregate from an error result'); const outcome = Object.values(result.value).find((value) => 'aggregate' in value); if (!outcome) throw new Error('Successful result has no aggregate outcome'); return outcome.aggregate; },`,
+            `    eventsOf: (result) => result.ok ? Object.values(result.value).flatMap((outcome) => 'events' in outcome ? Object.values(outcome.events).flatMap((event) => Array.isArray(event) ? event : [event]) : []) : [],`,
+            `    ${validate}`,
+            `    equal: (a, b) => testing.deepEqual(a, b),`,
+            `};`,
+        ].join('\n');
+    }
+
     emit(): string {
         const ctx = this.ctx;
         const { members, defs, cycles } = this.arbitraries();
@@ -948,6 +1024,7 @@ class TestsEmitter {
             `    return a;`,
             `}`,
             '',
+            ...aggregates.flatMap((agg) => [this.modelSpec(agg), '']),
             `/**`,
             ` * The contract tests of ${ctx} (ADR 0020), as a suite of named cases for any runner: for every \`make<Name>\` passed,`,
             ` * that it accepts exactly the values that hold the invariants; for every aggregate's commands passed, the error of the`,

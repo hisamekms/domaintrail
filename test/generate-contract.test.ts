@@ -42,4 +42,14 @@ describe('dt generate ts of examples/shop', () => {
         expect(Object.keys(written).length).toBeGreaterThan(0);
         for (const [file, text] of Object.entries(written)) expect(text).toMatchSnapshot(file);
     });
+
+    test('emits the relational model spec for Order with typed command parameters', () => {
+        expect(written['generated/domain/tests/Sales.ts']).toContain(
+            `export const OrderModelSpec: testing.ModelBasedSpec<Sales.Order, Sales.Order['id'], ReturnType<typeof Sales.validateOrderTransition>, { place: Sales.PlaceOrderParams; addItem: Sales.AddItemOrderParams; confirm: Sales.ConfirmOrderParams; cancel: Sales.CancelOrderParams; changeNote: Sales.ChangeNoteOrderParams }, NonNullable<Parameters<typeof Sales.validateOrderTransition>[1]>, Sales.OrderTransition> = {`,
+        );
+        expect(written['generated/domain/tests/Sales.ts']).toContain(
+            `commands: { place: { create: true, params: arbitraries().PlaceOrderParams, available: (aggregate) => aggregate === undefined, idFromParams: (params: Sales.PlaceOrderParams) => params.id, }, addItem: { create: false, params: arbitraries().AddItemOrderParams, available: (aggregate) => aggregate !== undefined && Sales.canAddItemOrder(aggregate), requires: (aggregate, params, _checks) => aggregate === undefined || !Sales.canAddItemOrder(aggregate) ? undefined : Sales.checkAddItemOrderRequires(aggregate, params), },`,
+        );
+        expect(written['generated/domain/tests/Sales.ts']).toContain('checksRequired: false,');
+    });
 });

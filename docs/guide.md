@@ -2421,6 +2421,109 @@ register(M.contract(impl, { arbitraries: { M: { Tree: tree } } }));
 services), the constraints without an expression where you pass no check, and the application — loading, saving,
 publishing events.
 
+<!-- topic: model-based -->
+### Model-based tests
+
+Generated contract tests check one command call at a time. Model-based tests run sequences against an implementation
+through an adapter, so they check how the application or persistence layer stores aggregates and publishes events as
+commands are used over time. The generated `validate<Aggregate>Transition` remains the oracle for each domain
+transition; the adapter is the real implementation under test.
+
+The adapter is asynchronous and is specific to one aggregate:
+
+```ts
+interface Adapter<A, Id, Result, Event> {
+    reset(): Promise<void>;
+    execute(command: string, params: unknown, id?: Id): Promise<Result>;
+    snapshot(id: Id): Promise<A | undefined>;
+    drainEvents(): Promise<readonly Event[]>;
+}
+```
+
+`execute` returns the command result, including its success aggregate and declared emitted events when successful. The
+adapter stores that aggregate and queues the events that the application actually published. `snapshot` reads the
+stored aggregate; `drainEvents` returns and clears the publication queue; `reset` clears the implementation between
+generated runs.
+
+For every step, the runner reads `before`, executes the command, drains published events, reads `after`, and calls
+`validate<Aggregate>Transition({ command, before, params, result }, checks)`. It then checks persistence and events:
+
+- On success, `after` must structurally equal the aggregate in the result. Drained events are sorted by event type and
+  compared by full payload; ordering between different event types is ignored, while same-type events retain their order.
+- On error, the stored aggregate must still equal `before`, and no events may have been published.
+- Independently, before each command the snapshot must equal the abstract state: the aggregate from the last
+  successfully validated result for that ID. This catches storage drift between commands.
+
+The runner checks two separate properties. Both generate a shrinkable array of step descriptors with a length from zero
+through `maxCommands` (12 by default). The sequence property runs 100 generated cases by default; `rejections` runs
+150 to improve coverage of state-dependent rejection candidates. Set `runs` to use the same explicit count for both. A
+step may be skipped; otherwise its generated index selects a command among those applicable in the current model state,
+then generates params only for that command. Params are deterministically sampled from the selected command's
+arbitrary, so replay uses the seed and path unchanged. Selection is uniform by default. Pass
+`weights: { addItem: 8 }` to favor a self-loop command when useful states require many repetitions; unspecified weights
+are 1 and a weight of 0 disables that command in generated steps. Uniform choice makes states that need many repeats
+unlikely. Weights apply to both properties and are included in `onRunDetails`; supply the same options to replay a run.
+Params are drawn deterministically from
+each command's generated arbitrary, so the same seed and replay path reconstruct the same run. Creates are ordinary
+prefix commands: every create command is considered, and its own params arbitrary supplies its factory input. A create
+whose ID is already in the model is skipped. Transition steps select a known aggregate ID by generated index. Each
+successful result becomes the next abstract state. A successful step with no state or event change is retained in the
+trace and marked `noOp: true`.
+
+`rejections` uses the same descriptors to build a valid prefix, then injects one generated command and params pair at a
+position selected from zero through the prefix length. Positions near the end are more likely, while an empty prefix
+is still possible. The injected command is selected among model-rejected candidates: one unavailable in its target's
+expected state, or one whose params fail `check<Command><Aggregate>Requires`. The adapter must return an error without
+changing any modeled aggregate or publishing events. A rejected command that changes another known ID is also a
+violation. External checks must be supplied through the spec when requirements, choices, or invariants need them.
+
+`onRunDetails` reports one detail object per property, including the number of successful non-create sequence steps,
+the ratio of successful creates to attempted creates, and the ratio of executed non-skip descriptors to generated
+non-skip descriptors.
+`propertyB.attempts` counts candidate params/target pairs checked for the rejection injection; `pre` counts those
+rejected by model availability or requirements; `skipped` counts those that passed those checks; and `preRatio` is
+`pre / attempts`. It measures the share of candidate pairs eligible for rejection, not the share of fast-check runs
+that reached a precondition. A property with zero effective cases fails with a reason; set `property` to the other
+property to run only that property.
+
+Each aggregate with commands has a generated `<Aggregate>ModelSpec` beside its contract tests. It provides the command
+flags, parameter arbitraries, availability and requirement checks, ID extraction, transition validator, and structural
+equality. Pass it with an adapter to `modelBased`:
+
+```ts
+import * as SalesTests from '../generated/domain/tests/Sales.js';
+import { modelBased } from 'domaintrail/testing';
+
+test('Order persistence follows the model', async () => {
+    await modelBased(SalesTests.OrderModelSpec, orderRepositoryAdapter, { seed: 42, runs: 200 });
+});
+```
+
+A failing run reports its property (`sequences` or `rejections`), that property's fast-check `seed` and replay `path`,
+and the replayed, shrunk command sequence including target IDs. Reproduce it with `{ property, seed, path }`; a path
+without a property is an error. Each property uses its own deterministic seed; pass the reported seed unchanged. The
+message truncates long paths, while `error.mbt.path` retains the full path. The thrown `ModelBasedError` also carries
+`error.mbt`, the same details as a machine-readable object. Violations include ID, kind, source, expected and actual
+values, and a model `site` (`file:line`) at the top level when the generated validator supplies one. Kinds are
+`persistence` (saved aggregate mismatch), `events-published` (event list mismatch), `drift` (snapshot disagrees with
+the abstract state), `oracle` (generated transition validator rejects the result), `availability` and `requires`
+(implementation accepted an injected unavailable or requirement-invalid command), `rejection-side-effect` (a
+rejected command changed the target's state, another modeled aggregate, or the event stream), and `stray-change` (an
+unexpected creation under another known or candidate ID).
+
+Event lists are sorted by event type and compared by full payload. Ordering between different event types is ignored;
+events of the same type retain their relative order. The runner snapshots IDs in the abstract model and the current
+candidate create ID; a stray write to an ID the model has never seen cannot be detected. The generated validator also
+does not currently reject a `CommandUnavailable` result whose `command` or `state` fields are wrong; that result-shape
+detail is outside the model-based harness checks.
+
+For fast tests of reachable pure-domain states, `pureAdapter(commands, spec)` looks up the current aggregate and calls
+the generated bound decision `commands[name]` in its create or transition form. It supplies an in-memory map and event
+queue, storing successful aggregates and making their events available through `drainEvents`. For an unavailable
+transition it fabricates a `CommandUnavailable` result from the model's availability predicate without calling the
+bound decision. Use an application adapter to test the application's own unavailable-command handling, persistence,
+and event publishing.
+
 <!-- topic: metadata -->
 ### Technical metadata
 

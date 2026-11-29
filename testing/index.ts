@@ -95,6 +95,673 @@ export function fail(message: string): never {
 export const show = (v: unknown): string => fc.stringify(v);
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Model based persistence tests
+
+export interface ModelAdapter<A, Id, Transition extends { readonly result: { readonly ok: boolean } }, Event = unknown> {
+    reset(): Promise<void>;
+    execute(command: string, params: unknown, id?: Id): Promise<Transition['result']>;
+    snapshot(id: Id): Promise<A | undefined>;
+    drainEvents(): Promise<readonly Event[]>;
+}
+
+export interface ModelCommand<A, P = unknown, Checks = unknown> {
+    readonly create: boolean;
+    readonly params: fc.Arbitrary<P>;
+    /** Extract the candidate ID from factory params to detect writes after a rejected create. */
+    readonly idFromParams?: (params: never) => unknown;
+    readonly available: (aggregate: A | undefined) => boolean;
+    requires?(aggregate: A | undefined, params: P, checks?: Checks): string | undefined;
+}
+
+export interface ModelBasedSpec<
+    A,
+    Id,
+    V,
+    Params extends Record<string, unknown> = Record<string, unknown>,
+    Checks = unknown,
+    Transition extends { readonly result: { readonly ok: boolean } } = { command: string; before?: A; params: unknown; result: { readonly ok: boolean } },
+> {
+    readonly aggregate: string;
+    readonly commands: { readonly [K in keyof Params]: ModelCommand<A, Params[K], Checks> };
+    readonly idOf: (aggregate: A) => Id;
+    readonly validate: (transition: Transition, checks?: Checks) => V;
+    readonly isTransition: (value: unknown) => value is Transition;
+    readonly isResult: (value: unknown) => value is Transition['result'];
+    readonly aggregateOf: (result: Transition['result']) => A;
+    readonly eventsOf: (result: Transition['result']) => readonly unknown[];
+    readonly checks?: Checks;
+    /** True when any generated requirement, choice or invariant check needs externally supplied checks. */
+    readonly checksRequired?: boolean;
+    readonly equal: (a: A, b: A) => boolean;
+}
+
+export interface ModelBasedOptions extends RunOptions {
+    readonly maxCommands?: number;
+    /** Relative command-selection weights. Defaults to 1; zero omits a command from generated steps. */
+    readonly weights?: Readonly<Partial<Record<string, number>>>;
+    /** fast-check replay path from a previous failure, paired with its seed. */
+    readonly path?: string;
+    /** Run or replay only one property. A replay path is interpreted against this property. */
+    readonly property?: 'sequences' | 'rejections';
+    /** Called with generation and precondition statistics after the properties run (also on failure). */
+    readonly onRunDetails?: (details: ModelBasedRunDetails) => void;
+}
+
+export interface ModelBasedRunDetails {
+    readonly property: 'sequences' | 'rejections';
+    readonly seed: number;
+    /** Effective command-selection weights (unspecified commands have weight 1). */
+    readonly weights: Readonly<Record<string, number>>;
+    /** Successful non-create commands executed by this property, excluding rejected injections. */
+    readonly sequenceSteps: number;
+    readonly createSuccessRatio: number;
+    readonly effectiveStepRatio: number;
+    /** Rejection-property stats: tested target/params pairs, model-rejected pairs, and their ratio. */
+    readonly propertyB: { readonly attempts: number; readonly pre: number; readonly skipped: number; readonly preRatio: number };
+}
+
+export interface ModelViolation {
+    readonly id: unknown;
+    readonly kind: 'persistence' | 'events-published' | 'drift' | 'oracle' | 'availability' | 'requires' | 'rejection-side-effect' | 'stray-change';
+    readonly source: string;
+    readonly site?: { readonly file: string; readonly line: number };
+    readonly expected: unknown;
+    readonly actual: unknown;
+}
+
+class ModelViolationError extends Error {
+    constructor(
+        message: string,
+        readonly trace: { readonly sequence: readonly unknown[]; readonly violations: readonly ModelViolation[] },
+    ) {
+        super(message);
+    }
+}
+
+export class ModelBasedError extends Error {
+    readonly mbt: {
+        readonly property: 'sequences' | 'rejections';
+        readonly seed: number;
+        readonly path?: string;
+        readonly sequence: readonly unknown[];
+        readonly violations: readonly unknown[];
+        readonly runDetails: ModelBasedRunDetails;
+    };
+    constructor(message: string, mbt: ModelBasedError['mbt']) {
+        super(message);
+        this.name = 'ModelBasedError';
+        this.mbt = mbt;
+    }
+}
+
+function eventType(event: unknown): unknown {
+    if (event && typeof event === 'object') return (event as Record<string, unknown>).type ?? (event as Record<string, unknown>)._type ?? Object.keys(event)[0];
+    return event;
+}
+
+/** Derive requirement-focused candidates by reusing aggregate list values for matching nested command params. */
+function relatedParams(params: unknown, aggregate: unknown): unknown[] {
+    if (!params || typeof params !== 'object' || !aggregate || typeof aggregate !== 'object') return [];
+    const variants: unknown[] = [];
+    const addVariant = (variant: unknown): void => {
+        if (variants.length < 4) variants.push(variant);
+    };
+    for (const [paramName, paramValue] of Object.entries(params)) {
+        if (!paramValue || typeof paramValue !== 'object') continue;
+        for (const aggregateValue of Object.values(aggregate)) {
+            if (!Array.isArray(aggregateValue)) continue;
+            for (const item of aggregateValue) {
+                if (!item || typeof item !== 'object') continue;
+                if (Object.keys(paramValue).some((key) => key in item)) addVariant({ ...params, [paramName]: item });
+                for (const [nestedKey, nestedValue] of Object.entries(paramValue)) {
+                    const aggregateNested = (item as Record<string, unknown>)[nestedKey];
+                    if (nestedValue && typeof nestedValue === 'object' && aggregateNested && typeof aggregateNested === 'object') {
+                        addVariant({
+                            ...params,
+                            [paramName]: { ...paramValue, [nestedKey]: aggregateNested },
+                        });
+                    }
+                    if (variants.length >= 4) return variants;
+                }
+            }
+        }
+    }
+    return variants;
+}
+
+/** Runs model-based transition and persistence checks against an application adapter. */
+export async function modelBased<
+    A,
+    Id,
+    V,
+    Params extends Record<string, unknown> = Record<string, unknown>,
+    Checks = unknown,
+    Transition extends { readonly result: { readonly ok: boolean } } = { command: string; before?: A; params: unknown; result: { readonly ok: boolean } },
+>(spec: ModelBasedSpec<A, Id, V, Params, Checks, Transition>, adapter: ModelAdapter<A, Id, Transition>, options: ModelBasedOptions = {}): Promise<void> {
+    const seed = options.seed ?? DEFAULT_SEED;
+    const maxCommands = options.maxCommands ?? 12;
+    const commandNames = Object.keys(spec.commands);
+    const unknownWeights = Object.keys(options.weights ?? {}).filter((name) => !commandNames.includes(name));
+    if (unknownWeights.length)
+        throw new Error(`Unknown model-based weight command(s): ${unknownWeights.join(', ')}. Valid command names: ${commandNames.join(', ')}.`);
+    const weights: Record<string, number> = Object.fromEntries(
+        commandNames.map((name) => {
+            const weight = options.weights?.[name] ?? 1;
+            if (!Number.isFinite(weight) || weight < 0) throw new Error(`Invalid model-based weight for ${name}: expected a finite number >= 0.`);
+            return [name, weight];
+        }),
+    );
+    if (options.path !== undefined && options.property === undefined)
+        throw new Error("Model-based replay path requires a property; pass { property: 'sequences' | 'rejections', seed, path }.");
+    if (spec.checksRequired && spec.checks === undefined)
+        throw new Error(`Model-based test for ${spec.aggregate} requires external checks; pass them as spec.checks.`);
+    const sequence: { command: string; params: unknown; id?: Id; noOp?: boolean }[] = [];
+    let failureTrace: { sequence: readonly unknown[]; violations: readonly ModelViolation[] } | undefined;
+    let state = new Map<Id, A>();
+    const violations: ModelViolation[] = [];
+    let propertyBAttempts = 0;
+    let propertyBPre = 0;
+    let effectiveSequenceSteps = 0;
+    let propertySequenceSteps = 0;
+    let propertyCreateSuccesses = 0;
+    let propertyCreateAttempts = 0;
+    let propertyStepAttempts = 0;
+    let activeProperty: ModelBasedRunDetails['property'] = 'sequences';
+    let activeSeed = seed;
+    const runDetails = (): ModelBasedRunDetails => ({
+        property: activeProperty,
+        seed: activeSeed,
+        weights,
+        sequenceSteps: propertySequenceSteps,
+        createSuccessRatio: propertyCreateAttempts === 0 ? 0 : propertyCreateSuccesses / propertyCreateAttempts,
+        effectiveStepRatio: propertyStepAttempts === 0 ? 0 : propertySequenceSteps / propertyStepAttempts,
+        propertyB: {
+            attempts: propertyBAttempts,
+            pre: propertyBPre,
+            skipped: propertyBAttempts - propertyBPre,
+            preRatio: propertyBAttempts === 0 ? 0 : propertyBPre / propertyBAttempts,
+        },
+    });
+    const zeroWeightNames = Object.keys(weights).filter((name) => weights[name] === 0);
+    const perform = async (
+        name: string,
+        params: unknown,
+        requestedId: Id | undefined,
+        rejected = false,
+        rejectedBy?: 'availability' | 'requires',
+    ): Promise<void> => {
+        const command = spec.commands[name]!;
+        const id = requestedId;
+        const expectedBefore = id === undefined ? undefined : state.get(id);
+        const step: { command: string; params: unknown; id?: Id; noOp?: boolean } = { command: name, params, ...(id === undefined ? {} : { id }) };
+        sequence.push(step);
+        let candidateId: Id | undefined;
+        try {
+            if (command.create) propertyCreateAttempts++;
+            candidateId = command.create && command.idFromParams ? (command.idFromParams(params as never) as Id) : undefined;
+            const observedIds = new Set(state.keys());
+            if (candidateId !== undefined) observedIds.add(candidateId);
+            const snapshotsBefore = new Map<Id, A | undefined>();
+            for (const observedId of observedIds) snapshotsBefore.set(observedId, await adapter.snapshot(observedId));
+            const before = id === undefined ? undefined : snapshotsBefore.get(id);
+            if (id !== undefined && (before === undefined || expectedBefore === undefined || !spec.equal(before, expectedBefore))) {
+                violations.push({ id, kind: 'drift', source: 'snapshot before command', expected: expectedBefore, actual: before });
+                failureTrace = { sequence: [...sequence], violations: [...violations] };
+                throw new ModelViolationError('Model drift detected', { sequence: [...sequence], violations: [...violations] });
+            }
+            const result = await adapter.execute(name, params, id);
+            const events = await adapter.drainEvents();
+            const observation = { command: name, ...(expectedBefore === undefined ? {} : { before: expectedBefore }), params, result };
+            if (!spec.isTransition(observation)) throw new Error(`Could not form the generated transition for ${name}`);
+            const validation = spec.validate(observation, spec.checks);
+            if (validation && typeof validation === 'object' && 'ok' in validation && (validation as { ok: boolean }).ok === false) {
+                violations.push({
+                    id,
+                    kind: 'oracle',
+                    source: 'generated transition oracle rejected observed result',
+                    ...(() => {
+                        const first = (validation as { violations?: readonly { site?: { file: string; line: number } }[] }).violations?.[0];
+                        return first?.site ? { site: first.site } : {};
+                    })(),
+                    expected: 'valid transition',
+                    actual: validation,
+                });
+            }
+            if (result.ok) {
+                if (rejected) {
+                    const first =
+                        validation && typeof validation === 'object' && 'violations' in validation
+                            ? (validation as { violations?: readonly { site?: { file: string; line: number } }[] }).violations?.[0]
+                            : undefined;
+                    violations.push({
+                        id,
+                        kind: rejectedBy ?? 'oracle',
+                        source: 'implementation accepted a command rejected by the model',
+                        ...(first?.site ? { site: first.site } : {}),
+                        expected: 'error result',
+                        actual: result,
+                    });
+                }
+                const aggregate = spec.aggregateOf(result);
+                const nextId = spec.idOf(aggregate);
+                if (command.create) step.id = nextId;
+                if (id !== undefined && nextId !== id)
+                    violations.push({ id, kind: 'persistence', source: 'result aggregate retains requested ID', expected: id, actual: nextId });
+                if (command.create && command.idFromParams && command.idFromParams(params as never) !== nextId)
+                    violations.push({
+                        id: nextId,
+                        kind: 'persistence',
+                        source: 'created aggregate ID matches params',
+                        expected: command.idFromParams(params as never),
+                        actual: nextId,
+                    });
+                const after = await adapter.snapshot(nextId);
+                if (after === undefined || !spec.equal(after, aggregate))
+                    violations.push({ id: nextId, kind: 'persistence', source: 'saved aggregate equals command result', expected: aggregate, actual: after });
+                const emitted = spec.eventsOf(result);
+                const sameEvents =
+                    emitted.length === events.length &&
+                    [...emitted]
+                        .sort((a, b) => String(eventType(a)).localeCompare(String(eventType(b))))
+                        .every((e, i) => deepEqual(e, [...events].sort((a, b) => String(eventType(a)).localeCompare(String(eventType(b))))[i]));
+                if (!sameEvents)
+                    violations.push({
+                        id: nextId,
+                        kind: 'events-published',
+                        source: 'adapter event stream equals result events',
+                        expected: emitted,
+                        actual: events,
+                    });
+                if (
+                    expectedBefore !== undefined &&
+                    spec.equal(expectedBefore, aggregate) &&
+                    emitted.length === 0 &&
+                    after !== undefined &&
+                    spec.equal(after, aggregate) &&
+                    sameEvents
+                ) {
+                    step.noOp = true;
+                }
+                state.set(nextId, aggregate);
+                if (command.create) propertyCreateSuccesses++;
+            } else {
+                const candidate = command.create && command.idFromParams ? (command.idFromParams(params as never) as Id) : id;
+                const after = candidate === undefined ? undefined : await adapter.snapshot(candidate);
+                if (candidate !== undefined && (expectedBefore === undefined ? after !== undefined : after === undefined || !spec.equal(after, expectedBefore)))
+                    violations.push({
+                        id: candidate,
+                        kind: 'rejection-side-effect',
+                        source: 'rejected command leaves abstract state unchanged',
+                        expected: expectedBefore,
+                        actual: after,
+                    });
+                if (events.length)
+                    violations.push({
+                        id: candidate,
+                        kind: 'rejection-side-effect',
+                        source: 'rejected command publishes no events',
+                        expected: [],
+                        actual: events,
+                    });
+            }
+            for (const observedId of observedIds) {
+                if (id !== undefined && observedId === id) continue;
+                if (command.create && result.ok && candidateId !== undefined && observedId === candidateId) continue;
+                const current = await adapter.snapshot(observedId);
+                const expected = state.get(observedId);
+                const beforeObserved = snapshotsBefore.get(observedId);
+                if (expected === undefined ? current !== beforeObserved : current === undefined || !spec.equal(current, expected)) {
+                    violations.push({
+                        id: observedId,
+                        kind: expected === undefined ? 'stray-change' : !result.ok ? 'rejection-side-effect' : 'persistence',
+                        source: rejected ? 'command leaves every other aggregate unchanged' : 'all modeled aggregates match abstract state',
+                        expected: expected ?? beforeObserved,
+                        actual: current,
+                    });
+                }
+            }
+            if (violations.length) {
+                failureTrace = { sequence: [...sequence], violations: [...violations] };
+                throw new ModelViolationError('Model-based violation', { sequence: [...sequence], violations: [...violations] });
+            }
+            if (!command.create && !rejected) {
+                effectiveSequenceSteps++;
+                propertySequenceSteps++;
+            }
+        } catch (error) {
+            if (error instanceof ModelViolationError) throw error;
+            const trace = { sequence: [...sequence], violations: [...violations] };
+            failureTrace = trace;
+            const wrapped = new ModelViolationError(error instanceof Error ? error.message : show(error), trace);
+            (wrapped as Error & { cause?: unknown }).cause = error;
+            throw wrapped;
+        }
+    };
+    const choices = Object.entries(spec.commands);
+    type Descriptor = { commandIndex: number; target: number; paramsSeed: number };
+    type GeneratedStep = Descriptor | { skip: true };
+    const stepArb = fc
+        .tuple(fc.nat({ max: 0x7fffffff }), fc.nat(), fc.nat())
+        .map(([commandIndex, target, paramsSeed]) => ({ commandIndex, target, paramsSeed }));
+    const descriptorArb: fc.Arbitrary<GeneratedStep> = fc.oneof(
+        { weight: 1, arbitrary: fc.constant({ skip: true as const }) },
+        { weight: 8, arbitrary: stepArb },
+    );
+    const descriptors = fc.array(descriptorArb, { maxLength: maxCommands, size: 'max' });
+    const targetArb = fc.nat({ max: 1000 });
+    // Generate each command's params on demand from its arbitrary. Deriving its seed from the descriptor keeps the
+    // state-dependent choice of applicable command pure and replayable without eagerly sampling every command.
+    const paramsCache = new Map<string, unknown>();
+    const paramsFor = (descriptor: Descriptor, commandIndex: number, retry = 0): unknown => {
+        const cacheKey = `${commandIndex}:${descriptor.paramsSeed}:${retry}`;
+        if (paramsCache.has(cacheKey)) return paramsCache.get(cacheKey);
+        const sampleSeed = (Math.imul(descriptor.paramsSeed + 1, 1103515245) + commandIndex * 12345 + Math.imul(retry, 2654435761)) & 0x7fffffff;
+        const params = fc.sample(choices[commandIndex]![1].params, { seed: sampleSeed, numRuns: 1 })[0];
+        paramsCache.set(cacheKey, params);
+        return params;
+    };
+    const mixTarget = (value: number): number => {
+        let mixed = value | 0;
+        mixed ^= mixed >>> 16;
+        mixed = Math.imul(mixed, 0x7feb352d);
+        mixed ^= mixed >>> 15;
+        mixed = Math.imul(mixed, 0x846ca68b);
+        mixed ^= mixed >>> 16;
+        return mixed >>> 0;
+    };
+    const chooseWeighted = <T extends { commandIndex: number }>(items: readonly T[], pickIndex: number): T | undefined => {
+        const eligible = items.filter(({ commandIndex }) => weights[choices[commandIndex]![0]]! > 0);
+        if (!eligible.length) return undefined;
+        const scale = Math.max(...eligible.map(({ commandIndex }) => weights[choices[commandIndex]![0]]!));
+        const normalized = eligible.map((item) => ({ item, weight: weights[choices[item.commandIndex]![0]]! / scale }));
+        const total = normalized.reduce((sum, entry) => sum + entry.weight, 0);
+        if (total <= 0) return undefined;
+        let selected = ((pickIndex % 0x80000000) / 0x80000000) * total;
+        for (const entry of normalized) {
+            selected -= entry.weight;
+            if (selected < 0) return entry.item;
+        }
+        return normalized.at(-1)?.item;
+    };
+    const executeDescriptor = async (step: GeneratedStep): Promise<void> => {
+        if ('skip' in step) return;
+        propertyStepAttempts++;
+        const applicable = choices.flatMap(([_, command], commandIndex) => {
+            if (command.create) {
+                return command.available(undefined) ? [{ commandIndex, targets: [{ id: undefined as Id | undefined }] }] : [];
+            }
+            const targets = [...state].filter(([, aggregate]) => command.available(aggregate)).map(([id]) => ({ id }));
+            return targets.length ? [{ commandIndex, targets }] : [];
+        });
+        const picked = chooseWeighted(applicable, step.commandIndex);
+        if (!picked) return;
+        const [name] = choices[picked.commandIndex]!;
+        const target = picked.targets[mixTarget(step.target) % picked.targets.length]!;
+        const command = spec.commands[name]!;
+        for (let retry = 0; retry < 2; retry++) {
+            const params = paramsFor(step, picked.commandIndex, retry);
+            const id = command.create ? (command.idFromParams?.(params as never) as Id | undefined) : target.id;
+            if (command.create && id !== undefined && state.has(id)) continue;
+            const aggregate = id === undefined ? undefined : state.get(id);
+            if (command.requires?.(aggregate, params as never, spec.checks) !== undefined) continue;
+            await perform(name, params, command.create ? undefined : id);
+            return;
+        }
+    };
+    const tryInvalid = async (descriptor: Descriptor): Promise<boolean> => {
+        const potential = choices.flatMap(([_, command], commandIndex) => {
+            const targets = command.create
+                ? !command.available(undefined) || command.requires
+                    ? [{ id: undefined as Id | undefined, aggregate: undefined as A | undefined }]
+                    : []
+                : [...state].map(([id, aggregate]) => ({ id, aggregate })).filter(({ aggregate }) => !command.available(aggregate) || command.requires);
+            return targets.length ? [{ commandIndex, targets }] : [];
+        });
+        const picked = chooseWeighted(potential, descriptor.commandIndex);
+        if (!picked) return false;
+        const target = picked.targets[mixTarget(descriptor.target) % picked.targets.length]!;
+        const command = choices[picked.commandIndex]![1];
+        const invalid: { params: unknown; rejectedBy: 'availability' | 'requires' }[] = [];
+        for (let retry = 0; retry < 2; retry++) {
+            const params = paramsFor(descriptor, picked.commandIndex, retry);
+            if (command.create) {
+                const id = command.idFromParams?.(params as never) as Id | undefined;
+                if (id !== undefined && state.has(id)) continue;
+                propertyBAttempts++;
+                if (!command.available(undefined)) {
+                    propertyBPre++;
+                    invalid.push({ params, rejectedBy: 'availability' });
+                } else if (command.requires?.(undefined, params as never, spec.checks) !== undefined) {
+                    propertyBPre++;
+                    invalid.push({ params, rejectedBy: 'requires' });
+                }
+            } else {
+                const variants = command.available(target.aggregate) ? [params, ...relatedParams(params, target.aggregate)] : [params];
+                for (const candidate of variants) {
+                    propertyBAttempts++;
+                    if (!command.available(target.aggregate)) {
+                        propertyBPre++;
+                        invalid.push({ params: candidate, rejectedBy: 'availability' });
+                    } else if (command.requires?.(target.aggregate, candidate as never, spec.checks) !== undefined) {
+                        propertyBPre++;
+                        invalid.push({ params: candidate, rejectedBy: 'requires' });
+                    }
+                }
+            }
+        }
+        if (!invalid.length) return false;
+        const candidate = invalid[descriptor.target % invalid.length]!;
+        await perform(choices[picked.commandIndex]![0], candidate.params, target.id, true, candidate.rejectedBy);
+        return true;
+    };
+    try {
+        const runProperty = async (
+            property: ModelBasedRunDetails['property'],
+            offset: number,
+            arb: fc.Arbitrary<unknown>,
+            predicate: (value: unknown) => Promise<void>,
+        ): Promise<void> => {
+            activeProperty = property;
+            activeSeed = options.property === property && options.path !== undefined ? seed : seed + offset;
+            propertySequenceSteps = 0;
+            propertyCreateSuccesses = 0;
+            propertyCreateAttempts = 0;
+            propertyStepAttempts = 0;
+            effectiveSequenceSteps = 0;
+            propertyBAttempts = 0;
+            propertyBPre = 0;
+            const propertySeed = activeSeed;
+            try {
+                const details = await fc.check(
+                    fc.asyncProperty(arb, async (value) => {
+                        failureTrace = undefined;
+                        sequence.length = 0;
+                        violations.length = 0;
+                        state = new Map();
+                        paramsCache.clear();
+                        try {
+                            await predicate(value);
+                        } catch (error) {
+                            if (error instanceof ModelViolationError) throw error;
+                            const trace = { sequence: [...sequence], violations: [...violations] };
+                            failureTrace = trace;
+                            const wrapped = new ModelViolationError(error instanceof Error ? error.message : show(error), trace);
+                            (wrapped as Error & { cause?: unknown }).cause = error;
+                            throw wrapped;
+                        }
+                    }),
+                    {
+                        seed: propertySeed,
+                        ...(options.property === property && options.path !== undefined ? { path: options.path } : {}),
+                        numRuns: options.runs ?? (property === 'rejections' ? Math.round(DEFAULT_RUNS * 1.5) : DEFAULT_RUNS),
+                        includeErrorInReport: true,
+                    },
+                );
+                if (!details.failed) {
+                    const ineffective = property === 'sequences' ? effectiveSequenceSteps === 0 : propertyBPre === 0;
+                    if (ineffective) {
+                        const reason =
+                            property === 'sequences'
+                                ? !choices.some(([, command]) => command.create)
+                                    ? 'no create command was defined'
+                                    : !choices.some(([, command]) => !command.create)
+                                      ? 'no transition commands were defined'
+                                      : !choices.some(([name, command]) => command.create && weights[name]! > 0)
+                                        ? 'all create commands were excluded by weights of 0'
+                                        : !choices.some(([name, command]) => !command.create && weights[name]! > 0)
+                                          ? 'all transition commands were excluded by weights of 0'
+                                          : propertyCreateSuccesses === 0
+                                            ? 'no create command succeeded; check its availability, requirements, generated params, and adapter result'
+                                            : 'no non-create transition command was executed; ensure one is applicable after creation'
+                                : 'no invalid candidate was generated; check for a command with an availability rule or requirement that can reject an input';
+                        const weightsNote = zeroWeightNames.length ? ` Commands excluded by weights of 0: ${zeroWeightNames.join(', ')}.` : '';
+                        const disable = property === 'sequences' ? 'rejections' : 'sequences';
+                        const mbt = { property, seed: propertySeed, sequence: [], violations: [], runDetails: runDetails() };
+                        throw new ModelBasedError(
+                            `Model-based ${property} property for ${spec.aggregate} executed zero effective cases: ${reason}.${weightsNote} Disable it with { property: '${disable}' } or run only the other property.`,
+                            mbt,
+                        );
+                    }
+                    return;
+                }
+                const failure = details.errorInstance;
+                const path = details.counterexamplePath;
+                const reported = failure instanceof ModelViolationError ? failure.trace : failureTrace;
+                const message = failure instanceof Error ? failure.message : show(failure);
+                const mbt = {
+                    property,
+                    seed: propertySeed,
+                    ...(path === null ? {} : { path }),
+                    sequence: reported?.sequence ?? sequence,
+                    violations: reported?.violations ?? violations,
+                    runDetails: runDetails(),
+                };
+                throw new ModelBasedError(
+                    `Model-based ${property} property for ${spec.aggregate} failed (seed ${propertySeed}, path ${String(path ?? 'unavailable').slice(0, 200)}).\nSequence: ${show(mbt.sequence)}\nViolations: ${show(mbt.violations)}\n${message}`,
+                    mbt,
+                );
+            } finally {
+                options.onRunDetails?.(runDetails());
+            }
+        };
+        if (options.property !== 'rejections') {
+            await runProperty('sequences', 0, descriptors, async (value) => {
+                await adapter.reset();
+                state = new Map();
+                sequence.length = 0;
+                violations.length = 0;
+                for (const step of value as GeneratedStep[]) await executeDescriptor(step);
+            });
+        }
+        if (options.property !== 'sequences') {
+            if (!choices.some(([, command]) => command.create)) {
+                activeProperty = 'rejections';
+                activeSeed = options.property === 'rejections' && options.path !== undefined ? seed : seed + 1;
+                propertySequenceSteps = 0;
+                propertyBAttempts = 0;
+                propertyBPre = 0;
+                const mbt = { property: 'rejections' as const, seed: activeSeed, sequence: [], violations: [], runDetails: runDetails() };
+                const weightsNote = zeroWeightNames.length ? ` Commands excluded by weights of 0: ${zeroWeightNames.join(', ')}.` : '';
+                try {
+                    throw new ModelBasedError(
+                        `Model-based rejections property for ${spec.aggregate} executed zero effective cases: no create command was defined.${weightsNote} Add one or disable it with { property: 'sequences' }.`,
+                        mbt,
+                    );
+                } finally {
+                    options.onRunDetails?.(runDetails());
+                }
+            }
+            const rejectionArb = fc.record({ prefix: descriptors, injectAt: targetArb, candidate: stepArb });
+            await runProperty('rejections', 1, rejectionArb, async (input) => {
+                const { prefix, injectAt, candidate } = input as { prefix: GeneratedStep[]; injectAt: number; candidate: Descriptor };
+                await adapter.reset();
+                state = new Map();
+                sequence.length = 0;
+                violations.length = 0;
+                const insertion = prefix.length ? Math.ceil(Math.pow(injectAt / 1000, 0.05) * prefix.length) : 0;
+                for (const [index, step] of prefix.entries()) {
+                    if (index === insertion) await tryInvalid(candidate);
+                    await executeDescriptor(step);
+                }
+                if (insertion === prefix.length) await tryInvalid(candidate);
+            });
+        }
+    } catch (error) {
+        if (error instanceof ModelBasedError) throw error;
+        const message = error instanceof Error ? error.message : show(error);
+        const path = /path: "([^"]+)"/.exec(message)?.[1];
+        const reportedViolations = [...(failureTrace?.violations ?? violations)];
+        if (!reportedViolations.length) {
+            const json = /Got error: (\[[^\n]*\])/.exec(message)?.[1];
+            if (json) {
+                try {
+                    reportedViolations.push(...(JSON.parse(json) as ModelViolation[]));
+                } catch {
+                    /* retain the fast-check report */
+                }
+            }
+        }
+        const mbt = {
+            property: activeProperty,
+            seed: activeSeed,
+            ...(path === undefined ? {} : { path }),
+            sequence: [...(failureTrace?.sequence ?? sequence)],
+            violations: reportedViolations,
+            runDetails: runDetails(),
+        };
+        throw new ModelBasedError(
+            `Model-based ${activeProperty} property for ${spec.aggregate} failed (seed ${activeSeed}, path ${String(mbt.path ?? 'unavailable').slice(0, 200)}).\nSequence: ${show(mbt.sequence)}\nViolations: ${show(mbt.violations)}\n${message}`,
+            mbt,
+        );
+    }
+}
+
+/** Creates an in-memory adapter from generated bound command decisions and their generated model spec. */
+export function pureAdapter<A, Id, V, Params extends Record<string, unknown>, Checks, Transition extends { readonly result: { readonly ok: boolean } }>(
+    commands: object,
+    spec: ModelBasedSpec<A, Id, V, Params, Checks, Transition>,
+): ModelAdapter<A, Id, Transition> {
+    const values = new Map<Id, A>();
+    let events: unknown[] = [];
+    return {
+        async reset() {
+            values.clear();
+            events = [];
+        },
+        async execute(name, params, id) {
+            const command = spec.commands[name as keyof Params];
+            const fn: unknown = Reflect.get(commands, name);
+            if (typeof fn !== 'function') throw new Error(`No command implementation for ${name}`);
+            const before = id === undefined ? undefined : values.get(id);
+            if (!command.create && before !== undefined && !command.available(before)) {
+                const state = typeof before === 'object' && before !== null && 'state' in before ? before.state : 'unknown';
+                return {
+                    ok: false,
+                    error: { type: 'CommandUnavailable', aggregate: spec.aggregate, command: name, state, expected: [] },
+                } as Transition['result'];
+            }
+            const result = Reflect.apply(fn, undefined, command.create ? [params] : [before, params]);
+            if (result && typeof result.then === 'function') throw new Error('pureAdapter commands must be synchronous');
+            if (!spec.isResult(result)) throw new Error(`Command ${name} returned a value outside the generated result contract`);
+            if (result.ok) {
+                const aggregate = spec.aggregateOf(result);
+                values.set(spec.idOf(aggregate), aggregate);
+                events.push(...spec.eventsOf(result));
+            }
+            return result;
+        },
+        async snapshot(id) {
+            return values.get(id);
+        },
+        async drainEvents() {
+            const out = events;
+            events = [];
+            return out;
+        },
+    };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Arbitraries
 
 const MAX_MISSES = 1000;
@@ -428,9 +1095,10 @@ export const unchecked = (names: readonly string[], given: Partial<Record<string
 // ---------------------------------------------------------------------------------------------------------------------
 // Equality
 
-/** Deep equality of results: Dates by time, an absent property equal to one that is `undefined`. */
+/** Deep equality of results: Dates by time; null and undefined are equal for optional fields; absent and undefined properties match. */
 export function deepEqual(a: unknown, b: unknown): boolean {
     if (Object.is(a, b)) return true;
+    if (a == null && b == null) return true;
     if (a instanceof Date || b instanceof Date) return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
     if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
     if (Array.isArray(a) !== Array.isArray(b)) return false;
