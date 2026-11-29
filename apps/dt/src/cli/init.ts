@@ -9,10 +9,26 @@ const SOURCES = ['model/**/*.dt', 'stormings/**/*.dtes'];
 const SKIP = new Set(['.git', 'node_modules', '.next', 'dist', 'build', 'coverage', 'generated', 'model', 'stormings', 'knowledge']);
 const AGENT_GUIDANCE = `## DomainTrail
 
-- The \`.dt\` model is the source of truth; never edit generated files.
-- Read \`npx dt guide app-layer\`, \`npx dt guide pure\`, \`npx dt guide verified\`, \`npx dt guide decide\`, and \`npx dt guide your-code\` before implementing application code.
-- Keep model rules in the model; do not copy their conditions or thresholds into the application.
-- Run \`npx dt check\`, \`npx dt generate ts\`, and the generated contract and model-based tests after changes.
+The \`.dt\` model is the source of truth for states, commands, requirements, events and policies. Generated TypeScript
+comes from it and is never edited by hand.
+
+The loop for a change:
+1. Read the relevant \`.dt\` files and the hand-written code the change touches.
+2. Change the model first when the change is about states, transitions, requirements, events or policies.
+3. \`npx dt fmt\`, then \`npx dt check\` until it reports no errors.
+4. \`npx dt generate ts\`. After the first generation it lists the exports each context gained and lost; use those
+   names instead of reading the generated files.
+5. Update the hand-written code until the type check passes: the compiler points at the handlers, policies and views whose
+   types the model change affects; the tests catch the rest. Then run the tests (read only the failures).
+
+Saving effort:
+- \`npx dt guide\` prints a short quick reference. Read one topic only when you need it (\`npx dt guide <topic>\`, or
+  \`npx dt guide <code>\` for an error such as \`M028\`).
+- Do not read generated files in full; search them for the name you need.
+- Copy the patterns of the existing hand-written code.
+
+Keep the model's rules in the model: do not copy thresholds or state checks into the application; use the generated
+decisions and \`can…\` helpers.
 `;
 const CLAUDE_REFERENCE = '@AGENTS.md\n';
 
