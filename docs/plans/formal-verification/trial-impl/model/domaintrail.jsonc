@@ -1,0 +1,5 @@
+{
+  "language": 1,
+  "sources": ["**/*.dt"],
+  "generate": { "ts": { "out": "generated" } },
+}
