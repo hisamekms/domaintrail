@@ -70,7 +70,7 @@
         },
         "message": { "type": "string" },
         "hint": {
-          "description": "What to change, when the message does not say it: a fix, or `did you mean 'X'?` for an unresolved name.",
+          "description": "Optional guidance for fixing the problem, possibly spanning several lines.",
           "type": "string"
         }
       }

@@ -1,4 +1,5 @@
 import type { Diagnostic } from '@domaintrail/kernel';
+import { outcomeHint, transitionText } from './outcome-hint.js';
 import { RuleSink } from '../diagnostics.js';
 import { commandsOf, kindsOf, invariantsOf, statesOf, type AggregateDecl, type SourceModel } from '../source-model.js';
 
@@ -27,8 +28,16 @@ export function generationGateDiagnostics(model: SourceModel): Diagnostic[] {
             for (const r of c.requirements) decision('Requirement', r.name, r.expr, r.externalReason, r.at);
             const outcomes = [...c.outcomes, ...groups.flatMap((g) => g.cases.filter((x) => x.command.text === c.name).flatMap((x) => x.outcomes))];
             for (const o of outcomes) if (o.select?.text !== undefined) decision('Choice rule', o.name, o.select.expr, o.select.externalReason, o.select.at);
-            for (const t of c.transitions)
-                if (t.to.length > 1) rules.error('M029', `Legacy transition of command '${c.name}' has multiple targets without named choice rules.`, t.at);
+            // M030 gives the same conversion for commands in aggregates with kinds.
+            if (groups.length) continue;
+            const branching = c.transitions.find((t) => new Set(t.to.map((r) => r.text)).size > 1);
+            if (branching)
+                rules.error(
+                    'M029',
+                    `Transition '${transitionText(branching)}' of command '${c.name}' has several target states; generation needs named outcomes with choice rules to tell which one applies.`,
+                    branching.at,
+                    outcomeHint(agg, c, false),
+                );
         }
         for (const g of groups) for (const c of g.cases) for (const r of c.requirements) decision('Requirement', r.name, r.expr, r.externalReason, r.at);
     }

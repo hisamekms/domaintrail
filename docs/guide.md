@@ -80,8 +80,11 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `owns x: T` — an entity or value held by the aggregate; `references x: XId -> X` — another aggregate, by ID only.
 - `invariant name { expr }` — holds whenever the aggregate (or, inside a `state`, that state) exists.
 - `state S { … }` — what changes in its life (own fields); `kind K { … }` — what is fixed at creation (`dt guide kinds`).
+- `initial S` — declares one starting state. Repeat `initial` for each starting state.
 - `create command c(…) -> S` — makes a new aggregate; it takes the new ID as a parameter (commands are pure).
-- `A | B -> C | D` — the command runs in `A` or `B` and ends in `C` or `D`; one transition per source state.
+- `A | B -> C` — the command runs in `A` or `B` and ends in `C`.
+- `Issued -> Issued, Paid -> Paid` — write one transition per state when the command keeps the current state.
+- Several target states for the same input need named outcomes with `select` choice rules for generation (`dt guide kinds`).
 - `requires name { expr } else E` — the command is accepted only if; otherwise it returns `E` (the first one failing).
 - A rule over a changeable policy: an invariant over a policy kept on the aggregate, or `requires` (`dt guide policies`).
 - `changes a, b` — the fields it may change; without `changes`, no common field (a target state's new fields are set).
@@ -386,6 +389,8 @@ context Sales {
 }
 ```
 
+For commands with several targets for one input, see [how to convert transitions to named outcomes](#kinds-of-an-aggregate).
+
 - Context elements: `id`, `primitive`, `enum`, `value`, `union`, `entity`, `aggregate`, `event`, `error`, `fields`
   (see [Field sets](#field-sets)), `verified` (see [Verified types](#verified-types)) and `policy` (see
   [Reactions to events](#reactions-to-events-policies)).
@@ -396,18 +401,18 @@ context Sales {
 - Primitive types: `String`, `Int` (integers only), `Decimal`, `Bool`, `UUID`, `Timestamp` (an instant), `Date`, `Time`, `YearMonth`
   (no time zone; see [Dates and times](#dates-and-times)).
 - Multiplicity after the type: `?` (also `[0..1]`, which `dt fmt` writes as `?`), `[0..*]`, `[1..*]`, `[n..m]`.
-- Aggregate members: fields, `invariant`, `state` (with its own fields and invariants), `command`, `kind` (with its own
-  fields, invariants, commands and `on` cases; see [Kinds of an aggregate](#kinds-of-an-aggregate)).
+- Aggregate members: fields, `invariant`, `state` (with its own fields and invariants), `initial` (one state per
+  declaration), `command`, `kind` (with its own fields, invariants, commands and `on` cases, see
+  [Kinds of an aggregate](#kinds-of-an-aggregate)).
 - A command is written in this order: parameters and label, transitions, `requires` (see
   [Command requirements](#command-requirements)), `changes` (see [Command changes](#command-changes)), `emits` (see
   [Command events](#command-events)), `errors`.
-- Transitions: `A | B -> C | D` means "in `A` or `B`, the command ends in `C` or `D`". Separate several transitions by
-  line breaks or commas (`dt fmt` writes one per line). A state may be the source of one transition of a command only,
-  so the input state decides the possible outputs; for several possible outcomes, list them on the right: `InProgress ->
-  InProgress | Completed`.
-- In an aggregate with states, a `create command` makes a new aggregate and has exactly one transition without
-  sources (`-> Draft`, or `-> A | B`); every other command has one or more transitions, each with sources. Without
-  states, commands have no transitions. A command that keeps the state writes it out: `Draft -> Draft`.
+- `A | B -> C` takes either source state to the same target. Separate transitions by line breaks or commas
+  (`dt fmt` writes one per line). Each source state can appear in one transition per command. To keep the current
+  state, write one transition per state (`Issued -> Issued, Paid -> Paid`). Several targets for the same input
+  need named outcomes with `select` choice rules for generation (see [Kinds of an aggregate](#kinds-of-an-aggregate)).
+- In an aggregate with states, a `create command` makes a new aggregate. Its transition (`-> Draft`) or named
+  outcomes have no sources. Other commands specify their source states. Without states, commands have no transitions.
 - `value`, `state`, `event` and `error` bodies are optional (`state Draft`, `error EmptyOrder`).
 - Other contexts' elements are referenced with qualified names: `Sales.OrderId`, `-> Sales.Order`.
 - Keywords as names: a field, parameter, term, command, discriminator or lambda parameter may be named with a
@@ -876,11 +881,22 @@ never passes: the kind is fixed), apart from `CommandUnavailable` for a state (i
 command's own type, another kind is a caller's bug and throws. See [Bound command constructors](#bound-command-constructors).
 
 Each `outcome` has a stable name, source states, one target state, and its own `changes` and `emits`. If a command has
-multiple outcomes from the same source, each needs `select { Boolean expression }`. A decision that depends on an
-external system can use `select "decision" @externalCheck("why it is external")`; the application must supply that
+multiple outcomes from the same source (or several create outcomes), each needs `select { Boolean expression }`.
+Replace the command's entire tail after its signature and optional label with the braced body. Put existing
+`requires` clauses first, then an outcome for every source group and target, including transitions with a single
+target. Move each applicable `changes`, `emits` and `ensures` clause into its outcome. An event with `when` goes
+only in the matching outcomes and drops its `when`. Put any `errors` last inside the braces.
+
+M029 in `dt check --for-generation` prints one replacement body per command with a choice of targets. Fill in
+each `…` in its `select { … }` blocks with the condition for that outcome. For an aggregate without kinds, add
+the suggested `initial` declarations. These include each state where a create command ends and any source state
+that the converted command needs to accept without a path from a starting state.
+When the source and target sets match and the command should keep its state, write one transition per state
+(`Issued -> Issued, Paid -> Paid`). With kinds, M030 gives the named-outcome conversion.
+A decision that depends on an external system can use `select "decision" @externalCheck("why it is external")`; the application must supply that
 check. An unexpressed `select`, `requires`, or `invariant` appears as a warning in `dt check` and blocks
-`dt check --for-generation` unless annotated with `@externalCheck`. The annotation records an obligation; it is not
-proof that a check ran. The State View can filter by kind and marks each outcome's selection status. `dt show` lists
+`dt check --for-generation` unless annotated with `@externalCheck`. An annotated external check is reported as an
+information-level obligation during the generation check. The State View can filter by kind and marks each outcome's selection status. `dt show` lists
 the valid states and named outcomes per kind; restored data and migrations remain the application's responsibility.
 
 <!-- topic: expressions -->
@@ -1142,6 +1158,7 @@ context Purchasing {
     policy: ApprovalPolicy // the policy when the request was submitted
     approvedBy: PersonId[0..*]
     state Pending
+    initial Pending
     state Approved {
       invariant enoughApprovals { approvedBy.length >= policy.requiredApprovals }
     }
@@ -1149,9 +1166,18 @@ context Purchasing {
     create command submit(id: RequestId, policy: ApprovalPolicy)
       -> Pending
       changes id = id, policy = policy, approvedBy
-    command approve(person: PersonId)
-      Pending -> Pending | Approved
-      changes approvedBy
+    command approve(person: PersonId) {
+      outcome pending: Pending -> Pending
+        select {
+          approvedBy.length + 1 < policy.requiredApprovals
+        }
+        changes approvedBy
+      outcome approved: Pending -> Approved
+        select {
+          approvedBy.length + 1 >= policy.requiredApprovals
+        }
+        changes approvedBy
+    }
   }
 }
 ```
@@ -1340,6 +1366,7 @@ context Work {
   aggregate Work {
     id: WorkId
     state Draft
+    initial Draft
     state InProgress
     state Completed {
       completedAt: Timestamp
@@ -1356,11 +1383,18 @@ context Work {
       Draft -> Draft
       emits Renamed? // not when the title is the same
     command start() Draft -> InProgress
-    command progress(step: StepId, at: Timestamp)
-      InProgress -> InProgress | Completed
-      changes completedAt
-      emits StepRecorded,
-            WorkCompleted when -> Completed // only when it ends in Completed
+    command progress(step: StepId, completedAt: Timestamp?) {
+      outcome recorded: InProgress -> InProgress
+        select { completedAt == null }
+        emits StepRecorded
+      outcome completed: InProgress -> Completed
+        select {
+          completedAt != null
+        }
+        changes completedAt
+        emits StepRecorded,
+              WorkCompleted
+    }
   }
 
   event WorkOpened {
@@ -1387,9 +1421,11 @@ context Work {
 
 - `emits X`: **exactly one** `X`. `X?`: at most one. `X[0..*]`: any number. `X[1..*]`: one or more. `X[n..m]`:
   between `n` and `m` (the generated types check the cases before; other bounds are documented only).
-- `X when Sources -> Targets`: the entry applies only to the outcomes that match — the command starts in one of the
+- `emits X when Sources -> Targets`: the entry applies only to the outcomes that match — the command starts in one of the
   sources and ends in one of the targets. Either side may be left out (`when Confirmed ->`, `when -> Completed`), not
   both; each side may list states with `|`. A multiplicity comes before `when`: `ItemAdded[1..*] when -> Draft`.
+  For example, a transition command with `Draft | Confirmed -> Cancelled` can write
+  `emits OrderCancelled, RefundRequested when Confirmed ->`.
   Named outcomes already scope their own events, so `emits X when …` inside one is M028; use separate named outcomes
   when their event sets differ.
 - The states of `when` must be sources (left) or targets (right) of the command's transitions, and the pattern must
@@ -1410,8 +1446,8 @@ context Work {
 not have to guess where a value comes from: a parameter (`step` above), a field of a parameter (`sku` from
 `item: OrderItem`), or a field of the aggregate after the command (`completedAt` of `Completed`). A value computed in
 the implementation (a total, the days overdue) needs no source. A field that has no source of the same name and type,
-while some source has its type, is a warning (M022): `progress(step: StepId, at: Timestamp)` emitting
-`StepRecorded { recordedAt: Timestamp }` would be one — name the parameter `recordedAt`. Exempt are fields of the
+while some source has its type, is a warning (M022). For example, a command with a parameter `step: StepId` that emits
+`StepRecorded { item: StepId }` should name the payload field `step`. Exempt are fields of the
 aggregate's ID type (M017) and of type Int, Decimal or Bool (counts, sums and flags are mostly computed). Types match
 by base type, optionality aside; a collection only a collection of the same element type. An error's sources are the
 parameters and the aggregate **before** the command (its source states; none for a `create command`). A declarative
@@ -4108,7 +4144,7 @@ storming](#diagnostics-of-a-storming).
 | M026 | (warning) a union has a variant with fields; one whose variants have none is an `enum` |
 | M027 | (warning) a field or parameter named `<stem>Id` (`ID`; `Ids` / `IDs` for several) is not typed `String`, `UUID` or the base of the ID type when `<Stem>Id` (`<Stem>ID`) is an ID type or `<Stem>` an aggregate or entity: of its context or a shared one, else of exactly one other context (none for a field of a shared context); it takes the ID type |
 | M028 | lifecycle declarations: a kind (or, without kinds, the aggregate with named outcomes) has an initial state, outcomes have valid sources and targets and change the fields of their kind, outcome names are unique, and choice and external-check annotations are well formed |
-| M029 | (warning in `dt check`, error in `dt check --for-generation`) a natural-language decision in `select`, `requires` or `invariant` needs an executable expression or a reasoned `@externalCheck`; legacy transitions with multiple targets need named outcomes and choice rules. An annotated external check is reported as an information-level obligation |
+| M029 | unexpressed decisions in `select`, `requires` or `invariant`, and shorthand transitions with several distinct targets for one input during generation |
 | M030 | the kinds of an aggregate (ADR 0037): a common command has its behaviour in itself or in an `on` case of every kind, never both; an `on` case names a common command that is not a factory; the create commands are the kinds', one per kind; no field is named `kind`; with states, commands name their outcomes; no field of an aggregate and no parameter of its commands is named `this` or `emitted` |
 | M032 | a function's body has its declared type; a call names a function of its context or of a shared context, with arguments of the parameters' types (for an aggregate parameter, that aggregate itself: `this`, `before`, `after` or such a parameter); an aggregate parameter is one aggregate of the function's context, and no function returns an aggregate; no function calls itself, directly or through others |
 | M031 | (warning) kinds that declare nothing (a readonly enum field); `on` cases of a common command that are alike in every kind (a common behaviour); a field every kind declares with the same type (a common field); a state no kind reaches; optional fields an aggregate without kinds requires only for some values of an enum field (the fields of kinds) |
@@ -4342,8 +4378,8 @@ dt export svg --model --context Sales Billing --level aggregates -o - > sales.sv
 ## Output and exit codes
 
 `check` (and `generate ts`, which checks first) prints one line per problem, sorted by file and position, then a
-summary. When the message does not say how to fix the problem, an indented `hint:` line follows: what to change, or
-`did you mean …?` with the closest names of the right kind visible there (at most 3) for a name that does not resolve.
+summary. An optional hint after the message starts with an indented `hint:` and may span several indented lines.
+It can describe a change or suggest up to three visible names of the right kind for a name that does not resolve.
 
 ```text
 sales/order.dt:2:11 - warning L002: Term 'notes' ("備考") is not used by any field or parameter in context 'Sales'.
@@ -4371,7 +4407,7 @@ order and exit codes (JSON Schema: `schema/diagnostics.schema.json` in the packa
 }
 ```
 
-`endLine` / `endColumn` point just past the problem; `hint` is present only when there is one. `generate ts` adds
+`endLine` / `endColumn` point just past the problem. The optional `hint` string can contain line breaks. `generate ts` adds
 `written` (the output directories) and, when exports changed since the previous generation, `exports` (an array of
 objects with `context`, `added` and `removed`). Text output lists up to 20 names per changed context and gives separate
 counts for any remaining additions and removals. A failure other than the diagnostics (missing root, invalid config, no `.dt` or `.dtes` file,
@@ -4577,8 +4613,8 @@ runs until the client shuts it down. It offers:
 
 - **Diagnostics equal to `dt check`**: the same rules, severities, codes (the rule ID, e.g. `M009`) and messages,
   computed over the whole workspace (the config's `sources`) with the unsaved text of open files, after every change.
-  A hint follows the message on a second line (`hint: did you mean 'Confirmed'?`) and is also in the diagnostic's
-  `data.hint`.
+  An optional hint starts on the next line (`hint: did you mean 'Confirmed'?`) and may span several lines. The
+  diagnostic's `data.hint` contains the hint text, including any line breaks.
 - **Go to definition** and **find references** for types, states, events, errors, field sets and the commands of
   policies, across files and contexts (`Sales.Order` included).
 - **Hover**: kind, name, Japanese name, `///` description, the expression of an invariant or requirement, the

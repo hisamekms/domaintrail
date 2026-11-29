@@ -318,7 +318,7 @@ describe('commands (M006, M007)', () => {
         expect(only(a, 'M006').map((d) => [d.severity, d.message, d.start.line])).toEqual([
             [
                 'error',
-                "State 'Draft' is the source of more than one transition of command 'finish'; its outcome must be decided by one transition (use 'A -> B | C').",
+                "State 'Draft' is the source of more than one transition of command 'finish'; write one transition per source state, or named outcomes with choice rules when it can end in several states.",
                 11,
             ],
             ['warning', "State 'Done' is listed more than once.", 11],

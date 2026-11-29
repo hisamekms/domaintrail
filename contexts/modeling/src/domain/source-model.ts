@@ -126,6 +126,8 @@ export interface RequirementDecl extends Declared {
     /** The expression; the whole requirement without one. */
     exprAt: Site;
     externalReason?: string;
+    /** The requirement as DSL, for command conversion hints. */
+    source: string;
 }
 
 export interface InitialDecl {
@@ -407,6 +409,13 @@ interface ExprBase {
     at: Site;
     /** The source text on one line (runs of white space as one space). */
     text: string;
+    /** Copyable DSL for a command's change value or postcondition. */
+    source?: string;
+    /** State matches in the copyable DSL, with character offsets into `source`. */
+    stateMatches?: {
+        frame: 'before' | 'after';
+        cases: { state: string; start: number; end: number }[];
+    }[];
 }
 
 export type ExprKind = Expr['k'];

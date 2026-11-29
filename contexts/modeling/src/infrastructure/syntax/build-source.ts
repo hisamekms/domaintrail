@@ -2,7 +2,7 @@
 // trees and its references resolved to the declarations they name. A site is the range of a node or of one of its
 // properties (`siteOf`), where Modeling's rules report.
 import { methodForm, nullComparison, patternSource } from './methods.js';
-import type { AstNode, Reference } from 'langium';
+import { AstUtils, type AstNode, type Reference } from 'langium';
 import {
     isAggregate,
     isInitial,
@@ -69,6 +69,7 @@ import { docComment, docCommentBlock } from './labels.js';
 import type { FieldLike, ModelIndex } from './model-index.js';
 import { rangeSiteOf, siteOf, type FileResolver } from './site.js';
 import { regexSource } from './regex-source.js';
+import { expressionText } from './format.js';
 import { commandId, elementId, kindId, stateId } from '../../domain/ids.js';
 import type * as src from '../../domain/source-model.js';
 
@@ -310,7 +311,7 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
         decls.set(s, out);
         return out;
     };
-    const transition = (t: Transition | OutcomePattern): { from: src.Ref<src.StateDecl>[]; to: src.Ref<src.StateDecl>[]; at: src.Site } => ({
+    const transition = (t: Transition | OutcomePattern): src.TransitionDecl => ({
         from: refs<src.StateDecl>(t, 'from', t.from),
         to: refs<src.StateDecl>(t, 'to', t.to),
         at: site(t),
@@ -324,6 +325,7 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
     });
     const requirement = (r: Requirement): src.RequirementDecl => ({
         ...declared(r),
+        source: expressionText(r),
         ...(r.expr && { expr: expr(r.expr) }),
         error: ref<src.ErrorDecl>(r, 'error', r.error),
         exprAt: site(r, 'expr'),
@@ -370,6 +372,25 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
         })),
     });
     const command = (aggId: string, c: Command): src.CommandDecl => {
+        const contractExpr = (e: Expression): src.Expr => {
+            const node = e.$cstNode;
+            if (!node) return expr(e);
+            const stateMatches: NonNullable<src.Expr['stateMatches']> = [];
+            for (const match of AstUtils.streamAst(e).filter(isMatchExpr)) {
+                if (!isNameRef(match.subject) || !match.cases.length) continue;
+                const frame = match.subject.name;
+                if (frame !== 'before' && frame !== 'after') continue;
+                stateMatches.push({
+                    frame,
+                    cases: match.cases.map((arm) => ({
+                        state: arm.variant,
+                        start: arm.$cstNode!.offset - node.offset,
+                        end: arm.$cstNode!.end - node.offset,
+                    })),
+                });
+            }
+            return stateMatches.length ? { ...expr(e), source: node.text, stateMatches } : { ...expr(e), source: expressionText(e) };
+        };
         const out: src.CommandDecl = {
             ...declared(c),
             kind: 'command',
@@ -379,9 +400,9 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
             transitions: c.transitions.map(transition),
             transitionsAt: c.transitions.map((_, i) => site(c, 'transitions', i)),
             requirements: c.requirements.map(requirement),
-            changes: c.changes.map((ch, i) => ({ name: ch.field, at: site(c, 'changes', i), ...(ch.value && { value: expr(ch.value) }) })),
+            changes: c.changes.map((ch, i) => ({ name: ch.field, at: site(c, 'changes', i), ...(ch.value && { value: contractExpr(ch.value) }) })),
             emits: c.emits.map(emit),
-            ...(c.ensures && { ensures: expr(c.ensures) }),
+            ...(c.ensures && { ensures: contractExpr(c.ensures) }),
             errors: refs<src.ErrorDecl>(c, 'errors', c.errors),
             outcomes: c.outcomes.map(outcome),
             ...(isKind(c.$container) && { ofKind: c.$container.name }),

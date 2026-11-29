@@ -92,7 +92,7 @@ export function checkCommands(model: SourceModel, rules: RuleSink): void {
                     if (sources.has(r.text)) {
                         rules.error(
                             'M006',
-                            `State '${r.text}' is the source of more than one transition of command '${cmd.name}'; its outcome must be decided by one transition (use 'A -> B | C').`,
+                            `State '${r.text}' is the source of more than one transition of command '${cmd.name}'; write one transition per source state, or named outcomes with choice rules when it can end in several states.`,
                             r.at,
                         );
                     }
