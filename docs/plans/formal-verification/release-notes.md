@@ -17,6 +17,17 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   a config, `check` and `generate` with an explicit `-r` warn. With an implicit root, `generate` exits with code 2 before
   writing. The message shows commands relative to the working directory and suggests creating `domaintrail.jsonc` at the root
   to keep using the defaults there.
+- Generated constructors for IDs and domain primitives based on `Int` check integrality and return a `Result`,
+  even for types with no declared invariants. A non-integer reports `integer`. Constructor contract tests now try
+  non-integers.
+- **Breaking:** M002 rejects a declared invariant named `integer` on an ID or domain primitive based on `Int`.
+- Inline `Int` fields get `integer.<field>` entries in generated invariant checks. Types with inline `Int` fields
+  now export `check<Name>` even when they have no declared invariants. Transition validation also checks inline
+  `Int` parameters and emitted event payload fields.
+- Out-of-scope `this` reports where the aggregate is available.
+- Generated `ensures` checks widen scalar fields to their declared types in comparisons after `changes` narrows them,
+  so the checks compile under strict TypeScript.
+- `dt fmt` puts spaces around ternary `?` and `:` operators, including nested conditionals.
 - `dt init --apply` creates an `AGENTS.md` with concise DomainTrail guidance and a `CLAUDE.md` containing `@AGENTS.md`
   for a new workspace. If either file already exists, init preserves it and prints the section or reference line to add.
   Modeling agent prompts now summarize the pure-command, verified-evidence, generated-decision and app-layer guidance;

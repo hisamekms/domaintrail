@@ -558,6 +558,7 @@ export const makeUserName: MakeUserName = (value) => {
 /**
  * 版
  * ナレッジの版（1 から）。
+ * @invariant integer: value is an integer
  * @invariant valid: value >= 1
  * Make it with `makeItemVersion`; never `as ItemVersion` (see dt guide lint).
  * @see contexts/knowledge/model/context.dt:47
@@ -572,7 +573,7 @@ export interface InvalidItemVersion {
     readonly type: 'Knowledge.InvalidItemVersion';
     readonly value: number;
     /** The violated invariant. */
-    readonly invariant: 'valid';
+    readonly invariant: 'integer' | 'valid';
 }
 
 /**
@@ -582,11 +583,12 @@ export interface InvalidItemVersion {
 export type MakeItemVersion = (value: number) => Result<ItemVersion, InvalidItemVersion>;
 
 /**
- * The invariants of ItemVersion that a value violates, in declaration order; empty when it is a ItemVersion.
+ * The invariants of ItemVersion that a value violates, in declaration order after 'integer'; empty when it is a ItemVersion.
  * @see contexts/knowledge/model/context.dt:47
  */
 export function checkItemVersion(value: number): readonly InvalidItemVersion['invariant'][] {
     const violated: InvalidItemVersion['invariant'][] = [];
+    if (!Number.isInteger(value)) return ['integer'];
     if (!(value >= 1)) violated.push('valid');
     return violated;
 }
@@ -604,6 +606,7 @@ export const makeItemVersion: MakeItemVersion = (value) => {
 /**
  * 抽出の番号
  * セッションの中での抽出の番号（1 から）。
+ * @invariant integer: value is an integer
  * @invariant valid: value >= 1
  * Make it with `makeExtractionNumber`; never `as ExtractionNumber` (see dt guide lint).
  * @see contexts/knowledge/model/context.dt:50
@@ -618,7 +621,7 @@ export interface InvalidExtractionNumber {
     readonly type: 'Knowledge.InvalidExtractionNumber';
     readonly value: number;
     /** The violated invariant. */
-    readonly invariant: 'valid';
+    readonly invariant: 'integer' | 'valid';
 }
 
 /**
@@ -628,11 +631,12 @@ export interface InvalidExtractionNumber {
 export type MakeExtractionNumber = (value: number) => Result<ExtractionNumber, InvalidExtractionNumber>;
 
 /**
- * The invariants of ExtractionNumber that a value violates, in declaration order; empty when it is a ExtractionNumber.
+ * The invariants of ExtractionNumber that a value violates, in declaration order after 'integer'; empty when it is a ExtractionNumber.
  * @see contexts/knowledge/model/context.dt:50
  */
 export function checkExtractionNumber(value: number): readonly InvalidExtractionNumber['invariant'][] {
     const violated: InvalidExtractionNumber['invariant'][] = [];
+    if (!Number.isInteger(value)) return ['integer'];
     if (!(value >= 1)) violated.push('valid');
     return violated;
 }

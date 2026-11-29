@@ -244,6 +244,7 @@ export function generatedNames(model: SourceModel, ctx: string): GeneratedName[]
     const seen = new Set<string>();
     /** Commands run by a policy, whose input is generated once. */
     const inputs = new Set<unknown>();
+    const hasIntegerFields = (fields: readonly written.FieldDecl[]): boolean => fields.some((f) => f.type?.primitive === 'Int');
     const elements = written.elementsOf(model, ctx);
     for (const el of elements) {
         // Duplicate declarations are reported by M002 and generated once.
@@ -265,7 +266,7 @@ export function generatedNames(model: SourceModel, ctx: string): GeneratedName[]
             if (el.kind === 'id' || el.kind === 'primitive') {
                 out.push({ name: makeTypeName(el), origin: `the constructor of '${el.name}'`, at });
                 const invs = written.primitiveInvariants(el);
-                const checked = invs.length > 0 || el.base === 'UUID'; // a UUID base adds the invariant 'uuid'
+                const checked = invs.length > 0 || el.base === 'UUID' || el.base === 'Int'; // UUID and Int bases add generated invariants
                 if (checked) out.push({ name: invalidTypeName(el), origin: `the error of '${el.name}'`, at });
                 const declared = invs.some((i) => !i.expr);
                 out.push({ name: `make${el.name}${declared ? 'With' : ''}`, origin: `the generated constructor of '${el.name}'`, at });
@@ -275,7 +276,14 @@ export function generatedNames(model: SourceModel, ctx: string): GeneratedName[]
             } else if (el.kind === 'valueObject' || el.kind === 'entity' || el.kind === 'union') {
                 out.push({ name: `equal${el.name}`, origin: `the equality of '${el.name}'`, at });
                 const invs = el.kind === 'union' ? el.variants.flatMap((v) => written.invariantsOf(v.members)) : written.invariantsOf(el.members);
-                if (invs.length)
+                if (
+                    invs.length ||
+                    hasIntegerFields(
+                        el.kind === 'union'
+                            ? el.variants.flatMap((v) => written.fieldsOf(v.members))
+                            : [...written.fieldsOf(el.members), ...written.includedFields(el).map(({ field }) => field)],
+                    )
+                )
                     out.push(
                         ...checkNames(
                             el.name,
@@ -291,6 +299,12 @@ export function generatedNames(model: SourceModel, ctx: string): GeneratedName[]
         out.push({ name: shapeName(el), origin: `the shape of '${el.name}'`, at });
         out.push({ name: restoreName(el), origin: `the trusted restore function of '${el.name}'`, at });
         const kinds = firstByName(written.kindsOf(el));
+        const invs = [
+            ...written.invariantsOf(el.members),
+            ...states.flatMap((s) => written.invariantsOf(s.members)),
+            ...kinds.flatMap((k) => written.invariantsOf(k.members)),
+        ];
+        const declared = invs.some((i) => !i.expr);
         if (states.length > 0 || kinds.length > 0) {
             out.push({ name: commonTypeName(el), origin: `common fields of '${el.name}'`, at });
             const commonDeclared = written.invariantsOf(el.members).some((i) => !i.expr);
@@ -302,14 +316,12 @@ export function generatedNames(model: SourceModel, ctx: string): GeneratedName[]
             for (const k of kinds) {
                 out.push({ name: kindTypeName(el, k), origin: `kind '${el.name}.${k.name}'`, at: k.nameAt });
                 out.push({ name: isKindName(el, k), origin: `the guard of kind '${el.name}.${k.name}'`, at: k.nameAt });
-                if (written.invariantsOf(k.members).length)
-                    out.push(
-                        ...checkNames(
-                            kindTypeName(el, k),
-                            written.invariantsOf(k.members).some((i) => !i.expr),
-                            k.nameAt,
-                        ),
-                    );
+                if (written.invariantsOf(k.members).length || hasIntegerFields(written.kindFields(k)))
+                    out.push({
+                        name: `check${kindTypeName(el, k)}${declared ? 'With' : ''}`,
+                        origin: `the check of the invariants of '${kindTypeName(el, k)}'`,
+                        at: k.nameAt,
+                    });
             }
         }
         const commands = firstByName(written.commandsOf(el));
@@ -332,13 +344,12 @@ export function generatedNames(model: SourceModel, ctx: string): GeneratedName[]
                 out.push({ name: anyStateTypeName(el, c), origin, at: c.nameAt });
             }
         }
-        const invs = [
-            ...written.invariantsOf(el.members),
-            ...states.flatMap((s) => written.invariantsOf(s.members)),
-            ...kinds.flatMap((k) => written.invariantsOf(k.members)),
+        const fields = [
+            ...written.commonFields(el),
+            ...written.includedFields(el).map(({ field }) => field),
+            ...states.flatMap((s) => written.fieldsOf(s.members)),
         ];
-        if (invs.length || kinds.length) {
-            const declared = invs.some((i) => !i.expr);
+        if (invs.length || kinds.length || hasIntegerFields(fields)) {
             out.push(...checkNames(el.name, declared, at));
             for (const s of states) out.push(...checkNames(stateTypeName(el, s), false, s.nameAt).map((n) => (declared ? { ...n, name: `${n.name}With` } : n)));
         }

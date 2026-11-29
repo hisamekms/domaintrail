@@ -131,8 +131,9 @@ describe('match over the aggregate in the generated TypeScript', () => {
         const code = await generated();
         expect(fn(code, 'checkOrderCommon')).toBe(
             [
-                "export function checkOrderCommon(order: Order): readonly 'reasonGiven'[] {",
-                "    const violated: 'reasonGiven'[] = [];",
+                "export function checkOrderCommon(order: Order): readonly ('integer.total' | 'reasonGiven')[] {",
+                "    const violated: ('integer.total' | 'reasonGiven')[] = [];",
+                "    if (!Number.isInteger(order.total)) violated.push('integer.total');",
                 "    if (!(order.state === 'Draft' ? true : order.state === 'Confirmed' ? (order.total > 0) : !(order.reason === ''))) violated.push('reasonGiven');",
                 '    return violated;',
                 '}',

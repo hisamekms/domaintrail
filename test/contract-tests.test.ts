@@ -158,7 +158,10 @@ function cart(change: Record<string, unknown> = {}) {
     };
 }
 
-const makeQty = (v: number) => (v >= 1 && v <= 10 ? ok(v) : err({ type: 'Shop.InvalidQty', value: v, invariant: 'valid' }));
+const makeQty = (v: number) => {
+    if (!Number.isInteger(v)) return err({ type: 'Shop.InvalidQty', value: v, invariant: 'integer' });
+    return v >= 1 && v <= 10 ? ok(v) : err({ type: 'Shop.InvalidQty', value: v, invariant: 'valid' });
+};
 const makeCode = (v: string) => {
     if (!/^[A-Z]{2}[0-9]$/.test(v)) return err({ type: 'Shop.InvalidCode', value: v, invariant: 'format' });
     if (v === 'AA0') return err({ type: 'Shop.InvalidCode', value: v, invariant: 'reserved' });
@@ -254,7 +257,7 @@ describe('generated contract tests', () => {
     });
 
     test('T1 catches a constructor with an off-by-one range, and one that reports the wrong invariant', async () => {
-        const offByOne = (v: number) => (v >= 1 && v <= 11 ? ok(v) : err({ type: 'Shop.InvalidQty', value: v, invariant: 'valid' }));
+        const offByOne = (v: number) => (v === 11 ? ok(v) : makeQty(v));
         const r1 = await run(contract({ make: { Qty: offByOne } }));
         expect(failing(r1)).toHaveLength(1);
         expect(Object.values(r1).join()).toContain("makeQty(11) accepted a value that violates 'valid'");
@@ -487,7 +490,7 @@ describe('the shop example', () => {
         const r = Bun.spawnSync([process.execPath, 'test'], { cwd: shop });
         const output = r.stdout.toString() + r.stderr.toString();
         expect(output).toContain(' 0 fail');
-        expect(output).toMatch(/Ran \d+ tests across 5 files/);
+        expect(output).toMatch(/Ran \d+ tests across 6 files/);
         expect(r.exitCode).toBe(0);
         const demo = Bun.spawnSync([process.execPath, 'src/demo.ts'], { cwd: shop });
         expect(demo.stderr.toString()).toBe('');

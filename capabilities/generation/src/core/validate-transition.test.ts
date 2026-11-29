@@ -57,12 +57,12 @@ const MODEL = `context Shop {
     command go(x: Int) {
       /// external go check
       requires ok "ok" @externalCheck("external") else NotReady
-      outcome went: S1 -> S2 changes n = x
+      outcome went: S1 -> S2 changes n = x ensures { after.n >= before.n }
     }
     command back(y: String) {
       /// external back check
       requires ok "ok" @externalCheck("external") else NotReady
-      outcome backed: S2 -> S1 changes n
+      outcome backed: S2 -> S1 changes n ensures { after.n <= before.n || y != "" }
     }
   }
   aggregate Site {
@@ -121,6 +121,7 @@ describe('validate<Aggregate>Transition', () => {
     };
     type Validation = { readonly ok: true } | { readonly ok: false; readonly violations: readonly Violation[] };
     let Shop: {
+        GuardedAvailability: { commands: Record<'go' | 'back', { '*': string[] }> };
         validateOrderTransition: (transition: unknown, checks?: unknown) => Validation;
         validateGuardedTransition: (transition: unknown, checks: unknown) => Validation;
         validateSiteTransition: (transition: unknown, checks?: unknown) => Validation;
@@ -497,6 +498,45 @@ void valid; void missingBefore; void ok; void err;
             "Generated TypeScript name 'OTransition' for observed transitions of 'O' collides with value object 'OTransition'.",
             "Generated TypeScript name 'validateOTransition' for transition validator of 'O' collides with value object 'validateOTransition'.",
         ]);
+    });
+
+    test('accumulates applicable contract violations after availability with or without Int parameters', () => {
+        const checks = {
+            requires: {
+                go: { ok: (_before: unknown, p: { x: number }) => p.x > 0 },
+                back: { ok: (_before: unknown, p: { y: string }) => p.y !== '' },
+            },
+            invariants: { approved: () => true },
+        };
+        const run = (command: 'go' | 'back', x = 0) => {
+            const go = command === 'go';
+            const before = { state: go ? 'S1' : 'S2', id: 'id', n: 1 };
+            const aggregate = { ...before, state: go ? 'S2' : 'S1', n: go ? x : 2 };
+            return Shop.validateGuardedTransition(
+                {
+                    command,
+                    before,
+                    params: go ? { x } : { y: '' },
+                    result: runtime.ok({ [go ? 'went' : 'backed']: { aggregate, events: {} } }),
+                },
+                checks,
+            );
+        };
+        // Force an availability failure while keeping the source state eligible for requires and ensures.
+        const { go, back } = Shop.GuardedAvailability.commands;
+        const goSources = go['*'];
+        const backSources = back['*'];
+        try {
+            go['*'] = [];
+            back['*'] = [];
+            for (const command of ['go', 'back'] as const) {
+                expect(violations(run(command)).map((v) => v.kind)).toEqual(['availability', 'requires', 'ensures']);
+            }
+            expect(violations(run('go', 0.5))).toMatchObject([{ kind: 'availability' }, { kind: 'requires', id: 'Shop.Guarded:go:params:integer.x' }]);
+        } finally {
+            go['*'] = goSources;
+            back['*'] = backSources;
+        }
     });
 
     test('requires checks per command and invariant, and always runs expression checks', () => {

@@ -74,6 +74,7 @@ export type ToolOutcome =
 /**
  * 実行の報告
  * エージェントの実行のあとに、実行パイプラインが集めた事実。
+ * @invariant integer.exitCode: exitCode contains only integers
  * @see contexts/collaboration/model/agent-run.dt:18
  */
 export interface RunReport {
@@ -96,6 +97,16 @@ export interface RunReport {
 export function equalRunReport(a: RunReport, b: RunReport): boolean {
     if (a === b) return true;
     return a.exitCode === b.exitCode && a.formatted === b.formatted && a.checked === b.checked && a.newDtErrors === b.newDtErrors && a.unparsedDtes === b.unparsedDtes;
+}
+
+/**
+ * The invariants of RunReport that a value violates, in declaration order; empty when it holds them all.
+ * @see contexts/collaboration/model/agent-run.dt:18
+ */
+export function checkRunReport(runReport: RunReport): readonly 'integer.exitCode'[] {
+    const violated: 'integer.exitCode'[] = [];
+    if (!Number.isInteger(runReport.exitCode)) violated.push('integer.exitCode');
+    return violated;
 }
 
 /**
@@ -1896,7 +1907,7 @@ export function checkFinishAgentRunRequires(agentRun: RunningAgentRun, params: F
 
 export type FinishAgentRunChoiceChecks = {  };
 
-export function checkFinishAgentRunChoice(checks: FinishAgentRunChoiceChecks): (agentRun: RunningAgentRun, params: FinishAgentRunParams) => { readonly Completed: boolean; readonly Failed: boolean } {
+export function checkFinishAgentRunChoice(_checks: FinishAgentRunChoiceChecks): (agentRun: RunningAgentRun, params: FinishAgentRunParams) => { readonly Completed: boolean; readonly Failed: boolean } {
     return (agentRun: RunningAgentRun, params: FinishAgentRunParams) => { return { Completed: ((agentRun.state === 'Running')) && (((((((params.report.exitCode === 0) && (params.report.newDtErrors === 0)) && (params.report.unparsedDtes === 0)) && !(params.report.formatted === 'Failed')) && !(params.report.checked === 'Failed')) && (!(params.changed === true) || ((params.report.formatted === 'Ran') && (params.report.checked === 'Ran'))))), Failed: ((agentRun.state === 'Running')) && (!((((((params.report.exitCode === 0) && (params.report.newDtErrors === 0)) && (params.report.unparsedDtes === 0)) && !(params.report.formatted === 'Failed')) && !(params.report.checked === 'Failed')) && (!(params.changed === true) || ((params.report.formatted === 'Ran') && (params.report.checked === 'Ran'))))) }; };
 }
 
@@ -2371,7 +2382,7 @@ export function checkCancelAgentRunRequires(_agentRun: QueuedAgentRun | RunningA
 
 export type CancelAgentRunChoiceChecks = {  };
 
-export function checkCancelAgentRunChoice(checks: CancelAgentRunChoiceChecks): (agentRun: QueuedAgentRun | RunningAgentRun, params: CancelAgentRunParams) => { readonly QueuedCancelled: boolean; readonly RunningCancelled: boolean } {
+export function checkCancelAgentRunChoice(_checks: CancelAgentRunChoiceChecks): (agentRun: QueuedAgentRun | RunningAgentRun, params: CancelAgentRunParams) => { readonly QueuedCancelled: boolean; readonly RunningCancelled: boolean } {
     return (agentRun: QueuedAgentRun | RunningAgentRun, _params: CancelAgentRunParams) => { return { QueuedCancelled: ((agentRun.state === 'Queued')) && (true), RunningCancelled: ((agentRun.state === 'Running')) && (true) }; };
 }
 
@@ -3845,6 +3856,7 @@ export const makeCandidateLabel: MakeCandidateLabel = (value) => {
 /**
  * 候補の番号
  * 候補の番号（0 から）。
+ * @invariant integer: value is an integer
  * @invariant valid: value >= 0 && value <= 19
  * Make it with `makeCandidateIndex`; never `as CandidateIndex` (see dt guide lint).
  * @see contexts/collaboration/model/command.dt:48
@@ -3859,7 +3871,7 @@ export interface InvalidCandidateIndex {
     readonly type: 'Collaboration.InvalidCandidateIndex';
     readonly value: number;
     /** The violated invariant. */
-    readonly invariant: 'valid';
+    readonly invariant: 'integer' | 'valid';
 }
 
 /**
@@ -3869,11 +3881,12 @@ export interface InvalidCandidateIndex {
 export type MakeCandidateIndex = (value: number) => Result<CandidateIndex, InvalidCandidateIndex>;
 
 /**
- * The invariants of CandidateIndex that a value violates, in declaration order; empty when it is a CandidateIndex.
+ * The invariants of CandidateIndex that a value violates, in declaration order after 'integer'; empty when it is a CandidateIndex.
  * @see contexts/collaboration/model/command.dt:48
  */
 export function checkCandidateIndex(value: number): readonly InvalidCandidateIndex['invariant'][] {
     const violated: InvalidCandidateIndex['invariant'][] = [];
+    if (!Number.isInteger(value)) return ['integer'];
     if (!((value >= 0) && (value <= 19))) violated.push('valid');
     return violated;
 }
@@ -4999,6 +5012,7 @@ export const makeText: MakeText = (value) => {
 /**
  * 行番号
  * 1 始まりの行番号。
+ * @invariant integer: value is an integer
  * @invariant valid: value >= 1
  * Make it with `makeLineNumber`; never `as LineNumber` (see dt guide lint).
  * @see contexts/collaboration/model/context.dt:18
@@ -5013,7 +5027,7 @@ export interface InvalidLineNumber {
     readonly type: 'Collaboration.InvalidLineNumber';
     readonly value: number;
     /** The violated invariant. */
-    readonly invariant: 'valid';
+    readonly invariant: 'integer' | 'valid';
 }
 
 /**
@@ -5023,11 +5037,12 @@ export interface InvalidLineNumber {
 export type MakeLineNumber = (value: number) => Result<LineNumber, InvalidLineNumber>;
 
 /**
- * The invariants of LineNumber that a value violates, in declaration order; empty when it is a LineNumber.
+ * The invariants of LineNumber that a value violates, in declaration order after 'integer'; empty when it is a LineNumber.
  * @see contexts/collaboration/model/context.dt:18
  */
 export function checkLineNumber(value: number): readonly InvalidLineNumber['invariant'][] {
     const violated: InvalidLineNumber['invariant'][] = [];
+    if (!Number.isInteger(value)) return ['integer'];
     if (!(value >= 1)) violated.push('valid');
     return violated;
 }
@@ -5045,6 +5060,7 @@ export const makeLineNumber: MakeLineNumber = (value) => {
 /**
  * 列番号
  * 1 始まりの列番号。
+ * @invariant integer: value is an integer
  * @invariant valid: value >= 1
  * Make it with `makeColumnNumber`; never `as ColumnNumber` (see dt guide lint).
  * @see contexts/collaboration/model/context.dt:21
@@ -5059,7 +5075,7 @@ export interface InvalidColumnNumber {
     readonly type: 'Collaboration.InvalidColumnNumber';
     readonly value: number;
     /** The violated invariant. */
-    readonly invariant: 'valid';
+    readonly invariant: 'integer' | 'valid';
 }
 
 /**
@@ -5069,11 +5085,12 @@ export interface InvalidColumnNumber {
 export type MakeColumnNumber = (value: number) => Result<ColumnNumber, InvalidColumnNumber>;
 
 /**
- * The invariants of ColumnNumber that a value violates, in declaration order; empty when it is a ColumnNumber.
+ * The invariants of ColumnNumber that a value violates, in declaration order after 'integer'; empty when it is a ColumnNumber.
  * @see contexts/collaboration/model/context.dt:21
  */
 export function checkColumnNumber(value: number): readonly InvalidColumnNumber['invariant'][] {
     const violated: InvalidColumnNumber['invariant'][] = [];
+    if (!Number.isInteger(value)) return ['integer'];
     if (!(value >= 1)) violated.push('valid');
     return violated;
 }
@@ -5091,6 +5108,7 @@ export const makeColumnNumber: MakeColumnNumber = (value) => {
 /**
  * 件数
  * 0 以上の件数。
+ * @invariant integer: value is an integer
  * @invariant valid: value >= 0
  * Make it with `makeTally`; never `as Tally` (see dt guide lint).
  * @see contexts/collaboration/model/context.dt:24
@@ -5105,7 +5123,7 @@ export interface InvalidTally {
     readonly type: 'Collaboration.InvalidTally';
     readonly value: number;
     /** The violated invariant. */
-    readonly invariant: 'valid';
+    readonly invariant: 'integer' | 'valid';
 }
 
 /**
@@ -5115,11 +5133,12 @@ export interface InvalidTally {
 export type MakeTally = (value: number) => Result<Tally, InvalidTally>;
 
 /**
- * The invariants of Tally that a value violates, in declaration order; empty when it is a Tally.
+ * The invariants of Tally that a value violates, in declaration order after 'integer'; empty when it is a Tally.
  * @see contexts/collaboration/model/context.dt:24
  */
 export function checkTally(value: number): readonly InvalidTally['invariant'][] {
     const violated: InvalidTally['invariant'][] = [];
+    if (!Number.isInteger(value)) return ['integer'];
     if (!(value >= 0)) violated.push('valid');
     return violated;
 }
@@ -8409,6 +8428,7 @@ export const makeProposalLabel: MakeProposalLabel = (value) => {
 /**
  * 選択肢の番号
  * 変更案の選択肢の番号（0 から）。
+ * @invariant integer: value is an integer
  * @invariant valid: value >= 0 && value <= 2
  * Make it with `makeProposalOptionIndex`; never `as ProposalOptionIndex` (see dt guide lint).
  * @see contexts/collaboration/model/proposal.dt:13
@@ -8423,7 +8443,7 @@ export interface InvalidProposalOptionIndex {
     readonly type: 'Collaboration.InvalidProposalOptionIndex';
     readonly value: number;
     /** The violated invariant. */
-    readonly invariant: 'valid';
+    readonly invariant: 'integer' | 'valid';
 }
 
 /**
@@ -8433,11 +8453,12 @@ export interface InvalidProposalOptionIndex {
 export type MakeProposalOptionIndex = (value: number) => Result<ProposalOptionIndex, InvalidProposalOptionIndex>;
 
 /**
- * The invariants of ProposalOptionIndex that a value violates, in declaration order; empty when it is a ProposalOptionIndex.
+ * The invariants of ProposalOptionIndex that a value violates, in declaration order after 'integer'; empty when it is a ProposalOptionIndex.
  * @see contexts/collaboration/model/proposal.dt:13
  */
 export function checkProposalOptionIndex(value: number): readonly InvalidProposalOptionIndex['invariant'][] {
     const violated: InvalidProposalOptionIndex['invariant'][] = [];
+    if (!Number.isInteger(value)) return ['integer'];
     if (!((value >= 0) && (value <= 2))) violated.push('valid');
     return violated;
 }
@@ -11698,6 +11719,7 @@ export type MakeRestorableRevision = (value: RevisionId, context: SessionId) => 
 /**
  * スナップショットのファイル
  * スナップショットに含まれる1つのソース。
+ * @invariant integer.bytes: bytes contains only integers
  * @invariant nonNegativeBytes (バイト数は0以上): bytes >= 0
  * @see contexts/collaboration/model/revision.dt:10
  */
@@ -11725,8 +11747,9 @@ export function equalSnapshotFile(a: SnapshotFile, b: SnapshotFile): boolean {
  * The invariants of SnapshotFile that a value violates, in declaration order; empty when it holds them all.
  * @see contexts/collaboration/model/revision.dt:10
  */
-export function checkSnapshotFile(snapshotFile: SnapshotFile): readonly 'nonNegativeBytes'[] {
-    const violated: 'nonNegativeBytes'[] = [];
+export function checkSnapshotFile(snapshotFile: SnapshotFile): readonly ('integer.bytes' | 'nonNegativeBytes')[] {
+    const violated: ('integer.bytes' | 'nonNegativeBytes')[] = [];
+    if (!Number.isInteger(snapshotFile.bytes)) violated.push('integer.bytes');
     if (!(snapshotFile.bytes >= 0)) violated.push('nonNegativeBytes');
     return violated;
 }
@@ -14118,6 +14141,7 @@ export const makeConfidence: MakeConfidence = (value) => {
 /**
  * ミリ秒
  * 段にかかった時間（ミリ秒）。
+ * @invariant integer: value is an integer
  * @invariant valid: value >= 0
  * Make it with `makeMilliseconds`; never `as Milliseconds` (see dt guide lint).
  * @see contexts/collaboration/model/triage.dt:9
@@ -14132,7 +14156,7 @@ export interface InvalidMilliseconds {
     readonly type: 'Collaboration.InvalidMilliseconds';
     readonly value: number;
     /** The violated invariant. */
-    readonly invariant: 'valid';
+    readonly invariant: 'integer' | 'valid';
 }
 
 /**
@@ -14142,11 +14166,12 @@ export interface InvalidMilliseconds {
 export type MakeMilliseconds = (value: number) => Result<Milliseconds, InvalidMilliseconds>;
 
 /**
- * The invariants of Milliseconds that a value violates, in declaration order; empty when it is a Milliseconds.
+ * The invariants of Milliseconds that a value violates, in declaration order after 'integer'; empty when it is a Milliseconds.
  * @see contexts/collaboration/model/triage.dt:9
  */
 export function checkMilliseconds(value: number): readonly InvalidMilliseconds['invariant'][] {
     const violated: InvalidMilliseconds['invariant'][] = [];
+    if (!Number.isInteger(value)) return ['integer'];
     if (!(value >= 0)) violated.push('valid');
     return violated;
 }
@@ -14617,7 +14642,7 @@ export function checkRecordTriageRequiresWith(checks: RecordTriageDeclaredRequir
 
 export type RecordTriageChoiceChecks = {  };
 
-export function checkRecordTriageChoice(checks: RecordTriageChoiceChecks): (triage: PendingTriage, params: RecordTriageParams) => { readonly Pending: boolean; readonly Decided: boolean } {
+export function checkRecordTriageChoice(_checks: RecordTriageChoiceChecks): (triage: PendingTriage, params: RecordTriageParams) => { readonly Pending: boolean; readonly Decided: boolean } {
     return (triage: PendingTriage, params: RecordTriageParams) => { return { Pending: ((triage.state === 'Pending')) && (((params.step.verdict === 'Unknown') && !(params.step.stage === 'Model'))), Decided: ((triage.state === 'Pending')) && ((!(params.step.verdict === 'Unknown') || (params.step.stage === 'Model'))) }; };
 }
 

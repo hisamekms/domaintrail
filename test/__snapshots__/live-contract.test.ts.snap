@@ -51,12 +51,12 @@ exports[`dt generate ts writes the same files with the same contents for the exa
 {
   "Billing.ts": "ba3e36de1595db965ff02c4ad75f1dc34ed9ecaa60dbc1936ee7f6c9f6fd9761",
   "Common.ts": "26466b4ef46ac4843d3b7c639acb150f236c440ca59ae5682a7188ffe2d07cdf",
-  "Sales.ts": "3f895e6eb21da6c20ecb4dad1a380ab5440204a604823a35d1f88356e4e3668c",
+  "Sales.ts": "be1e18b847ba195b9dad10bf95aba3cee7a9150317871a30a6d439e2bf504c1e",
   "_runtime.ts": "6709c870d4c9d73431c801518f0986da2eb089d859302532cf19be3e8d09adef",
   "index.ts": "59210cb6ffdcfd65d3b49a042d24a98b429d5e30d788a3de386e18db65b4330e",
   "tests/Billing.ts": "32ed99b09daed109c1706d922259ed02941b674d1e8c189214d1e51e066ef1c6",
   "tests/Common.ts": "8691d4b52229a36b0f6d91290425c77257a9f4b0b42dc87b4d3ba4e67638bfe1",
-  "tests/Sales.ts": "9c2f0d415c0cf232ea69b729461dfca5e324a65aefc870fd02beb530b203b791",
+  "tests/Sales.ts": "180d142c2170fbdfb6ac6b235fc11e6cb6758af9a80829c88a08439a51278603",
   "tests/_register.ts": "a4759a058cdfd7a6f1acf7894c28e6aaf9531db54e4d08c3a9d12e19be14a377",
   "tests/index.ts": "1613702e388ac1b39f57bc7fa3163ac494d673b2ae4418274d1a1ca25303e005",
 }

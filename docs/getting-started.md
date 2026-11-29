@@ -507,10 +507,12 @@ export function requestReservation(input: { room: string; start: Timestamp; hour
 }
 ```
 
-- `make<Name>` exists for every ID and domain primitive. It returns a `Result` when the type has invariants
-  (`makeHeadcount`) or a `UUID` base, whose form it checks as the invariant `'uuid'` (`makeRoomId('room-1')` is an
-  `InvalidRoomId`); the value itself otherwise.
-- `check<Name>` returns the invariants a value violates (`checkSlot`): value objects are plain objects.
+- `make<Name>` exists for every ID and domain primitive. It returns a `Result` when the type has declared invariants
+  (`makeHeadcount`) or an `Int` or `UUID` base. The built-in `integer` invariant checks that an `Int` value is an
+  integer. The `uuid` invariant checks UUID form (`makeRoomId('room-1')` is an `InvalidRoomId`). Other constructors
+  return the value itself.
+- `check<Name>` returns the invariants a value violates (`checkSlot`), including `integer.<field>` checks for inline
+  `Int` fields. Value objects are plain objects.
 - A `Decimal` is made with `parseDecimal(text)` from the runtime (`undefined` when the text is not a number).
 - Where IDs and times come from is the application's choice; the command only takes them.
 

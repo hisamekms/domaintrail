@@ -1503,7 +1503,7 @@ export function scalars(seed: number): Readonly<Record<Base, fc.Arbitrary<unknow
 export function anyOf(b: Base, h: Hints = {}): fc.Arbitrary<unknown> {
     switch (b) {
         case 'Int':
-            return fc.oneof(base(b, h), fc.integer({ min: -2000, max: 2000 }));
+            return fc.oneof(base(b, h), fc.integer({ min: -2000, max: 2000 }), fc.double({ min: -2000, max: 2000, noNaN: true }));
         case 'Decimal':
             return fc.oneof(base(b, h), fc.integer({ min: -200000, max: 200000 }).map(decimal));
         case 'String':

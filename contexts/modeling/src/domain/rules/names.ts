@@ -13,10 +13,7 @@ import {
     type SourceModel,
 } from '../source-model.js';
 
-/** The invariant the generated code checks on an ID or domain primitive whose base is `UUID` (ADR 0028). */
-const UUID_INVARIANT = 'uuid';
-
-/** M002: names are unique within their scope (the invariant `uuid` of a type on `UUID` is the generated one's). */
+/** M002: names are unique within their scope, including generated invariants of IDs and primitives. */
 export function checkNames(model: SourceModel, rules: RuleSink): void {
     for (const dups of duplicates(model)) {
         const [first, ...rest] = dups;
@@ -39,11 +36,11 @@ export function checkNames(model: SourceModel, rules: RuleSink): void {
                 unique(invariantsOf(v.members), (i) => `Invariant '${i.name}' is declared more than once in variant '${el.name}.${v.name}'.`, rules);
             }
         } else if (el.kind === 'id' || el.kind === 'primitive') {
+            const generated = el.base === 'UUID' ? 'uuid' : el.base === 'Int' ? 'integer' : undefined;
             for (const i of el.invariants) {
-                if (el.base === 'UUID' && i.name === UUID_INVARIANT) {
-                    const hint = `rename the invariant: '${UUID_INVARIANT}' is the generated check that the value is a UUID`;
-                    rules.error('M002', `Invariant '${i.name}' of '${el.name}' clashes with the invariant generated for its base 'UUID'.`, i.nameAt, hint);
-                }
+                if (!generated || i.name !== generated) continue;
+                const hint = `rename the invariant: '${generated}' is the generated check that the value is ${el.base === 'UUID' ? 'a UUID' : 'an integer'}`;
+                rules.error('M002', `Invariant '${i.name}' of '${el.name}' clashes with the invariant generated for its base '${el.base}'.`, i.nameAt, hint);
             }
         } else if ('members' in el) {
             const members = el.members;

@@ -10,6 +10,8 @@ export type Severity = 'error' | 'warning' | 'info';
 
 /**
  * A place in a source.
+ * @invariant integer.line: line contains only integers
+ * @invariant integer.column: column contains only integers
  * @see shared/kernel/model/kernel.dt:9
  */
 export interface Position {
@@ -26,6 +28,17 @@ export interface Position {
 export function equalPosition(a: Position, b: Position): boolean {
     if (a === b) return true;
     return a.line === b.line && a.column === b.column;
+}
+
+/**
+ * The invariants of Position that a value violates, in declaration order; empty when it holds them all.
+ * @see shared/kernel/model/kernel.dt:9
+ */
+export function checkPosition(position: Position): readonly ('integer.line' | 'integer.column')[] {
+    const violated: ('integer.line' | 'integer.column')[] = [];
+    if (!Number.isInteger(position.line)) violated.push('integer.line');
+    if (!Number.isInteger(position.column)) violated.push('integer.column');
+    return violated;
 }
 
 /**
@@ -58,6 +71,10 @@ export function equalDiagnostic(a: Diagnostic, b: Diagnostic): boolean {
 
 /**
  * A diagnostic as written by `dt check --format json` (see schema/diagnostics.schema.json).
+ * @invariant integer.line: line contains only integers
+ * @invariant integer.column: column contains only integers
+ * @invariant integer.endLine: endLine contains only integers
+ * @invariant integer.endColumn: endColumn contains only integers
  * @see shared/kernel/model/kernel.dt:34
  */
 export interface JsonDiagnostic {
@@ -79,6 +96,19 @@ export interface JsonDiagnostic {
 export function equalJsonDiagnostic(a: JsonDiagnostic, b: JsonDiagnostic): boolean {
     if (a === b) return true;
     return a.file === b.file && a.line === b.line && a.column === b.column && a.endLine === b.endLine && a.endColumn === b.endColumn && a.severity === b.severity && a.code === b.code && a.message === b.message && sameOptional(a.hint, b.hint, ($4: string, $5: string) => $4 === $5);
+}
+
+/**
+ * The invariants of JsonDiagnostic that a value violates, in declaration order; empty when it holds them all.
+ * @see shared/kernel/model/kernel.dt:34
+ */
+export function checkJsonDiagnostic(jsonDiagnostic: JsonDiagnostic): readonly ('integer.line' | 'integer.column' | 'integer.endLine' | 'integer.endColumn')[] {
+    const violated: ('integer.line' | 'integer.column' | 'integer.endLine' | 'integer.endColumn')[] = [];
+    if (!Number.isInteger(jsonDiagnostic.line)) violated.push('integer.line');
+    if (!Number.isInteger(jsonDiagnostic.column)) violated.push('integer.column');
+    if (!Number.isInteger(jsonDiagnostic.endLine)) violated.push('integer.endLine');
+    if (!Number.isInteger(jsonDiagnostic.endColumn)) violated.push('integer.endColumn');
+    return violated;
 }
 
 /**
@@ -120,6 +150,8 @@ export function equalSourceFile(a: SourceFile, b: SourceFile): boolean {
 
 /**
  * Where a declaration is in its source.
+ * @invariant integer.line: line contains only integers
+ * @invariant integer.endLine: endLine contains only integers
  * @see shared/kernel/model/kernel.dt:60
  */
 export interface Location {
@@ -138,4 +170,15 @@ export interface Location {
 export function equalLocation(a: Location, b: Location): boolean {
     if (a === b) return true;
     return a.file === b.file && a.line === b.line && a.endLine === b.endLine;
+}
+
+/**
+ * The invariants of Location that a value violates, in declaration order; empty when it holds them all.
+ * @see shared/kernel/model/kernel.dt:60
+ */
+export function checkLocation(location: Location): readonly ('integer.line' | 'integer.endLine')[] {
+    const violated: ('integer.line' | 'integer.endLine')[] = [];
+    if (!Number.isInteger(location.line)) violated.push('integer.line');
+    if (!Number.isInteger(location.endLine)) violated.push('integer.endLine');
+    return violated;
 }

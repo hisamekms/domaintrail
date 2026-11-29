@@ -69,6 +69,11 @@ describe('domain primitive declarations', () => {
         expect(d.message).toContain('([a-z');
     });
 
+    test("M002: an Int primitive cannot declare the generated 'integer' invariant", async () => {
+        const a = await checkSales('primitive Quantity: Int { invariant integer { value > 0 } }');
+        expect(only(a, 'M002').map((d) => d.message)).toEqual(["Invariant 'integer' of 'Quantity' clashes with the invariant generated for its base 'Int'."]);
+    });
+
     test("M002: an ID or primitive on UUID cannot declare an invariant named 'uuid', the generated one", async () => {
         const a = await checkSales(`
   id OrderId: UUID { invariant uuid { value.length == 36 } }

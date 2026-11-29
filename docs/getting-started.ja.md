@@ -498,10 +498,12 @@ export function requestReservation(input: { room: string; start: Timestamp; hour
 }
 ```
 
-- `make<Name>` はすべての ID とドメインプリミティブにあります。不変条件がある型（`makeHeadcount`）と、基底が `UUID`
-  の型では `Result` を返します。`UUID` の型はその形を不変条件 `'uuid'` として確かめます（`makeRoomId('room-1')` は
-  `InvalidRoomId`）。それ以外では値そのものを返します。
-- `check<Name>` は値が破っている不変条件を返します（`checkSlot`）。値オブジェクトはただのオブジェクトです。
+- `make<Name>` はすべての ID とドメインプリミティブにあります。宣言された不変条件がある型（`makeHeadcount`）や、
+  基底が `Int` または `UUID` の型では `Result` を返します。`integer` は `Int` の値が整数であることを確かめ、
+  `uuid` は UUID の形式を確かめます（`makeRoomId('room-1')` は `InvalidRoomId`）。それ以外では値そのものを
+  返します。
+- `check<Name>` は値が破っている不変条件を返します（`checkSlot`）。直接 `Int` 型を指定したフィールドの
+  `integer.<field>` チェックも含まれます。値オブジェクトはただのオブジェクトです。
 - `Decimal` はランタイムの `parseDecimal(text)` で作ります（数でない文字列なら `undefined`）。
 - ID や時刻をどこから得るかはアプリケーションが決めます。コマンドは受け取るだけです。
 

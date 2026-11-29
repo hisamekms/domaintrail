@@ -242,7 +242,12 @@ const syntheticUuidExpressions = new Set<ExprModel>([UUID_INVARIANT.expr!, ...(U
  */
 export const primitiveInvariants = (p: DomainPrimitive): readonly InvariantModel[] => (p.base === 'UUID' ? [UUID_INVARIANT, ...p.invariants] : p.invariants);
 
-/** Every invariant of an aggregate: its own, then those of each state (names are unique across them, M002). */
+export const INTEGER_INVARIANT = { name: 'integer', source: 'value is an integer' } as const;
+
+export const primitiveInvariantNames = (p: DomainPrimitive): string[] => [
+    ...(p.base === 'Int' ? [INTEGER_INVARIANT.name] : []),
+    ...primitiveInvariants(p).map((i) => i.name),
+];
 /** Every invariant of an aggregate: the common ones, those of each state and those of each kind. */
 export const aggregateInvariants = (agg: AggregateModel): InvariantModel[] => [
     ...agg.invariants,
@@ -374,6 +379,8 @@ export class ExprCompiler {
     private temp = 0;
     /** The parameters of the check the expression being compiled is in (see `violated`). */
     private params: readonly string[] = [];
+    /** Declared types of fields TypeScript may narrow after a successful assignment check. */
+    private narrowed: ReadonlyMap<string, string> = new Map();
     /** Names a lambda variable must not take in this module, other than those of the scope. */
     private readonly notLambda: ReadonlySet<string>;
     private readonly irIndex: ReturnType<typeof exprModelIndex>;
@@ -393,13 +400,18 @@ export class ExprCompiler {
      * `A implies B` (ADR 0028) or `!(A) || B`, which is the same condition without the double negation. `params` are the parameters of
      * the check it is in, which lambda variables do not shadow.
      */
-    violated(e: ExprModel, scope: Scope, params: readonly string[]): string {
+    violated(e: ExprModel, scope: Scope, params: readonly string[], narrowed: ReadonlyMap<string, string> = new Map()): string {
         this.params = params;
-        if (e.k === 'binary' && e.op === 'implies') return `${andOperand(this.compile(e.left, scope))} && ${negate(this.compile(e.right, scope))}`;
-        // `!(A) || B`, the implication of the TS-like syntax: violated when `A && !B`
-        if (e.k === 'binary' && e.op === 'or' && e.left.k === 'not')
-            return `${andOperand(this.compile(e.left.operand, scope))} && ${negate(this.compile(e.right, scope))}`;
-        return negate(this.compile(e, scope));
+        this.narrowed = narrowed;
+        try {
+            if (e.k === 'binary' && e.op === 'implies') return `${andOperand(this.compile(e.left, scope))} && ${negate(this.compile(e.right, scope))}`;
+            // `!(A) || B`, the implication of the TS-like syntax: violated when `A && !B`
+            if (e.k === 'binary' && e.op === 'or' && e.left.k === 'not')
+                return `${andOperand(this.compile(e.left.operand, scope))} && ${negate(this.compile(e.right, scope))}`;
+            return negate(this.compile(e, scope));
+        } finally {
+            this.narrowed = new Map();
+        }
     }
 
     /** `e` compiled in `scope` within a check whose parameters are `params` (which lambda variables do not shadow). */
@@ -493,7 +505,7 @@ export class ExprCompiler {
         const body = (b: Binding): string => b.inner ?? b.js;
         switch (e.k) {
             case 'bool':
-                return bool(String(e.value));
+                return { js: String(e.value) };
             case 'int':
                 return { js: e.value < 0 ? `(${e.value})` : String(e.value) };
             case 'decimal':
@@ -728,7 +740,14 @@ export class ExprCompiler {
             if (!s) throw new Error(`'${this.irNode(e)?.source}' is a ${comparison} comparison without an element type`);
             return `${this.env.valueRef(s.el.id, equalName(s.el))}(${scalar(l, r)}, ${scalar(r, l)})`;
         }
-        return this.equal(t, scalar(l, r), scalar(r, l), u);
+        // A preceding changes check can narrow a field to a literal or a subset of its declared type.
+        // Widen that field in the comparison to keep strict equality valid in TypeScript.
+        const operand = (value: TypedBinding, other: TypedBinding): string => {
+            const js = scalar(value, other);
+            const declared = this.narrowed.get(value.js);
+            return declared ? `(${js} as ${declared})` : js;
+        };
+        return this.equal(t, operand(l, r), operand(r, l), u);
     }
 
     private name(e: Extract<ExprModel, { k: 'name' }>, scope: Scope): Binding {
@@ -916,6 +935,38 @@ export function collect(items: CheckItem[], indent: string): string[] {
         return `${indent}if (${i.guard ? `${i.guard} && ` : ''}${cond}) violated.push('${i.name}');`;
     });
 }
+
+const isIntegerField = (f: FieldModel): boolean => f.type.kind === 'primitive' && f.type.name === 'Int';
+
+export const integerFieldInvariants = (fields: readonly FieldModel[]) =>
+    fields.filter(isIntegerField).map((field) => ({
+        field,
+        name: `integer.${field.name}`,
+        source: `${field.name} contains only integers`,
+    }));
+
+/** The implicit integrality checks of fields and parameters written with the built-in Int type. */
+export function integerFields(
+    fields: readonly FieldModel[],
+    subject: string,
+    guard?: string,
+): (CheckItem & { field: string; violated: string; source: string })[] {
+    return integerFieldInvariants(fields).map(({ field, name, source }) => {
+        const value = `${subject}.${field.name}`;
+        const violated =
+            field.cardinality === 'one'
+                ? `!Number.isInteger(${value})`
+                : field.cardinality === 'optional'
+                  ? `${value} !== undefined && !Number.isInteger(${value})`
+                  : `!${value}.every(Number.isInteger)`;
+        return { name, field: field.name, source, violated, ...(guard && { guard }) };
+    });
+}
+
+export const hasIntegerFields = (fields: readonly FieldModel[]): boolean => fields.some(isIntegerField);
+
+export const aggregateHasIntegerFields = (agg: AggregateModel): boolean =>
+    hasIntegerFields(agg.fields) || agg.states.some((s) => hasIntegerFields(s.fields)) || agg.kinds.some((k) => hasIntegerFields(k.fields));
 
 /** Compiles the expressed invariants among `invs` in `scope`; declared ones call their slot with `args`. */
 export function items(compiler: ExprCompiler, invs: readonly InvariantModel[], scope: Scope, args: string, guard?: string): CheckItem[] {
@@ -1199,7 +1250,7 @@ export class CheckWriter {
         });
         const body = `return { ${merged.join(', ')} };`;
         lines.push(
-            `export function ${choiceCheckName(agg, c)}(checks: ${choiceChecksTypeName(agg, c)}): (${signature}) => { ${names.map((n) => `readonly ${n}: boolean`).join('; ')} } {`,
+            `export function ${choiceCheckName(agg, c)}(${external.length ? 'checks' : '_checks'}: ${choiceChecksTypeName(agg, c)}): (${signature}) => { ${names.map((n) => `readonly ${n}: boolean`).join('; ')} } {`,
         );
         lines.push(`    return (${params(args, body)}) => { ${body} };`);
         lines.push('}');
@@ -1312,6 +1363,7 @@ export class CheckWriter {
                 return `return { id: ${quote(id)}, outcome: '${b.key}', kind: '${kind}', ${field ? `field: '${field}', ` : ''}source: ${quote(source)} };`;
             };
             // (1) the values the outcome determines
+            const narrowed = new Map<string, string>();
             for (const a of o.assignments) {
                 // a shorthand command's `changes x = e` applies to the targets that have `x`
                 const f = [...set, ...carried].find((x) => x.name === a.field);
@@ -1320,6 +1372,10 @@ export class CheckWriter {
                 const t = fieldTy(model, f);
                 const x = `${after}.${f.name}`;
                 const differs = compiler.differs(t, x, e.js, e.ty);
+                if (scalarEquality(t, e.ty)) {
+                    const declared = this.env.fieldType(f);
+                    narrowed.set(x, f.cardinality === 'optional' ? `${declared} | undefined` : declared);
+                }
                 entries.push(`if (${differs}) ${violation(changeId(b.contractId, f.name), 'changes', `${f.name} = ${a.source}`, f.name)}`);
             }
             // (2) the frame: what `changes` does not list stays as it was
@@ -1339,7 +1395,7 @@ export class CheckWriter {
             // (3) the relations of `ensures`, one conjunct at a time
             if (o.ensures)
                 for (const x of conjuncts(o.ensures.expr)) {
-                    const compiled = compiler.violated(x, scope, names);
+                    const compiled = compiler.violated(x, scope, names, narrowed);
                     const source = compiler.sourceOf(x) ?? o.ensures.source;
                     const emittedKeys = [...compiled.matchAll(/\[['"]([^'"]+)['"]\]/g)].map((match) => match[1]!);
                     const declarations = [...c.emits, ...o.emits];
@@ -1443,7 +1499,7 @@ export class CheckWriter {
         const base = BASE[p.base];
         const type = p.name;
         const invariants = primitiveInvariants(p);
-        if (invariants.length === 0) {
+        if (primitiveInvariantNames(p).length === 0) {
             return [
                 ...this.env.jsdoc([`Creates a ${p.name}: it has no invariants, so every value is one.`], p.location),
                 `export const ${makeName(p)}: ${makeTypeName(p)} = (value) => value as ${type};`,
@@ -1464,14 +1520,18 @@ export class CheckWriter {
         out.push(
             ...this.checkFunction(
                 [
-                    `The invariants of ${p.name} that a value violates, in declaration order${p.base === 'UUID' ? " after 'uuid'" : ''}; empty when it is a ${p.name}.`,
+                    `The invariants of ${p.name} that a value violates, in declaration order${p.base === 'UUID' ? " after 'uuid'" : p.base === 'Int' ? " after 'integer'" : ''}; empty when it is a ${p.name}.`,
                 ],
                 p.location,
                 type,
                 { name: 'value', type: base },
                 result,
                 declared && type,
-                collect(items(this.compiler, invariants, scope, 'value'), ''),
+                [
+                    ...(p.base === 'Int' ? ["if (!Number.isInteger(value)) return ['integer'];"] : []),
+                    ...collect(items(this.compiler, invariants, scope, 'value'), ''),
+                    ...(invariants.length === 0 ? ['return [];'] : []),
+                ],
             ),
             '',
         );
@@ -1570,9 +1630,10 @@ export class CheckWriter {
     }
 
     struct(el: Struct): string[] {
-        if (!el.invariants.length) return [];
         const subject = subjectName(el.name);
         const scope = fieldScope(this.env.model, subject, el.fields);
+        const checks = [...integerFields(el.fields, subject), ...items(this.compiler, el.invariants, scope, subject)];
+        if (!checks.length) return [];
         const declared = hasDeclared(el.invariants);
         return [
             ...(declared
@@ -1587,9 +1648,9 @@ export class CheckWriter {
                 el.location,
                 el.name,
                 { name: subject, type: el.name },
-                namesType(el.invariants.map((i) => i.name)),
+                namesType(checks.map((i) => i.name)),
                 declared && el.name,
-                collect(items(this.compiler, el.invariants, scope, subject), ''),
+                collect(checks, ''),
             ),
         ];
     }
@@ -1597,7 +1658,6 @@ export class CheckWriter {
     /** The check of a union: the invariants of the variant a value is in. */
     union(u: UnionModel): string[] {
         const all = unionInvariants(u);
-        if (!all.length) return [];
         const tag = u.discriminator;
         const subject = subjectName(u.name);
         const declared = hasDeclared(all);
@@ -1605,10 +1665,14 @@ export class CheckWriter {
         const slots: { name: string; args: string }[] = [];
         for (const v of u.variants) {
             const guard = `${subject}.${tag} === '${v.name}'`;
-            body.push(...items(this.compiler, v.invariants, fieldScope(this.env.model, subject, v.fields), subject, guard));
+            body.push(
+                ...integerFields(v.fields, subject, guard),
+                ...items(this.compiler, v.invariants, fieldScope(this.env.model, subject, v.fields), subject, guard),
+            );
             for (const i of v.invariants.filter((x) => !x.expr))
                 slots.push({ name: i.name, args: `${subject}: Extract<${u.name}, { readonly ${tag}: '${v.name}' }>` });
         }
+        if (!body.length) return [];
         return [
             ...(declared ? this.declaredType(u.name, u.location, slots) : []),
             ...this.checkFunction(
@@ -1616,7 +1680,7 @@ export class CheckWriter {
                 u.location,
                 u.name,
                 { name: subject, type: u.name },
-                namesType(all.map((i) => i.name)),
+                namesType(body.map((i) => i.name)),
                 declared && u.name,
                 collect(body, ''),
             ),
@@ -1645,8 +1709,13 @@ export class CheckWriter {
     aggregate(agg: AggregateModel): string[] {
         if (agg.kinds.length) return this.kindsAggregate(agg);
         const all = aggregateInvariants(agg);
-        if (!all.length && !agg.states.length) return [];
+        const checked = all.length > 0 || aggregateHasIntegerFields(agg);
+        if (!checked && !agg.states.length) return [];
         const subject = subjectName(agg.name);
+        const commonItems = [...integerFields(agg.fields, subject), ...items(this.compiler, agg.invariants, this.selfScope(agg, subject), subject)];
+        const allNames = namesType(
+            [agg, ...agg.states, ...agg.kinds].flatMap((part) => [...integerFieldInvariants(part.fields), ...part.invariants].map((i) => i.name)),
+        );
         const states = agg.states;
         const declared = hasDeclared(all);
         const model = this.env.model;
@@ -1666,9 +1735,9 @@ export class CheckWriter {
                     agg.location,
                     agg.name,
                     { name: subject, type: agg.name },
-                    namesType(all.map((i) => i.name)),
+                    allNames,
                     declared && agg.name,
-                    collect(items(this.compiler, agg.invariants, this.selfScope(agg, subject), subject), ''),
+                    collect(commonItems, ''),
                 ),
             );
             return out;
@@ -1682,17 +1751,18 @@ export class CheckWriter {
                 agg.location,
                 common,
                 { name: subject, type: this.commonSubjectType(agg) },
-                namesType(agg.invariants.map((i) => i.name)),
+                namesType(commonItems.map((i) => i.name)),
                 commonDeclared && agg.name,
-                collect(items(this.compiler, agg.invariants, this.selfScope(agg, subject), subject), ''),
+                collect(commonItems, ''),
             ),
         );
-        if (!all.length) return out;
+        if (!checked) return out;
         out.push('');
         const commonCall = commonDeclared ? `${checkWithName(common)}(checks)(${subject})` : `${checkName(common)}(${subject})`;
         for (const s of states) {
             const type = stateTypeName(agg, s);
             const scope = fieldScope(model, subject, [...agg.fields, ...s.fields]);
+            const stateItems = [...integerFields(s.fields, subject), ...items(this.compiler, s.invariants, scope, subject)];
             out.push(
                 ...this.checkFunction(
                     [
@@ -1701,9 +1771,9 @@ export class CheckWriter {
                     s.location,
                     type,
                     { name: subject, type },
-                    namesType([...agg.invariants, ...s.invariants].map((i) => i.name)),
+                    namesType([...commonItems, ...stateItems].map((i) => i.name)),
                     declared && agg.name,
-                    collect(items(this.compiler, s.invariants, scope, subject), ''),
+                    collect(stateItems, ''),
                     commonCall,
                 ),
                 '',
@@ -1717,7 +1787,7 @@ export class CheckWriter {
                 agg.location,
                 agg.name,
                 { name: subject, type: agg.name },
-                namesType(all.map((i) => i.name)),
+                allNames,
                 declared && agg.name,
                 [`switch (${subject}.state) {`, ...states.map((s) => `    case '${s.name}': return ${call(s)};`), '}'],
             ),
@@ -1733,6 +1803,10 @@ export class CheckWriter {
     private kindsAggregate(agg: AggregateModel): string[] {
         const all = aggregateInvariants(agg);
         const subject = subjectName(agg.name);
+        const commonItems = [...integerFields(agg.fields, subject), ...items(this.compiler, agg.invariants, this.selfScope(agg, subject), subject)];
+        const allNames = namesType(
+            [agg, ...agg.states, ...agg.kinds].flatMap((part) => [...integerFieldInvariants(part.fields), ...part.invariants].map((i) => i.name)),
+        );
         const states = agg.states;
         const declared = hasDeclared(all);
         const model = this.env.model;
@@ -1755,26 +1829,28 @@ export class CheckWriter {
                 agg.location,
                 common,
                 { name: subject, type: this.commonSubjectType(agg) },
-                namesType(agg.invariants.map((i) => i.name)),
+                namesType(commonItems.map((i) => i.name)),
                 commonDeclared && agg.name,
-                collect(items(this.compiler, agg.invariants, this.selfScope(agg, subject), subject), ''),
+                collect(commonItems, ''),
             ),
             '',
         );
         const commonCall = commonDeclared ? `${checkWithName(common)}(checks)(${subject})` : `${checkName(common)}(${subject})`;
         const call = (type: string, own: boolean): string =>
             declared && own ? `${checkWithName(type)}(checks)(${subject})` : `${checkName(type)}(${subject})`;
-        for (const k of agg.kinds.filter((x) => x.invariants.length)) {
+        for (const k of agg.kinds.filter((x) => x.invariants.length || hasIntegerFields(x.fields))) {
             const type = kindTypeName(agg, k.name);
+            const scope = fieldScope(model, subject, [...agg.fields, ...k.fields]);
+            const kindItems = [...integerFields(k.fields, subject), ...items(this.compiler, k.invariants, scope, subject)];
             out.push(
                 ...this.checkFunction(
                     [`The invariants of ${agg.name} of kind ${k.name} (the common ones and the kind's) that an aggregate violates, in declaration order.`],
                     k.location,
                     type,
                     { name: subject, type },
-                    namesType([...agg.invariants, ...k.invariants].map((i) => i.name)),
+                    namesType([...commonItems, ...kindItems].map((i) => i.name)),
                     declared && agg.name,
-                    collect(items(this.compiler, k.invariants, fieldScope(model, subject, [...agg.fields, ...k.fields]), subject), ''),
+                    collect(kindItems, ''),
                     commonCall,
                 ),
                 '',
@@ -1782,15 +1858,17 @@ export class CheckWriter {
         }
         for (const s of states) {
             const type = stateTypeName(agg, s);
+            const scope = fieldScope(model, subject, [...agg.fields, ...s.fields]);
+            const stateItems = [...integerFields(s.fields, subject), ...items(this.compiler, s.invariants, scope, subject)];
             out.push(
                 ...this.checkFunction(
                     [`The invariants of ${agg.name} in state ${s.name} (the common ones and the state's) that an aggregate violates, in declaration order.`],
                     s.location,
                     type,
                     { name: subject, type },
-                    namesType([...agg.invariants, ...s.invariants].map((i) => i.name)),
+                    namesType([...commonItems, ...stateItems].map((i) => i.name)),
                     declared && agg.name,
-                    collect(items(this.compiler, s.invariants, fieldScope(model, subject, [...agg.fields, ...s.fields]), subject), ''),
+                    collect(stateItems, ''),
                     commonCall,
                 ),
                 '',
@@ -1800,16 +1878,18 @@ export class CheckWriter {
         const init = states.length
             ? `${states.map((s) => `${subject}.${STATE_TAG} === '${s.name}' ? ${call(stateTypeName(agg, s), true)}`).join(' : ')} : []`
             : commonCall;
-        const kindItems = agg.kinds.flatMap((k) =>
-            items(this.compiler, k.invariants, fieldScope(model, subject, [...agg.fields, ...k.fields]), subject, `${subject}.${KIND_TAG} === '${k.name}'`),
-        );
+        const kindItems = agg.kinds.flatMap((k) => {
+            const guard = `${subject}.${KIND_TAG} === '${k.name}'`;
+            const scope = fieldScope(model, subject, [...agg.fields, ...k.fields]);
+            return [...integerFields(k.fields, subject, guard), ...items(this.compiler, k.invariants, scope, subject, guard)];
+        });
         out.push(
             ...this.checkFunction(
                 [`The invariants of ${agg.name} in its kind${states.length ? ' and state' : ''} that an aggregate violates.`],
                 agg.location,
                 agg.name,
                 { name: subject, type: agg.name },
-                namesType(all.map((i) => i.name)),
+                allNames,
                 declared && agg.name,
                 collect(kindItems, ''),
                 init,

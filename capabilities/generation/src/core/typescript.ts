@@ -34,7 +34,20 @@ import {
     ownFields,
     validStatesFor,
 } from '@domaintrail/modeling';
-import { CheckWriter, equalName, hasEnsuresCheck, primitiveInvariants, quote, type DomainPrimitive } from './checks.js';
+import {
+    aggregateInvariants,
+    CheckWriter,
+    equalName,
+    hasEnsuresCheck,
+    hasIntegerFields,
+    integerFieldInvariants,
+    integerFields,
+    INTEGER_INVARIANT,
+    primitiveInvariantNames,
+    primitiveInvariants,
+    quote,
+    type DomainPrimitive,
+} from './checks.js';
 import { generateTests, type TestsOptions } from './tests.js';
 import {
     AGGREGATE_TYPE,
@@ -877,8 +890,11 @@ const describedLines = (d: Described): string[] => [d.label, d.doc].filter((x): 
 const PERSISTENT_LINE = '@persistent Persisted: storing this event is part of its contract.';
 
 /** JSDoc lines of invariants; one declared without an expression says so. */
-const invariantLines = (invs: readonly InvariantModel[]): string[] =>
+const invariantLines = (invs: readonly Pick<InvariantModel, 'name' | 'source' | 'label'>[]): string[] =>
     invs.map((i) => `@invariant ${i.name}${i.label ? ` (${i.label})` : ''}: ${i.source ?? 'not expressed in the DSL'}`);
+
+const fieldInvariantLines = (part: { fields: readonly FieldModel[]; invariants: readonly InvariantModel[] }): string[] =>
+    invariantLines([...integerFieldInvariants(part.fields), ...part.invariants]);
 
 /**
  * JSDoc line pointing to the DSL declaration a generated declaration comes from, as `dt check` prints it (relative to
@@ -1002,7 +1018,7 @@ class ContextEmitter {
                     break;
                 case 'valueObject':
                 case 'entity':
-                    this.jsdoc([...describedLines(el), ...invariantLines(el.invariants), seeLine(el.location)]);
+                    this.jsdoc([...describedLines(el), ...fieldInvariantLines(el), seeLine(el.location)]);
                     this.iface(el.name, this.fieldSets(el), [], ownFields(el));
                     this.push(this.checks.equality(el));
                     this.push(this.checks.struct(el));
@@ -1081,6 +1097,7 @@ class ContextEmitter {
             'distinct',
             'err',
             'eventContractViolations',
+            'eventList',
             'fromAnyState',
             'isAvailable',
             'ok',
@@ -1216,13 +1233,20 @@ class ContextEmitter {
     private primitive(p: DomainPrimitive): void {
         const base = PRIMITIVES[p.base];
         const invariants = primitiveInvariants(p);
+        const invariantNames = primitiveInvariantNames(p);
         const summary = p.kind === 'id' && !p.label ? [`Identifier of ${p.name}.`] : [];
         const make = `make${p.name}${invariants.some((i) => !i.source) ? 'With' : ''}`;
         const noCast = `Make it with \`${make}\`; never \`as ${p.name}\` (see dt guide lint).`;
-        this.jsdoc([...describedLines(p), ...summary, ...invariantLines(invariants), noCast, seeLine(p.location)]);
+        this.jsdoc([
+            ...describedLines(p),
+            ...summary,
+            ...invariantLines(p.base === 'Int' ? [INTEGER_INVARIANT, ...invariants] : invariants),
+            noCast,
+            seeLine(p.location),
+        ]);
         this.line(`export type ${p.name} = ${base} & { readonly __domain: '${p.id}' };`);
         this.out.push('');
-        if (invariants.length === 0) {
+        if (invariantNames.length === 0) {
             this.jsdoc([`Creates a ${p.name}. It has no invariants, so creation cannot fail.`, seeLine(p.location)]);
             this.line(`export type ${makeTypeName(p)} = (value: ${base}) => ${p.name};`);
             this.push(this.checks.primitive(p));
@@ -1233,7 +1257,7 @@ class ContextEmitter {
         this.line(`    readonly type: '${this.ctx}.${invalidTypeName(p)}';`);
         this.line(`    readonly value: ${base};`);
         this.line(`    /** The violated invariant. */`);
-        this.line(`    readonly invariant: ${invariants.map((i) => `'${i.name}'`).join(' | ')};`);
+        this.line(`    readonly invariant: ${invariantNames.map((name) => `'${name}'`).join(' | ')};`);
         this.line('}');
         this.out.push('');
         this.jsdoc([
@@ -1289,7 +1313,7 @@ class ContextEmitter {
         this.line(`export type ${u.name} =`);
         variants.forEach((v, i) => {
             const end = i === variants.length - 1 ? ';' : '';
-            const doc = [...describedLines(v), ...invariantLines(v.invariants)].flatMap((l) => comment(l).split('\n'));
+            const doc = [...describedLines(v), ...fieldInvariantLines(v)].flatMap((l) => comment(l).split('\n'));
             if (doc.length === 1) this.line(`    /** ${doc[0]} */`);
             else if (doc.length > 1) this.out.push('    /**', ...doc.map((l) => `     * ${l}`.trimEnd()), '     */');
             const head = `readonly ${tag}: '${v.name}';`;
@@ -1307,18 +1331,18 @@ class ContextEmitter {
         const states = agg.states;
         if (agg.kinds.length) this.kindTypes(agg);
         else if (states.length === 0) {
-            this.jsdoc([...describedLines(agg), ...invariantLines(agg.invariants), seeLine(agg.location)]);
+            this.jsdoc([...describedLines(agg), ...fieldInvariantLines(agg), seeLine(agg.location)]);
             this.iface(agg.name, this.fieldSets(agg), [], ownFields(agg));
         } else {
             this.jsdoc([
                 `Fields shared by every state of ${agg.label ? `${agg.label} (${agg.name})` : agg.name}.`,
-                ...invariantLines(agg.invariants),
+                ...fieldInvariantLines(agg),
                 seeLine(agg.location),
             ]);
             this.iface(commonTypeName(agg), this.fieldSets(agg), [], ownFields(agg));
             for (const s of states) {
                 this.out.push('');
-                this.jsdoc([...describedLines(s), ...invariantLines(s.invariants), seeLine(s.location)]);
+                this.jsdoc([...describedLines(s), ...fieldInvariantLines(s), seeLine(s.location)]);
                 this.iface(stateTypeName(agg, s), [commonTypeName(agg)], [`readonly ${STATE_TAG}: '${s.name}';`], s.fields);
             }
             this.out.push('');
@@ -1380,6 +1404,10 @@ class ContextEmitter {
                 return `{ readonly command: ${quote(c.name)}; ${c.factory ? '' : `readonly before: ${agg.name}; `}readonly params: ${c.params.length ? paramsTypeName(agg, c) : '{}'}; readonly result: ReturnType<${resultType}> }`;
             })
             .join(' | ');
+        const invariantModels = aggregateInvariants(agg);
+        const integerInvariants = [agg, ...agg.states, ...agg.kinds].flatMap((part) => integerFieldInvariants(part.fields));
+        const hasInvariants = invariantModels.length > 0 || integerInvariants.length > 0;
+        const declaredInvariants = invariantModels.some((i) => !i.expr);
         const checks = agg.commands.flatMap((c) => {
             const stem = commandStem(agg, c);
             const reqs: (RequirementModel & { requirementKind?: string })[] = c.legacy
@@ -1403,6 +1431,14 @@ class ContextEmitter {
                     `    if (!${canName(agg, c)}(t.before)) { if (!t.result.ok && (${availabilityErrors.map((type) => `transitionErrorType(t.result) === ${type}`).join(' || ')})) return result(); invalid('availability', ${quote(c.name)}, ${quote(`before is a source for ${agg.name}.${c.name}`)}, t.before); }`,
                 );
             }
+            const parameterChecks = integerFields(c.params, 't.params');
+            if (parameterChecks.length) bodies.push('    const violationsBeforeParams = violations.length;');
+            for (const check of parameterChecks) {
+                bodies.push(
+                    `    if (${check.violated}) invalid('requires', ${quote(`${c.id}:params:${check.name}`)}, 'Int parameter contains only integers', t.params.${check.field}, ${quote(check.source)});`,
+                );
+            }
+            if (parameterChecks.length) bodies.push('    if (violations.length > violationsBeforeParams) return result();');
             if (reqs.length) {
                 const fn = external ? requiresWithName(stem) : requiresCheckName(stem);
                 const callArgs = [!c.factory ? 't.before' : '', c.params.length ? 't.params' : ''].filter(Boolean).join(', ');
@@ -1560,11 +1596,9 @@ class ContextEmitter {
                     success.push('}');
                 });
             }
-            const invariantModels = [...agg.invariants, ...agg.states.flatMap((s) => s.invariants), ...agg.kinds.flatMap((k) => k.invariants)];
-            if (invariantModels.length) {
-                const hasDeclared = invariantModels.some((i) => !i.expr);
+            if (hasInvariants) {
                 success.push(`{ const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) {`);
-                const fn = hasDeclared ? `check${agg.name}With(checks.invariants)(made.aggregate)` : `check${agg.name}(made.aggregate)`;
+                const fn = declaredInvariants ? `check${agg.name}With(checks.invariants)(made.aggregate)` : `check${agg.name}(made.aggregate)`;
                 success.push(`  const invariantFailures = ${fn};`);
                 success.push(
                     `  if (invariantFailures.length) for (const id of invariantFailures) invalid('invariant', ${quote(`${agg.id}:invariant:`)} + id, 'invariant holds', id, invariantSources[id] ?? id);`,
@@ -1623,6 +1657,28 @@ class ContextEmitter {
                     success.push('}');
                 }
             }
+            const emitted = [...new Set([...c.emits, ...eventOutcomes.flatMap((o) => o.emits)].map((e) => e.event))];
+            const integerEvents = emitted.flatMap((id) => {
+                const event = elementOf(this.model, id);
+                return event?.kind === 'event' && hasIntegerFields(event.fields) ? [event] : [];
+            });
+            if (integerEvents.length) {
+                const events = emitted.map((id) => this.ref(id)).join(' | ');
+                const arrayElement = emitted.length === 1 ? events : `(${events})`;
+                success.push(`for (const made of Object.values(t.result.value)) { if (made === undefined) continue;`);
+                success.push(`    const events: Readonly<Record<string, ${events} | readonly ${arrayElement}[] | undefined>> = made.events;`);
+                success.push('    for (const event of eventList(events)) {');
+                for (const event of integerEvents) {
+                    success.push(`        if (event.type === ${quote(event.id)}) {`);
+                    for (const check of integerFields(event.fields, 'event')) {
+                        success.push(
+                            `            if (${check.violated}) invalid('events', ${quote(`${c.id}:emits:${event.id}:${check.name}`)}, 'Int event field contains only integers', event.${check.field}, ${quote(check.source)});`,
+                        );
+                    }
+                    success.push('        }');
+                }
+                success.push('    }', '}');
+            }
             bodies.push(...success);
             bodies.push('return result();');
             return [`        case ${quote(c.name)}: {`, ...bodies.map((x) => `            ${x}`), '        }'];
@@ -1638,9 +1694,6 @@ class ContextEmitter {
             (c) =>
                 !c.legacy &&
                 [...c.outcomes, ...agg.kinds.flatMap((k) => kindCase(agg, k.name, c.name)?.outcomes ?? [])].some((o) => o.select?.kind === 'external'),
-        );
-        const declaredInvariants = [...agg.invariants, ...agg.states.flatMap((s) => s.invariants), ...agg.kinds.flatMap((k) => k.invariants)].some(
-            (i) => !i.expr,
         );
         const checksProperties = [
             ...(externalRequirements.length
@@ -1669,9 +1722,7 @@ class ContextEmitter {
         });
         const uniqueEntries = (entries: readonly string[]): string[] => [...new Set(entries)];
         const invariantEntries = uniqueEntries(
-            [...agg.invariants, ...agg.states.flatMap((s) => s.invariants), ...agg.kinds.flatMap((k) => k.invariants)].map(
-                (i) => `${quote(i.name)}: ${sourceExpression(i.source ?? i.name)}`,
-            ),
+            [...integerInvariants, ...invariantModels].map((i) => `${quote(i.name)}: ${sourceExpression(i.source ?? i.name)}`),
         );
         this.line(`    const violations: TransitionViolation[] = [];`);
         this.line(`    const commandSites = { ${commandSites} };`);
@@ -1851,25 +1902,20 @@ class ContextEmitter {
     private kindTypes(agg: AggregateModel): void {
         const states = agg.states;
         const title = agg.label ? `${agg.label} (${agg.name})` : agg.name;
-        this.jsdoc([`Fields shared by every kind${states.length ? ' and state' : ''} of ${title}.`, ...invariantLines(agg.invariants), seeLine(agg.location)]);
+        this.jsdoc([`Fields shared by every kind${states.length ? ' and state' : ''} of ${title}.`, ...fieldInvariantLines(agg), seeLine(agg.location)]);
         this.iface(commonTypeName(agg), this.fieldSets(agg), [], ownFields(agg));
         for (const k of agg.kinds) {
             const kindTag = `readonly ${KIND_TAG}: '${k.name}';`;
             if (!states.length) {
                 this.out.push('');
-                this.jsdoc([...describedLines(k), ...invariantLines(k.invariants), seeLine(k.location)]);
+                this.jsdoc([...describedLines(k), ...fieldInvariantLines(k), seeLine(k.location)]);
                 this.iface(kindTypeName(agg, k.name), [commonTypeName(agg)], [kindTag], k.fields);
                 continue;
             }
             const valid = states.filter((s) => validStatesFor(agg, k.name).includes(s.name));
             for (const s of valid) {
                 this.out.push('');
-                this.jsdoc([
-                    `${k.label ?? k.name} in ${s.label ?? s.name}.`,
-                    ...invariantLines(k.invariants),
-                    ...invariantLines(s.invariants),
-                    seeLine(s.location),
-                ]);
+                this.jsdoc([`${k.label ?? k.name} in ${s.label ?? s.name}.`, ...fieldInvariantLines(k), ...fieldInvariantLines(s), seeLine(s.location)]);
                 this.iface(
                     this.pairType(agg, k.name, s.name),
                     [commonTypeName(agg)],
