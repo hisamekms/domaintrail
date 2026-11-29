@@ -17,6 +17,25 @@ let dir: string;
 let run: { code: number; lines: string[] };
 const written: Record<string, string> = {};
 
+function modelEnsuresIds(source: string, command: string): string[] {
+    const start = source.indexOf(`${command}: { create:`);
+    const end = source.indexOf(' params:', start);
+    const commandSource = start < 0 || end < 0 ? '' : source.slice(start, end);
+    const checkStart = commandSource.lastIndexOf('checkIds:');
+    const match = /ensures: \[([^\]]*)\]/.exec(commandSource.slice(checkStart));
+    if (!match) throw new Error(`No generated ensures metadata for ${command}`);
+    return [...match[1]!.matchAll(/'([^']+)'/g)].map((entry) => entry[1]!);
+}
+
+function validatorEnsuresIds(source: string, command: string, aggregate: string): string[] {
+    const commandType = command[0]!.toUpperCase() + command.slice(1);
+    const start = source.indexOf(`export function check${commandType}${aggregate}Ensures(`);
+    if (start < 0) throw new Error(`No generated postcondition checker for ${aggregate}.${command}`);
+    const end = source.indexOf(' {', start);
+    const match = /Postcondition<([\s\S]*?)>\s*\|\s*undefined/.exec(source.slice(start, end));
+    return match ? [...match[1]!.matchAll(/'([^']+)'/g)].map((entry) => entry[1]!) : [];
+}
+
 beforeAll(async () => {
     dir = await tempCopyOfExamples();
     const lines: string[] = [];
@@ -44,12 +63,25 @@ describe('dt generate ts of examples/shop', () => {
     });
 
     test('emits the relational model spec for Order with typed command parameters', () => {
-        expect(written['generated/domain/tests/Sales.ts']).toContain(
+        const sales = written['generated/domain/tests/Sales.ts']!;
+        expect(sales).toContain(
             `export const OrderModelSpec: testing.ModelBasedSpec<Sales.Order, Sales.Order['id'], ReturnType<typeof Sales.validateOrderTransition>, { place: Sales.PlaceOrderParams; addItem: Sales.AddItemOrderParams; confirm: Sales.ConfirmOrderParams; cancel: Sales.CancelOrderParams; changeNote: Sales.ChangeNoteOrderParams }, NonNullable<Parameters<typeof Sales.validateOrderTransition>[1]>, Sales.OrderTransition> = {`,
         );
-        expect(written['generated/domain/tests/Sales.ts']).toContain(
-            `commands: { place: { create: true, params: arbitraries().PlaceOrderParams, available: (aggregate) => aggregate === undefined, idFromParams: (params: Sales.PlaceOrderParams) => params.id, }, addItem: { create: false, params: arbitraries().AddItemOrderParams, available: (aggregate) => aggregate !== undefined && Sales.canAddItemOrder(aggregate), requires: (aggregate, params, _checks) => aggregate === undefined || !Sales.canAddItemOrder(aggregate) ? undefined : Sales.checkAddItemOrderRequires(aggregate, params), },`,
+        expect(sales).toContain(
+            `addItem: { create: false, kind: 'transition', sourceStates: ['Draft'], outcomes: [{ name: 'Draft', targetState: 'Draft', sourceStates: ['Draft'], checkIds: { requires: ['Sales.Order:addItem:requires:newSku', 'Sales.Order:addItem:requires:sameCurrency'], ensures: ['Sales.Order:addItem.changes.`,
         );
-        expect(written['generated/domain/tests/Sales.ts']).toContain('checksRequired: false,');
+        expect(sales).toContain(`states: ['Draft', 'Confirmed', 'Cancelled'],`);
+        expect(sales).toContain(`Sales.Order:addItem:requires:newSku`);
+        expect(sales).toContain(`Sales.Order:confirm:requires:hasItems`);
+        expect(sales).toContain(`Sales.Order:cancel.ensures`);
+        expect(sales).toContain(`Sales.Order:invariant:hasItems`);
+        expect(sales).toContain(
+            `kind: 'transition', sourceStates: ['Draft', 'Confirmed'], outcomes: [{ name: 'Cancelled', targetState: 'Cancelled', sourceStates: ['Draft', 'Confirmed'], checkIds: { requires: ['Sales.Order:cancel:requires:noteForOther'], ensures: [`,
+        );
+        expect(sales).toContain('checksRequired: false,');
+        const domain = written['generated/domain/Sales.ts']!;
+        for (const command of ['place', 'addItem', 'confirm', 'cancel', 'changeNote']) {
+            expect(modelEnsuresIds(sales, command).sort()).toEqual(validatorEnsuresIds(domain, command, 'Order').sort());
+        }
     });
 });

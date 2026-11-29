@@ -29,6 +29,10 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 - A command's generated function type is now `<Command><Aggregate>Command` (for example, `DraftRotationCommand`) so a
   command may share a state's or kind's name. Derived names such as `<Command><Aggregate>Params` and
   `<Command><Aggregate>Decision` are unchanged.
+- `modelBased(spec, adapter, options)` returns `Promise<ModelBasedReport>`, with a report for each property that ran
+  (`sequences` and `rejections`) and merged coverage. Generated `<Aggregate>ModelSpec`s now include state names,
+  optional `kindOf` for aggregates with kinds, and per-command source, outcome, and check metadata. Regenerate generated
+  tests with `dt generate ts` after upgrading.
 - M011 no longer reports a command named like a state or a kind of its aggregate (`command draft` beside `state Draft`,
   `command pilot` beside `kind Pilot`).
 - In generated contract tests, the slot for a command's requirements without an expression is keyed by the command type
@@ -110,6 +114,23 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Added
 
+- Model-based aggregate tests use generated specs and an adapter to exercise implementations. The `sequences` property
+  runs reachable command sequences; `rejections` injects an invalid command into a generated prefix. Both properties
+  shrink variable-length command descriptors, report the property seed and replay path in `ModelBasedError.mbt`, and
+  accept `{ property, seed, path }` to replay a failure. `weights` controls command selection and weight `0` disables
+  a command. `endOnFailure: true` skips shrinking for kill-only checks and reports the first failing case. Run details
+  report successful transition steps and how often availability or requirements rejected candidates.
+- Coverage in `ModelBasedReport` distinguishes `verified`, `failed`, `unverified`, and `unreachable` transitions,
+  outcomes, and stable check IDs. Requires checks count held and enforced evidence; outcome checks count evaluation for
+  the observed branch, choices count when evaluated for a declared outcome, and invariants count on resulting
+  aggregates. Reachability starts at create outcome targets. `formatCoverage(report)` formats a status/kind/ID/source
+  table, and `coverage: { file }` writes JSON. A failing run attaches coverage to `ModelBasedError.mbt` and adds a
+  coverage-file write failure as a note; a successful run's file write failure is a plain error naming the file.
+- The shop Order model adapter is a worked application-level example: it calls the real use cases, in-memory
+  repositories, and event store, then observes repository snapshots and newly published events. The harness can only
+  detect stray changes to IDs it knows; the generated validator does not currently verify the `command` and `state`
+  fields of a `CommandUnavailable` result. See `dt guide model-based`.
+
 - `dt migrate domain [files...] [--dry-run]` rewrites `.dt` files to the new syntax: `and` → `&&`, `or` → `||`,
   `not x` → `!x`, and `p implies q` → `!(p) || q`, with parentheses only where the meaning needs them. Comments and
   layout stay, and a second run changes nothing. It also rewrites `count(xs)` and `length(s)` to `.length`,
@@ -144,6 +165,7 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Upgrading
 
+- Regenerate generated TypeScript and contract tests with `dt generate ts` to refresh the model specs and their metadata.
 - **Bound command constructors (ADR 0046):** regenerate TypeScript and replace generic runtime calls with the
   command-specific constructor. Move requirement logic out of handlers; supply only external predicates and
   unbuildable error payloads through required `extras.checks` / `extras.rejects`. Postconditions now run automatically.

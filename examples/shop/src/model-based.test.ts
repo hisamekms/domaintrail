@@ -5,6 +5,7 @@ import { ModelBasedError, modelBased, pureAdapter, type ModelAdapter, type Model
 import { Sales } from '../generated/domain/index.js';
 import { err } from '../generated/domain/_runtime.js';
 import { Sales as SalesTests } from '../generated/domain/tests/index.js';
+import { customerCommands } from './domain/customer-commands.js';
 import { orderCommands } from './domain/order-commands.js';
 
 type Order = Sales.Order;
@@ -116,7 +117,7 @@ function adapter(
     };
 }
 
-async function expectMbtFailure(run: () => Promise<void>, kind: string): Promise<ModelBasedError> {
+async function expectMbtFailure(run: () => Promise<unknown>, kind: string): Promise<ModelBasedError> {
     let failure: unknown;
     try {
         await run();
@@ -212,6 +213,13 @@ describe('generated Order model against bound decisions', () => {
         expect(rejectionDetails.propertyB.pre).toBeGreaterThan(0);
         expect(rejectionDetails.propertyB.pre + rejectionDetails.propertyB.skipped).toBe(rejectionDetails.propertyB.attempts);
         expect(rejectionDetails.propertyB.preRatio).toBeGreaterThan(0);
+    });
+
+    test('stateless Customer specs use the actual aggregate result key for outcomes', async () => {
+        const report = await modelBased(SalesTests.CustomerModelSpec, pureAdapter(customerCommands, SalesTests.CustomerModelSpec), { property: 'sequences' });
+        expect(report.coverage.filter((item) => item.kind === 'transition')).not.toHaveLength(0);
+        expect(report.coverage.filter((item) => item.kind === 'transition' && item.status !== 'verified')).toEqual([]);
+        expect(report.coverage.some((item) => item.id === 'register:create->Customer:*' && item.status === 'verified')).toBe(true);
     });
 
     test('an in-memory store adapter passes end to end', async () => {
@@ -853,6 +861,7 @@ describe('generated Order model against bound decisions', () => {
                             {
                                 property: 'rejections',
                                 seed,
+                                endOnFailure: true,
                                 ...(deepCase
                                     ? { runs: name.startsWith('addItem when Confirmed') ? 100 : 20, maxCommands: 30 }
                                     : { runs: runs ?? 20, maxCommands: 12 }),

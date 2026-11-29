@@ -1,0 +1,9 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`model-based coverage formats coverage as a stable text table 1`] = `
+"status | kind | id | source
+verified | transition | finish:A->B:B | finish from A -> B (B)
+unverified (held only) | check | Check:finish:requires:allowed | finish requires allowed
+unverified (evaluated 1) | check | Check:finish:ensures:allowed | finish ensures allowed
+unreachable | check | Check:ghost | impossible ensures"
+`;
