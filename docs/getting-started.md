@@ -34,20 +34,35 @@ model something. The rest of the page walks through by hand what the agent does,
 
 On a new project, run `npx dt init --apply`: it writes the `## DomainTrail` section to `AGENTS.md` and a `CLAUDE.md`
 containing `@AGENTS.md`. If either file exists already, init prints what to add without overwriting it. The generated
-section is the baseline below; keep these topic references with it when adapting the instructions for your project.
+section below is a starting point you can adapt to your project.
 
 ```markdown
 ## DomainTrail
 
-- The `.dt` model is the source of truth; never edit generated files.
-- Read `npx dt guide app-layer`, `npx dt guide pure`, `npx dt guide verified`, `npx dt guide decide`, and `npx dt guide your-code` before implementing application code.
-- Keep model rules in the model; do not copy their conditions or thresholds into the application.
-- Run `npx dt check`, `npx dt generate ts`, and the generated contract and model-based tests after changes.
+The `.dt` model is the source of truth for states, commands, requirements, events and policies. Generated TypeScript
+comes from it and is never edited by hand.
+
+The loop for a change:
+1. Read the relevant `.dt` files and the hand-written code the change touches.
+2. Change the model first when the change is about states, transitions, requirements, events or policies.
+3. `npx dt fmt`, then `npx dt check` until it reports no errors.
+4. `npx dt generate ts`. After the first generation it lists the exports each context gained and lost; use those
+   names instead of reading the generated files.
+5. Update the hand-written code until the type check passes: the compiler points at the handlers, policies and views whose
+   types the model change affects; the tests catch the rest. Then run the tests (read only the failures).
+
+Saving effort:
+- `npx dt guide` prints a short quick reference. Read one topic only when you need it (`npx dt guide <topic>`, or
+  `npx dt guide <code>` for an error such as `M028`).
+- Do not read generated files in full; search them for the name you need.
+- Copy the patterns of the existing hand-written code.
+
+Keep the model's rules in the model: do not copy thresholds or state checks into the application; use the generated
+decisions and `can…` helpers.
 ```
 
-`dt guide` prints a quick reference of about one screen — the loop, the DSL at a glance, the commands — and the list
-of topics, so the agent reads the details of one topic when it needs them, not the whole guide. `dt --help` also
-points agents to it.
+`dt guide` prints a quick reference with the workflow, DSL overview and commands, followed by the topic list.
+The agent can look up a topic or diagnostic code as needed. `dt --help` points agents to the guide.
 
 ### Start a session
 

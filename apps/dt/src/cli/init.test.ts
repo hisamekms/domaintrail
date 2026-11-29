@@ -49,7 +49,12 @@ describe('AI-first init', () => {
         });
         const instructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
         expect(instructions).toContain('The `.dt` model is the source of truth');
-        expect(instructions).toContain('npx dt guide app-layer');
+        expect(instructions).toContain('`npx dt fmt`, then `npx dt check`');
+        expect(instructions).toContain('`npx dt generate ts`. After the first generation it lists the exports each context gained and lost');
+        expect(instructions).toContain('`npx dt guide <topic>`');
+        expect(instructions).toContain('`npx dt guide <code>`');
+        expect(instructions).toContain('Do not read generated files in full; search them for the name you need.');
+        expect(instructions).not.toContain('npx dt guide app-layer');
         expect(await readFile(path.join(root, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n');
         const again = await run(root, '--apply');
         expect(again.code).toBe(0);
@@ -61,13 +66,14 @@ describe('AI-first init', () => {
         const root = await workspace();
         const existing = '# Project instructions\n\nKeep this text.\n';
         await writeFile(path.join(root, file), existing);
+        const guidance = 'The loop for a change:';
         const out: string[] = [];
         const code = await runCli(['-r', root, 'init'], { out: (s) => out.push(s), err: () => undefined }, cliDeps());
         expect(code).toBe(0);
         if (file === 'AGENTS.md') expect(out.join('\n')).toContain('Add this line to CLAUDE.md:\n@AGENTS.md');
         else {
             expect(out.join('\n')).toContain('Add this section to AGENTS.md:');
-            expect(out.join('\n')).toContain('npx dt guide app-layer');
+            expect(out.join('\n')).toContain(guidance);
             expect(out.join('\n')).toContain('Add this line to CLAUDE.md:\n@AGENTS.md');
         }
 
@@ -80,7 +86,7 @@ describe('AI-first init', () => {
                     file === 'AGENTS.md'
                         ? [{ path: 'CLAUDE.md', content: '@AGENTS.md\n' }]
                         : [
-                              { path: 'AGENTS.md', content: expect.stringContaining('npx dt guide app-layer') },
+                              { path: 'AGENTS.md', content: expect.stringContaining(guidance) },
                               { path: 'CLAUDE.md', content: '@AGENTS.md\n' },
                           ],
             },

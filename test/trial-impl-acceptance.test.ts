@@ -78,7 +78,7 @@ test('remeasure context (c) dry run stages built dt init guidance and passes the
         expect(dryRun.exitCode, dryRun.stdout.toString() + dryRun.stderr.toString()).toBe(0);
         for (const attempt of run.schedule) {
             const work = resolve(runDir, 'attempts', attempt.id, 'work');
-            expect(await readFile(resolve(work, 'AGENTS.md'), 'utf8')).toContain('dt guide app-layer');
+            expect(await readFile(resolve(work, 'AGENTS.md'), 'utf8')).toContain('The loop for a change');
             if (attempt.family === 'Claude') expect(await readFile(resolve(work, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n');
             else
                 expect(

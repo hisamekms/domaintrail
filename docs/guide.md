@@ -192,8 +192,10 @@ This is a convention, not a rule: `check` neither requires nor warns about any l
 configurations and source files; `dt init --apply` creates `domaintrail.jsonc` only for a new single-package project
 without an existing model. In a monorepo, settle ownership, then edit the configuration using `dt guide output-dirs`.
 For that new project it also creates an `AGENTS.md` with DomainTrail guidance and a one-line `CLAUDE.md` containing
-`@AGENTS.md`. If either instruction file already exists, init leaves it untouched and prints the section or reference
-line to add; it never overwrites either file.
+`@AGENTS.md`. The guidance walks the agent through editing the model, running `dt fmt` and `dt check`, regenerating
+TypeScript, then updating and testing the hand-written code. It tells agents to use the export change summary and
+search generated files by name, and to consult a guide topic or diagnostic code as needed. If either instruction file
+already exists, init leaves it untouched and prints the section or reference line to add.
 
 <!-- topic: dsl -->
 ## DSL
