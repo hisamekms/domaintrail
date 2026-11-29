@@ -1,5 +1,5 @@
 // Harness for the DomainTrail implementation trial packet.
-// Usage: bun scripts/trial-impl/run.ts init <run-dir> --phase pilot [--seed N]
+// Usage: bun scripts/trial-impl/run.ts init <run-dir> --phase pilot|remeasure [--seed N] [--build-dir DIR]
 //        bun scripts/trial-impl/run.ts run <run-dir> [--only ID] [--dry-run-reference]
 //        bun scripts/trial-impl/run.ts status <run-dir>
 import { createHash, randomUUID } from 'node:crypto';
@@ -30,15 +30,17 @@ const MODELS = {
     },
 } as const;
 type Family = keyof typeof MODELS;
-type Arm = 'a' | 'b';
+type Arm = 'a' | 'b' | 'c';
+type Phase = 'pilot' | 'remeasure';
 type Scheduled = { id: string; arm: Arm; family: Family; attempt_number: number; order: number };
 type Run = {
     run_id: string;
-    phase: 'pilot';
+    phase: Phase;
     created_at: string;
     seed: number;
     build: { commit: string; sha256: string; cli: string; typecheck: string; typescript_version: string };
     packet: { version: string; sha256: string; files: Record<string, string> };
+    context_c?: { claude_file: 'CLAUDE.md'; claude_content: '@AGENTS.md\n' };
     prompt: { version: string; sha256: string; common: string; arm_b_addendum: string };
     models: typeof MODELS;
     schedule: Scheduled[];
@@ -155,8 +157,19 @@ function shuffle<T>(values: T[], rnd: () => number): T[] {
     return values;
 }
 
-function schedule(seed: number): Scheduled[] {
+function schedule(seed: number, phase: Phase): Scheduled[] {
     const rows: Omit<Scheduled, 'order' | 'id'>[] = [];
+    if (phase === 'remeasure') {
+        for (const family of ['Claude', 'Codex'] as const) {
+            const count = family === 'Claude' ? 1 : 2;
+            for (let i = 1; i <= count; i++) rows.push({ arm: 'c', family, attempt_number: i });
+        }
+        return shuffle(rows, random(seed)).map((row, i) => ({
+            ...row,
+            order: i + 1,
+            id: `remeasure-c-${row.family.toLowerCase()}-${String(row.attempt_number).padStart(2, '0')}`,
+        }));
+    }
     for (const arm of ['a', 'b'] as const) {
         const counts = arm === 'a' ? { Claude: 2, Codex: 1 } : { Claude: 1, Codex: 2 };
         for (const family of ['Claude', 'Codex'] as const) {
@@ -170,7 +183,7 @@ function schedule(seed: number): Scheduled[] {
     }));
 }
 
-async function init(dirArg: string, seedArg?: string, allowDirty = false): Promise<void> {
+async function init(dirArg: string, phase: Phase, seedArg?: string, allowDirty = false, build = true, buildDirArg?: string): Promise<void> {
     const dir = path.resolve(dirArg);
     if (within(dir, REPO)) throw new Error(`run directory must be outside every repository: ${dir}`);
     const repository = await repositoryAncestor(dir);
@@ -184,8 +197,18 @@ async function init(dirArg: string, seedArg?: string, allowDirty = false): Promi
     if (dirty.exitCode !== 0) throw new Error('could not inspect packet working tree');
     if (dirty.stdout.toString().trim() && !allowDirty) throw new Error('packet tree is dirty; pass --allow-dirty to freeze these changes');
     if (await stat(path.join(dir, 'run.json')).catch(() => undefined)) throw new Error(`${dir} already contains a run`);
-    await $`bun run build`.cwd(REPO).quiet();
-    const cli = path.join(DIST, 'dt.js');
+    const buildDir = buildDirArg ? path.resolve(buildDirArg) : DIST;
+    if (buildDirArg && within(buildDir, REPO)) throw new Error(`build directory must be outside the repository: ${buildDir}`);
+    if (build && buildDirArg) {
+        const proc = Bun.spawnSync(['bun', 'run', 'build'], {
+            cwd: REPO,
+            env: { ...process.env, DOMAINTRAIL_BUILD_OUT: buildDir },
+            stdout: 'pipe',
+            stderr: 'pipe',
+        });
+        if (proc.exitCode !== 0) throw new Error(`build failed: ${proc.stdout.toString()}${proc.stderr.toString()}`);
+    } else if (build) await $`bun run build`.cwd(REPO).quiet();
+    const cli = path.join(buildDir, 'dt.js');
     if (!(await stat(cli).catch(() => undefined))) throw new Error(`build the CLI first; missing ${cli}`);
     const nativePackage = `typescript-${process.platform}-${process.arch}`;
     const nativeStore = (await readdir(path.join(REPO, 'node_modules/.bun'))).find((name) => name.startsWith(`@typescript+${nativePackage}@`));
@@ -198,7 +221,7 @@ async function init(dirArg: string, seedArg?: string, allowDirty = false): Promi
     const seed = Number(seedArg ?? Math.floor(Math.random() * 1_000_000_000));
     if (!Number.isSafeInteger(seed) || seed < 0) throw new Error('--seed must be a nonnegative integer');
     await mkdir(path.join(dir, 'build'), { recursive: true });
-    await cp(DIST, path.join(dir, 'build/dist'), { recursive: true });
+    await cp(buildDir, path.join(dir, 'build/dist'), { recursive: true });
     await stageRuntimeDependencies(path.join(dir, 'build'));
     await mkdir(path.dirname(typecheckDir), { recursive: true });
     await cp(typecheckSource, typecheckDir, { recursive: true });
@@ -221,8 +244,8 @@ async function init(dirArg: string, seedArg?: string, allowDirty = false): Promi
     };
     const prompt = { ...promptText, sha256: sha256(JSON.stringify(promptText)) };
     const run: Run = {
-        run_id: `pilot-${new Date().toISOString().slice(0, 10)}-${randomUUID().slice(0, 8)}`,
-        phase: 'pilot',
+        run_id: `${phase}-${new Date().toISOString().slice(0, 10)}-${randomUUID().slice(0, 8)}`,
+        phase,
         created_at: new Date().toISOString(),
         seed,
         build: {
@@ -235,9 +258,10 @@ async function init(dirArg: string, seedArg?: string, allowDirty = false): Promi
             typescript_version: '7.0.2',
         },
         packet: { version: '1', sha256: packetDigest, files: packetHashes },
+        ...(phase === 'remeasure' && { context_c: { claude_file: 'CLAUDE.md', claude_content: '@AGENTS.md\n' } }),
         prompt,
         models: MODELS,
-        schedule: schedule(seed),
+        schedule: schedule(seed, phase),
     };
     await mkdir(path.join(dir, 'packet'), { recursive: true });
     for (const name of ['REQUIREMENTS.md', 'ports.ts', 'app.ts']) await copyFile(path.join(PACKET, name), path.join(dir, 'packet', name));
@@ -253,7 +277,7 @@ function promptFor(run: Run, attempt: Scheduled): string {
 async function prepareWork(work: string, packet: string, run: Run, attempt: Scheduled): Promise<void> {
     await mkdir(work, { recursive: true });
     for (const name of ['REQUIREMENTS.md', 'ports.ts', 'app.ts']) await copyFile(path.join(packet, name), path.join(work, name));
-    if (attempt.arm === 'b') await cp(path.join(packet, 'model'), path.join(work, 'model'), { recursive: true });
+    if (attempt.arm !== 'a') await cp(path.join(packet, 'model'), path.join(work, 'model'), { recursive: true });
     await writeFile(
         path.join(work, 'package.json'),
         `${JSON.stringify(
@@ -290,6 +314,36 @@ async function installReference(work: string, arm: Arm): Promise<void> {
             const text = (await readFile(path.join(ref, name), 'utf8')).replaceAll("'../model/", "'./model/").replaceAll("'../ports'", "'./ports'");
             await writeFile(path.join(work, name), text);
         }
+    }
+}
+
+/** Generate the instruction file with this run's frozen CLI build, then place it at the context (c) work root. */
+async function installBuiltAgentInstructions(work: string, harness: string, run: Run, claudeAttempt: boolean): Promise<void> {
+    const source = path.join(harness, 'init-guidance');
+    await mkdir(source, { recursive: true });
+    const env = {
+        ...process.env,
+        DOMAINTRAIL_STATE_DIR: path.join(harness, 'init-state'),
+        XDG_CACHE_HOME: path.join(harness, 'init-cache'),
+        BUN_INSTALL_CACHE_DIR: path.join(harness, 'init-bun'),
+        TMPDIR: path.join(harness, 'init-tmp'),
+    };
+    await Promise.all([env.DOMAINTRAIL_STATE_DIR, env.XDG_CACHE_HOME, env.BUN_INSTALL_CACHE_DIR, env.TMPDIR].map((dir) => mkdir(dir, { recursive: true })));
+    const proc = Bun.spawnSync(['node', run.build.cli, '-r', source, 'init', '--apply', '--format', 'json'], {
+        cwd: source,
+        env,
+        stdout: 'pipe',
+        stderr: 'pipe',
+    });
+    if (proc.exitCode !== 0) throw new Error(`built dt init failed: ${proc.stdout.toString()}${proc.stderr.toString()}`);
+    const plan: unknown = JSON.parse(proc.stdout.toString());
+    if (typeof plan !== 'object' || plan === null || Reflect.get(plan, 'applied') !== true)
+        throw new Error('built dt init did not create the context (c) guidance');
+    await copyFile(path.join(source, 'AGENTS.md'), path.join(work, 'AGENTS.md'));
+    if (claudeAttempt) {
+        const claude = await readFile(path.join(source, 'CLAUDE.md'), 'utf8');
+        if (claude !== run.context_c?.claude_content) throw new Error('built dt init CLAUDE.md does not match the frozen context (c) record');
+        await copyFile(path.join(source, 'CLAUDE.md'), path.join(work, 'CLAUDE.md'));
     }
 }
 
@@ -447,6 +501,7 @@ async function runOne(dir: string, run: Run, attempt: Scheduled, dryRun: boolean
     await mkdir(path.join(harness, 'bin'), { recursive: true });
     const shim = `#!/bin/sh\nexec node '${run.build.cli.replaceAll("'", "'\\''")}' "$@"\n`;
     await writeFile(path.join(harness, 'bin/dt'), shim, { mode: 0o755 });
+    if (attempt.arm === 'c') await installBuiltAgentInstructions(work, harness, run, attempt.family === 'Claude');
     let transcript: any;
     if (dryRun) {
         await installReference(work, attempt.arm);
@@ -520,8 +575,10 @@ if (import.meta.main) {
         return i < 0 ? undefined : args[i + 1];
     };
     if (command === 'init') {
-        if (opt('--phase') !== 'pilot') throw new Error('this implementation harness supports --phase pilot');
-        await init(dir, opt('--seed'), args.includes('--allow-dirty'));
+        const phase = opt('--phase');
+        if (phase !== 'pilot' && phase !== 'remeasure') throw new Error('choose --phase pilot or --phase remeasure');
+        if (opt('--build-dir') && args.includes('--no-build')) throw new Error('choose either --no-build or --build-dir');
+        await init(dir, phase, opt('--seed'), args.includes('--allow-dirty'), !args.includes('--no-build'), opt('--build-dir'));
     } else if (command === 'run') {
         await runAll(dir, opt('--only'), args.includes('--dry-run-reference'));
     } else if (command === 'status') await status(dir);

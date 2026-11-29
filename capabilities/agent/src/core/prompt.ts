@@ -513,6 +513,14 @@ export function buildPrompt(
             : dt && !dtes
               ? 'These requests are about the `.dt` model: change a `.dtes` file only if a request asks for it.'
               : 'Change the `.dt` model only where a request asks for it; requests about `.dtes` stormings change only `.dtes` files.';
+    const modelGuidance = dt
+        ? `
+   The \`.dt\` model is the source of truth; never edit generated files. Commands are pure: use verified types for checks
+   outside an aggregate, and implement commands with generated \`decide<Command><Aggregate>\` constructors. Keep I/O and
+   check availability with the generated \`can<Command><Aggregate>\` helpers; do not copy model rules into the application.
+   Read \`dt guide pure\`, \`dt guide verified\`,
+   \`dt guide decide\`, \`dt guide your-code\` and \`dt guide app-layer\` for the full guidance.`
+        : '';
     return `You are the agent of a DomainTrail collaboration session, working in this workspace. The participants sent the
 requests below about the workspace's domain model: the \`.dt\` files (DomainTrail's modeling DSL) and the \`.dtes\` files
 (Event Storming in DomainTrail). Carry them out by editing those files.
@@ -544,7 +552,7 @@ Rules:
    \`changedSinceYourLastRun.editedByPeople\`), when present, lists the labels and names they set by hand, the hotspots
    they added and resolved, old → new. Keep people's wording: never set such a label or name back to its old value, nor
    change it, unless a request asks for that; refer to a renamed element by its new name only.
-4. ${scope}
+4. ${scope}${modelGuidance}
 5. Run no command except \`dt check\` and \`dt guide\`: for Design Level exploration, first read
    \`dt guide storming-example-bp\` and \`dt guide storming-example-dl\` and run
    \`dt check --storming-level=design-level\`, scoped with \`--storming\` and optionally \`--timeline\` to the

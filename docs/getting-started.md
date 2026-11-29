@@ -32,33 +32,17 @@ model something. The rest of the page walks through by hand what the agent does,
 
 ### Tell the agent how to work
 
-Put this block into the file your agent reads at the start of every session — `CLAUDE.md` for Claude Code,
-`AGENTS.md` for agents that read that — and adjust the paths and scripts to your project (they match the setup on this
-page):
+On a new project, run `npx dt init --apply`: it writes the `## DomainTrail` section to `AGENTS.md` and a `CLAUDE.md`
+containing `@AGENTS.md`. If either file exists already, init prints what to add without overwriting it. The generated
+section is the baseline below; keep these topic references with it when adapting the instructions for your project.
 
 ```markdown
-## Domain model (DomainTrail)
+## DomainTrail
 
-The `.dt` sources in `domaintrail.jsonc` are the single source of truth for the domain's structure and contracts.
-Read that config before adding `.dt` or `.dtes` files or changing generated TypeScript. Run `npx dt init --format json`
-to see this project's layout and unresolved decisions.
-
-- Before working on the model, run `npx dt guide` and read it. Run `npx dt guide <topic>` (e.g. `npx dt guide requires`)
-  for the details of what you are about to write.
-- After every change to `.dt` files, run `npx dt fmt`, then `npx dt check` until it reports 0 errors.
-- Then run `npx dt generate ts`, implement each command with `decide` against its generated
-  `<Command><Aggregate>Decision` type, and run `npm run typecheck`, `npm run lint` and `npm test` (the generated
-  contract tests) until they pass.
-- Never edit generated files: change the `.dt` sources and generate again.
-- When the contract and the implementation disagree, follow `@see` on the generated type to the declaration and
-  change the DSL, not the implementation: never emit an event or set a field only to satisfy the types. Say what you
-  changed in the model and why.
-- Never cast to a domain type (`as X`): make values with `make<Name>`, `parseDecimal` or a verified type's factory.
-- To look up one element, run `npx dt show <name>` (e.g. `npx dt show Booking.Reservation.confirm`) instead of reading
-  the `.dt` files. Use `--format json` with `check`, `generate ts` and `show` when you parse the output.
-- People watch the model in the Live View (`npx dt open`). Do not wait for it: it runs until stopped.
-- After upgrading domaintrail, read the Upgrading steps in `node_modules/domaintrail/CHANGELOG.md` of every version
-  since the previous one, and follow them.
+- The `.dt` model is the source of truth; never edit generated files.
+- Read `npx dt guide app-layer`, `npx dt guide pure`, `npx dt guide verified`, `npx dt guide decide`, and `npx dt guide your-code` before implementing application code.
+- Keep model rules in the model; do not copy their conditions or thresholds into the application.
+- Run `npx dt check`, `npx dt generate ts`, and the generated contract and model-based tests after changes.
 ```
 
 `dt guide` prints a quick reference of about one screen — the loop, the DSL at a glance, the commands — and the list
@@ -624,6 +608,7 @@ export function billingPolicies({ loadOrder, newInvoiceId }: PolicyDeps): Billin
         // a confirmed order is billed for its total
         BillConfirmedOrder: async (event) => {
             const order = await loadOrder(event.orderId);
+            // The event implies Confirmed; this narrows the state for its fields, not command availability.
             if (order?.state !== 'Confirmed') throw new Error(`order ${event.orderId} is ${order ? order.state : 'not found'}, not Confirmed`);
             return { id: newInvoiceId(), order: order.id, billedAmount: orderTotal(order) };
         },

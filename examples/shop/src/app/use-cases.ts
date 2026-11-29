@@ -2,7 +2,7 @@
 // `make…` constructors, and the factories of verified types for the checks beyond the aggregate), loads the aggregate, rejects a state the command does not accept, calls the command with the
 // IDs and the time from the providers, and on success saves the aggregate and records its events. A domain error is
 // returned as it is, typed by the command's contract; nothing is saved and no event is recorded.
-import { eventList, err, ok, outcome, parseDecimal, type Billing, type Common, type Result, type Sales } from '../../generated/domain/index.js';
+import { Billing, Sales, eventList, err, ok, outcome, parseDecimal, type Common, type Result } from '../../generated/domain/index.js';
 import { customerCommands } from '../domain/customer-commands.js';
 import { invoiceCommands } from '../domain/invoice-commands.js';
 import { orderCommands } from '../domain/order-commands.js';
@@ -156,7 +156,7 @@ export function useCases({ customers, orders, invoices, events, providers }: Dep
             const loaded = await load(orders, 'Order', id);
             if (!loaded.ok) return loaded;
             const order = loaded.value.aggregate;
-            if (order.state !== 'Draft') return notAllowed('addItem', order.state);
+            if (!Sales.canAddItemOrder(order)) return notAllowed('addItem', order.state);
             const item: Sales.OrderItem = {
                 id: idOf(makeOrderItemId(providers.newId('item'))),
                 sku: sku.value,
@@ -174,7 +174,7 @@ export function useCases({ customers, orders, invoices, events, providers }: Dep
             const loaded = await load(orders, 'Order', id);
             if (!loaded.ok) return loaded;
             const order = loaded.value.aggregate;
-            if (order.state !== 'Draft') return notAllowed('confirm', order.state);
+            if (!Sales.canConfirmOrder(order)) return notAllowed('confirm', order.state);
             const r = orderCommands.confirm(order, { at: providers.now() });
             if (!r.ok) return r;
             const { aggregate, events: emitted } = outcome(r.value);
@@ -189,7 +189,7 @@ export function useCases({ customers, orders, invoices, events, providers }: Dep
             const loaded = await load(orders, 'Order', id);
             if (!loaded.ok) return loaded;
             const order = loaded.value.aggregate;
-            if (order.state === 'Cancelled') return notAllowed('cancel', order.state);
+            if (!Sales.canCancelOrder(order)) return notAllowed('cancel', order.state);
             const r = orderCommands.cancel(order, { reason });
             if (!r.ok) return r;
             const { aggregate, events: emitted } = outcome(r.value);
@@ -200,7 +200,7 @@ export function useCases({ customers, orders, invoices, events, providers }: Dep
             const loaded = await load(orders, 'Order', id);
             if (!loaded.ok) return loaded;
             const order = loaded.value.aggregate;
-            if (order.state === 'Cancelled') return notAllowed('changeNote', order.state);
+            if (!Sales.canChangeNoteOrder(order)) return notAllowed('changeNote', order.state);
             const r = orderCommands.changeNote(order, { note });
             if (!r.ok) return r;
             const { aggregate, events: emitted } = outcome(r.value);
@@ -223,7 +223,7 @@ export function useCases({ customers, orders, invoices, events, providers }: Dep
             const loaded = await load(invoices, 'Invoice', id);
             if (!loaded.ok) return loaded;
             const invoice = loaded.value.aggregate;
-            if (invoice.state !== 'Open') return notAllowed('pay', invoice.state);
+            if (!Billing.canPayInvoice(invoice)) return notAllowed('pay', invoice.state);
             const r = invoiceCommands.pay(invoice, { paidAt: providers.now() });
             if (!r.ok) return r;
             const { aggregate, events: emitted } = outcome(r.value);

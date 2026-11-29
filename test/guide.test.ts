@@ -40,6 +40,16 @@ function workspace(): Record<string, string> {
 }
 
 describe('dt guide', () => {
+    test('the app-layer topic is listed and its shop examples stay in sync with the implementation', async () => {
+        expect(guide).toContain('<!-- topic: app-layer -->');
+        expect(guide).toContain('Arithmetic in expressions is supported');
+        expect(guide).not.toContain('Not supported: arithmetic in expressions');
+        for (const example of blocks('ts').filter((b) => b.startsWith('// examples/shop/'))) {
+            const [file, ...lines] = example.split('\n');
+            expect(await readFile(path.join(ROOT, file!.slice(3)), 'utf8')).toContain(lines.join('\n').trim());
+        }
+    });
+
     test('its DSL examples are one workspace that checks without any diagnostic', async () => {
         const files = workspace();
         expect(Object.keys(files).length).toBeGreaterThan(3);

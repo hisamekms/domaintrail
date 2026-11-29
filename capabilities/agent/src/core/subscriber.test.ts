@@ -100,6 +100,13 @@ describe('the prompt', () => {
         expect(prompt).not.toContain(OUTCOME_MARKER);
     });
 
+    test('a modeling request gets the compact application and domain guidance', () => {
+        const prompt = buildPrompt(input([frozen({ kind: 'DtElement', element: 'Sales.Order' }, 'change it')]), names, 'n');
+        expect(prompt).toContain('The `.dt` model is the source of truth; never edit generated files.');
+        expect(prompt).toContain('Commands are pure: use verified types for checks');
+        for (const topic of ['pure', 'verified', 'decide', 'your-code', 'app-layer']) expect(prompt).toContain(`dt guide ${topic}`);
+    });
+
     test("the facilitator's answer to the earlier questions is in the block, with what was chosen", () => {
         const run: Json<Collaboration.RunInput> = {
             ...input([frozen({ kind: 'DtElement', element: 'Sales.Order' }, 'x')]),

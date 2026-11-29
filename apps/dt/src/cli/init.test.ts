@@ -35,7 +35,7 @@ describe('AI-first init', () => {
             layout: { sources: ['model/**/*.dt', 'stormings/**/*.dtes'], generatedTs: 'generated/domain' },
             evidence: { sources: [], packages: [] },
         });
-        expect(before.plan.changes).toHaveLength(1);
+        expect(before.plan.changes).toHaveLength(3);
         const applied = await run(root, '--apply');
         expect(applied.code).toBe(0);
         expect(applied.plan.applied).toBe(true);
@@ -47,10 +47,46 @@ describe('AI-first init', () => {
             generate: { ts: { out: 'generated/domain' } },
             knowledge: { store: 'files' },
         });
+        const instructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
+        expect(instructions).toContain('The `.dt` model is the source of truth');
+        expect(instructions).toContain('npx dt guide app-layer');
+        expect(await readFile(path.join(root, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n');
         const again = await run(root, '--apply');
         expect(again.code).toBe(0);
         expect(again.plan).toMatchObject({ status: 'existing', applied: false, changes: [] });
         expect(await readFile(path.join(root, 'domaintrail.jsonc'), 'utf8')).toBe(config);
+    });
+
+    test.each(['AGENTS.md', 'CLAUDE.md'] as const)('preserves an existing %s and prints the section to add', async (file) => {
+        const root = await workspace();
+        const existing = '# Project instructions\n\nKeep this text.\n';
+        await writeFile(path.join(root, file), existing);
+        const out: string[] = [];
+        const code = await runCli(['-r', root, 'init'], { out: (s) => out.push(s), err: () => undefined }, cliDeps());
+        expect(code).toBe(0);
+        if (file === 'AGENTS.md') expect(out.join('\n')).toContain('Add this line to CLAUDE.md:\n@AGENTS.md');
+        else {
+            expect(out.join('\n')).toContain('Add this section to AGENTS.md:');
+            expect(out.join('\n')).toContain('npx dt guide app-layer');
+            expect(out.join('\n')).toContain('Add this line to CLAUDE.md:\n@AGENTS.md');
+        }
+
+        const result = await run(root, '--apply');
+        expect(result.code).toBe(0);
+        expect(result.plan).toMatchObject({
+            applied: true,
+            agentInstructions: {
+                additions:
+                    file === 'AGENTS.md'
+                        ? [{ path: 'CLAUDE.md', content: '@AGENTS.md\n' }]
+                        : [
+                              { path: 'AGENTS.md', content: expect.stringContaining('npx dt guide app-layer') },
+                              { path: 'CLAUDE.md', content: '@AGENTS.md\n' },
+                          ],
+            },
+        });
+        expect((result.plan.changes as { path: string }[]).map(({ path }) => path)).toEqual(['domaintrail.jsonc']);
+        expect(await readFile(path.join(root, file), 'utf8')).toBe(existing);
     });
 
     test('keeps an existing config authoritative', async () => {

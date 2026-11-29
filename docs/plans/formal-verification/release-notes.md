@@ -9,6 +9,17 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Changed
 
+- `dt init --apply` creates an `AGENTS.md` with concise DomainTrail guidance and a `CLAUDE.md` containing `@AGENTS.md`
+  for a new workspace. If either file already exists, init preserves it and prints the section or reference line to add.
+  Modeling agent prompts now summarize the pure-command, verified-evidence, generated-decision and app-layer guidance;
+  `dt guide` remains canonical.
+- The guide has an `app-layer` topic covering generated command-availability helpers, application I/O, failures and
+  generated tests, with examples from `examples/shop`. Shop use cases now use generated availability helpers; the
+  guide distinguishes those checks from state narrowing used to read a state's fields. The shop policy keeps its
+  event-implied `Confirmed` narrowing.
+- Corrected the `requires` topic: arithmetic expressions are supported, as documented in the expression reference and
+  generated checks.
+
 - Generated contexts with commands reserve `<Aggregate>Transition` and `validate<Aggregate>Transition` (M011). The
   runtime names `TransitionViolation`, `TransitionValidation`, and `EventContract` also collide with declared names.
 
