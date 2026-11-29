@@ -116,6 +116,32 @@ ${members}
   }
 }`;
     const open = 'create command open(id: OrderId) -> Draft changes id = id, note';
+
+    test('M029 points to the third transition when it is the first to branch', async () => {
+        const dir = await project(
+            order(`    initial Draft
+    ${open}
+    command step(x: Bool)
+      Done -> Done
+      Draft -> Draft
+      Placed -> Placed | Done`),
+        );
+        const result = await run(dir, 'check', '--for-generation', '--format', 'json');
+        expect(result.code).toBe(1);
+        expect(JSON.parse(result.out.join('\n')).diagnostics).toEqual([
+            expect.objectContaining({
+                code: 'M029',
+                line: 17,
+                column: 7,
+                message: expect.stringContaining("Transition 'Placed -> Placed | Done'"),
+            }),
+        ]);
+    });
+
+    const suspendTail = `Draft | Placed -> Draft | Placed
+      requires ready { n.length > 0 } else NotReady
+      changes note = n, reason = n
+      emits PlacedEvent when -> Placed`;
     const cases = [
         {
             name: 'factory with multiple targets and an existing create command',
@@ -201,7 +227,8 @@ ${members}
         },
         {
             name: 'kinds with matching source and target sets',
-            members: `    command suspend(x: Bool, n: String) Draft | Placed -> Draft | Placed changes reason = n
+            members: `    command suspend(x: Bool, n: String) ${suspendTail}
+    command place(n: String) { outcome placed: Draft -> Placed changes reason = n }
     command complete() { outcome completed: Placed -> Done }
     kind Store {
       create command register(id: OrderId) { outcome registered: -> Draft changes id = id, note }
@@ -209,10 +236,19 @@ ${members}
     kind Center {
       create command enroll(id: OrderId) { outcome enrolled: -> Draft changes id = id, note }
     }`,
-            tail: 'Draft | Placed -> Draft | Placed changes reason = n',
+            tail: suspendTail,
             conditions: ['!x', 'x'],
             initials: [],
-            bodyHas: ['outcome toDraft: Draft | Placed -> Draft select { … }', 'outcome toPlaced: Draft | Placed -> Placed select { … }'],
+            keepBodyHas: [
+                'requires ready { n.length > 0 } else NotReady\n  outcome',
+                'outcome keepDraft: Draft -> Draft\n    changes note = n\n  outcome',
+                'outcome keepPlaced: Placed -> Placed\n    changes note = n, reason = n\n    emits PlacedEvent',
+            ],
+            bodyHas: [
+                'requires ready { n.length > 0 } else NotReady\n  outcome',
+                'outcome toDraft: Draft | Placed -> Draft select { … }\n    changes note = n\n  outcome',
+                'outcome toPlaced: Draft | Placed -> Placed select { … }\n    changes note = n, reason = n\n    emits PlacedEvent',
+            ],
             code: 'M030',
         },
         {
@@ -246,23 +282,32 @@ ${members}
             expect(conversions).toHaveLength(1);
             expect(conversions[0].code).toBe(fixture.code ?? 'M029');
             const hint: string = conversions[0].hint;
-            expect(hint).not.toContain('if no state changes');
             expect(hint).not.toContain(' when ');
-            const body = hint.match(/^\{\n[\s\S]+?^\}$/m)?.[0];
-            expect(body).toBeDefined();
-            for (const line of fixture.bodyHas) expect(body).toContain(line);
             const initials = [...hint.matchAll(/^  initial (\w+)$/gm)].map((match) => match[1]);
             expect(initials).toEqual(fixture.initials);
-            const choices = [...fixture.conditions];
-            const filled = body!.replaceAll('select { … }', () => `select { ${choices.shift()} }`);
-            expect(choices).toEqual([]);
-            const fixedSource = source
-                .replace(fixture.tail, filled)
-                .replace('    state Done\n', `    state Done\n${initials.map((state) => `    initial ${state}\n`).join('')}`);
-            await writeFile(path.join(dir, 'model.dt'), fixedSource);
-            const fixed = await run(dir, 'check', '--for-generation', '--format', 'json');
-            expect(JSON.parse(fixed.out.join('\n')).diagnostics).toEqual([]);
-            expect(fixed.code).toBe(0);
+            const bodies = [...hint.matchAll(/^\{\n[\s\S]+?^\}$/gm)].map(([body]) => body);
+            const options = [{ lines: fixture.bodyHas, conditions: fixture.conditions }];
+            if (fixture.keepBodyHas) {
+                expect(hint).toStartWith(`if no state changes:\n${bodies[0]}\notherwise:\n`);
+                options.unshift({ lines: fixture.keepBodyHas, conditions: [] });
+            } else {
+                expect(hint).not.toContain('if no state changes');
+            }
+            expect(bodies).toHaveLength(options.length);
+            for (const [index, { lines, conditions }] of options.entries()) {
+                const body = bodies[index]!;
+                for (const line of lines) expect(body).toContain(line);
+                expect([...body.matchAll(/select \{ … \}/g)]).toHaveLength(conditions.length);
+                const choices = [...conditions];
+                const filled = body.replaceAll('select { … }', () => `select { ${choices.shift()} }`);
+                const fixedSource = source
+                    .replace(fixture.tail, filled)
+                    .replace('    state Done\n', `    state Done\n${initials.map((state) => `    initial ${state}\n`).join('')}`);
+                await writeFile(path.join(dir, 'model.dt'), fixedSource);
+                const fixed = await run(dir, 'check', '--for-generation', '--format', 'json');
+                expect(JSON.parse(fixed.out.join('\n')).diagnostics).toEqual([]);
+                expect(fixed.code).toBe(0);
+            }
         });
     }
 

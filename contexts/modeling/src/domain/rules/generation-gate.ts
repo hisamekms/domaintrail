@@ -35,7 +35,7 @@ export function generationGateDiagnostics(model: SourceModel): Diagnostic[] {
                 rules.error(
                     'M029',
                     `Transition '${transitionText(branching)}' of command '${c.name}' has several target states; generation needs named outcomes with choice rules to tell which one applies.`,
-                    c.transitions[0]!.at,
+                    branching.at,
                     outcomeHint(agg, c, false),
                 );
         }
