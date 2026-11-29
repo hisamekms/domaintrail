@@ -228,6 +228,7 @@ describe('dt open and dt collab: the agent in process', () => {
         const { deps, calls } = fakeDeps(USABLE);
         expect((await run(deps, '-r', dir, 'open')).code).toBe(0);
         const guide = async (topic: string): Promise<string> => (await run(cliDeps(), 'guide', topic)).out.join('\n');
+        expect(await guide('model-based')).toContain('Generated contract tests check one command call at a time.');
         expect(calls.practices).toEqual([
             {
                 storming: await guide('storming-practice'),

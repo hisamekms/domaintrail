@@ -487,7 +487,7 @@ describe('the shop example', () => {
         const r = Bun.spawnSync([process.execPath, 'test'], { cwd: shop });
         const output = r.stdout.toString() + r.stderr.toString();
         expect(output).toContain(' 0 fail');
-        expect(output).toMatch(/Ran \d+ tests across 2 files/);
+        expect(output).toMatch(/Ran \d+ tests across 3 files/);
         expect(r.exitCode).toBe(0);
         const demo = Bun.spawnSync([process.execPath, 'src/demo.ts'], { cwd: shop });
         expect(demo.stderr.toString()).toBe('');
@@ -495,5 +495,5 @@ describe('the shop example', () => {
             'policy BillConfirmedOrder: issued 00000006-0000-4000-8000-000000000001 for 00000004-0000-4000-8000-000000000001: 3380 JPY',
         );
         expect(demo.exitCode).toBe(0);
-    }, 30_000);
+    }, 60_000);
 });

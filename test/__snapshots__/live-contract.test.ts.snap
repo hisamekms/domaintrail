@@ -54,9 +54,9 @@ exports[`dt generate ts writes the same files with the same contents for the exa
   "Sales.ts": "3f895e6eb21da6c20ecb4dad1a380ab5440204a604823a35d1f88356e4e3668c",
   "_runtime.ts": "6709c870d4c9d73431c801518f0986da2eb089d859302532cf19be3e8d09adef",
   "index.ts": "59210cb6ffdcfd65d3b49a042d24a98b429d5e30d788a3de386e18db65b4330e",
-  "tests/Billing.ts": "9088da859786e8dac0d83287074515af5d4123591f9677f824ac2a1121964bfc",
+  "tests/Billing.ts": "8eb39c2ef2fe80f55608be2165944dae72bfb083a3e36fcb2a3047fcf5a13e2c",
   "tests/Common.ts": "8691d4b52229a36b0f6d91290425c77257a9f4b0b42dc87b4d3ba4e67638bfe1",
-  "tests/Sales.ts": "f635b96225e40fb5eb354c9debfaadbedcaee2c87076ed5ff694e487c381d14b",
+  "tests/Sales.ts": "c3d462988a003a561ec82d555357999afe54c5aa543797fe055ed8fbea1e76b5",
   "tests/_register.ts": "a4759a058cdfd7a6f1acf7894c28e6aaf9531db54e4d08c3a9d12e19be14a377",
   "tests/index.ts": "1613702e388ac1b39f57bc7fa3163ac494d673b2ae4418274d1a1ca25303e005",
 }

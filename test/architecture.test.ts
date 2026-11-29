@@ -32,10 +32,12 @@ const OUTSIDE_PACKAGE: Record<string, string[]> = {
 
 /**
  * The support of the generated contract tests, a subpath of the root package (ADR 0028, decision 5) that a package's
- * generated tests import without declaring it: the root tsconfig.json maps it to its source, `testing/`.
+ * generated tests import without declaring it: the root tsconfig.json maps it to its source, `testing/`. A context's
+ * own test files (`.test.ts` under a context's `src/`) may import it too, to run the model-based tests with real adapters.
  */
 const ROOT_SUBPATHS = ['domaintrail/testing'];
 const isGeneratedTest = (file: string): boolean => /\/generated\/tests\//.test(file);
+const isContextTest = (file: string): boolean => /^contexts\/[^/]+\/src\/.*\.test\.ts$/.test(file);
 
 /** What a file under `domain/`, `core/` or `application/` may not import besides builtins: the file system, the network, layout. */
 const IO_PACKAGES = ['chokidar', 'ws', 'elkjs'];
@@ -415,7 +417,7 @@ describe('dependencies', () => {
                     !i.resolved &&
                     !isBuiltin(i.specifier) &&
                     !declared.has(packageName(i.specifier)) &&
-                    !(isGeneratedTest(i.file) && ROOT_SUBPATHS.includes(i.specifier)),
+                    !((isGeneratedTest(i.file) || isContextTest(i.file)) && ROOT_SUBPATHS.includes(i.specifier)),
             );
             expect(show(undeclared)).toEqual([]);
         }
@@ -651,7 +653,9 @@ describe('tests', () => {
             const wrong = UNIT_TEST_IMPORTS[name].filter((i) =>
                 i.resolved
                     ? !i.resolved.startsWith(`${MAP[name].sources}/`)
-                    : !isBuiltin(i.specifier) && !declared.has(packageName(i.specifier)) && !(isGeneratedTest(i.file) && ROOT_SUBPATHS.includes(i.specifier)),
+                    : !isBuiltin(i.specifier) &&
+                      !declared.has(packageName(i.specifier)) &&
+                      !((isGeneratedTest(i.file) || isContextTest(i.file)) && ROOT_SUBPATHS.includes(i.specifier)),
             );
             expect(show(wrong)).toEqual([]);
         }

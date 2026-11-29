@@ -2963,6 +2963,8 @@ export interface Arbitraries {
     readonly PaidInvoice: fc.Arbitrary<Billing.PaidInvoice>;
     readonly Invoice: fc.Arbitrary<Billing.Invoice>;
     readonly InvoicePaid: fc.Arbitrary<Billing.InvoicePaid>;
+    readonly IssueInvoiceParams: fc.Arbitrary<Billing.IssueInvoiceParams>;
+    readonly PayInvoiceParams: fc.Arbitrary<Billing.PayInvoiceParams>;
 }
 
 /** Checks of the invariants and requirements of Billing that the DSL does not express, as your code implements them. */
@@ -3011,9 +3013,25 @@ export function arbitraries(options: Omit<Partial<Options>, 'declared'> & Pick<G
         PaidInvoice: () => testing.withExamples(given.PaidInvoice ?? testing.cast<Billing.PaidInvoice>(fc.record({ state: fc.constant('Paid' as const), id: a.InvoiceId, order: SalesArbs().OrderId, billedAmount: CommonArbs().Money, paidAt: testing.cast<Timestamp>(scalar.Timestamp) })), options.examples?.Invoice?.states?.Paid, () => [], 'Billing.PaidInvoice'),
         Invoice: () => given.Invoice ?? fc.oneof(a.OpenInvoice, a.PaidInvoice),
         InvoicePaid: () => given.InvoicePaid ?? testing.cast<Billing.InvoicePaid>(fc.record({ type: fc.constant('Billing.InvoicePaid' as const), invoiceId: a.InvoiceId, paidAt: testing.cast<Timestamp>(scalar.Timestamp) })),
+        IssueInvoiceParams: () => testing.cast<Billing.IssueInvoiceParams>(fc.record({ id: a.InvoiceId, order: SalesArbs().OrderId, billedAmount: CommonArbs().Money })),
+        PayInvoiceParams: () => testing.cast<Billing.PayInvoiceParams>(fc.record({ paidAt: testing.cast<Timestamp>(scalar.Timestamp) })),
     });
     return a;
 }
+
+/** Model-based transition spec for Invoice, composed from the generated contracts and arbitraries. */
+export const InvoiceModelSpec: testing.ModelBasedSpec<Billing.Invoice, Billing.Invoice['id'], ReturnType<typeof Billing.validateInvoiceTransition>, { issue: Billing.IssueInvoiceParams; pay: Billing.PayInvoiceParams }, NonNullable<Parameters<typeof Billing.validateInvoiceTransition>[1]>, Billing.InvoiceTransition> = {
+    aggregate: 'Billing.Invoice',
+    commands: { issue: { create: true, params: arbitraries().IssueInvoiceParams, available: (aggregate) => aggregate === undefined, idFromParams: (params: Billing.IssueInvoiceParams) => params.id, }, pay: { create: false, params: arbitraries().PayInvoiceParams, available: (aggregate) => aggregate !== undefined && Billing.canPayInvoice(aggregate), }, },
+    checksRequired: false,
+    idOf: (aggregate) => aggregate.id,
+    isTransition: (value): value is Billing.InvoiceTransition => typeof value === 'object' && value !== null && 'command' in value && typeof value.command === 'string' && Object.hasOwn({ 'issue': true, 'pay': true }, value.command) && 'params' in value && 'result' in value,
+    isResult: (value): value is Billing.InvoiceTransition['result'] => typeof value === 'object' && value !== null && 'ok' in value && typeof value.ok === 'boolean',
+    aggregateOf: (result) => { if (!result.ok) throw new Error('Cannot extract an aggregate from an error result'); const outcome = Object.values(result.value).find((value) => 'aggregate' in value); if (!outcome) throw new Error('Successful result has no aggregate outcome'); return outcome.aggregate; },
+    eventsOf: (result) => result.ok ? Object.values(result.value).flatMap((outcome) => 'events' in outcome ? Object.values(outcome.events).flatMap((event) => Array.isArray(event) ? event : [event]) : []) : [],
+    validate: (transition) => Billing.validateInvoiceTransition(transition),
+    equal: (a, b) => testing.deepEqual(a, b),
+};
 
 /**
  * The contract tests of Billing (ADR 0020), as a suite of named cases for any runner: for every \`make<Name>\` passed,
@@ -3209,6 +3227,14 @@ export interface Arbitraries {
     readonly OrderCancelled: fc.Arbitrary<Sales.OrderCancelled>;
     readonly RefundRequested: fc.Arbitrary<Sales.RefundRequested>;
     readonly NoteChanged: fc.Arbitrary<Sales.NoteChanged>;
+    readonly RegisterCustomerParams: fc.Arbitrary<Sales.RegisterCustomerParams>;
+    readonly RenameCustomerParams: fc.Arbitrary<Sales.RenameCustomerParams>;
+    readonly ChangeEmailCustomerParams: fc.Arbitrary<Sales.ChangeEmailCustomerParams>;
+    readonly PlaceOrderParams: fc.Arbitrary<Sales.PlaceOrderParams>;
+    readonly AddItemOrderParams: fc.Arbitrary<Sales.AddItemOrderParams>;
+    readonly ConfirmOrderParams: fc.Arbitrary<Sales.ConfirmOrderParams>;
+    readonly CancelOrderParams: fc.Arbitrary<Sales.CancelOrderParams>;
+    readonly ChangeNoteOrderParams: fc.Arbitrary<Sales.ChangeNoteOrderParams>;
 }
 
 /** Checks of the invariants and requirements of Sales that the DSL does not express, as your code implements them. */
@@ -3273,9 +3299,45 @@ export function arbitraries(options: Omit<Partial<Options>, 'declared'> & Pick<G
         OrderCancelled: () => given.OrderCancelled ?? testing.cast<Sales.OrderCancelled>(fc.record({ type: fc.constant('Sales.OrderCancelled' as const), orderId: a.OrderId, reason: a.CancelReason })),
         RefundRequested: () => given.RefundRequested ?? testing.cast<Sales.RefundRequested>(fc.record({ type: fc.constant('Sales.RefundRequested' as const), orderId: a.OrderId })),
         NoteChanged: () => given.NoteChanged ?? testing.cast<Sales.NoteChanged>(fc.record({ type: fc.constant('Sales.NoteChanged' as const), orderId: a.OrderId, note: testing.cast<string>(scalar.String) }, { requiredKeys: ['type', 'orderId'] })),
+        RegisterCustomerParams: () => testing.cast<Sales.RegisterCustomerParams>(fc.record({ id: a.CustomerId, name: testing.cast<string>(scalar.String), email: a.AvailableEmail })),
+        RenameCustomerParams: () => testing.cast<Sales.RenameCustomerParams>(fc.record({ name: testing.cast<string>(scalar.String) })),
+        ChangeEmailCustomerParams: () => testing.cast<Sales.ChangeEmailCustomerParams>(fc.record({ email: a.AvailableEmail })),
+        PlaceOrderParams: () => testing.cast<Sales.PlaceOrderParams>(fc.record({ id: a.OrderId, customer: a.CustomerId })),
+        AddItemOrderParams: () => testing.cast<Sales.AddItemOrderParams>(fc.record({ item: a.OrderItem })),
+        ConfirmOrderParams: () => testing.cast<Sales.ConfirmOrderParams>(fc.record({ at: testing.cast<Timestamp>(scalar.Timestamp) })),
+        CancelOrderParams: () => testing.cast<Sales.CancelOrderParams>(fc.record({ reason: a.CancelReason })),
+        ChangeNoteOrderParams: () => testing.cast<Sales.ChangeNoteOrderParams>(fc.record({ note: testing.cast<string>(scalar.String) }, { requiredKeys: [] })),
     });
     return a;
 }
+
+/** Model-based transition spec for Customer, composed from the generated contracts and arbitraries. */
+export const CustomerModelSpec: testing.ModelBasedSpec<Sales.Customer, Sales.Customer['id'], ReturnType<typeof Sales.validateCustomerTransition>, { register: Sales.RegisterCustomerParams; rename: Sales.RenameCustomerParams; changeEmail: Sales.ChangeEmailCustomerParams }, NonNullable<Parameters<typeof Sales.validateCustomerTransition>[1]>, Sales.CustomerTransition> = {
+    aggregate: 'Sales.Customer',
+    commands: { register: { create: true, params: arbitraries().RegisterCustomerParams, available: (aggregate) => aggregate === undefined, idFromParams: (params: Sales.RegisterCustomerParams) => params.id, }, rename: { create: false, params: arbitraries().RenameCustomerParams, available: (aggregate) => aggregate !== undefined, }, changeEmail: { create: false, params: arbitraries().ChangeEmailCustomerParams, available: (aggregate) => aggregate !== undefined, }, },
+    checksRequired: false,
+    idOf: (aggregate) => aggregate.id,
+    isTransition: (value): value is Sales.CustomerTransition => typeof value === 'object' && value !== null && 'command' in value && typeof value.command === 'string' && Object.hasOwn({ 'register': true, 'rename': true, 'changeEmail': true }, value.command) && 'params' in value && 'result' in value,
+    isResult: (value): value is Sales.CustomerTransition['result'] => typeof value === 'object' && value !== null && 'ok' in value && typeof value.ok === 'boolean',
+    aggregateOf: (result) => { if (!result.ok) throw new Error('Cannot extract an aggregate from an error result'); const outcome = Object.values(result.value).find((value) => 'aggregate' in value); if (!outcome) throw new Error('Successful result has no aggregate outcome'); return outcome.aggregate; },
+    eventsOf: (result) => result.ok ? Object.values(result.value).flatMap((outcome) => 'events' in outcome ? Object.values(outcome.events).flatMap((event) => Array.isArray(event) ? event : [event]) : []) : [],
+    validate: (transition) => Sales.validateCustomerTransition(transition),
+    equal: (a, b) => testing.deepEqual(a, b),
+};
+
+/** Model-based transition spec for Order, composed from the generated contracts and arbitraries. */
+export const OrderModelSpec: testing.ModelBasedSpec<Sales.Order, Sales.Order['id'], ReturnType<typeof Sales.validateOrderTransition>, { place: Sales.PlaceOrderParams; addItem: Sales.AddItemOrderParams; confirm: Sales.ConfirmOrderParams; cancel: Sales.CancelOrderParams; changeNote: Sales.ChangeNoteOrderParams }, NonNullable<Parameters<typeof Sales.validateOrderTransition>[1]>, Sales.OrderTransition> = {
+    aggregate: 'Sales.Order',
+    commands: { place: { create: true, params: arbitraries().PlaceOrderParams, available: (aggregate) => aggregate === undefined, idFromParams: (params: Sales.PlaceOrderParams) => params.id, }, addItem: { create: false, params: arbitraries().AddItemOrderParams, available: (aggregate) => aggregate !== undefined && Sales.canAddItemOrder(aggregate), requires: (aggregate, params, _checks) => aggregate === undefined || !Sales.canAddItemOrder(aggregate) ? undefined : Sales.checkAddItemOrderRequires(aggregate, params), }, confirm: { create: false, params: arbitraries().ConfirmOrderParams, available: (aggregate) => aggregate !== undefined && Sales.canConfirmOrder(aggregate), requires: (aggregate, params, _checks) => aggregate === undefined || !Sales.canConfirmOrder(aggregate) ? undefined : Sales.checkConfirmOrderRequires(aggregate, params), }, cancel: { create: false, params: arbitraries().CancelOrderParams, available: (aggregate) => aggregate !== undefined && Sales.canCancelOrder(aggregate), requires: (aggregate, params, _checks) => aggregate === undefined || !Sales.canCancelOrder(aggregate) ? undefined : Sales.checkCancelOrderRequires(aggregate, params), }, changeNote: { create: false, params: arbitraries().ChangeNoteOrderParams, available: (aggregate) => aggregate !== undefined && Sales.canChangeNoteOrder(aggregate), }, },
+    checksRequired: false,
+    idOf: (aggregate) => aggregate.id,
+    isTransition: (value): value is Sales.OrderTransition => typeof value === 'object' && value !== null && 'command' in value && typeof value.command === 'string' && Object.hasOwn({ 'place': true, 'addItem': true, 'confirm': true, 'cancel': true, 'changeNote': true }, value.command) && 'params' in value && 'result' in value,
+    isResult: (value): value is Sales.OrderTransition['result'] => typeof value === 'object' && value !== null && 'ok' in value && typeof value.ok === 'boolean',
+    aggregateOf: (result) => { if (!result.ok) throw new Error('Cannot extract an aggregate from an error result'); const outcome = Object.values(result.value).find((value) => 'aggregate' in value); if (!outcome) throw new Error('Successful result has no aggregate outcome'); return outcome.aggregate; },
+    eventsOf: (result) => result.ok ? Object.values(result.value).flatMap((outcome) => 'events' in outcome ? Object.values(outcome.events).flatMap((event) => Array.isArray(event) ? event : [event]) : []) : [],
+    validate: (transition) => Sales.validateOrderTransition(transition),
+    equal: (a, b) => testing.deepEqual(a, b),
+};
 
 /**
  * The contract tests of Sales (ADR 0020), as a suite of named cases for any runner: for every \`make<Name>\` passed,
