@@ -3,12 +3,14 @@ import {
     elementOf,
     applicableOutcomes,
     commandKinds,
+    emittedEventsInAggregate,
     policiesRunning,
     policyList,
     type AggregateModel,
     type CommandModel,
     type DomainModel,
     type PolicyAnswerModel,
+    type QualifiedName,
 } from '../model.js';
 
 interface StatePair {
@@ -21,6 +23,13 @@ interface QuestionPair extends StatePair {
     acceptedStates: string[];
 }
 
+interface EmittingCommand {
+    aggregate: string;
+    command: string;
+    file: string;
+    line: number;
+}
+
 export interface PolicyQuestion {
     policy: string;
     event: string;
@@ -28,6 +37,7 @@ export interface PolicyQuestion {
     command: string;
     after: string;
     pairs: QuestionPair[];
+    emittedBy: EmittingCommand[];
     runByPolicies: string[];
     file: string;
     line: number;
@@ -47,7 +57,20 @@ function statePairs(aggregate: AggregateModel, command: CommandModel, kind: stri
 
 /** One question for each competing command that can leave the states accepted by a policy's command. */
 export function policyQuestions(model: DomainModel): PolicyQuestion[] {
-    return policyList(model).flatMap(({ id, location: { file, line }, policy: { event, aggregate, command, answers } }) => {
+    const policies = policyList(model);
+    if (!policies.length) return [];
+    const emitters = new Map<QualifiedName, EmittingCommand[]>();
+    for (const aggregate of model.elements) {
+        if (aggregate.kind !== 'aggregate') continue;
+        for (const command of aggregate.commands) {
+            const { file, line } = command.location;
+            for (const event of emittedEventsInAggregate(aggregate, command)) {
+                if (!emitters.has(event)) emitters.set(event, []);
+                emitters.get(event)!.push({ aggregate: aggregate.id, command: command.name, file, line });
+            }
+        }
+    }
+    return policies.flatMap(({ id, location: { file, line }, policy: { event, aggregate, command, answers } }) => {
         const target = elementOf(model, aggregate);
         if (target?.kind !== 'aggregate' || !target.states.length || elementOf(model, event)?.kind !== 'event') return [];
         const delivered = target.commands.find((candidate) => candidate.name === command);
@@ -82,6 +105,7 @@ export function policyQuestions(model: DomainModel): PolicyQuestion[] {
                     command,
                     after: candidate.name,
                     pairs,
+                    emittedBy: emitters.get(event) ?? [],
                     runByPolicies: policiesRunning(model, aggregate, candidate.name).map(({ id }) => id),
                     file,
                     line,

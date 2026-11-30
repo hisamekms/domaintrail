@@ -17,6 +17,8 @@ export interface Analysis {
     files: string[];
     /** The `.dt` documents. */
     documents: DomainAnalysis['documents'];
+    /** Workspace source path for a model document's URI. */
+    resolveFile: DomainAnalysis['resolveFile'];
     index: DomainAnalysis['index'];
     /** The diagnostics of the `.dt` and the `.dtes` sources, sorted. */
     diagnostics: Diagnostic[];
@@ -48,6 +50,7 @@ export async function analyze(allSources: readonly SourceFile[]): Promise<Analys
     return {
         files: allSources.map((s) => s.path),
         documents: domain.documents,
+        resolveFile: domain.resolveFile,
         index: domain.index,
         diagnostics: dedupeDiagnostics(diagnostics),
         syntaxOk: domain.syntaxOk,

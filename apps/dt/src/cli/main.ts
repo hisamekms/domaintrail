@@ -48,7 +48,8 @@ import {
     TunnelError,
 } from './ports.js';
 import { checkSvgOptions, exportSvg, SvgExportError, type SvgExportOptions } from './export-svg.js';
-import { questionReport, questionText } from './questions.js';
+import { questionReport, questionText, type QuestionOptions } from './questions.js';
+import { isModelSource, questionBaseline, QuestionBaselineError } from './question-baseline.js';
 import { lookup, showJson, showText } from './show.js';
 import { showTypeScript, showTypeScriptText } from './show-typescript.js';
 import {
@@ -266,7 +267,7 @@ Examples:
   dt mcp                        MCP server over stdio: the project's knowledge for Claude Code (read-only)
   dt knowledge list             search and page through knowledge items (read-only)
   dt knowledge show kn_...      show an item and optionally its history
-  dt questions                  list unanswered questions about policy command ordering
+  dt questions                  report state-transition conflicts in policies
   dt show Sales.Order           one element resolved (field sets, labels, commands, used by), instead of reading files
   dt export sources             the .dt and .dtes files and the config as <workspace>-sources.zip, to share without git
   dt export svg --storming S -o s.svg   a diagram as the Live View's 書き出し → SVG saves it, without a browser
@@ -1406,16 +1407,39 @@ Examples:
 
     program
         .command('questions')
-        .description('List questions about commands that can run before a policy and cause its command to be rejected.')
-        .option('--all', 'include answered questions and their answers')
+        .description('Report state-transition conflicts and the business questions they raise.')
+        .exitOverride((error) => {
+            if (error.exitCode !== 0) error.exitCode = 2;
+            throw error;
+        })
+        .addOption(new Option('--open', 'list only open scenarios').conflicts('all'))
+        .option('--all', 'show full details for answered scenarios too')
+        .option('--base <ref>', 'review new, touched, answered and gone scenarios against a Git revision')
+        .option('--fail-on-open', 'exit 1 if the report has open scenarios in scope after applying --base')
         .option('--json', 'print one JSON document')
-        .addHelpText('after', '\nUse `dt guide questions` for how to answer in the model. Unanswered questions do not affect the exit code.')
-        .action(async ({ all = false, json = false }: { all?: boolean; json?: boolean }) => {
-            const { model, errors } = await analyzeModel(await config());
-            const report = questionReport(model, all);
-            if (json) io.out(JSON.stringify(report, null, 2));
-            else for (const line of questionText(report, all)) io.out(line);
-            if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
+        .addHelpText(
+            'after',
+            '\nBy default, answered scenarios appear as one line each. See `dt guide questions` for how to ask and record answers.\nExit codes: 0 on success, 1 for open scenarios with --fail-on-open, 2 for errors.',
+        )
+        .action(async (options: QuestionOptions) => {
+            try {
+                const cfg = await config();
+                const baseline = options.base === undefined ? undefined : await questionBaseline(cfg, options.base);
+                const { analysis, model, errors } = await analyzeModel(cfg, baseline !== undefined);
+                if (analysis.diagnostics.some(({ code }) => code === 'SYNTAX')) {
+                    throw new CliError('The model has syntax errors; run `dt check` and fix them first.');
+                }
+                const report = questionReport({ ...analysis, model }, options, baseline);
+                if (options.json) io.out(JSON.stringify(report, null, 2));
+                else for (const line of questionText(report, options)) io.out(line);
+                if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
+                if (options.failOnOpen && report.totals.open) exitCode = 1;
+            } catch (error) {
+                if (error instanceof QuestionBaselineError || error instanceof CliError || (error instanceof Error && errorCode(error))) {
+                    throw new CliError(error.message, 2);
+                }
+                throw error;
+            }
         });
 
     program
@@ -1650,9 +1674,9 @@ Examples:
         return deps.loadConfig({ start, configPath: program.opts().config });
     };
 
-    const analyzeModel = async (cfg: ResolvedConfig) => {
-        const sources = (await deps.loadWorkspace(cfg.root, cfg.sources, cfg.respectGitignore)).filter((s) => !isStormingFile(s.path));
-        if (sources.length === 0) throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`);
+    const analyzeModel = async (cfg: ResolvedConfig, allowEmpty = false) => {
+        const sources = (await deps.loadWorkspace(cfg.root, cfg.sources, cfg.respectGitignore)).filter(isModelSource);
+        if (!allowEmpty && sources.length === 0) throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`);
         const analysis = await analyze(sources);
         if (!analysis.model) throw new CliError('The model has syntax errors; run `dt check` and fix them first.');
         return { analysis, model: analysis.model, errors: analysis.diagnostics.filter((d) => d.severity === 'error').length };

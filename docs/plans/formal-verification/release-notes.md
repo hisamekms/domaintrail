@@ -157,9 +157,15 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Added
 
-- `dt questions` lists commands that can run before a policy and move its target aggregate to a state that rejects
-  the policy's command. Policy bodies record the answers with `after K: accept "reason"`, `prevent "reason"`, or
+- `dt questions` describes policy state-transition conflicts using model labels. It asks whether the triggering
+  event's emitting commands may succeed after a competing command and what to do about the rejected policy
+  command if they may. The default shows open scenarios and one line per answer for confirmation. Use `--open`
+  for open scenarios, `--all` for full answered scenarios, and `--base <ref>` to review new, removed and touched
+  scenarios and answer changes. The comparison counts other open scenarios separately. Use `--fail-on-open`
+  to exit 1 on open scenarios in scope. `--json` includes the emitting commands and business wording.
+  Policy bodies record answers with `after K: accept "reason"`, `prevent "reason"`, or
   `compensate by Policy`. M033–M037 check the answers, and generated TypeScript handler comments include them.
+  See `dt guide questions` for the detector's limits.
 
 - Opt-in generated domain purity lint (ADR 0047): set `generate.ts.domain`, run `dt generate ts`, then extend
   `<generate.ts.out>/oxlint.domain.json` from the project's oxlint config. It checks the selected files for effectful

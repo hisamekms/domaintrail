@@ -69,10 +69,52 @@ test('groups state pairs by policy and competing command and reports its issuing
                 { from: 'Requested', to: 'Dispatched', acceptedStates: ['Requested', 'Ready'] },
                 { from: 'Ready', to: 'Dispatched', acceptedStates: ['Requested', 'Ready'] },
             ],
+            emittedBy: [],
             runByPolicies: ['Sales.DispatchShipment'],
             file: 'sales.dt',
             line: 17,
         },
+    ]);
+});
+
+test('finds emitters across contexts, including named outcomes and kind cases', async () => {
+    const { model, diagnostics } = await check({
+        'dispatch.dt': `context Sales { ${SHIPMENT.replace('event OrderCancelled', '').replace('when OrderCancelled', 'when Orders.OrderCancelled')} }`,
+        'orders.dt': `context Orders {
+  id OrderId: UUID
+  event OrderCancelled { orderId: OrderId ticketId: Support.TicketId }
+  aggregate Order {
+    id: OrderId
+    create command open(id: OrderId) changes id = id
+    command cancel() emits OrderCancelled
+  }
+}
+`,
+        'support.dt': `context Support {
+  id TicketId: UUID
+  aggregate Ticket {
+    id: TicketId
+    state Open
+    state Closed
+    command close()
+    kind Web {
+      create command open(id: TicketId) { outcome opened: -> Open changes id = id }
+      on close { outcome cancelled: Open -> Closed emits Orders.OrderCancelled }
+    }
+    kind Phone {
+      create command call(id: TicketId) { outcome opened: -> Open changes id = id }
+      on close { outcome closed: Open -> Closed }
+      command abandon() { outcome abandoned: Open -> Closed emits Orders.OrderCancelled }
+    }
+  }
+}
+`,
+    });
+    expect(diagnostics).toEqual([]);
+    expect(policyQuestions(model!).find(({ policy }) => policy === 'Sales.CancelShipment')?.emittedBy).toEqual([
+        { aggregate: 'Orders.Order', command: 'cancel', file: 'orders.dt', line: 7 },
+        { aggregate: 'Support.Ticket', command: 'close', file: 'support.dt', line: 7 },
+        { aggregate: 'Support.Ticket', command: 'abandon', file: 'support.dt', line: 15 },
     ]);
 });
 
