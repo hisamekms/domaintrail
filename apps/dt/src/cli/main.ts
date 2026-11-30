@@ -1435,11 +1435,11 @@ Examples:
         .option('--ask', 'print a sheet for the person making the decisions')
         .addOption(new Option('--lang <lang>', 'language of the questions and ask sheet (default: en)').choices(['ja', 'en']))
         .option('--base <ref>', 'review introduced and affected topics against a Git revision')
-        .option('--fail-on-topics', 'exit 1 when any topic is in scope')
+        .option('--fail-on-topics', 'exit 1 when any topic in scope has an open item')
         .option('--json', 'print one JSON document')
         .addHelpText(
             'after',
-            '\nFindings are grouped by topic. See `dt guide questions` for how to review topics.\nExit codes: 0 on success, 1 for topics in scope with --fail-on-topics, 2 for errors.',
+            '\nFindings are grouped by topic. See `dt guide questions` for how to review topics.\nExit codes: 0 on success, 1 for open topics in scope with --fail-on-topics, 2 for errors.',
         )
         .action(async (options: QuestionOptions) => {
             try {
@@ -1460,7 +1460,7 @@ Examples:
                     for (const line of questionText(model, report, options)) io.out(line);
                 }
                 if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
-                if (options.failOnTopics && report.totals.topics) exitCode = 1;
+                if (options.failOnTopics && report.topicResults.some(({ openItems }) => openItems)) exitCode = 1;
             } catch (error) {
                 if (error instanceof QuestionBaselineError || error instanceof CliError || (error instanceof Error && errorCode(error))) {
                     throw new CliError(error.message, 2);

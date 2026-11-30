@@ -14,7 +14,7 @@
     "report": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["questions", "totals", "findingGroups"],
+      "required": ["questions", "totals", "findingGroups", "topicResults", "unmatchedRules"],
       "properties": {
         "questions": {
           "description": "Topic scenarios with structural findings, outcomes, bindings and paths.",
@@ -111,7 +111,7 @@
           "items": {
             "$ref": "#/definitions/findingGroup"
           },
-          "description": "One open item per topic, ordered command pair and question type."
+          "description": "One item per topic, ordered command pair and question type. Answered requires an answer on every evidence entry."
         },
         "removedFindings": {
           "type": "array",
@@ -126,6 +126,41 @@
             "$ref": "#/definitions/finding"
           },
           "description": "Current evidence for persistent groups outside the selected topics."
+        },
+        "topicResults": {
+          "description": "Per-topic sizes. A topic is closed when openItems is zero.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["topic", "label", "scenarios", "openItems", "answeredItems"],
+            "properties": {
+              "topic": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "scenarios": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "openItems": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "answeredItems": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "unmatchedRules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/questionRule"
+          }
         }
       },
       "dependencies": {
@@ -654,10 +689,15 @@
           "items": {
             "type": "string"
           },
-          "minItems": 2,
-          "maxItems": 2
+          "minItems": 1
         },
         "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "details": {
           "type": "array",
           "items": {
             "type": "string"
@@ -832,6 +872,9 @@
         },
         "order": {
           "enum": ["pathFirst", "emitterFirst"]
+        },
+        "result": {
+          "$ref": "#/definitions/questionResult"
         }
       }
     },
@@ -860,7 +903,7 @@
           "enum": ["admission", "outcome"]
         },
         "status": {
-          "const": "open"
+          "enum": ["open", "answered"]
         },
         "evidence": {
           "type": "array",
@@ -868,6 +911,21 @@
             "$ref": "#/definitions/evidence"
           },
           "minItems": 1
+        }
+      },
+      "if": {
+        "properties": { "status": { "const": "answered" } }
+      },
+      "then": {
+        "properties": {
+          "evidence": {
+            "items": {
+              "required": ["result"],
+              "properties": {
+                "result": { "required": ["answer"] }
+              }
+            }
+          }
         }
       }
     },
@@ -882,6 +940,111 @@
         "count": {
           "type": "integer",
           "minimum": 1
+        }
+      }
+    },
+    "questionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "$ref": "#/definitions/questionAnswer"
+        },
+        "openReason": {
+          "type": "string"
+        },
+        "relatedRules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/relatedQuestionRule"
+          }
+        }
+      }
+    },
+    "questionRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "reading"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "reading": {
+          "type": "string"
+        }
+      }
+    },
+    "relatedQuestionRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "reading", "kind", "detail"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "reading": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": ["contradiction", "restatement", "unknownTerm", "partial", "siblingExclusion", "evaluationLimit", "noProjection"]
+        },
+        "term": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "if": {
+        "properties": { "kind": { "const": "unknownTerm" } }
+      },
+      "then": {
+        "required": ["term"]
+      }
+    },
+    "questionAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "reading", "decision", "assurance"],
+      "properties": {
+        "source": {
+          "enum": ["rule", "behaviour"]
+        },
+        "reading": {
+          "type": "string"
+        },
+        "rule": {
+          "$ref": "#/definitions/questionRule"
+        },
+        "decision": {
+          "enum": ["refused", "availability", "required", "notApplicable"]
+        },
+        "assurance": {
+          "const": "stated, not tested"
+        },
+        "reach": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "witness": {
+          "const": "no execution witness"
+        }
+      },
+      "if": {
+        "properties": { "decision": { "const": "notApplicable" } }
+      },
+      "then": {
+        "not": {
+          "anyOf": [{ "required": ["reach"] }, { "required": ["witness"] }]
         }
       }
     }

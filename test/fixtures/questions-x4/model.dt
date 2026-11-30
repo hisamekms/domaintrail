@@ -48,16 +48,17 @@ context Dispatch {
   aggregate Shipment {
     id: ShipmentId
     references order: Ordering.OrderId -> Ordering.PurchaseOrder unique
+    lines: Int[0..*]
     state Requested
     state Dispatched
     state Cancelled
     create command request(id: ShipmentId, order: Ordering.OrderId)
       -> Requested
-      changes id = id, order = order
+      changes id = id, order = order, lines = [1, 2]
     command dispatch()
       Requested -> Dispatched
       emits ShipmentDispatched
-    command removeLine() Requested -> Requested
+    command removeLine() Requested -> Requested changes lines = [1]
     command cancel() Requested -> Cancelled
   }
 

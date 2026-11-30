@@ -1851,9 +1851,10 @@ Tracing stops when a command has zero or multiple triggering policies, when a tr
 modeled emitting commands, or before revisiting a command. Related topics link conflicts across these boundaries.
 For `B -> P1 -> M -> P2 -> K`, the paths are from `B`, directly via `M` with `P2 -> K`, and directly via `K`.
 
-Use `dt questions --base <ref> --ask` to ask the requester about each introduced and affected topic in both
-orders. Ask whether the second action may go ahead and what outcome the requester expects. Model the
-agreed behaviour where the DSL can express it and record other decisions in the change summary.
+Use `dt questions --base <ref> --ask` to ask the requester the printed open items in both orders.
+**Admission** asks whether the second action may succeed. **Outcome** asks what should hold if both succeed.
+Write the agreed answer as behaviour or a `rule`. Record any answer the DSL cannot express in the
+requester's words.
 Use `--lang ja` for Japanese questions or `--lang en` for English, the default.
 
 `--base <ref>` compares the working model with the tracked model at the starting revision. Introduced
@@ -1861,11 +1862,22 @@ topics precede affected topics. Changes to scenario commands, policies or resolv
 touches. Changes elsewhere in a target or emitting aggregate are weak touches. Persistent open items are
 summarized as one count per topic. The report also shows changes to references, event roles, bindings, and
 available routes and links topic IDs that changed.
-`--fail-on-topics` exits 1 when a current topic is in scope. The command otherwise exits 0 on success and
+`--fail-on-topics` exits 1 when a topic in scope has an open item. The command otherwise exits 0 on success and
 2 for errors such as invalid syntax or an unknown base revision.
 
-The detector covers state-transition conflicts. Delivery order, missing targets, requirements over data,
-and what happens after the conflict require separate review. All items are open and the analysis is stateless.
+The report recomputes answers from the model on each run. A `never` rule answers admission when it
+excludes every success of the second command, even after intervening commits. On the same instance, the
+state machine can show where the second command is available and list its requirements. A refused
+admission makes its paired outcome inapplicable. A `settled` rule can answer outcome by narrowing the
+target's reachable states after both actions succeed. A required sibling that may be absent leaves a case
+for review. If the only reachable state depends on a follow-up action being blocked, the outcome stays
+open and the report names that action. A blocked action that would write fields or emit events keeps the
+outcome open even if the final state would be the same. Data the analysis cannot establish leaves the item
+open, with a related rule when one applies. A policy path and a direct call each need their own evidence.
+
+An answered item is **stated, not tested**. Outcome readings have no execution witness. The report
+summarizes a topic as closed only when all its items are answered. Rules that match no finding are
+listed separately.
 
 `--json` includes the emitter outcomes and kinds, competing transitions, and policy paths in `questions`.
 A policy edge records the event field, target field and resolved binding. A `from emitter` role ties the
@@ -1874,9 +1886,11 @@ to the application (M040). When the emitter and initiator carry the same root ke
 that the actions target the same instance through a `unique` reference (M038). Through a non-unique
 reference, the actions may target different instances with the same root key.
 
-Each open item in `findingGroups` is keyed by topic, first command, second command, and question type
+Each item in `findingGroups` is keyed by topic, first command, second command, and question type
 (`admission` or `outcome`). Its evidence links all matching findings and paths across outcomes, transitions,
-and kinds. Short IDs come from those structural fields. With `--base`, a binding change can affect an item
+and kinds, with an answer or partial coverage on each evidence entry. Short IDs come from those structural
+fields. `topicResults` gives open and answered counts per topic, and `unmatchedRules` lists rules without a
+matching finding. With `--base`, a binding change can affect an item
 while retaining its ID. The JSON report includes `affectedItemIds`, `removedItems`, `bindingChanges`,
 `persistent`, `gone`, and `topicChanges`. `--ask --json` gives the topic questions, path notes, and
 persistent counts. See `schema/questions.schema.json` in the package.

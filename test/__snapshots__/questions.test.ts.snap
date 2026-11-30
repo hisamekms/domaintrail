@@ -6,6 +6,8 @@ exports[`shop report and ask sheet group opposite findings: shop report 1`] = `
   2. Suppose “Cancel order” has already been done. The follow-up step “Cancel shipment” for “Cancel order” has yet to finish. Should “Dispatch shipment” still be allowed then? If so, the follow-up step “Mark order shipped” for “Dispatch shipment” cannot run if “Cancel order” has already been done. What should the final outcome be?
   Also reached directly via “Dispatch shipment”
   Also reached directly via “Cancel order”
+  The model cannot tell which “Shipment” the event “Order cancelled” concerns.
+  The model cannot tell which “Order” the event “Shipment dispatched” concerns.
   findings:
     - “CancelShipmentOnOrderCancelled” [Dispatch.CancelShipmentOnOrderCancelled]  dispatch.dt:13  after dispatch
       “Dispatch shipment” [Dispatch.Shipment.dispatch] moves “Shipment” from “Requested” to “Dispatched” [Requested -> Dispatched] before “Order cancelled” [Ordering.OrderCancelled] is emitted, or between the event and the delivery of “Cancel shipment” [Dispatch.Shipment.cancel], which can then no longer run on that instance. Emitters: “Cancel order” [Ordering.Order.cancel].
@@ -19,7 +21,9 @@ exports[`shop report and ask sheet group opposite findings: ask sheet 1`] = `
    - Suppose “Dispatch shipment” has already been done. The follow-up step “Mark order shipped” for “Dispatch shipment” has yet to finish. Should “Cancel order” still be allowed then? If so, the follow-up step “Cancel shipment” for “Cancel order” cannot run if “Dispatch shipment” has already been done. What should the final outcome be?
    - Suppose “Cancel order” has already been done. The follow-up step “Cancel shipment” for “Cancel order” has yet to finish. Should “Dispatch shipment” still be allowed then? If so, the follow-up step “Mark order shipped” for “Dispatch shipment” cannot run if “Cancel order” has already been done. What should the final outcome be?
    - Also reached directly via “Dispatch shipment”
-   - Also reached directly via “Cancel order”"
+   - Also reached directly via “Cancel order”
+   - The model cannot tell which “Shipment” the event “Order cancelled” concerns.
+   - The model cannot tell which “Order” the event “Shipment dispatched” concerns."
 `;
 
 exports[`shop report and ask sheet group opposite findings: Japanese ask sheet 1`] = `
@@ -27,7 +31,9 @@ exports[`shop report and ask sheet group opposite findings: Japanese ask sheet 1
    - 「Dispatch shipment」を済ませたとします。「Dispatch shipment」の後続処理「Mark order shipped」はまだ終わっていません。その時点で「Cancel order」を行ってもよいですか？よい場合、「Cancel order」の後続処理「Cancel shipment」は、「Dispatch shipment」が先に済んでいると実行できません。最終的にどうなっていればよいですか？
    - 「Cancel order」を済ませたとします。「Cancel order」の後続処理「Cancel shipment」はまだ終わっていません。その時点で「Dispatch shipment」を行ってもよいですか？よい場合、「Dispatch shipment」の後続処理「Mark order shipped」は、「Cancel order」が先に済んでいると実行できません。最終的にどうなっていればよいですか？
    - 「Dispatch shipment」を直接実行
-   - 「Cancel order」を直接実行"
+   - 「Cancel order」を直接実行
+   - 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。
+   - 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。"
 `;
 
 exports[`shop report and ask sheet group opposite findings: Japanese ask sheet with several findings 1`] = `
@@ -45,6 +51,7 @@ exports[`shop report and ask sheet group opposite findings: Japanese ask sheet w
    - 「Record dispatch」を直接実行
    - 「Dispatch shipment」から → 「Mark order shipped」
    - 「Mark order shipped」を直接実行
+   - 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。
 
 2. 「Dispatch shipment」 / 「Cancel order」 (ref: Dispatch.Shipment.dispatch~Ordering.Order.cancel)
    - 「Dispatch shipment」を済ませたとします。
@@ -63,6 +70,8 @@ exports[`shop report and ask sheet group opposite findings: Japanese ask sheet w
      - 「Record dispatch」
    - 「Dispatch shipment」を直接実行
    - 「Cancel order」を直接実行
+   - 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。
+   - 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。
 
 3. 「Cancel order」 / 「Cancel order」 (ref: Ordering.Order.cancel~Ordering.Order.cancel)
    - 「Cancel order」が同時に2回行われるとします。
@@ -77,5 +86,6 @@ exports[`shop report and ask sheet group opposite findings: Japanese ask sheet w
    - 「Cancel order」から → 「Void request」
    - 「Void request」を直接実行
    - 「Cancel order」から → 「Cancel shipment」
-   - 「Cancel shipment」を直接実行"
+   - 「Cancel shipment」を直接実行
+   - 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。"
 `;
