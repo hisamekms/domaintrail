@@ -9,7 +9,7 @@ import {
     type PolicyQuestion,
     type Site,
 } from '@domaintrail/modeling';
-import { createGitRevisions, UnknownRevisionError } from '@domaintrail/visualization';
+import { commitMessagesSince, createGitRevisions, UnknownRevisionError } from '@domaintrail/visualization';
 import { CstUtils, isLeafCstNode } from 'langium';
 import type { ResolvedConfig } from '../config/config.js';
 
@@ -17,12 +17,59 @@ export class QuestionBaselineError extends Error {}
 
 export const isModelSource = ({ path }: SourceFile): boolean => path.endsWith('.dt');
 
+export interface DecisionTrailer {
+    topic: string;
+    commit: string;
+    answer: string;
+}
+
+function readDecisions(messages: Awaited<ReturnType<typeof commitMessagesSince>>) {
+    const decisions: DecisionTrailer[] = [];
+    const warnings: string[] = [];
+    for (const { commit, message } of messages) {
+        let fields = new Map<string, string[]>();
+        let continuation: string[] | undefined;
+        const finish = () => {
+            if (!fields.has('decision')) return;
+            const topic = fields.get('decision')!.join('\n').trim();
+            const answer = fields.get('answer')?.join('\n');
+            const missing = ['decision', 'asked', 'answer', 'answered-by'].filter((key) => !fields.get(key)?.join('\n').trim());
+            if (missing.length) {
+                warnings.push(
+                    `warning: ${commit.slice(0, 12)} incomplete decision group for ${JSON.stringify(topic)} (missing ${missing.join(', ')}). Indent every continuation line.`,
+                );
+            } else {
+                decisions.push({ topic, commit, answer: answer! });
+            }
+            fields = new Map();
+            continuation = undefined;
+        };
+        for (const line of message.split(/\r?\n/)) {
+            const field = /^(Decision|Asked|Answer|Answered-By):[ \t]?(.*)$/i.exec(line);
+            if (field) {
+                const key = field[1].toLowerCase();
+                if (key === 'decision' || fields.has(key)) finish();
+                if (key === 'decision' || fields.has('decision')) {
+                    continuation = [field[2]];
+                    fields.set(key, continuation);
+                }
+            } else if (/^[ \t]/.test(line)) {
+                continuation?.push(line.slice(1));
+            } else {
+                finish();
+            }
+        }
+        finish();
+    }
+    return { decisions, warnings };
+}
+
 export async function questionBaseline(cfg: ResolvedConfig, ref: string) {
     const git = createGitRevisions(cfg.root);
     if (!(await git.gitDirs())) throw new QuestionBaselineError(`--base requires a Git repository (workspace: ${cfg.root}).`);
-    const sources = await git
+    const [sources, messages] = await git
         .resolveCommit(ref)
-        .then(({ hash }) => git.sourcesAt(hash, cfg.sources))
+        .then(({ hash }) => Promise.all([git.sourcesAt(hash, cfg.sources), commitMessagesSince(cfg.root, hash)]))
         .catch((error: unknown) => {
             if (error instanceof UnknownRevisionError) throw new QuestionBaselineError(`Unknown Git revision '${ref}'.`);
             const message = error instanceof Error ? error.message : String(error);
@@ -32,7 +79,7 @@ export async function questionBaseline(cfg: ResolvedConfig, ref: string) {
     if (!analysis.model || analysis.diagnostics.some(({ code }) => code === 'SYNTAX')) {
         throw new QuestionBaselineError(`The model at '${ref}' has syntax errors and cannot be compared.`);
     }
-    return { ...analysis, model: analysis.model };
+    return { ...analysis, model: analysis.model, ...readDecisions(messages) };
 }
 
 type QuestionModel = Pick<DomainAnalysis, 'documents' | 'resolveFile' | 'sourceModel'> & { model: DomainModel };
@@ -79,11 +126,11 @@ function declarationTexts({ documents, resolveFile, sourceModel }: QuestionModel
     return texts;
 }
 
-const questionKey = ({ policy, event, aggregate, command, after }: PolicyQuestion) => JSON.stringify([policy, event, aggregate, command, after]);
+export const questionKey = ({ policy, event, aggregate, command, after }: PolicyQuestion) => JSON.stringify([policy, event, aggregate, command, after]);
 
 type Change = 'new' | 'touched' | 'answer-added' | 'answer-changed' | 'reopened';
 interface TouchReason {
-    kind: 'policy' | 'target' | 'emitter';
+    kind: 'policy' | 'target' | 'emitter' | 'initiator';
     name: string;
     commands?: string[];
 }
@@ -111,9 +158,10 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
         }
         const { aggregate, command, after, policy } = question;
         const touchedBy: TouchReason[] = [];
-        if (declarationChanged(policy)) touchedBy.push({ kind: 'policy', name: policy });
+        const policies = new Set([policy, ...question.initiatorPolicies, ...before.initiatorPolicies]);
+        for (const name of policies) if (declarationChanged(name)) touchedBy.push({ kind: 'policy', name });
 
-        const recordAggregate = (kind: 'target' | 'emitter', name: string, commands: Iterable<string>) => {
+        const recordAggregate = (kind: 'target' | 'emitter' | 'initiator', name: string, commands: Iterable<string>) => {
             if (!declarationChanged(name)) return;
             const changedCommands = [...commands].filter((command) => declarationChanged(commandId(name, command)));
             touchedBy.push({ kind, name, ...(changedCommands.length && { commands: changedCommands }) });
@@ -126,6 +174,18 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
             emitters.set(aggregate, commands);
         }
         for (const [name, commands] of emitters) recordAggregate('emitter', name, commands);
+        for (const { aggregate: name, command } of [question.initiator, before.initiator]) {
+            if (name !== aggregate && !emitters.has(name) && !touchedBy.some((reason) => reason.name === name)) {
+                recordAggregate('initiator', name, [command]);
+            }
+        }
+        if (
+            !touchedBy.length &&
+            (JSON.stringify(before.topics.map(({ id }) => id).sort()) !== JSON.stringify(question.topics.map(({ id }) => id).sort()) ||
+                JSON.stringify([...before.runByPolicies].sort()) !== JSON.stringify([...question.runByPolicies].sort()))
+        ) {
+            touchedBy.push({ kind: 'initiator', name: aggregate, commands: [after] });
+        }
         return touchedBy.length ? [{ ...question, change: 'touched', touchedBy }] : [];
     });
     const gone = previous.flatMap((question): GoneQuestion[] => {
@@ -133,6 +193,29 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
         if (!now) return [{ question, reason: 'model-changed' }];
         return [];
     });
-    const untouchedOpen = questions.filter(({ answer }) => !answer).length - changed.filter(({ answer }) => !answer).length;
-    return { changed, gone, untouchedOpen };
+    const topicIds = new Set<string>();
+    const includeTopics = (question: PolicyQuestion | undefined) => {
+        for (const { id } of question?.topics ?? []) topicIds.add(id);
+    };
+    for (const question of changed) {
+        includeTopics(question);
+        includeTopics(previousByKey.get(questionKey(question)));
+    }
+    for (const { question } of gone) includeTopics(question);
+    const topicChanges = new Map<string, { from: string; to: string }>();
+    for (const question of questions) {
+        const before = previousByKey.get(questionKey(question));
+        if (!before) continue;
+        const oldIds = before.topics.map(({ id }) => id);
+        const newIds = question.topics.map(({ id }) => id);
+        const removed = oldIds.filter((id) => !newIds.includes(id));
+        const added = newIds.filter((id) => !oldIds.includes(id));
+        if (!removed.length && !added.length) continue;
+        for (const from of removed.length ? removed : oldIds) {
+            for (const to of added.length ? added : newIds) {
+                if (from !== to) topicChanges.set(JSON.stringify([from, to]), { from, to });
+            }
+        }
+    }
+    return { changed, gone, topicIds, topicChanges: [...topicChanges.values()] };
 }

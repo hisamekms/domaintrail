@@ -92,8 +92,8 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `errors E` — errors it may return besides those of `else`; on an error it emits no event.
 - `verified V of T for C? errors E` — evidence of a check outside the aggregate, as a parameter (`dt guide verified`).
 - `policy P when E -> A.c` — when event `E` happens, command `A.c` eventually runs (`dt guide reactions`).
-  Run `dt questions`, ask the requester about business decisions, and record what to do about rejection with
-  `after K: accept "reason"`, `after K: prevent "reason"`, or `after K: compensate by Context.Policy` (`dt guide questions`).
+  Ask the requester using `dt questions --ask` and keep their decisions in commit trailers (`dt guide questions`).
+  A policy's `after K:` clause describes what the implementation should do about rejection.
 
 **The commands:**
 
@@ -109,8 +109,8 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `dt check` — check model, stormings, journey and file knowledge (`--format json` for JSON). `--no-knowledge` skips knowledge;
   `--scope dtes` reports only stormings, reads `.dt` for refs, skips journey/knowledge and fails if `.dt` cannot parse. Combining flags adds nothing.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
-- `dt questions` — policy state-transition conflicts and answers. Use `--open` for open scenarios, `--all` for full
-  answered scenarios too, `--base <ref>` to review a change, and `--fail-on-open` to gate on open scenarios in the report.
+- `dt questions` — policy ordering topics and findings. Use `--ask` for the requester's questions and proposals,
+  `--lang ja` for Japanese, `--base <ref>` to review changes and decisions, and `--fail-on-open` to gate on open findings.
 - `dt show <name>` — one element, command or state resolved, with who uses it; read it instead of the `.dt` files.
 - `dt lsp` — language server over stdio: the diagnostics of `dt check`, definitions, references, hover, rename.
 - `dt knowledge` — list, show and manage items (`dt guide knowledge`); `dt mcp` — read-only knowledge over stdio (`dt guide mcp`).
@@ -1715,20 +1715,52 @@ export function billingPolicies({ loadOrder, newInvoiceId }: PolicyDeps): Billin
 <!-- topic: questions -->
 ### Policy ordering questions
 
-For a policy `P when E -> Y.T`, `dt questions` finds **state-transition conflicts**. It reports each other
-non-create command `K` on `Y` that can move it from a state that accepts `T` to one that rejects it. A scenario
-groups those state pairs by policy and competing command. It includes commands in any context that can emit `E`
-and policies that run `K`. An application can also run `K` directly.
+For a policy `P when E -> Y.T`, `dt questions` finds **state-transition conflicts**. Each scenario describes a
+command `K` that moves `Y` out of a state where `T` can run. A topic pairs a command that emits `E` with the
+initiator of `K`. Starting at `K`, the report walks back through policies while there is exactly one triggering
+policy and one command that can emit its event. It stops when either count differs from one, or before revisiting a
+command. The findings name the policies that trigger `K`. When `K` differs from its traced initiator, the report
+and ask sheet also describe the direct call to `K`. Related topics are cross-referenced when the same conflict
+continues through a command where tracing stops at several triggers.
 
-Ask the requester both questions when the answers are business decisions, including for existing scenarios your
-change touches. Record the answers in the model. Do not make business decisions yourself.
+The topic ID joins the two qualified command names, sorted lexically, with `~` (for example,
+`Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel`). Moving files or reordering declarations preserves
+the ID. Renaming either command or changing where tracing stops, for example by adding a trigger or an emitter
+along the path, can change it. With no modeled emitter, the qualified event name takes its place in the ID.
+An event with several emitters contributes a finding to each corresponding topic. The finding lists its other
+topics and shares its `after K:` answer across them.
 
-1. **After K, may the emitting commands still succeed?** This covers K running before E as well as between E
-   and T, so it applies even without a race. If the answer is no, put the rule on the emitting command. A
-   command reads only its own aggregate and parameters. Pass the relevant fact about Y as a parameter or
-   as evidence carried by a verified type and compare it in `requires` (see `dt guide verified`). With no modeled
-   emitter, the question is whether the event may still occur.
-2. **If they may succeed, what should happen when T is rejected?** Record the answer in the policy body.
+Each topic asks about both sequences. Question 1 starts with the action on the left of the topic heading.
+The heading follows the qualified-name order of the topic ID. Question 2 reverses the order. For two calls to the same command,
+question 1 puts the competing call first. The questions name whose follow-up steps are pending or may fail
+and ask what should happen.
+If the emitting command must refuse, pass the relevant fact about `Y` as a parameter or verified type
+and check it in `requires` (see `dt guide verified`).
+
+Use `dt questions --ask` to ask the requester once per topic, using the printed questions. The sheet uses model
+labels and includes the topic ID as a reference. Related items are linked by their sheet numbers when they appear
+in the same sheet. The sheet shows model answers as the developer’s proposals and ends with a short confirmation
+list for fully answered topics. Use `--lang ja` for Japanese questions and
+sheet text, or `--lang en` for English (the default). Give commands, events and policies business labels.
+
+Record the person's decisions only in the commit message trailers. Keep the exact question text from the sheet
+and the reply verbatim. Use one group per decision and repeat the group for additional decisions. Put the
+trailers in the final block of the commit message. Prefix every continuation line with one space, including
+blank lines in multiline replies. Sheet questions have no internal blank lines, so the indented question text
+works with Git's default cleanup. Use `--cleanup=verbatim` to preserve reply whitespace, including indented
+blank lines. Copy question text without the surrounding Markdown list marker. A reply of “you choose”
+counts as an answer and delegates the choice for the named topic only. When squashing, collect every commit’s
+decision groups into the final block of the squash message. The tool reads groups anywhere in each message
+and warns about incomplete groups and continuation lines that break a group.
+
+```text
+Decision: Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel
+Asked: Suppose “Dispatch shipment” has already been done. Should “Cancel order” still be allowed then? If so, the follow-up step “Cancel shipment” for “Cancel order” cannot run if “Dispatch shipment” has already been done. What should happen instead?
+Answer: you choose
+Answered-By: requester
+```
+
+The model describes the implementation’s rejection handling. The commit trailers carry the requester’s words.
 
 In a policy body, `after K:` means “if command K ran first and the policy's command is rejected.”
 
@@ -1799,38 +1831,28 @@ and reports each pair's kind when the aggregate declares kinds. **“0 open” i
 - Two commands that both succeed but produce a wrong combined result.
 - Effects on other aggregates, including whether the commands refer to corresponding instances.
 
-`dt questions` prints open scenarios first, using model labels when available and qualified names for lookup.
-Each answered scenario appears on one line. The report cannot tell who decided, so confirm answers with the
-requester when they are business decisions. Use `--open` for open scenarios only, or `--all` to expand answered
-scenarios too. The summary counts distinct current scenarios in scope, including answers hidden by `--open`.
+`dt questions` lists open topics first. A topic is answered in the report when every scenario in it has an
+`after K:` answer. Every displayed topic includes its findings. Use `--open` to focus on open topics
+and proposals that need a recorded decision, or `--all` for full details of answered findings. The totals count
+topics and distinct scenarios.
 
-`--base <ref>` compares the current workspace, including uncommitted edits, with tracked model files at the
-revision selected by the current workspace's source globs. Use the commit the change started from, for example
-`git merge-base HEAD main`. The report includes new and removed scenarios, answers added, changed or removed,
-and open and answered scenarios touched by a change to their policy, target aggregate or any aggregate that
-emits the triggering event in either revision. The comparison uses whole aggregate declarations, including
-fields, states, kinds, commands and invariants, and ignores whitespace and comments. The report names the
-changed declarations and identifies changes to the target, competing and emitting commands, including their
-kind `on` cases. Review touched answers to confirm they still hold. The summary also counts untouched open scenarios.
-In shallow CI checkouts, fetch the base ref or set a fetch depth that includes the base commit.
+`--base <ref>` compares the current workspace, including uncommitted edits, with the tracked model at the
+starting revision. For example, use `git merge-base HEAD main` to find the starting revision. It lists topics
+with new or changed findings and lists findings that disappeared. Changes to the policy, target aggregate,
+emitters, traced initiator or policies on the traced path can mark a finding as touched. When a finding still
+exists under a different topic ID, the report links the old ID to the new one. It lists recorded decisions
+from `<ref>..HEAD` and marks missing current IDs as “unknown topic.” When a model answer was added or changed
+without a recorded decision for the topic, the report marks it “answered, no recorded decision” and both the
+report and `--base <ref> --ask` show the developer’s proposal for confirmation.
 
-The listing normally exits 0. `--fail-on-open` exits 1 if there are open scenarios in scope after applying
-`--base`, or anywhere in the workspace without it. Errors such as a missing Git repository, unknown revision
-or invalid model syntax exit 2. Open scenarios do not appear in `dt check`.
+The command exits 0 by default, 1 with `--fail-on-open` when findings in scope are open, and 2 on errors such
+as invalid model syntax or an unknown base revision. Open findings do not appear in `dt check`.
 
-`--json` prints structured `questions` and `totals`. Each scenario includes `policy`, `event`, `aggregate`,
-`command`, the competing command as `after`, `pairs` with `from`, `to`, `acceptedStates` and optional `kind`,
-`emittedBy` entries (`aggregate`, `command`, `file`, `line`), `runByPolicies`, the policy's `file` and `line`,
-and an optional `answer`. The `policyLabel`, `scenario` and `ask` fields give the business wording.
-`ask.emitting` is (a) and `ask.rejected` is (b). The totals give `open`, `answered`, `policies`,
-`answers` by kind and `untouchedOpen` (zero without a base).
-With `--base`, the report adds `base` and `gone`. Each `gone` entry contains the scenario at the base and
-the reason `model-changed`. With `--open`, only previously open scenarios appear in `gone`. Current scenarios
-carry `change`, including `answer-added` for a newly answered scenario. They carry `previousAnswer` when the
-answer changed or was removed. Scenarios with `change: "touched"` carry `touchedBy` entries with a `kind`
-(`policy`, `target` or `emitter`), the declaration's qualified `name` and, when applicable, the local names of
-changed scenario `commands` on that aggregate.
-See `schema/questions.schema.json` in the package for the schema.
+`--json` prints `questions` and `totals`. Each finding has a `topic` with `id` and `label`, `initiators` identifying
+the competing initiator and the emitting command when present, and `ask.competingFirst` and `ask.eventFirst`
+with the two questions for that finding. A finding appears once per topic it belongs to. With `--base`, JSON
+also gives `base`, `gone`, `decisions` and `topicChanges`. Use `--ask --json` for the sheet as structured
+`items` with `topic`, `questions` and `proposals`, and `confirm` when there is a final confirmation list. See `schema/questions.schema.json` in the package.
 
 <!-- topic: modeling-practice -->
 ### Modeling with DomainTrail

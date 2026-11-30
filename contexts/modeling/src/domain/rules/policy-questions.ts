@@ -23,11 +23,19 @@ interface QuestionPair extends StatePair {
     acceptedStates: string[];
 }
 
-interface EmittingCommand {
+interface CommandRef {
     aggregate: string;
     command: string;
+}
+
+interface EmittingCommand extends CommandRef {
     file: string;
     line: number;
+}
+
+interface QuestionTopic {
+    id: string;
+    emitter?: EmittingCommand;
 }
 
 export interface PolicyQuestion {
@@ -39,9 +47,30 @@ export interface PolicyQuestion {
     pairs: QuestionPair[];
     emittedBy: EmittingCommand[];
     runByPolicies: string[];
+    initiator: CommandRef;
+    initiatorPolicies: string[];
+    initiatorHasSeveralTriggers: boolean;
+    topics: QuestionTopic[];
     file: string;
     line: number;
     answer?: PolicyAnswerModel['resolution'];
+}
+
+const commandName = ({ aggregate, command }: CommandRef) => `${aggregate}.${command}`;
+
+function traceInitiator(model: DomainModel, emitters: ReadonlyMap<QualifiedName, EmittingCommand[]>, competing: CommandRef) {
+    let initiator = competing;
+    const seen = new Set([commandName(initiator)]);
+    const initiatorPolicies: string[] = [];
+    for (;;) {
+        const triggers = policiesRunning(model, initiator.aggregate, initiator.command);
+        initiatorPolicies.push(...triggers.map(({ id }) => id));
+        if (triggers.length !== 1) return { initiator, initiatorPolicies, initiatorHasSeveralTriggers: triggers.length > 1 };
+        const [emitter, otherEmitter] = emitters.get(triggers[0].policy.event) ?? [];
+        if (!emitter || otherEmitter || seen.has(commandName(emitter))) return { initiator, initiatorPolicies, initiatorHasSeveralTriggers: false };
+        initiator = { aggregate: emitter.aggregate, command: emitter.command };
+        seen.add(commandName(initiator));
+    }
 }
 
 function statePairs(aggregate: AggregateModel, command: CommandModel, kind: string, states: ReadonlySet<string>): StatePair[] {
@@ -97,6 +126,9 @@ export function policyQuestions(model: DomainModel): PolicyQuestion[] {
                 resolution?.kind === 'compensate'
                     ? resolution.policy !== qualifiedName(id) && elementOf(model, resolution.policy)?.kind === 'policy'
                     : !!resolution?.reason.trim();
+            const trace = traceInitiator(model, emitters, { aggregate, command: candidate.name });
+            const emittedBy = emitters.get(event) ?? [];
+            const topicId = (source: string) => [source, commandName(trace.initiator)].sort().join('~');
             return [
                 {
                     policy: id,
@@ -105,8 +137,10 @@ export function policyQuestions(model: DomainModel): PolicyQuestion[] {
                     command,
                     after: candidate.name,
                     pairs,
-                    emittedBy: emitters.get(event) ?? [],
+                    emittedBy,
                     runByPolicies: policiesRunning(model, aggregate, candidate.name).map(({ id }) => id),
+                    ...trace,
+                    topics: emittedBy.length ? emittedBy.map((emitter) => ({ id: topicId(commandName(emitter)), emitter })) : [{ id: topicId(event) }],
                     file,
                     line,
                     ...(valid && { answer: resolution }),

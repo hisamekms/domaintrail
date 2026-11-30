@@ -157,17 +157,12 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Added
 
-- `dt questions` describes policy state-transition conflicts using model labels. It asks whether the triggering
-  event's emitting commands may succeed after a competing command and what to do about the rejected policy
-  command if they may. The default shows open scenarios and one line per answer for confirmation. Use `--open`
-  for open scenarios, `--all` for full answered scenarios, and `--base <ref>` to review new, removed and touched
-  scenarios and answer changes. Touches include changes anywhere in the target or emitting aggregates as well as
-  changes to the policy. The report names changed declarations, with `touchedBy` in JSON. The comparison counts
-  other open scenarios separately. Use `--fail-on-open` to exit 1 on open scenarios in scope. `--json` includes
-  the emitting commands and business wording.
-  Policy bodies record answers with `after K: accept "reason"`, `prevent "reason"`, or
-  `compensate by Policy`. M033–M037 check the answers, and generated TypeScript handler comments include them.
-  See `dt guide questions` for the detector's limits.
+- `dt questions` groups policy state-transition conflicts by the emitting command and the competing command’s
+  traced initiator. Each topic asks about both sequences and lists its findings. `--ask` uses model labels
+  and supports Japanese with `--lang ja`. With `--base`, the report and ask sheet surface new or revised
+  proposals awaiting a recorded decision. The report reads decision groups anywhere in commit messages,
+  warns about incomplete groups, and links related topics and changed topic IDs. `--json` supports both
+  the report and the sheet. See `dt guide questions`.
 
 - Opt-in generated domain purity lint (ADR 0047): set `generate.ts.domain`, run `dt generate ts`, then extend
   `<generate.ts.out>/oxlint.domain.json` from the project's oxlint config. It checks the selected files for effectful

@@ -48,7 +48,7 @@ import {
     TunnelError,
 } from './ports.js';
 import { checkSvgOptions, exportSvg, SvgExportError, type SvgExportOptions } from './export-svg.js';
-import { questionReport, questionText, type QuestionOptions } from './questions.js';
+import { questionReport, questionSheet, questionText, sheetText, type QuestionOptions } from './questions.js';
 import { isModelSource, questionBaseline, QuestionBaselineError } from './question-baseline.js';
 import { lookup, showJson, showText } from './show.js';
 import { showTypeScript, showTypeScriptText } from './show-typescript.js';
@@ -1412,14 +1412,16 @@ Examples:
             if (error.exitCode !== 0) error.exitCode = 2;
             throw error;
         })
-        .addOption(new Option('--open', 'list only open scenarios').conflicts('all'))
+        .addOption(new Option('--open', 'list open topics and proposals awaiting a recorded decision').conflicts('all'))
         .option('--all', 'show full details for answered scenarios too')
-        .option('--base <ref>', 'review new, touched, answered and gone scenarios against a Git revision')
+        .option('--ask', 'print questions and proposals for the person making the decisions')
+        .addOption(new Option('--lang <lang>', 'language of the questions and ask sheet (default: en)').choices(['ja', 'en']))
+        .option('--base <ref>', 'review changed topics and recorded decisions against a Git revision')
         .option('--fail-on-open', 'exit 1 if the report has open scenarios in scope after applying --base')
         .option('--json', 'print one JSON document')
         .addHelpText(
             'after',
-            '\nBy default, answered scenarios appear as one line each. See `dt guide questions` for how to ask and record answers.\nExit codes: 0 on success, 1 for open scenarios with --fail-on-open, 2 for errors.',
+            '\nFindings are grouped by topic. See `dt guide questions` for how to ask and record decisions.\nExit codes: 0 on success, 1 for open scenarios with --fail-on-open, 2 for errors.',
         )
         .action(async (options: QuestionOptions) => {
             try {
@@ -1430,8 +1432,16 @@ Examples:
                     throw new CliError('The model has syntax errors; run `dt check` and fix them first.');
                 }
                 const report = questionReport({ ...analysis, model }, options, baseline);
-                if (options.json) io.out(JSON.stringify(report, null, 2));
-                else for (const line of questionText(report, options)) io.out(line);
+                if (options.ask) {
+                    const sheet = questionSheet(model, report, options.lang);
+                    if (options.json) io.out(JSON.stringify(sheet, null, 2));
+                    else for (const line of sheetText(sheet, options.lang)) io.out(line);
+                } else if (options.json) {
+                    io.out(JSON.stringify(report, null, 2));
+                } else {
+                    for (const line of questionText(model, report, options)) io.out(line);
+                }
+                for (const warning of baseline?.warnings ?? []) io.err(warning);
                 if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
                 if (options.failOnOpen && report.totals.open) exitCode = 1;
             } catch (error) {

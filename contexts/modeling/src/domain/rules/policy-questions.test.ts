@@ -71,10 +71,90 @@ test('groups state pairs by policy and competing command and reports its issuing
             ],
             emittedBy: [],
             runByPolicies: ['Sales.DispatchShipment'],
+            initiator: { aggregate: 'Sales.Shipment', command: 'dispatch' },
+            initiatorHasSeveralTriggers: false,
+            initiatorPolicies: ['Sales.DispatchShipment'],
+            topics: [{ id: 'Sales.OrderCancelled~Sales.Shipment.dispatch' }],
             file: 'sales.dt',
             line: 17,
         },
     ]);
+});
+
+const ROUTES = `
+  id OrderId: UUID
+  event Submitted { orderId: OrderId }
+  event Approved { shipmentId: ShipmentId }
+  event Override
+  aggregate Order {
+    id: OrderId
+    create command open(id: OrderId) changes id = id
+    command submit() emits Submitted
+    command approve() emits CarrierReady
+    command cancel() emits OrderCancelled
+  }
+`;
+const approve = 'policy ApproveOrder when Submitted -> Order.approve';
+
+test.each([
+    ['direct', '', 'Shipment', 'dispatch'],
+    ['one hop', 'policy DispatchShipment when CarrierReady -> Shipment.dispatch', 'Order', 'approve'],
+    ['two hops', `policy DispatchShipment when CarrierReady -> Shipment.dispatch\n${approve}`, 'Order', 'submit'],
+    [
+        'two policies',
+        'policy DispatchShipment when CarrierReady -> Shipment.dispatch\npolicy OverrideDispatch when Override -> Shipment.dispatch',
+        'Shipment',
+        'dispatch',
+    ],
+    ['two emitters', 'policy DispatchShipment when CarrierReady -> Shipment.dispatch\n', 'Shipment', 'dispatch'],
+    ['cycle', 'policy DispatchShipment when CarrierReady -> Shipment.dispatch\npolicy ApproveOnDispatch when Approved -> Order.approve', 'Order', 'approve'],
+])('traces the competing command through %s', async (route, policies, aggregate, command) => {
+    let source = SHIPMENT.replace('  policy DispatchShipment when CarrierReady -> Shipment.dispatch', policies)
+        .replace('event OrderCancelled', 'event OrderCancelled { orderId: OrderId }')
+        .replace('event CarrierReady', 'event CarrierReady { orderId: OrderId }');
+    let routes = ROUTES;
+    if (route === 'two emitters') routes = routes.replace('command submit() emits Submitted', 'command submit() emits CarrierReady');
+    if (route === 'cycle') source = source.replace('-> Dispatched\n', '-> Dispatched emits Approved\n');
+    const { model, diagnostics } = await checkSales(source + routes);
+    expect(diagnostics).toEqual([]);
+    const question = policyQuestions(model!).find(({ policy }) => policy === 'Sales.CancelShipment');
+    expect(question?.initiator).toEqual({ aggregate: `Sales.${aggregate}`, command });
+    expect(question?.topics.map(({ id }) => id)).toEqual([[`Sales.${aggregate}.${command}`, 'Sales.Order.cancel'].sort().join('~')]);
+    expect(question?.initiatorHasSeveralTriggers).toBe(route === 'two policies');
+    if (route === 'two hops') expect(question?.initiatorPolicies).toEqual(['Sales.DispatchShipment', 'Sales.ApproveOrder']);
+    if (route === 'two policies') expect(question?.runByPolicies).toEqual(['Sales.DispatchShipment', 'Sales.OverrideDispatch']);
+});
+
+test('traces emitters in kind cases and keeps the same topic ID after moving and reordering declarations', async () => {
+    const target = `context Sales { ${SHIPMENT} ${ROUTES} }`;
+    const source = `context Carrier {
+        id TicketId: UUID
+        aggregate Ticket {
+            id: TicketId
+            state Open
+            state Approved
+            command approve()
+            kind Local {
+                create command open(id: TicketId) { outcome opened: -> Open changes id = id }
+                on approve { outcome approved: Open -> Approved emits Sales.CarrierReady }
+            }
+        }
+    }`;
+    const modelWithKinds = target
+        .replace('command approve() emits CarrierReady', 'command approve()')
+        .replace('event OrderCancelled', 'event OrderCancelled { orderId: OrderId }')
+        .replace('event CarrierReady', 'event CarrierReady { ticketId: Carrier.TicketId }');
+    const policy = 'policy CancelShipment when OrderCancelled -> Shipment.cancel';
+    const [first, moved] = await Promise.all([
+        check({ 'sales.dt': modelWithKinds, 'carrier.dt': source }),
+        check({ 'moved-carrier.dt': source, 'moved-sales.dt': modelWithKinds.replace(policy, '').replace('context Sales {', `context Sales { ${policy}\n`) }),
+    ]);
+    for (const { model, diagnostics } of [first, moved]) {
+        expect(diagnostics).toEqual([]);
+        const question = policyQuestions(model!).find(({ policy }) => policy === 'Sales.CancelShipment');
+        expect(question?.initiator).toEqual({ aggregate: 'Carrier.Ticket', command: 'approve' });
+        expect(question?.topics.map(({ id }) => id)).toEqual(['Carrier.Ticket.approve~Sales.Order.cancel']);
+    }
 });
 
 test('finds emitters across contexts, including named outcomes and kind cases', async () => {
