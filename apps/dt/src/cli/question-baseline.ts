@@ -61,6 +61,7 @@ function declarationTexts({ documents, resolveFile, sourceModel }: QuestionModel
             if (!texts.has(declaration.id)) texts.set(declaration.id, textAt(declaration.at));
         }
         if (declaration.kind !== 'aggregate' || written.lookup(sourceModel, declaration.id) !== declaration) continue;
+        texts.set(declaration.id, textAt(declaration.at));
         const cases = new Map<string, string[]>();
         for (const kind of written.kindsOf(declaration)) {
             for (const commandCase of kind.cases) {
@@ -81,7 +82,12 @@ function declarationTexts({ documents, resolveFile, sourceModel }: QuestionModel
 const questionKey = ({ policy, event, aggregate, command, after }: PolicyQuestion) => JSON.stringify([policy, event, aggregate, command, after]);
 
 type Change = 'new' | 'touched' | 'answer-added' | 'answer-changed' | 'reopened';
-export type ReportQuestion = PolicyQuestion & { change?: Change; previousAnswer?: PolicyQuestion['answer'] };
+interface TouchReason {
+    kind: 'policy' | 'target' | 'emitter';
+    name: string;
+    commands?: string[];
+}
+export type ReportQuestion = PolicyQuestion & { change?: Change; previousAnswer?: PolicyQuestion['answer']; touchedBy?: TouchReason[] };
 export interface GoneQuestion {
     question: PolicyQuestion;
     reason: 'model-changed';
@@ -93,6 +99,7 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
     const currentByKey = new Map(questions.map((question) => [questionKey(question), question]));
     const beforeTexts = declarationTexts(baseline);
     const afterTexts = declarationTexts(current);
+    const declarationChanged = (id: string) => beforeTexts.get(id) !== afterTexts.get(id);
 
     const changed: ReportQuestion[] = questions.flatMap((question): ReportQuestion[] => {
         const before = previousByKey.get(questionKey(question));
@@ -103,13 +110,23 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
             return [{ ...question, change: 'answer-changed', previousAnswer: before.answer }];
         }
         const { aggregate, command, after, policy } = question;
-        const declarations = [
-            policy,
-            commandId(aggregate, command),
-            commandId(aggregate, after),
-            ...[...before.emittedBy, ...question.emittedBy].map(({ aggregate, command }) => commandId(aggregate, command)),
-        ];
-        return declarations.some((key) => beforeTexts.get(key) !== afterTexts.get(key)) ? [{ ...question, change: 'touched' }] : [];
+        const touchedBy: TouchReason[] = [];
+        if (declarationChanged(policy)) touchedBy.push({ kind: 'policy', name: policy });
+
+        const recordAggregate = (kind: 'target' | 'emitter', name: string, commands: Iterable<string>) => {
+            if (!declarationChanged(name)) return;
+            const changedCommands = [...commands].filter((command) => declarationChanged(commandId(name, command)));
+            touchedBy.push({ kind, name, ...(changedCommands.length && { commands: changedCommands }) });
+        };
+        recordAggregate('target', aggregate, [command, after]);
+        const emitters = new Map<string, Set<string>>();
+        for (const { aggregate, command } of [...before.emittedBy, ...question.emittedBy]) {
+            const commands = emitters.get(aggregate) ?? new Set<string>();
+            commands.add(command);
+            emitters.set(aggregate, commands);
+        }
+        for (const [name, commands] of emitters) recordAggregate('emitter', name, commands);
+        return touchedBy.length ? [{ ...question, change: 'touched', touchedBy }] : [];
     });
     const gone = previous.flatMap((question): GoneQuestion[] => {
         const now = currentByKey.get(questionKey(question));

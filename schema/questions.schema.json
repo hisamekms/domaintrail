@@ -177,6 +177,31 @@
         "change": {
           "enum": ["new", "touched", "answer-added", "answer-changed", "reopened"]
         },
+        "touchedBy": {
+          "description": "Changed declarations for a scenario with change 'touched'. Emitter aggregates can come from either revision.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "name"],
+            "properties": {
+              "kind": {
+                "enum": ["policy", "target", "emitter"]
+              },
+              "name": {
+                "type": "string",
+                "description": "Qualified name of the changed policy or aggregate."
+              },
+              "commands": {
+                "description": "Local names of changed scenario commands on this aggregate, including changes to their kind on cases.",
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string" }
+              }
+            }
+          }
+        },
         "previousAnswer": {
           "$ref": "#/definitions/answer"
         },

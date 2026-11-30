@@ -54,11 +54,23 @@ async function expectReportSchema(report: Record<string, unknown>) {
     expectKeys((report.totals as { answers: object }).answers, schema.properties.totals.properties.answers);
     const questionSchema = schema.definitions.question;
     const checkAnswer = (answer: { kind: string }) => expectKeys(answer, schema.definitions.answer.oneOf[answer.kind === 'compensate' ? 1 : 0]);
-    const checkQuestion = (question: { ask: object; pairs: object[]; emittedBy: object[]; answer?: { kind: string }; previousAnswer?: { kind: string } }) => {
+    const checkQuestion = (question: {
+        ask: object;
+        pairs: object[];
+        emittedBy: object[];
+        answer?: { kind: string };
+        previousAnswer?: { kind: string };
+        touchedBy?: { kind: string }[];
+    }) => {
         expectKeys(question, questionSchema);
         expectKeys(question.ask, questionSchema.properties.ask);
         for (const pair of question.pairs) expectKeys(pair, questionSchema.properties.pairs.items);
         for (const emitter of question.emittedBy) expectKeys(emitter, questionSchema.properties.emittedBy.items);
+        for (const reason of question.touchedBy ?? []) {
+            const reasonSchema = questionSchema.properties.touchedBy.items;
+            expectKeys(reason, reasonSchema);
+            expect(reasonSchema.properties.kind.enum).toContain(reason.kind);
+        }
         if (question.answer) checkAnswer(question.answer);
         if (question.previousAnswer) checkAnswer(question.previousAnswer);
     };
@@ -317,7 +329,7 @@ test('dt questions --base reports new, gone, touched and answered scenarios from
         await expectReportSchema(diff);
         expect(diff.base).toBe('HEAD');
         expect(diff.questions).toEqual([
-            expect.objectContaining({ policy: 'Dispatch.Touched', change: 'touched' }),
+            expect.objectContaining({ policy: 'Dispatch.Touched', change: 'touched', touchedBy: [{ kind: 'policy', name: 'Dispatch.Touched' }] }),
             expect.objectContaining({ policy: 'Dispatch.Added', change: 'new' }),
             expect.objectContaining({ policy: 'Dispatch.Reopened', change: 'reopened', previousAnswer: { kind: 'accept', reason: 'Original decision' } }),
             expect.objectContaining({ policy: 'Dispatch.Closed', change: 'answer-added', answer: { kind: 'accept', reason: 'Closed by requester' } }),
@@ -332,11 +344,13 @@ test('dt questions --base reports new, gone, touched and answered scenarios from
         expect(diff.gone).toEqual([{ question: expect.objectContaining({ policy: 'Dispatch.Gone' }), reason: 'model-changed' }]);
         expect(diff.totals).toEqual({ open: 3, untouchedOpen: 1, answered: 3, policies: 6, answers: { accept: 2, prevent: 1, compensate: 0 } });
         const text = (await run(...base)).out.join('\n');
-        expect(text).toContain('[touched] “Changed label” [Dispatch.Touched]');
+        expect(text).toContain('[touched: policy Dispatch.Touched changed] “Changed label” [Dispatch.Touched]');
         expect(text).toContain('[answered since HEAD] Dispatch.Closed');
         expect(text).toContain('[answer changed] Dispatch.Changed');
         const touchedAnswer = text.split('\n').filter((line) => line.includes('TouchedAnswered'));
-        expect(touchedAnswer).toEqual([expect.stringMatching(/^\[touched, answered\].*confirm the answer still holds\.$/)]);
+        expect(touchedAnswer).toEqual([
+            expect.stringMatching(/^\[touched, answered: policy Dispatch\.TouchedAnswered changed\].*confirm the answer still holds\.$/),
+        ]);
         expect(text).toContain('(1 other open scenarios not touched since base HEAD; run `dt questions --open` to list them)');
         expect(text).toContain('Gone (model changed): Dispatch.Gone');
         expect(text).not.toContain('Dispatch.Untouched');
@@ -358,18 +372,20 @@ test('dt questions --base touches open scenarios for emitter, competing and targ
         await writeFile(shipment, SHIPMENT);
         commitBaseline(root);
         const args = ['-r', root, 'questions', '--base', 'HEAD', '--fail-on-open'];
-        for (const [order, dispatch] of [
-            [ORDER.replace('command cancel()', 'command cancel() "Cancel order"'), SHIPMENT],
-            [ORDER, SHIPMENT.replace('command dispatch()', 'command dispatch() "Dispatch"')],
-            [ORDER, SHIPMENT.replace('command cancel()', 'command cancel() "Cancel shipment"')],
-            [ORDER.replace('      emits OrderCancelled\n', ''), SHIPMENT],
+        for (const [order, dispatch, kind, name, command] of [
+            [ORDER.replace('command cancel()', 'command cancel() "Cancel order"'), SHIPMENT, 'emitter', 'Ordering.Order', 'cancel'],
+            [ORDER, SHIPMENT.replace('command dispatch()', 'command dispatch() "Dispatch"'), 'target', 'Dispatch.Shipment', 'dispatch'],
+            [ORDER, SHIPMENT.replace('command cancel()', 'command cancel() "Cancel shipment"'), 'target', 'Dispatch.Shipment', 'cancel'],
+            [ORDER.replace('      emits OrderCancelled\n', ''), SHIPMENT, 'emitter', 'Ordering.Order', 'cancel'],
         ] as const) {
             await writeFile(ordering, order);
             await writeFile(shipment, dispatch);
             const result = await run(...args);
             expect(result.code).toBe(1);
             expect(result.err).toEqual([]);
-            expect(result.out[1]).toStartWith('[touched]');
+            expect(result.out[1]).toStartWith(`[touched: aggregate ${name} changed (command ${command})]`);
+            const report = JSON.parse((await run(...args, '--json')).out[0]!);
+            expect(report.questions[0].touchedBy).toEqual([{ kind, name, commands: [command] }]);
         }
 
         await writeFile(ordering, ORDER.replace('command cancel()', '/// Revised emitter docs\n    command cancel  ( ) /* inline */'));
@@ -389,6 +405,55 @@ test('dt questions --base touches open scenarios for emitter, competing and targ
         const removed = await run(...args);
         expect(removed.code).toBe(0);
         expect(removed.out[1]).toStartWith('Gone (model changed): Dispatch.CancelShipmentOnOrderCancelled');
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('dt questions --base compares whole target and emitter aggregates and ignores unrelated aggregates', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-aggregate-questions-'));
+    try {
+        const ordering = join(root, 'ordering.dt');
+        const shipment = join(root, 'dispatch.dt');
+        const dispatch = SHIPMENT.replace(
+            '  policy CancelShipmentOnOrderCancelled',
+            '  id DepotId: UUID\n  aggregate Depot {\n    id: DepotId\n    create command register(id: DepotId) changes id = id\n  }\n  policy CancelShipmentOnOrderCancelled',
+        );
+        await writeFile(ordering, ORDER);
+        await writeFile(shipment, dispatch);
+        commitBaseline(root);
+        const args = ['-r', root, 'questions', '--base', 'HEAD', '--fail-on-open'];
+
+        await writeFile(shipment, dispatch.replace('command register(id: DepotId)', 'command register(id: DepotId) "Register depot"'));
+        const unrelated = await run(...args, '--json');
+        expect(unrelated.code).toBe(0);
+        expect(unrelated.err).toEqual([]);
+        expect(JSON.parse(unrelated.out[0]!)).toMatchObject({ questions: [], totals: { open: 0, untouchedOpen: 1 } });
+
+        await writeFile(shipment, dispatch.replace('command request(id: ShipmentId)', 'command request(id: ShipmentId) "Request shipment"'));
+        const targetOnly = await run(...args);
+        expect(targetOnly.code).toBe(1);
+        expect(targetOnly.err).toEqual([]);
+        expect(targetOnly.out[1]).toStartWith('[touched: aggregate Dispatch.Shipment changed]');
+
+        await writeFile(ordering, ORDER.replace('state Placed', 'state Placed "Order placed"'));
+        const both = await run(...args, '--json');
+        expect(both.code).toBe(1);
+        expect(both.err).toEqual([]);
+        const report = JSON.parse(both.out[0]!);
+        await expectReportSchema(report);
+        expect(report.questions).toEqual([
+            expect.objectContaining({
+                policy: 'Dispatch.CancelShipmentOnOrderCancelled',
+                after: 'dispatch',
+                change: 'touched',
+                touchedBy: [
+                    { kind: 'target', name: 'Dispatch.Shipment' },
+                    { kind: 'emitter', name: 'Ordering.Order' },
+                ],
+            }),
+        ]);
+        expect(report.totals).toMatchObject({ open: 1, untouchedOpen: 0 });
     } finally {
         await rm(root, { recursive: true, force: true });
     }

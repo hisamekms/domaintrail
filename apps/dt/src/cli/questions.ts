@@ -109,10 +109,15 @@ export function questionText({ questions, totals, base, gone }: ReturnType<typeo
     const lines: string[] = [];
     if (base !== undefined) lines.push(`State-transition conflicts against base ${base}:`);
     for (const question of questions) {
-        const { policy, policyLabel, scenario, ask, after, answer, change, previousAnswer, file, line } = question;
+        const { policy, policyLabel, scenario, ask, after, answer, change, previousAnswer, touchedBy, file, line } = question;
+        const touchReasons = touchedBy?.map(({ kind, name, commands }) => {
+            const detail = commands ? ` (${commands.length === 1 ? 'command' : 'commands'} ${commands.join(', ')})` : '';
+            return `${kind === 'policy' ? 'policy' : 'aggregate'} ${name} changed${detail}`;
+        });
+        const touchDetail = touchReasons?.length ? `: ${touchReasons.join('; ')}` : '';
         const changeText = {
             new: 'new',
-            touched: answer ? 'touched, answered' : 'touched',
+            touched: `${answer ? 'touched, answered' : 'touched'}${touchDetail}`,
             'answer-added': `answered since ${base}`,
             'answer-changed': 'answer changed',
             reopened: 'reopened',

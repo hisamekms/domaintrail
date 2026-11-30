@@ -161,8 +161,10 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   event's emitting commands may succeed after a competing command and what to do about the rejected policy
   command if they may. The default shows open scenarios and one line per answer for confirmation. Use `--open`
   for open scenarios, `--all` for full answered scenarios, and `--base <ref>` to review new, removed and touched
-  scenarios and answer changes. The comparison counts other open scenarios separately. Use `--fail-on-open`
-  to exit 1 on open scenarios in scope. `--json` includes the emitting commands and business wording.
+  scenarios and answer changes. Touches include changes anywhere in the target or emitting aggregates as well as
+  changes to the policy. The report names changed declarations, with `touchedBy` in JSON. The comparison counts
+  other open scenarios separately. Use `--fail-on-open` to exit 1 on open scenarios in scope. `--json` includes
+  the emitting commands and business wording.
   Policy bodies record answers with `after K: accept "reason"`, `prevent "reason"`, or
   `compensate by Policy`. M033–M037 check the answers, and generated TypeScript handler comments include them.
   See `dt guide questions` for the detector's limits.
