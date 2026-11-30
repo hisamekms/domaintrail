@@ -61,9 +61,24 @@ export async function listRefs(root: string, limit = 30): Promise<GitRefs> {
  * `root`, sorted). Files ignored by `.gitignore` are not committed, so it is not consulted.
  */
 export async function sourcesAt(root: string, commit: string, sources: readonly string[]): Promise<SourceFile[]> {
-    const matches = sourceMatcher(sources);
     // run in `root`: paths are listed relative to it, and only those below it
-    const entries = (await git(root, ['ls-tree', '-r', '-z', commit, '--']))
+    return treeFiles(root, commit, [], sourceMatcher(sources));
+}
+
+/** The repository root around a workspace in Git. */
+export async function gitRoot(root: string): Promise<string> {
+    return (await git(root, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '');
+}
+
+/** Reads the exact repository-relative paths present in the commit. */
+export function filesAt(root: string, commit: string, files: readonly string[]): Promise<SourceFile[]> {
+    if (!files.length) return Promise.resolve([]);
+    const paths = new Set(files);
+    return treeFiles(root, commit, files, (file) => paths.has(file));
+}
+
+async function treeFiles(root: string, commit: string, files: readonly string[], matches: (file: string) => boolean): Promise<SourceFile[]> {
+    const entries = (await git(root, ['--literal-pathspecs', 'ls-tree', '-r', '-z', commit, '--', ...files]))
         .split('\0')
         .filter(Boolean)
         .map((line) => {

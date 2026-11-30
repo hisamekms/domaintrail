@@ -55,18 +55,9 @@ describe('the generation sections', () => {
         expect(c.tsContexts).toEqual({ K: 'packages/kernel/src/generated', L: 'l' });
     });
 
-    test('rule scenario tests are per context and require tests configuration', () => {
-        const file = { generate: { ts: { tests: {}, contexts: { Billing: { rules: 'tests' } } } } } as const;
-        expect(refusal(file)).toBeUndefined();
-        const config = resolveGenerationConfig(file);
-        expect(config.tsRuleTests).toEqual(['Billing']);
-        expect(unknownTsContexts(config, ['Billing'])).toBeUndefined();
-        expect(unknownTsContexts(config, ['Sales'])).toContain("'Billing'");
-        expect(refusal({ generate: { ts: { contexts: { Billing: { rules: 'tests' } } } } })).toBe(
-            "'generate.ts.contexts.Billing.rules' needs 'generate.ts.tests'",
-        );
-        expect(refusal({ generate: { ts: { tests: {}, contexts: { Billing: { rules: 'on' } } } } })).toBe(
-            "'generate.ts.contexts.Billing.rules' must be 'tests'",
+    test('rule scenario selection belongs to the top-level rules section', () => {
+        expect(refusal({ generate: { ts: { tests: {}, contexts: { Billing: { policies: 'required', rules: 'tests' } } } } })).toBe(
+            "unknown key 'generate.ts.contexts.Billing.rules'; move it to 'rules.contexts.Billing'",
         );
     });
 
@@ -116,7 +107,7 @@ describe('the generation sections', () => {
         [{ generate: { ts: { outDir: 'x' } } }, "unknown key 'generate.ts.outDir'"],
         [{ generate: { ts: { contexts: [] } } }, "'generate.ts.contexts' must be an object keyed by context name"],
         [{ generate: { ts: { contexts: { C: 'x' } } } }, "'generate.ts.contexts.C' must be an object"],
-        [{ generate: { ts: { contexts: { C: {} } } } }, "'generate.ts.contexts.C' needs 'out', 'policies', or 'rules'"],
+        [{ generate: { ts: { contexts: { C: {} } } } }, "'generate.ts.contexts.C' needs 'out' or 'policies'"],
         [{ generate: { ts: { contexts: { C: { out: 'x', dir: 'y' } } } } }, "unknown key 'generate.ts.contexts.C.dir'"],
         [
             { generate: { ts: { contexts: { C: { policies: 'required', module: '@acme/c' } } } } },

@@ -1,4 +1,5 @@
 import { elementOf, policyQuestions, questionAnswers, stableQuestionId, type DomainModel, type PolicyQuestion } from '@domaintrail/modeling';
+import { ruleLevel, type ResolvedConfig } from '../config/config.js';
 import { evidenceKey, modelFindingGroups, topicFindings, type FindingGroup } from './question-items.js';
 import { bindingChangeText, compareBindings } from './question-bindings.js';
 import { compareQuestions, questionKey, type ReportQuestion, type TouchReason } from './question-baseline.js';
@@ -218,8 +219,44 @@ function relatedTopics(questions: PolicyQuestion[]): Map<string, string[]> {
     return new Map([...links].map(([id, related]) => [id, [...related].sort()]));
 }
 
-export function questionReport(current: QuestionModel, options: QuestionOptions, baseline?: QuestionModel) {
-    const all = policyQuestions(current.model);
+function visibleQuestions(model: DomainModel, enabled: (id: string) => boolean, omitted: Set<string>): PolicyQuestion[] {
+    const questions = policyQuestions(model);
+    const visible = new Set<string>();
+    for (const question of questions) {
+        for (const topic of question.topics) {
+            if (enabled(question.aggregate) || enabled(topic.emitter?.aggregate ?? question.event)) visible.add(topic.id);
+        }
+    }
+    return questions.flatMap((question) => {
+        const topics = question.topics.filter(({ id }) => {
+            if (visible.has(id)) return true;
+            omitted.add(id);
+            return false;
+        });
+        if (topics.length === question.topics.length) return [question];
+        if (topics.length === 0) return [];
+        return [
+            {
+                ...question,
+                topics,
+                emittedBy: topics.flatMap(({ emitter }) => (emitter ? [emitter] : [])),
+                findings: topics.flatMap((topic) => topicFindings(question, topic)),
+            },
+        ];
+    });
+}
+
+export function questionReport(
+    current: QuestionModel,
+    options: QuestionOptions,
+    baseline?: QuestionModel & { rules?: ResolvedConfig['rules'] },
+    rules?: ResolvedConfig['rules'],
+) {
+    const enabledBy = (levels: ResolvedConfig['rules'] | undefined) => (id: string) => !levels || ruleLevel(levels, id.split('.', 1)[0]) !== 'off';
+    const enabled = enabledBy(rules);
+    const currentOmitted = new Set<string>();
+    const previousOmitted = new Set<string>();
+    const all = visibleQuestions(current.model, enabled, currentOmitted);
     const lang = options.lang ?? 'en';
     const answers = (model: QuestionModel) =>
         questionAnswers(
@@ -229,10 +266,15 @@ export function questionReport(current: QuestionModel, options: QuestionOptions,
         );
     const coverage = answers(current);
     const currentItems = modelFindingGroups(all, coverage, !!baseline);
-    const previous = baseline && policyQuestions(baseline.model);
+    const previous = baseline && visibleQuestions(baseline.model, enabledBy(baseline.rules ?? rules), previousOmitted);
+    const omittedIds = [...new Set([...currentOmitted, ...previousOmitted])].sort();
     const previousCoverage = baseline && answers(baseline);
     const previousItems = previous && previousCoverage && modelFindingGroups(previous, previousCoverage, true);
-    const comparison = baseline && previous && previousItems && compareQuestions(current, baseline, all, previous, currentItems, previousItems);
+    const comparison =
+        baseline &&
+        previous &&
+        previousItems &&
+        compareQuestions(current, baseline, all, previous, currentItems, previousItems, currentOmitted, previousOmitted);
     const reviewDiff =
         baseline &&
         comparison &&
@@ -307,15 +349,19 @@ export function questionReport(current: QuestionModel, options: QuestionOptions,
             items: groups.length,
         },
         topicResults,
-        unmatchedRules: coverage.unmatched(),
+        unmatchedRules: coverage.unmatched().filter(({ id }) => enabled(id)),
+        ...(omittedIds.length > 0 && { omittedTopics: { count: omittedIds.length, ids: omittedIds } }),
         ...(baseline &&
             comparison &&
             review &&
             bindingChanges &&
             options.base !== undefined && {
                 base: options.base,
-                gone: comparison.gone.flatMap(({ question, reason }) =>
-                    question.topics.map((topic) => ({ question: describeScenario(baseline.model, question, topic, lang), reason })),
+                gone: comparison.gone.flatMap((question) =>
+                    question.topics.map((topic) => ({
+                        question: describeScenario(baseline.model, question, topic, lang),
+                        reason: currentOmitted.has(topic.id) ? ('rule-level-off' as const) : ('model-changed' as const),
+                    })),
                 ),
                 topicChanges: comparison.topicChanges,
                 bindingChanges,
@@ -722,6 +768,7 @@ function scopedSections<T extends { topic: Scenario['topic'] }>(items: T[], rend
 
 export function questionSheet(model: DomainModel, report: ReturnType<typeof questionReport>, lang: Lang = 'en') {
     return {
+        ...(report.omittedTopics && { omittedTopics: report.omittedTopics }),
         items: groupTopics(report.questions)
             .filter(({ topic }) => report.topicResults.some((result) => result.topic === topic.id && result.openItems))
             .flatMap(({ topic, findings }) => {
@@ -886,9 +933,10 @@ export function sheetText({ items, persistent }: ReturnType<typeof questionSheet
     return [...lines, ...persistentText(persistent, lang, true)];
 }
 
-function goneText({ question }: { question: Scenario }): string {
+function goneText({ question, reason }: NonNullable<ReturnType<typeof questionReport>['gone']>[number]): string {
     const { policy, event, aggregate, command, after, file, line } = question;
-    return `Gone (model changed): ${policy} (when ${event} -> ${aggregate}.${command}, after ${after})  ${file}:${line}`;
+    const detail = reason === 'rule-level-off' ? 'rule level off' : 'model changed';
+    return `Gone (${detail}): ${policy} (when ${event} -> ${aggregate}.${command}, after ${after})  ${file}:${line}`;
 }
 
 function findingText(question: Scenario, lang: Lang): string[] {

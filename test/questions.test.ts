@@ -194,6 +194,90 @@ test('dt questions shows both orders until the model removes the conflict', asyn
     }
 });
 
+test('dt questions omits an all-off topic and keeps a topic with an active target or emitter', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-question-levels-'));
+    try {
+        await writeFile(join(root, 'ordering.dt'), ORDER);
+        await writeFile(join(root, 'dispatch.dt'), SHIPMENT);
+        const config = join(root, 'domaintrail.jsonc');
+        const args = ['-r', root, 'questions', '--json', '--fail-on-topics'];
+        const defaultReport = await run(...args);
+        expect(defaultReport.code).toBe(1);
+
+        await writeFile(config, JSON.stringify({ rules: { default: 'off' } }));
+        const off = await run(...args);
+        expect(off.code).toBe(0);
+        expect(off.err).toEqual(['note: omitted 1 topic at rule level off.']);
+        const report = JSON.parse(off.out.join('\n'));
+        const omittedTopics = { count: 1, ids: ['Dispatch.Shipment.dispatch~Ordering.Order.cancel'] };
+        expect(report).toMatchObject({ totals: { topics: 0, scenarios: 0, items: 0 }, questions: [], findingGroups: [], topicResults: [], omittedTopics });
+        await expectReportSchema(report);
+        const sheet = await run(...args, '--ask');
+        expect(sheet.code).toBe(0);
+        expect(sheet.err).toEqual(off.err);
+        expect(JSON.parse(sheet.out.join('\n'))).toEqual({ items: [], omittedTopics });
+        await expectReportSchema(JSON.parse(sheet.out.join('\n')));
+
+        for (const contexts of [{ Ordering: 'questions' }, { Dispatch: 'questions' }, { Dispatch: 'tests' }, { Dispatch: 'verify' }]) {
+            await writeFile(config, JSON.stringify({ rules: { default: 'off', contexts } }));
+            expect(await run(...args)).toEqual(defaultReport);
+        }
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('dt questions --base treats topics enabled by a config edit as introduced', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-question-enabled-'));
+    try {
+        const config = join(root, 'domaintrail.json');
+        await writeFile(join(root, 'ordering.dt'), ORDER);
+        await writeFile(join(root, 'dispatch.dt'), SHIPMENT);
+        await writeFile(config, '{ "rules": { "default": "off" } }');
+        commitBaseline(root);
+        // The working tree now prefers the JSONC file over the JSON file at the revision.
+        await writeFile(join(root, 'domaintrail.jsonc'), '{ "rules": { "default": "questions" } }');
+        const result = await run('-r', root, 'questions', '--base', 'HEAD', '--json', '--fail-on-topics');
+        expect(result.code).toBe(1);
+        expect(result.err).toContain("note: rules configuration at 'HEAD' differs from the working tree.");
+        const report = JSON.parse(result.out[0]!);
+        const id = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
+        expect(report.questions).toMatchObject([{ topic: { id, scope: 'introduced' } }]);
+        expect(report.omittedTopics).toEqual({ count: 1, ids: [id] });
+        await expectReportSchema(report);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('dt questions --base treats topics hidden by a local config edit as removed', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-question-disabled-'));
+    try {
+        const config = join(root, 'team.jsonc');
+        const local = join(root, 'team.local.jsonc');
+        await writeFile(join(root, 'ordering.dt'), ORDER);
+        await writeFile(join(root, 'dispatch.dt'), SHIPMENT);
+        await writeFile(config, '{ "rules": { "default": "off" } }');
+        await writeFile(local, '{ "rules": { "contexts": { "Dispatch": "questions" } } }');
+        commitBaseline(root);
+        await writeFile(local, '{}');
+        const result = await run('-r', root, '--config', config, 'questions', '--base', 'HEAD', '--json', '--fail-on-topics');
+        expect(result.code).toBe(0);
+        expect(result.err).toContain("note: rules configuration at 'HEAD' differs from the working tree.");
+        const report = JSON.parse(result.out[0]!);
+        const id = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
+        expect(report).toMatchObject({
+            questions: [],
+            gone: [{ question: { topic: { id } }, reason: 'rule-level-off' }],
+            omittedTopics: { count: 1, ids: [id] },
+        });
+        expect(report.removedItems).toEqual(expect.arrayContaining([expect.objectContaining({ topic: id, status: 'open' })]));
+        await expectReportSchema(report);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
 test('dt questions uses the declared business labels alongside the model names', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-labeled-questions-'));
     try {

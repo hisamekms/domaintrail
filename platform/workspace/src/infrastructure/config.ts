@@ -57,9 +57,6 @@ export function findConfigFile(start: string, files: readonly string[]): string 
     }
 }
 
-/** The first of `candidates` that exists under exactly its name. */
-const firstExisting = (candidates: readonly string[]): string | undefined => candidates.find(existsExactly);
-
 /**
  * The config file and its local override: an explicit `--config` file and the local override beside it, else the
  * nearest directory from `start` upwards holding a config file or a local override (either alone, or both).
@@ -67,8 +64,9 @@ const firstExisting = (candidates: readonly string[]): string | undefined => can
 export function findConfigFiles<T>(
     opts: { start: string; configPath?: string },
     format: Pick<ConfigFileFormat<T>, 'files' | 'localFiles' | 'notFound'>,
+    exists: (file: string) => boolean = existsExactly,
 ): { readonly file?: string; readonly local?: string } {
-    const localOf = (file: string): string | undefined => firstExisting(format.localFiles?.(file) ?? []);
+    const localOf = (file: string): string | undefined => format.localFiles?.(file).find(exists);
     if (opts.configPath) {
         const file = path.resolve(opts.configPath);
         if (!existsSync(file)) throw format.notFound(opts.configPath);
@@ -77,7 +75,7 @@ export function findConfigFiles<T>(
     }
     let dir = path.resolve(opts.start);
     for (;;) {
-        const file = firstExisting(format.files.map((name) => path.join(dir, name)));
+        const file = format.files.map((name) => path.join(dir, name)).find(exists);
         // the local override's names beside the first name, when no config file is there
         const local = localOf(file ?? path.join(dir, format.files[0]));
         if (file || local) return { ...(file && { file }), ...(local && { local }) };

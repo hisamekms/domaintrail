@@ -3,6 +3,7 @@
   "language": 1,
   // DSL files of this example (paths are relative to this file)
   "sources": ["**/*.dt", "**/*.dtes"],
+  "rules": { "contexts": { "Billing": "tests" } },
   "generate": {
     // src/ imports the generated contracts from here; the contract tests go to generated/domain/tests,
     // with an adapter for bun:test (src/contract.test.ts)
@@ -11,7 +12,7 @@
       "domain": "src/domain/**/*.ts",
       // Billing's policies must be implemented (Billing.BillingPolicyHandlers), and the contract tests run them;
       // the other contexts keep the default, "optional"
-      "contexts": { "Billing": { "policies": "required", "rules": "tests" } },
+      "contexts": { "Billing": { "policies": "required" } },
       "tests": { "runner": "bun" },
     },
   },

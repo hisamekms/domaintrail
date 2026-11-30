@@ -11,11 +11,30 @@
     }
   ],
   "definitions": {
+    "omittedTopics": {
+      "type": "object",
+      "description": "Distinct topics hidden by the rule level in the current model or in the baseline with --base.",
+      "additionalProperties": false,
+      "required": ["count", "ids"],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        }
+      }
+    },
     "report": {
       "type": "object",
       "additionalProperties": false,
       "required": ["questions", "totals", "findingGroups", "topicResults", "unmatchedRules"],
       "properties": {
+        "omittedTopics": { "$ref": "#/definitions/omittedTopics" },
         "questions": {
           "description": "Topic scenarios with structural findings, outcomes, bindings and paths.",
           "type": "array",
@@ -45,7 +64,7 @@
         },
         "gone": {
           "type": "array",
-          "description": "Baseline scenarios removed by model changes.",
+          "description": "Baseline scenarios removed by model changes or hidden at rule level off.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -55,7 +74,7 @@
                 "$ref": "#/definitions/question"
               },
               "reason": {
-                "const": "model-changed"
+                "enum": ["model-changed", "rule-level-off"]
               }
             }
           }
@@ -204,6 +223,7 @@
       "additionalProperties": false,
       "required": ["items"],
       "properties": {
+        "omittedTopics": { "$ref": "#/definitions/omittedTopics" },
         "items": {
           "type": "array",
           "items": {
