@@ -17,63 +17,23 @@
       "required": ["questions", "totals"],
       "properties": {
         "questions": {
-          "description": "Scenarios grouped by topic. With --base, introduced topics come before strongly and then weakly affected existing topics. Open topics come first within each group. A scenario with multiple emitters appears once per applicable topic. --open omits fully answered topics unless they have a new or revised answer without a recorded decision.",
+          "description": "Scenarios grouped by topic. With --base, introduced topics come before strongly and then weakly affected existing topics. A scenario with multiple emitters appears once per applicable topic.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/question"
           }
         },
         "totals": {
-          "description": "Counts of topics and distinct current scenarios in scope, including fully answered topics hidden by --open.",
+          "description": "Counts of topics and distinct current scenarios in scope.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["topics", "openTopics", "answeredTopics", "scenarios", "open", "answered", "answers", "untouchedOpen"],
+          "required": ["topics", "scenarios"],
           "properties": {
             "topics": {
               "type": "integer",
               "minimum": 0
             },
-            "openTopics": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "answeredTopics": {
-              "type": "integer",
-              "minimum": 0
-            },
             "scenarios": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "answered": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "open": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "answers": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["accept", "prevent", "compensate"],
-              "properties": {
-                "accept": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "prevent": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "compensate": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              }
-            },
-            "untouchedOpen": {
-              "description": "Open scenarios outside the topics selected by --base. Zero without --base.",
               "type": "integer",
               "minimum": 0
             }
@@ -81,7 +41,7 @@
         },
         "gone": {
           "type": "array",
-          "description": "Baseline scenarios removed by model changes. --open omits scenarios that were answered at the base.",
+          "description": "Baseline scenarios removed by model changes.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -99,33 +59,6 @@
         "base": {
           "type": "string",
           "description": "Git revision supplied with --base."
-        },
-        "decisions": {
-          "type": "array",
-          "description": "Complete decision groups read from commit messages in base..HEAD.",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["topic", "commit", "asked", "answer"],
-            "properties": {
-              "topic": {
-                "type": "string"
-              },
-              "commit": {
-                "type": "string"
-              },
-              "asked": {
-                "type": "string"
-              },
-              "answer": {
-                "type": "string"
-              },
-              "unknownTopic": {
-                "const": true,
-                "description": "The recorded topic ID does not occur in the current model."
-              }
-            }
-          }
         },
         "topicChanges": {
           "type": "array",
@@ -146,9 +79,8 @@
         }
       },
       "dependencies": {
-        "base": ["gone", "decisions", "topicChanges"],
+        "base": ["gone", "topicChanges"],
         "gone": ["base"],
-        "decisions": ["base"],
         "topicChanges": ["base"]
       }
     },
@@ -162,7 +94,7 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["topic", "questions", "proposals"],
+            "required": ["topic", "questions"],
             "properties": {
               "topic": {
                 "$ref": "#/definitions/topic"
@@ -172,29 +104,8 @@
                 "maxItems": 2,
                 "items": {
                   "type": "string"
-                }
-              },
-              "proposals": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "confirmation": {
-                "type": "object",
-                "description": "Confirm an existing model answer after a strong touch. The sheet supplies the current questions when a recorded decision is unavailable.",
-                "additionalProperties": false,
-                "properties": {
-                  "asked": {
-                    "type": "string",
-                    "description": "The verbatim recorded Asked from the base or its history, when found."
-                  },
-                  "answer": {
-                    "type": "string",
-                    "description": "The verbatim recorded Answer from the base or its history, when found."
-                  }
                 },
-                "dependencies": { "asked": ["answer"], "answer": ["asked"] }
+                "minItems": 2
               },
               "direct": {
                 "type": "array",
@@ -202,29 +113,6 @@
                   "type": "string"
                 },
                 "description": "Commands with a direct route in addition to their traced route."
-              }
-            },
-            "if": { "required": ["confirmation"], "properties": { "confirmation": { "required": ["asked"] } } },
-            "then": { "properties": { "questions": { "maxItems": 0 } } },
-            "else": { "properties": { "questions": { "minItems": 2 } } }
-          }
-        },
-        "confirm": {
-          "type": "array",
-          "description": "Proposals grouped by fully answered topic when no base was supplied.",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["topic", "proposals"],
-            "properties": {
-              "topic": {
-                "$ref": "#/definitions/topic"
-              },
-              "proposals": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
               }
             }
           }
@@ -249,17 +137,23 @@
         },
         "renamedFrom": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          }
         },
         "affected": {
           "type": "object",
           "additionalProperties": false,
           "required": ["tier", "reasons"],
           "properties": {
-            "tier": { "enum": ["strong", "weak"] },
+            "tier": {
+              "enum": ["strong", "weak"]
+            },
             "reasons": {
               "type": "array",
-              "items": { "$ref": "#/definitions/question/properties/touchedBy/items" }
+              "items": {
+                "$ref": "#/definitions/question/properties/touchedBy/items"
+              }
             }
           }
         },
@@ -368,9 +262,6 @@
           "type": "integer",
           "minimum": 1
         },
-        "answer": {
-          "$ref": "#/definitions/answer"
-        },
         "emittedBy": {
           "description": "Commands that may emit the triggering event, including named outcomes and kind cases.",
           "type": "array",
@@ -396,7 +287,7 @@
           }
         },
         "change": {
-          "enum": ["new", "touched", "answer-added", "answer-changed", "reopened"]
+          "enum": ["new", "touched"]
         },
         "touchedBy": {
           "description": "Changed declarations for a scenario with change 'touched'. Emitter aggregates can come from either revision.",
@@ -424,9 +315,6 @@
               }
             }
           }
-        },
-        "previousAnswer": {
-          "$ref": "#/definitions/answer"
         },
         "policyLabel": {
           "type": "string",
@@ -471,43 +359,9 @@
           "items": {
             "type": "string"
           },
-          "description": "Other topic IDs sharing this finding and its model answer."
-        },
-        "unrecorded": {
-          "const": true,
-          "description": "With --base, an added or changed model answer without a recorded decision for this topic."
+          "description": "Other topic IDs sharing this finding."
         }
       }
-    },
-    "answer": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["kind", "reason"],
-          "properties": {
-            "kind": {
-              "enum": ["accept", "prevent"]
-            },
-            "reason": {
-              "type": "string"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["kind", "policy"],
-          "properties": {
-            "kind": {
-              "const": "compensate"
-            },
-            "policy": {
-              "type": "string"
-            }
-          }
-        }
-      ]
     }
   }
 }

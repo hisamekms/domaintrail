@@ -9,7 +9,7 @@ import {
     type PolicyQuestion,
     type Site,
 } from '@domaintrail/modeling';
-import { commitMessagesAt, commitMessagesSince, createGitRevisions, UnknownRevisionError } from '@domaintrail/visualization';
+import { createGitRevisions, UnknownRevisionError } from '@domaintrail/visualization';
 import { CstUtils, isLeafCstNode } from 'langium';
 import type { ResolvedConfig } from '../config/config.js';
 
@@ -17,63 +17,12 @@ export class QuestionBaselineError extends Error {}
 
 export const isModelSource = ({ path }: SourceFile): boolean => path.endsWith('.dt');
 
-export interface DecisionTrailer {
-    topic: string;
-    commit: string;
-    asked: string;
-    answer: string;
-}
-
-function readDecisions(messages: Awaited<ReturnType<typeof commitMessagesSince>>) {
-    const decisions: DecisionTrailer[] = [];
-    const warnings: string[] = [];
-    for (const { commit, message } of messages) {
-        let fields = new Map<string, string[]>();
-        let continuation: string[] | undefined;
-        const finish = () => {
-            if (!fields.has('decision')) return;
-            const topic = fields.get('decision')!.join('\n').trim();
-            const asked = fields.get('asked')?.join('\n');
-            const answer = fields.get('answer')?.join('\n');
-            const missing = ['decision', 'asked', 'answer', 'answered-by'].filter((key) => !fields.get(key)?.join('\n').trim());
-            if (missing.length) {
-                warnings.push(
-                    `warning: ${commit.slice(0, 12)} incomplete decision group for ${JSON.stringify(topic)} (missing ${missing.join(', ')}). Indent every continuation line.`,
-                );
-            } else {
-                decisions.push({ topic, commit, asked: asked!, answer: answer! });
-            }
-            fields = new Map();
-            continuation = undefined;
-        };
-        for (const line of message.split(/\r?\n/)) {
-            const field = /^(Decision|Asked|Answer|Answered-By):[ \t]?(.*)$/i.exec(line);
-            if (field) {
-                const key = field[1].toLowerCase();
-                if (key === 'decision' || fields.has(key)) finish();
-                if (key === 'decision' || fields.has('decision')) {
-                    continuation = [field[2]];
-                    fields.set(key, continuation);
-                }
-            } else if (/^[ \t]/.test(line)) {
-                continuation?.push(line.slice(1));
-            } else {
-                finish();
-            }
-        }
-        finish();
-    }
-    return { decisions, warnings };
-}
-
-export async function questionBaseline(cfg: ResolvedConfig, ref: string, includeHistory = false) {
+export async function questionBaseline(cfg: ResolvedConfig, ref: string) {
     const git = createGitRevisions(cfg.root);
     if (!(await git.gitDirs())) throw new QuestionBaselineError(`--base requires a Git repository (workspace: ${cfg.root}).`);
-    const [sources, messages, history] = await git
+    const sources = await git
         .resolveCommit(ref)
-        .then(({ hash }) =>
-            Promise.all([git.sourcesAt(hash, cfg.sources), commitMessagesSince(cfg.root, hash), includeHistory ? commitMessagesAt(cfg.root, hash) : []]),
-        )
+        .then(({ hash }) => git.sourcesAt(hash, cfg.sources))
         .catch((error: unknown) => {
             if (error instanceof UnknownRevisionError) throw new QuestionBaselineError(`Unknown Git revision '${ref}'.`);
             const message = error instanceof Error ? error.message : String(error);
@@ -83,7 +32,7 @@ export async function questionBaseline(cfg: ResolvedConfig, ref: string, include
     if (!analysis.model || analysis.diagnostics.some(({ code }) => code === 'SYNTAX')) {
         throw new QuestionBaselineError(`The model at '${ref}' has syntax errors and cannot be compared.`);
     }
-    return { ...analysis, model: analysis.model, ...readDecisions(messages), earlierDecisions: readDecisions(history).decisions };
+    return { ...analysis, model: analysis.model };
 }
 
 type QuestionModel = Pick<DomainAnalysis, 'documents' | 'resolveFile' | 'sourceModel'> & { model: DomainModel };
@@ -132,13 +81,12 @@ function declarationTexts({ documents, resolveFile, sourceModel }: QuestionModel
 
 export const questionKey = ({ policy, event, aggregate, command, after }: PolicyQuestion) => JSON.stringify([policy, event, aggregate, command, after]);
 
-type Change = 'new' | 'touched' | 'answer-added' | 'answer-changed' | 'reopened';
 export interface TouchReason {
     kind: 'policy' | 'target' | 'emitter' | 'initiator';
     name: string;
     commands?: string[];
 }
-export type ReportQuestion = PolicyQuestion & { change?: Change; previousAnswer?: PolicyQuestion['answer']; touchedBy?: TouchReason[] };
+export type ReportQuestion = PolicyQuestion & { change?: 'new' | 'touched'; touchedBy?: TouchReason[] };
 export interface GoneQuestion {
     question: PolicyQuestion;
     reason: 'model-changed';
@@ -211,7 +159,6 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
         ]);
         const initiators = aggregateReasons('initiator', [question.initiator, ...(before ? [before.initiator] : [])]);
         const allReasons = new Map<string, TouchReason>();
-        const sameAnswer = JSON.stringify(before?.answer) === JSON.stringify(now?.answer);
         for (const topic of [...newTopics, ...removed]) {
             const relatedEmitters = [topic, ...oldTopics.filter(({ id }) => id === topic.id), ...(oldTopicsByNewId.get(topic.id) ?? [])].flatMap(
                 ({ emitter }) => (emitter ? [emitter] : []),
@@ -229,7 +176,7 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
                     commands?.some((command) => ![...targets, ...emitters].some((r) => r.name === name && r.commands?.includes(command))),
                 ),
             ];
-            if (reasons.length || !sameAnswer || !oldIds.has(topic.id) || !newIds.has(topic.id)) {
+            if (reasons.length || !oldIds.has(topic.id) || !newIds.has(topic.id)) {
                 topicIds.add(topic.id);
                 const topicReasons = touches.get(topic.id) ?? new Map<string, TouchReason>();
                 for (const reason of reasons) {
@@ -243,10 +190,7 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
 
         if (!now) gone.push({ question, reason: 'model-changed' });
         else if (!before) changed.set(key, { ...now, change: 'new' });
-        else if (!sameAnswer) {
-            const change = !before.answer ? 'answer-added' : !now.answer ? 'reopened' : 'answer-changed';
-            changed.set(key, { ...now, change, ...(before.answer && { previousAnswer: before.answer }) });
-        } else if (allReasons.size || removed.length || added.length) {
+        else if (allReasons.size || removed.length || added.length) {
             changed.set(key, { ...now, change: 'touched', ...(allReasons.size && { touchedBy: [...allReasons.values()] }) });
         }
     }

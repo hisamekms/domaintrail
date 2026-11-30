@@ -40,24 +40,6 @@ export async function resolveCommit(root: string, ref: string): Promise<GitCommi
     return { hash, subject, date };
 }
 
-/** Full commit messages in base..HEAD. The base is a hash resolved by resolveCommit. */
-export async function commitMessagesSince(root: string, base: string): Promise<{ commit: string; message: string }[]> {
-    return commitMessages(root, [`${base}..HEAD`]);
-}
-
-/** Commit messages with decision groups reachable from the base, newest first. */
-export async function commitMessagesAt(root: string, base: string): Promise<{ commit: string; message: string }[]> {
-    return commitMessages(root, ['--fixed-strings', '--regexp-ignore-case', '--grep=Decision:', base]);
-}
-
-async function commitMessages(root: string, revisions: string[]): Promise<{ commit: string; message: string }[]> {
-    const output = await git(root, ['log', '--no-show-signature', '-z', '--format=%H%x00%B', ...revisions, '--']);
-    const fields = output.split('\0');
-    const messages: { commit: string; message: string }[] = [];
-    for (let i = 0; i + 1 < fields.length; i += 2) messages.push({ commit: fields[i], message: fields[i + 1] });
-    return messages;
-}
-
 /** Branches, tags and the last `limit` commits of HEAD; empty lists outside a repository or before the first commit. */
 export async function listRefs(root: string, limit = 30): Promise<GitRefs> {
     const lines = (out: string) => out.split('\n').filter(Boolean);

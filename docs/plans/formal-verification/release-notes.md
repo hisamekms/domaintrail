@@ -157,16 +157,11 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Added
 
-- `dt questions` groups policy state-transition conflicts by the emitting command and the competing command’s
-  traced initiator. Each topic asks about both sequences and lists its findings. `--ask` uses model labels
-  and supports Japanese with `--lang ja`. With `--base`, the report and ask sheet surface new or revised
-  proposals awaiting a recorded decision. The report reads decision groups anywhere in commit messages,
-  warns about incomplete groups, and links related topics and changed topic IDs. `--json` supports both
-  the report and the sheet. See `dt guide questions`.
-  With `--base`, the report and sheet separate topics introduced by the change from existing topics it affects,
-  with the reason in business wording (a scenario command changed, or another part of a touched aggregate);
-  strongly affected answered topics ask to confirm the earlier answer, quoting the recorded `Asked` and `Answer`.
-  `--fail-on-open` exits 1 for open topics in scope and for answers added or changed without a decision trailer.
+- `dt questions` detects policy state-transition conflicts and groups them by the emitting command and the competing
+  command’s traced initiator. It asks about both orders and links related topics. Use `--ask` for the question sheet,
+  `--lang ja` for Japanese, and `--json` for structured output. With `--base`, the report and sheet show introduced
+  and affected existing topics, with strong and weak reasons for changes. `--fail-on-topics` exits 1 when any topic
+  is in scope. See `dt guide questions`.
 
 - Opt-in generated domain purity lint (ADR 0047): set `generate.ts.domain`, run `dt generate ts`, then extend
   `<generate.ts.out>/oxlint.domain.json` from the project's oxlint config. It checks the selected files for effectful

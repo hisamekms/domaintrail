@@ -125,12 +125,11 @@ export function equalAggregateDependency(a: AggregateDependency, b: AggregateDep
  * M021 (the fields a command `changes`), M022 (event and error fields named after their source), M023 (policies),
  * M024 (verified types), M025 (a context's description written once), M026 (a union without fields is an enum),
  * M027 (an ID kept as a primitive), M028–M029 (lifecycles and their decision rules), M030 (the kinds of an aggregate)
- * and M031 (their idioms), M032 (functions), M033–M037 (policy answers), L001–L003 (Japanese names).
- * M011 (the generated TypeScript names) is reported
+ * and M031 (their idioms), M032 (functions), L001–L003 (Japanese names). M011 (the generated TypeScript names) is reported
  * by the generator's check, which the project analysis runs.
- * @see contexts/modeling/model/analysis.dt:60
+ * @see contexts/modeling/model/analysis.dt:59
  */
-export type ModelingRuleId = 'SYNTAX' | 'M001' | 'M002' | 'M003' | 'M004' | 'M005' | 'M006' | 'M007' | 'M008' | 'M009' | 'M010' | 'M011' | 'M012' | 'M013' | 'M014' | 'M015' | 'M016' | 'M017' | 'M018' | 'M019' | 'M020' | 'M021' | 'M022' | 'M023' | 'M024' | 'M025' | 'M026' | 'M027' | 'M028' | 'M029' | 'M030' | 'M031' | 'M032' | 'M033' | 'M034' | 'M035' | 'M036' | 'M037' | 'L001' | 'L002' | 'L003';
+export type ModelingRuleId = 'SYNTAX' | 'M001' | 'M002' | 'M003' | 'M004' | 'M005' | 'M006' | 'M007' | 'M008' | 'M009' | 'M010' | 'M011' | 'M012' | 'M013' | 'M014' | 'M015' | 'M016' | 'M017' | 'M018' | 'M019' | 'M020' | 'M021' | 'M022' | 'M023' | 'M024' | 'M025' | 'M026' | 'M027' | 'M028' | 'M029' | 'M030' | 'M031' | 'M032' | 'L001' | 'L002' | 'L003';
 
 /**
  * The stable ID of an element, a state or a command, derived from qualified names so that it survives re-parsing:
@@ -1335,7 +1334,6 @@ export interface PolicyModel {
     readonly aggregate: QualifiedName;
     /** Name of the target command in the aggregate. */
     readonly command: string;
-    readonly answers: readonly PolicyAnswerModel[];
 }
 
 /**
@@ -1344,68 +1342,13 @@ export interface PolicyModel {
  */
 export function equalPolicyModel(a: PolicyModel, b: PolicyModel): boolean {
     if (a === b) return true;
-    return a.event === b.event && a.aggregate === b.aggregate && a.command === b.command && sameList(a.answers, b.answers, equalPolicyAnswerModel);
-}
-
-/**
- * The decision if a competing command ran first and the policy's command is rejected.
- * @see contexts/modeling/model/model.dt:417
- */
-export interface PolicyAnswerModel {
-    readonly command: string;
-    readonly resolution: PolicyResolutionModel;
-}
-
-/**
- * Whether two PolicyAnswerModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:417
- */
-export function equalPolicyAnswerModel(a: PolicyAnswerModel, b: PolicyAnswerModel): boolean {
-    if (a === b) return true;
-    return a.command === b.command && equalPolicyResolutionModel(a.resolution, b.resolution);
-}
-
-/** @see contexts/modeling/model/model.dt:422 */
-export type PolicyResolutionModel =
-    | {
-          readonly kind: 'accept';
-          readonly reason: string;
-      }
-    | {
-          readonly kind: 'prevent';
-          readonly reason: string;
-      }
-    | {
-          readonly kind: 'compensate';
-          readonly policy: QualifiedName;
-      };
-
-/**
- * Whether two PolicyResolutionModel values are equal: by `kind` and the fields of the variant (ADR 0016).
- * @see contexts/modeling/model/model.dt:422
- */
-export function equalPolicyResolutionModel(a: PolicyResolutionModel, b: PolicyResolutionModel): boolean {
-    if (a === b) return true;
-    if (a.kind !== b.kind) return false;
-    if (a.kind === 'accept') {
-        const y = b as Extract<PolicyResolutionModel, { readonly kind: 'accept' }>;
-        return a.reason === y.reason;
-    }
-    if (a.kind === 'prevent') {
-        const y = b as Extract<PolicyResolutionModel, { readonly kind: 'prevent' }>;
-        return a.reason === y.reason;
-    }
-    if (a.kind === 'compensate') {
-        const y = b as Extract<PolicyResolutionModel, { readonly kind: 'compensate' }>;
-        return a.policy === y.policy;
-    }
-    return true;
+    return a.event === b.event && a.aggregate === b.aggregate && a.command === b.command;
 }
 
 /**
  * `verified X of T for C? errors E`: evidence that a check outside the aggregate was made — a value of `of` that
  * only its factory makes, from the value and the context of `for`, failing with one of `errors`.
- * @see contexts/modeling/model/model.dt:436
+ * @see contexts/modeling/model/model.dt:417
  */
 export interface VerifiedModel {
     readonly of: TypeExpr;
@@ -1417,7 +1360,7 @@ export interface VerifiedModel {
 
 /**
  * Whether two VerifiedModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:436
+ * @see contexts/modeling/model/model.dt:417
  */
 export function equalVerifiedModel(a: VerifiedModel, b: VerifiedModel): boolean {
     if (a === b) return true;
@@ -1426,7 +1369,7 @@ export function equalVerifiedModel(a: VerifiedModel, b: VerifiedModel): boolean 
 
 /**
  * `for C?` of a verified type.
- * @see contexts/modeling/model/model.dt:445
+ * @see contexts/modeling/model/model.dt:426
  */
 export interface VerifiedFor {
     readonly type: TypeExpr;
@@ -1435,7 +1378,7 @@ export interface VerifiedFor {
 
 /**
  * Whether two VerifiedFor values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:445
+ * @see contexts/modeling/model/model.dt:426
  */
 export function equalVerifiedFor(a: VerifiedFor, b: VerifiedFor): boolean {
     if (a === b) return true;
