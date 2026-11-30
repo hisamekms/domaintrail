@@ -92,8 +92,8 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `errors E` — errors it may return besides those of `else`; on an error it emits no event.
 - `verified V of T for C? errors E` — evidence of a check outside the aggregate, as a parameter (`dt guide verified`).
 - `policy P when E -> A.c` — when event `E` happens, command `A.c` eventually runs (`dt guide reactions`).
-  Run `dt questions` and answer with `after K: accept "reason"`, `after K: prevent "reason"`, or
-  `after K: compensate by Context.Policy` in the policy body (`dt guide questions`).
+  Run `dt questions`, ask the requester about business decisions, and record what to do about rejection with
+  `after K: accept "reason"`, `after K: prevent "reason"`, or `after K: compensate by Context.Policy` (`dt guide questions`).
 
 **The commands:**
 
@@ -109,7 +109,8 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `dt check` — check model, stormings, journey and file knowledge (`--format json` for JSON). `--no-knowledge` skips knowledge;
   `--scope dtes` reports only stormings, reads `.dt` for refs, skips journey/knowledge and fails if `.dt` cannot parse. Combining flags adds nothing.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
-- `dt questions` — unanswered questions about policy command ordering.
+- `dt questions` — policy state-transition conflicts and answers. Use `--open` for open scenarios, `--all` for full
+  answered scenarios too, `--base <ref>` to review a change, and `--fail-on-open` to gate on open scenarios in the report.
 - `dt show <name>` — one element, command or state resolved, with who uses it; read it instead of the `.dt` files.
 - `dt lsp` — language server over stdio: the diagnostics of `dt check`, definitions, references, hover, rename.
 - `dt knowledge` — list, show and manage items (`dt guide knowledge`); `dt mcp` — read-only knowledge over stdio (`dt guide mcp`).
@@ -1714,10 +1715,20 @@ export function billingPolicies({ loadOrder, newInvoiceId }: PolicyDeps): Billin
 <!-- topic: questions -->
 ### Policy ordering questions
 
-An event can happen before its policy delivers the target command. If another command on the same aggregate
-can move it from a state the target command accepts to one it rejects, `dt questions` asks what should happen.
-It lists one question per policy and competing command, with all such state pairs and any policies that run the
-competing command. An application can also run that command directly.
+For a policy `P when E -> Y.T`, `dt questions` finds **state-transition conflicts**. It reports each other
+non-create command `K` on `Y` that can move it from a state that accepts `T` to one that rejects it. A scenario
+groups those state pairs by policy and competing command. It includes commands in any context that can emit `E`
+and policies that run `K`. An application can also run `K` directly.
+
+Ask the requester both questions when the answers are business decisions, including for existing scenarios your
+change touches. Record the answers in the model. Do not make business decisions yourself.
+
+1. **After K, may the emitting commands still succeed?** This covers K running before E as well as between E
+   and T, so it applies even without a race. If the answer is no, put the rule on the emitting command. A
+   command reads only its own aggregate and parameters. Pass the relevant fact about Y as a parameter or
+   as evidence carried by a verified type and compare it in `requires` (see `dt guide verified`). With no modeled
+   emitter, the question is whether the event may still occur.
+2. **If they may succeed, what should happen when T is rejected?** Record the answer in the policy body.
 
 In a policy body, `after K:` means “if command K ran first and the policy's command is rejected.”
 
@@ -1776,14 +1787,46 @@ M033 checks that K names a command on the target aggregate. M034 checks that eac
 M035 checks that compensation names another policy, and M036 requires a non-empty reason. M037 warns when a model
 change leaves an answer without a question. Generated TypeScript records the answers in the handler type's doc comment.
 
-The analysis compares transitions and named outcomes separately for each kind where both commands exist.
-Each reported pair identifies its kind when the aggregate has kinds. The analysis does not evaluate
-`requires`, correlate which aggregate instance each command acts on, or check wrong results when both commands succeed.
-Duplicate delivery of the policy's own command is a delivery concern and is excluded.
+The analysis compares transitions and named outcomes separately for each kind where both commands exist
+and reports each pair's kind when the aggregate declares kinds. **“0 open” is not “safe.”** The report cannot detect:
 
-Run `dt questions` for unanswered questions. Add `--all` to include answers and `--json` for structured output.
-The JSON format is defined by `schema/questions.schema.json` in the package.
-Unanswered questions do not appear in `dt check` and do not affect the listing's exit code.
+- Whether the emitting command needs a fact from another aggregate, or whether such a fact is current when
+  the command commits. Pass the fact in and check it as described above.
+- Delivery of T before Y exists, including creation order and reordering across policies.
+- Data changes that make T's `requires` fail without a state change.
+- Duplicate or lost delivery.
+- Interactions between two policies on the same target.
+- Two commands that both succeed but produce a wrong combined result.
+- Effects on other aggregates, including whether the commands refer to corresponding instances.
+
+`dt questions` prints open scenarios first, using model labels when available and qualified names for lookup.
+Each answered scenario appears on one line. The report cannot tell who decided, so confirm answers with the
+requester when they are business decisions. Use `--open` for open scenarios only, or `--all` to expand answered
+scenarios too. The summary counts distinct current scenarios in scope, including answers hidden by `--open`.
+
+`--base <ref>` compares the current workspace, including uncommitted edits, with tracked model files at the
+revision selected by the current workspace's source globs. Use the commit the change started from, for example
+`git merge-base HEAD main`. The report includes new and removed scenarios, answers added, changed or removed,
+and open and answered scenarios whose policy, target command, competing command or emitting command changed.
+The comparison includes kind `on` cases and ignores whitespace and comments. Review touched answers to
+confirm they still hold. The summary also counts untouched open scenarios.
+In shallow CI checkouts, fetch the base ref or set a fetch depth that includes the base commit.
+
+The listing normally exits 0. `--fail-on-open` exits 1 if there are open scenarios in scope after applying
+`--base`, or anywhere in the workspace without it. Errors such as a missing Git repository, unknown revision
+or invalid model syntax exit 2. Open scenarios do not appear in `dt check`.
+
+`--json` prints structured `questions` and `totals`. Each scenario includes `policy`, `event`, `aggregate`,
+`command`, the competing command as `after`, `pairs` with `from`, `to`, `acceptedStates` and optional `kind`,
+`emittedBy` entries (`aggregate`, `command`, `file`, `line`), `runByPolicies`, the policy's `file` and `line`,
+and an optional `answer`. The `policyLabel`, `scenario` and `ask` fields give the business wording.
+`ask.emitting` is (a) and `ask.rejected` is (b). The totals give `open`, `answered`, `policies`,
+`answers` by kind and `untouchedOpen` (zero without a base).
+With `--base`, the report adds `base` and `gone`. Each `gone` entry contains the scenario at the base and
+the reason `model-changed`. With `--open`, only previously open scenarios appear in `gone`. Current scenarios
+carry `change`, including `answer-added` for a newly answered scenario. They carry `previousAnswer` when the
+answer changed or was removed.
+See `schema/questions.schema.json` in the package for the schema.
 
 <!-- topic: modeling-practice -->
 ### Modeling with DomainTrail

@@ -7,68 +7,235 @@
   "required": ["questions", "totals"],
   "properties": {
     "questions": {
-      "description": "Unanswered questions in policy and command declaration order. --all includes the answered questions.",
+      "description": "Current scenarios in scope, open first. --open omits answered scenarios.",
       "type": "array",
+      "items": {
+        "$ref": "#/definitions/question"
+      }
+    },
+    "totals": {
+      "description": "Counts of distinct current scenarios and their policies in scope, including answered scenarios hidden by --open. Gone scenarios are excluded.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policies", "open", "answered", "answers", "untouchedOpen"],
+      "properties": {
+        "policies": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "answered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "open": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "answers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["accept", "prevent", "compensate"],
+          "properties": {
+            "accept": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "prevent": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "compensate": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "untouchedOpen": {
+          "description": "Open scenarios excluded by --base because they were unchanged. Zero without --base.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "gone": {
+      "type": "array",
+      "description": "Baseline scenarios removed by model changes. --open omits scenarios that were answered at the base.",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["policy", "event", "aggregate", "command", "after", "pairs", "runByPolicies", "file", "line"],
+        "required": ["question", "reason"],
         "properties": {
-          "policy": { "type": "string", "description": "Qualified ID of the policy that raises the question." },
-          "event": { "type": "string", "description": "Qualified name of the policy's triggering event." },
-          "aggregate": { "type": "string", "description": "Qualified name of the policy's target aggregate." },
-          "command": { "type": "string", "description": "Name of the policy's target command." },
-          "after": { "type": "string", "description": "Name of the competing command on the same aggregate." },
-          "pairs": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["from", "to", "acceptedStates"],
-              "properties": {
-                "from": { "type": "string" },
-                "to": { "type": "string" },
-                "kind": { "type": "string", "description": "Set when the aggregate declares kinds." },
-                "acceptedStates": {
-                  "type": "array",
-                  "items": { "type": "string" },
-                  "description": "States where the policy's target command is accepted for this pair's kind, or for the aggregate if it has no kinds."
-                }
-              }
-            }
+          "question": {
+            "$ref": "#/definitions/question"
           },
-          "runByPolicies": { "type": "array", "items": { "type": "string" }, "description": "Qualified IDs of the policies that run the competing command." },
-          "file": { "type": "string", "description": "Policy's source file relative to the workspace." },
-          "line": { "type": "integer", "minimum": 1 },
-          "answer": {
-            "oneOf": [
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["kind", "reason"],
-                "properties": { "kind": { "enum": ["accept", "prevent"] }, "reason": { "type": "string" } }
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["kind", "policy"],
-                "properties": { "kind": { "const": "compensate" }, "policy": { "type": "string" } }
-              }
-            ]
+          "reason": {
+            "const": "model-changed"
           }
         }
       }
     },
-    "totals": {
-      "description": "Workspace counts regardless of --all.",
+    "base": {
+      "type": "string",
+      "description": "Git revision supplied with --base."
+    }
+  },
+  "definitions": {
+    "question": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["policies", "answered", "unanswered"],
+      "required": ["policy", "event", "aggregate", "command", "after", "pairs", "emittedBy", "runByPolicies", "file", "line", "policyLabel", "scenario", "ask"],
       "properties": {
-        "policies": { "type": "integer", "minimum": 0 },
-        "answered": { "type": "integer", "minimum": 0 },
-        "unanswered": { "type": "integer", "minimum": 0 }
+        "policy": {
+          "type": "string",
+          "description": "Qualified ID of the policy that raises the question."
+        },
+        "event": {
+          "type": "string",
+          "description": "Qualified name of the policy's triggering event."
+        },
+        "aggregate": {
+          "type": "string",
+          "description": "Qualified name of the policy's target aggregate."
+        },
+        "command": {
+          "type": "string",
+          "description": "Name of the policy's target command."
+        },
+        "after": {
+          "type": "string",
+          "description": "Name of the competing command on the same aggregate."
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to", "acceptedStates"],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "description": "Set when the aggregate declares kinds."
+              },
+              "acceptedStates": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "States where the policy's target command is accepted for this pair's kind, or for the aggregate if it has no kinds."
+              }
+            }
+          }
+        },
+        "runByPolicies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Qualified IDs of the policies that run the competing command."
+        },
+        "file": {
+          "type": "string",
+          "description": "Policy's source file relative to the workspace."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "answer": {
+          "$ref": "#/definitions/answer"
+        },
+        "emittedBy": {
+          "description": "Commands that may emit the triggering event, including named outcomes and kind cases.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["aggregate", "command", "file", "line"],
+            "properties": {
+              "aggregate": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        "change": {
+          "enum": ["new", "touched", "answer-added", "answer-changed", "reopened"]
+        },
+        "previousAnswer": {
+          "$ref": "#/definitions/answer"
+        },
+        "policyLabel": {
+          "type": "string",
+          "description": "Policy label, falling back to its model name."
+        },
+        "scenario": {
+          "type": "string",
+          "description": "The conflict described using model labels where available."
+        },
+        "ask": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["emitting", "rejected"],
+          "properties": {
+            "emitting": {
+              "type": "string"
+            },
+            "rejected": {
+              "type": "string"
+            }
+          }
+        }
       }
+    },
+    "answer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "reason"],
+          "properties": {
+            "kind": {
+              "enum": ["accept", "prevent"]
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "policy"],
+          "properties": {
+            "kind": {
+              "const": "compensate"
+            },
+            "policy": {
+              "type": "string"
+            }
+          }
+        }
+      ]
     }
+  },
+  "dependencies": {
+    "base": ["gone"],
+    "gone": ["base"]
   }
 }
