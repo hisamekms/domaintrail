@@ -44,7 +44,6 @@
 (command name: (identifier) @function)
 (command_case command: (identifier) @function)
 (policy_declaration command: (identifier) @function)
-(policy_answer command: (identifier) @function)
 (invariant name: (identifier) @label)
 (requirement name: (identifier) @label)
 
@@ -113,10 +112,6 @@
   "event"
   "error"
   "policy"
-  "after"
-  "accept"
-  "prevent"
-  "compensate"
   "function"
   "match"
 ] @keyword

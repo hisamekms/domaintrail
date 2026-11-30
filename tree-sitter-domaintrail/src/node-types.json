@@ -2772,42 +2772,6 @@
     }
   },
   {
-    "type": "policy_answer",
-    "named": true,
-    "fields": {
-      "command": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      },
-      "policy": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "qualified_name",
-            "named": true
-          }
-        ]
-      },
-      "reason": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "string",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
     "type": "policy_declaration",
     "named": true,
     "fields": {
@@ -2861,16 +2825,6 @@
           }
         ]
       }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "policy_answer",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -4003,14 +3957,6 @@
     "named": false
   },
   {
-    "type": "accept",
-    "named": false
-  },
-  {
-    "type": "after",
-    "named": false
-  },
-  {
     "type": "aggregate",
     "named": false
   },
@@ -4029,10 +3975,6 @@
   },
   {
     "type": "command",
-    "named": false
-  },
-  {
-    "type": "compensate",
     "named": false
   },
   {
@@ -4163,10 +4105,6 @@
   },
   {
     "type": "policy",
-    "named": false
-  },
-  {
-    "type": "prevent",
     "named": false
   },
   {

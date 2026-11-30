@@ -61,11 +61,12 @@ describe('tree-sitter grammar', () => {
     });
 
     test('reports a syntax error', () => {
+        expect(problems('context A { policy P when E -> G.c { after d: accept "OK" } }')).not.toEqual([]);
         expect(problems('context A { id X UUID }')).not.toEqual([]);
         expect(problems('context A { aggregate G { command c() -> } }')).not.toEqual([]);
     });
 
-    test('parses policy answer keywords in identifier positions', () => {
+    test('parses after, accept, prevent and compensate as identifiers', () => {
         expect(
             problems(`context after {
               function accept(s: Decimal(1)): Decimal(1) { s }
@@ -105,9 +106,7 @@ describe('tree-sitter grammar', () => {
         const grammar = await readFile(path.join(GRAMMAR_DIR, 'grammar.js'), 'utf8');
         const quoted = (s: string) => [...s.matchAll(/'([^']+)'/g)].map((m) => m[1]).sort();
         const featureNames = quoted(/FeatureName returns string:([^;]*);/.exec(langium)![1]);
-        const identifierKeywords = quoted(/Identifier returns string:([^;]*);/.exec(langium)![1]);
         expect(quoted(/FEATURE_KEYWORDS = \[([^\]]*)\]/.exec(grammar)![1])).toEqual(featureNames);
-        expect(quoted(/IDENTIFIER_KEYWORDS = \[([^\]]*)\]/.exec(grammar)![1])).toEqual(identifierKeywords);
         expect(quoted(/VALUE_KEYWORDS = \[([^\]]*)\]/.exec(grammar)![1])).toEqual(quoted(/ValueName returns string:([^;]*);/.exec(langium)![1]));
         expect(quoted(/primitive_type: \(_\) => choice\(([^)]*)\)/.exec(grammar)![1])).toEqual(
             quoted(/PrimitiveType returns string:([^;]*);/.exec(langium)![1]),

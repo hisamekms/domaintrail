@@ -8,11 +8,11 @@ const isEof = (token: { tokenType: { name: string } } | undefined): boolean => t
 const labelOf = (t: TokenType): string => t.LABEL ?? t.name;
 const found = (token: Token | undefined): string => (!token || isEof(token) ? 'end of file' : `\`${token.image}\``);
 
-/** The keywords a name may be (the rules `Identifier`, `FeatureName` and `ValueName` of the grammar). */
+/** The keywords a name may be (the rules `FeatureName` and `ValueName` of the grammar). */
 export function nameKeywords(grammar: Grammar): Set<string> {
     const out = new Set<string>();
     for (const rule of grammar.rules) {
-        if (rule.name !== 'Identifier' && rule.name !== 'FeatureName' && rule.name !== 'ValueName') continue;
+        if (rule.name !== 'FeatureName' && rule.name !== 'ValueName') continue;
         for (const node of AstUtils.streamAllContents(rule)) if (GrammarAST.isKeyword(node)) out.add(node.value);
     }
     return out;

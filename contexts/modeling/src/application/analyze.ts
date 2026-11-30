@@ -19,7 +19,7 @@ import { checkLifecycles } from '../domain/rules/lifecycles.js';
 import { checkLabels } from '../domain/rules/labels.js';
 import { checkNames } from '../domain/rules/names.js';
 import { checkPayloadNames } from '../domain/rules/payloads.js';
-import { checkPolicies, checkPolicyAnswers } from '../domain/rules/policies.js';
+import { checkPolicies } from '../domain/rules/policies.js';
 import { checkShared } from '../domain/rules/shared.js';
 import { checkStructure } from '../domain/rules/structure.js';
 import { checkUnions } from '../domain/rules/unions.js';
@@ -59,8 +59,7 @@ export async function analyzeDomain(sources: readonly SourceFile[]): Promise<Dom
     const { documents, index, diagnostics, syntaxOk, resolveFile } = await parseDomain(sources);
 
     // Modeling's rules read the model as written and report after the syntax and the links, in this order (the
-    // diagnostics keep it where `compareDiagnostics` sees no difference). Policy answers are checked after
-    // buildModel so the check uses the same typed outcomes as the questions report.
+    // diagnostics keep it where `compareDiagnostics` sees no difference).
     const sourceModel = syntaxOk ? buildSourceModel(index, resolveFile) : undefined;
     const expressionFacts = new Map<Expr, ExpressionFact>();
     if (sourceModel) {
@@ -102,9 +101,6 @@ export async function analyzeDomain(sources: readonly SourceFile[]): Promise<Dom
     }
 
     const model = syntaxOk ? buildModel(index, resolveFile) : undefined;
-    if (sourceModel && model && sourceModel.elements.some((element) => element.kind === 'policy' && element.answers.length)) {
-        checkPolicyAnswers(sourceModel, model, new RuleSink(diagnostics));
-    }
     diagnostics.sort(compareDiagnostics);
     return {
         files: sources.map((s) => s.path),

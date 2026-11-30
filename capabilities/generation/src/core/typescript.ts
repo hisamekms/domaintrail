@@ -1211,12 +1211,6 @@ class ContextEmitter {
             this.policies === 'required'
                 ? `Required (\`generate.ts.policies\`): implement it in \`${policyHandlersName(this.ctx)}\`, which the contract tests take.`
                 : `Optional (\`generate.ts.policies\`): nothing requires an implementation.`,
-            ...p.policy.answers.map(({ command, resolution }) => {
-                if (resolution.kind === 'compensate') return `After ${command}: compensate by ${resolution.policy}.`;
-                const decision = resolution.kind === 'accept' ? 'accepted' : 'prevented';
-                const reason = oneLine(resolution.reason).trim();
-                return `After ${command}: ${decision} — ${reason}${/[.!?。！？]$/.test(reason) ? '' : '.'}`;
-            }),
             seeLine(p.location),
         ]);
         this.line(`export type ${policyTypeName(p)} = (event: ${this.ref(event)}) => Promise<${input}>;`);

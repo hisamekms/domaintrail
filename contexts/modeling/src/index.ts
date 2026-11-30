@@ -76,7 +76,6 @@ export {
     type OutcomePatternModel,
     type OutcomeModel,
     type PolicyElement,
-    type PolicyAnswerModel,
     type PolicyModel,
     type PrimitiveName,
     type QualifiedName,

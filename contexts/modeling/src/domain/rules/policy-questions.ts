@@ -1,4 +1,3 @@
-import { qualifiedName } from '../ids.js';
 import {
     elementOf,
     applicableOutcomes,
@@ -9,7 +8,6 @@ import {
     type AggregateModel,
     type CommandModel,
     type DomainModel,
-    type PolicyAnswerModel,
     type QualifiedName,
 } from '../model.js';
 
@@ -53,7 +51,6 @@ export interface PolicyQuestion {
     topics: QuestionTopic[];
     file: string;
     line: number;
-    answer?: PolicyAnswerModel['resolution'];
 }
 
 const commandName = ({ aggregate, command }: CommandRef) => `${aggregate}.${command}`;
@@ -99,7 +96,7 @@ export function policyQuestions(model: DomainModel): PolicyQuestion[] {
             }
         }
     }
-    return policies.flatMap(({ id, location: { file, line }, policy: { event, aggregate, command, answers } }) => {
+    return policies.flatMap(({ id, location: { file, line }, policy: { event, aggregate, command } }) => {
         const target = elementOf(model, aggregate);
         if (target?.kind !== 'aggregate' || !target.states.length || elementOf(model, event)?.kind !== 'event') return [];
         const delivered = target.commands.find((candidate) => candidate.name === command);
@@ -121,11 +118,6 @@ export function policyQuestions(model: DomainModel): PolicyQuestion[] {
                     .map((pair) => ({ ...pair, acceptedStates }));
             });
             if (!pairs.length) return [];
-            const resolution = answers.find(({ command }) => command === candidate.name)?.resolution;
-            const valid =
-                resolution?.kind === 'compensate'
-                    ? resolution.policy !== qualifiedName(id) && elementOf(model, resolution.policy)?.kind === 'policy'
-                    : !!resolution?.reason.trim();
             const trace = traceInitiator(model, emitters, { aggregate, command: candidate.name });
             const emittedBy = emitters.get(event) ?? [];
             const topicId = (source: string) => [source, commandName(trace.initiator)].sort().join('~');
@@ -143,7 +135,6 @@ export function policyQuestions(model: DomainModel): PolicyQuestion[] {
                     topics: emittedBy.length ? emittedBy.map((emitter) => ({ id: topicId(commandName(emitter)), emitter })) : [{ id: topicId(event) }],
                     file,
                     line,
-                    ...(valid && { answer: resolution }),
                 },
             ];
         });

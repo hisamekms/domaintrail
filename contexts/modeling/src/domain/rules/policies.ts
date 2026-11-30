@@ -1,7 +1,5 @@
 import type { RuleSink } from '../diagnostics.js';
-import type { DomainModel } from '../model.js';
-import { isShared, statesOf, type AggregateDecl, type CommandDecl, type PolicyDecl, type SourceModel } from '../source-model.js';
-import { policyQuestions } from './policy-questions.js';
+import { isShared, type PolicyDecl, type SourceModel } from '../source-model.js';
 
 /**
  * M023: policies (`policy Name when Event -> Aggregate.command`). That the event, the aggregate (of the policy's own
@@ -39,49 +37,4 @@ export function checkPolicies(model: SourceModel, rules: RuleSink): void {
             seen.set(key, policy);
         }
     }
-}
-
-/** Validate answer declarations against the questions the typed model raises. */
-export function checkPolicyAnswers(source: SourceModel, model: DomainModel, rules: RuleSink): void {
-    const questions = new Set(policyQuestions(model).map(({ policy, after }) => `${policy}.${after}`));
-    for (const policy of source.elements) {
-        if (policy.kind !== 'policy') continue;
-        const seen = new Set<string>();
-        for (const { command, resolution } of policy.answers) {
-            const name = command.text;
-            if (seen.has(name)) {
-                rules.error('M034', `Policy '${policy.name}' already answers after '${name}'.`, command.at);
-                continue;
-            }
-            seen.add(name);
-            if (resolution.kind === 'compensate') {
-                if (!resolution.policy.target) continue; // M035 from linking
-                if (resolution.policy.target === policy) {
-                    rules.error('M035', `Policy '${policy.name}' cannot compensate for itself.`, resolution.policy.at, 'name another policy');
-                    continue;
-                }
-            } else if (!resolution.reason.trim()) {
-                rules.error('M036', `Policy '${policy.name}' needs a non-empty reason after '${name}'.`, resolution.at);
-                continue;
-            }
-            if (!command.target || !policy.command.target || !policy.aggregate.target) continue;
-            if (!questions.has(`${policy.context}.${policy.name}.${name}`)) {
-                rules.warning(
-                    'M037',
-                    `Policy '${policy.name}' has no question after '${name}'.`,
-                    command.at,
-                    `remove this answer. ${noQuestionReason(policy, command.target, policy.aggregate.target)}`,
-                );
-            }
-        }
-    }
-}
-
-function noQuestionReason(policy: PolicyDecl, command: CommandDecl, aggregate: AggregateDecl): string {
-    if (command.name === policy.command.text) return 'Repeated delivery of the same command is a delivery concern';
-    if (command.factory) return 'The competing command is a create command';
-    if (!statesOf(aggregate).length) return 'The target aggregate has no states';
-    if (!policy.event.target) return 'The triggering event does not resolve';
-    if (policy.command.target?.factory) return 'The policy runs a create command';
-    return "The command has no transition that leaves the policy command's accepted states";
 }

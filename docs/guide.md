@@ -92,8 +92,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `errors E` — errors it may return besides those of `else`; on an error it emits no event.
 - `verified V of T for C? errors E` — evidence of a check outside the aggregate, as a parameter (`dt guide verified`).
 - `policy P when E -> A.c` — when event `E` happens, command `A.c` eventually runs (`dt guide reactions`).
-  Ask the requester using `dt questions --ask` and keep their decisions in commit trailers (`dt guide questions`).
-  A policy's `after K:` clause describes what the implementation should do about rejection.
+  Use `dt questions --ask` to review ordering conflicts with the requester (`dt guide questions`).
 
 **The commands:**
 
@@ -109,8 +108,8 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `dt check` — check model, stormings, journey and file knowledge (`--format json` for JSON). `--no-knowledge` skips knowledge;
   `--scope dtes` reports only stormings, reads `.dt` for refs, skips journey/knowledge and fails if `.dt` cannot parse. Combining flags adds nothing.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
-- `dt questions` — policy ordering topics and findings. Use `--ask` for the requester's questions and proposals,
-  `--lang ja` for Japanese, `--base <ref>` to review changes and decisions, and `--fail-on-open` to gate on open topics and unrecorded answer changes in scope.
+- `dt questions` — policy ordering topics and findings. Use `--ask` for a question sheet, `--lang ja` for Japanese,
+  `--base <ref>` to review introduced and affected topics, and `--json` for structured output.
 - `dt show <name>` — one element, command or state resolved, with who uses it; read it instead of the `.dt` files.
 - `dt lsp` — language server over stdio: the diagnostics of `dt check`, definitions, references, hover, rename.
 - `dt knowledge` — list, show and manage items (`dt guide knowledge`); `dt mcp` — read-only knowledge over stdio (`dt guide mcp`).
@@ -1645,8 +1644,8 @@ context Billing {
 
 - `policy Name "label" when Event -> Aggregate.command`. The aggregate is one of the policy's own context, named
   without its context; the event may be of any context (`Sales.OrderConfirmed`). A shared context has no policies.
-- **Reaction and its answers.** A policy can answer [ordering questions](#policy-ordering-questions) about rejected
-  commands. Your application computes the command's arguments, arranges delivery and implements the answers.
+- **Reaction.** Your application computes the command's arguments and arranges delivery. Use
+  [ordering questions](#policy-ordering-questions) to review when a competing command can block the reaction.
 - **"Eventually", by any mechanism.** The rule holds whether the command runs in the same use case, through an event
   bus, from a queue or by a nightly batch. Nothing in the generated code chooses or forces a mechanism.
 - Declaring a reaction is optional. Declare the ones across contexts at least: they are the dependencies of the
@@ -1728,7 +1727,7 @@ The topic ID joins the two qualified command names, sorted lexically, with `~` (
 the ID. Renaming either command or changing where tracing stops, for example by adding a trigger or an emitter
 along the path, can change it. With no modeled emitter, the qualified event name takes its place in the ID.
 An event with several emitters contributes a finding to each corresponding topic. The finding lists its other
-topics and shares its `after K:` answer across them.
+topics.
 
 Each topic asks about both sequences. Question 1 starts with the action on the left of the topic heading.
 The heading follows the qualified-name order of the topic ID. Question 2 reverses the order. For two calls to the same command,
@@ -1737,90 +1736,19 @@ and ask what should happen.
 If the emitting command must refuse, pass the relevant fact about `Y` as a parameter or verified type
 and check it in `requires` (see `dt guide verified`).
 
-Use `dt questions --ask` to ask the requester once per topic, using the printed questions. The sheet uses model
-labels and includes the topic ID as a reference. Related items are linked by their sheet numbers when they appear
-in the same sheet. The sheet shows model answers as the developer’s proposals. Without `--base`, it ends with a short
-confirmation list for fully answered topics. Use `--lang ja` for Japanese questions and
-sheet text, or `--lang en` for English (the default). Give commands, events and policies business labels.
+Use `dt questions --base <ref> --ask` to ask the requester about every topic on the sheet, including existing ones.
+Use the printed questions and model the agreed outcome as behaviour wherever the DSL can express it.
+If the DSL cannot yet express the agreed outcome, leave the model unchanged, tell the requester the topic
+will keep appearing, and mention it in the change summary.
+The sheet uses model labels and shows stable topic IDs. Related items link by sheet number when they appear
+together. Use `--lang ja` for Japanese or `--lang en` for English (the default).
 
-Write the model resolution under the applicable `after K:`. In the commit message trailers, keep the exact
-question text from the sheet and the requester’s reply verbatim. Use one group per decision and repeat the group for additional decisions. Put the
-trailers in the final block of the commit message. Prefix every continuation line with one space, including
-blank lines in multiline replies. Sheet questions have no internal blank lines, so the indented question text
-works with Git's default cleanup. Use `--cleanup=verbatim` to preserve reply whitespace, including indented
-blank lines. Copy question text without the surrounding Markdown list marker. A reply of “you choose”
-counts as an answer and delegates the choice for the named topic only. When squashing, collect every commit’s
-decision groups into the final block of the squash message. The tool reads groups anywhere in each message
-and warns about incomplete groups and continuation lines that break a group.
-
-```text
-Decision: Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel
-Asked: Suppose “Dispatch shipment” has already been done. Should “Cancel order” still be allowed then? If so, the follow-up step “Cancel shipment” for “Cancel order” cannot run if “Dispatch shipment” has already been done. What should happen instead?
-Answer: you choose
-Answered-By: requester
-```
-
-The model describes the implementation’s rejection handling. The commit trailers carry the requester’s words.
-
-In a policy body, `after K:` means “if command K ran first and the policy's command is rejected.”
-
-- Use `accept "reason"` when the rejection is an acceptable business outcome.
-- Use `prevent "reason"` when K cannot run in that window. State what prevents it.
-- Use `compensate by PolicyName` when another policy makes up for the rejection. Name it directly in the same
-  context or use `Context.PolicyName` for another context. The check only verifies that you named another
-  existing policy. The modeller determines how that policy relates to K and makes up for the rejection.
-
-```dt
-// dispatch/policies.dt
-context Ordering {
-  event OrderCancelled
-}
-
-context Dispatch {
-  id ShipmentId: UUID
-  event ShipmentDiverted {
-    shipmentId: ShipmentId
-  }
-  aggregate Shipment {
-    id: ShipmentId
-    state Requested
-    state Dispatched
-    state Lost
-    state Diverted
-    state Cancelled
-    create command request(id: ShipmentId)
-      -> Requested
-      changes id = id
-    command dispatch() Requested -> Dispatched
-    command markLost() Requested -> Lost
-    command divert()
-      Requested -> Diverted
-      emits ShipmentDiverted
-    command cancel() Requested -> Cancelled
-  }
-  policy CancelShipmentOnOrderCancelled when Ordering.OrderCancelled -> Shipment.cancel {
-    after dispatch: accept "Dispatched shipments go through returns"
-    after markLost: prevent "The carrier cannot report a loss while cancellation is pending"
-    after divert: compensate by Returns.RecoverDivertedShipment
-  }
-}
-
-context Returns {
-  id RecoveryId: UUID
-  aggregate Recovery {
-    id: RecoveryId
-    create command open(id: RecoveryId) changes id = id
-  }
-  policy RecoverDivertedShipment when Dispatch.ShipmentDiverted -> Recovery.open
-}
-```
-
-M033 checks that K names a command on the target aggregate. M034 checks that each K has at most one answer.
-M035 checks that compensation names another policy, and M036 requires a non-empty reason. M037 warns when a model
-change leaves an answer without a question. Generated TypeScript records the answers in the handler type's doc comment.
+`dt questions` is read-only and stateless. Every detected topic remains open until the model no longer produces it,
+through a change in behaviour or, in the future, a cross-aggregate `rule`. The totals count topics and distinct
+scenarios. Findings appear in `dt questions` only.
 
 The analysis compares transitions and named outcomes separately for each kind where both commands exist
-and reports each pair's kind when the aggregate declares kinds. **“0 open” is not “safe.”** The report cannot detect:
+and reports each pair's kind when the aggregate declares kinds. The detector covers state-transition conflicts. Its limits include:
 
 - Whether the emitting command needs a fact from another aggregate, or whether such a fact is current when
   the command commits. Pass the fact in and check it as described above.
@@ -1831,47 +1759,27 @@ and reports each pair's kind when the aggregate declares kinds. **“0 open” i
 - Two commands that both succeed but produce a wrong combined result.
 - Effects on other aggregates, including whether the commands refer to corresponding instances.
 
-`dt questions` lists open topics first. A topic is answered in the report when every scenario in it has an
-`after K:` answer. Every displayed topic includes its findings. Use `--open` to focus on open topics
-and proposals that need a recorded decision, or `--all` for full details of answered findings. The totals count
-topics and distinct scenarios.
-
 `--base <ref>` compares the current workspace, including uncommitted edits, with the tracked model at the
 starting revision. For example, use `git merge-base HEAD main` to find the starting revision. The report and sheet
-list introduced topics first, then existing topics with a strong touch, followed by topics with a weak touch.
+list introduced topics first, followed by existing topics the change affects. Strong touches precede weak ones.
 A change to the policy, a traced policy, a scenario command, or the topic ID is a strong touch. Scenario commands
 include the policy command, the competing command, the traced initiator, and the emitting command for that topic.
 A change elsewhere in a target or emitting aggregate is a weak touch. When a topic disappears and one of its
 findings survives under a different ID, the report links the old and new IDs and treats the topic as existing.
 The sheet describes the changes using business labels.
 
-Ask the requester every topic on the sheet. For an answered topic with a strong touch, a complete decision group
-in `<ref>..HEAD` for the current or a renamed-from ID satisfies the confirmation. If the topic still needs
-confirmation, the sheet shows the current model answer and quotes `Asked:` and `Answer:` from the newest
-complete decision at the base or in its history. When no earlier decision is available, it shows the topic's
-current questions. Weakly touched topics with unchanged answers appear only in the report.
-
-If a model answer was added or changed without a complete decision group for that topic in `<ref>..HEAD`, the
-report marks it “answered, no recorded decision” and the sheet includes the developer’s proposal for confirmation.
-A fully answered topic with only a weak touch appears under “Answers to record” in this case. The report also
-lists removed findings and decisions from `<ref>..HEAD` and marks missing current IDs as “unknown topic.”
-
 The command exits 0 by default and 2 on errors such as invalid model syntax or an unknown base revision.
-With `--base`, `--fail-on-open` exits 1 for open topics in scope, including weakly touched topics, or for model answers
-added or changed in scope without a complete decision group for the topic in `<ref>..HEAD`. Answered topics whose
-model answers stay the same pass the gate for both touch tiers. The gate prints the blocking IDs and statuses to stderr.
-For open topics, ask the requester, write the answer under `after K:` in the model, and add the decision trailer.
-For “answered, no recorded decision,” add the missing trailer. Without `--base`, `--fail-on-open` checks all open topics.
-Open findings do not appear in `dt check`.
+`--fail-on-topics` exits 1 when any topic is in scope. With `--base` the scope includes introduced topics and all
+affected existing topics, including weak touches. Without `--base` it includes every current topic.
+The report also lists findings that disappeared since the base.
 
 `--json` prints `questions` and `totals`. Each finding has a `topic` with `id` and `label`, `initiators` identifying
 the competing initiator and the emitting command when present, and `ask.competingFirst` and `ask.eventFirst`
 with the two questions for that finding. A finding appears once per topic it belongs to. With `--base`, JSON also
-gives `base`, `gone`, `decisions`, and `topicChanges`. Current topics have `scope` (`introduced` or `existing`),
+gives `base`, `gone`, and `topicChanges`. Current topics have `scope` (`introduced` or `existing`),
 `renamedFrom` for changed IDs, and `affected` for the touch tier and reasons. Use `--ask --json` for structured sheet
-`items` with `topic`, `questions`, `proposals`, and `confirmation` for items that ask whether an earlier answer still holds.
-Recorded decisions include `asked` and `answer`. A sheet `confirmation` contains those fields when an earlier decision is available.
-Without `--base`, `confirm` holds the final confirmation list when present. See `schema/questions.schema.json` in the package.
+`items` with `topic`, `questions`, and `direct` when a command can also be called directly.
+See `schema/questions.schema.json` in the package.
 
 <!-- topic: modeling-practice -->
 ### Modeling with DomainTrail
@@ -4313,11 +4221,6 @@ storming](#diagnostics-of-a-storming).
 | M030 | the kinds of an aggregate (ADR 0037): a common command has its behaviour in itself or in an `on` case of every kind, never both; an `on` case names a common command that is not a factory; the create commands are the kinds', one per kind; no field is named `kind`; with states, commands name their outcomes; no field of an aggregate and no parameter of its commands is named `this` or `emitted` |
 | M031 | (warning) kinds that declare nothing (a readonly enum field); `on` cases of a common command that are alike in every kind (a common behaviour); a field every kind declares with the same type (a common field); a state no kind reaches; optional fields an aggregate without kinds requires only for some values of an enum field (the fields of kinds) |
 | M032 | a function's body has its declared type; a call names a function of its context or of a shared context, with arguments of the parameters' types (for an aggregate parameter, that aggregate itself: `this`, `before`, `after` or such a parameter); an aggregate parameter is one aggregate of the function's context, and no function returns an aggregate; no function calls itself, directly or through others |
-| M033 | `after` names a command of the policy's target aggregate |
-| M034 | a policy gives at most one answer per competing command |
-| M035 | `compensate by` names another existing policy |
-| M036 | `accept` and `prevent` give a non-empty reason |
-| M037 | warning when an answer no longer matches a policy ordering question |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |

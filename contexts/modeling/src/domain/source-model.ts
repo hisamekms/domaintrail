@@ -294,12 +294,6 @@ export interface PolicyDecl extends ElementBase {
     aggregate: Ref<AggregateDecl>;
     /** Looked up in the aggregate. */
     command: Ref<CommandDecl>;
-    answers: PolicyAnswerDecl[];
-}
-
-export interface PolicyAnswerDecl {
-    command: Ref<CommandDecl>;
-    resolution: { kind: 'accept' | 'prevent'; reason: string; at: Site } | { kind: 'compensate'; policy: Ref<PolicyDecl> };
 }
 
 export type ElementDecl =

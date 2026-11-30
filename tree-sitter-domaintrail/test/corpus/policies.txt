@@ -69,39 +69,3 @@ context Lending {
                 (integer)))
             (qualified_name
               (identifier))))))))
-
-================================================================================
-Answers to policy ordering questions
-================================================================================
-
-context Dispatch {
-  policy CancelShipment when Ordering.OrderCancelled -> Shipment.cancel {
-    after accept: accept "Returns handles dispatched shipments"
-    after markLost: prevent "The carrier has not received it"
-    after divert: compensate by Returns.RecoverDivertedShipment
-  }
-}
-
---------------------------------------------------------------------------------
-
-(source_file
-  (context
-    (identifier)
-    (policy_declaration
-      (identifier)
-      (qualified_name
-        (identifier)
-        (identifier))
-      (identifier)
-      (identifier)
-      (policy_answer
-        (identifier)
-        (string))
-      (policy_answer
-        (identifier)
-        (string))
-      (policy_answer
-        (identifier)
-        (qualified_name
-          (identifier)
-          (identifier))))))

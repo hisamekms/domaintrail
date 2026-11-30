@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cliDeps, runCli } from '@domaintrail/dt';
-import { check, generateFromAnalysis } from './helpers.js';
 
 const ORDER = `context Ordering {
   id OrderId: UUID
@@ -33,13 +32,6 @@ const SHIPMENT = `context Dispatch {
   policy CancelShipmentOnOrderCancelled when Ordering.OrderCancelled -> Shipment.cancel
 }
 `;
-const reason = 'Dispatched shipments go through returns';
-const ANSWERED = SHIPMENT.replace('Shipment.cancel\n', `Shipment.cancel {\n    after dispatch: accept "${reason}"\n  }\n`);
-
-const BLOCKING = 'Blocking topics (--fail-on-open):';
-const OPEN_FIX = 'Ask the requester, write the answer into the model (`after K:`), and add the decision trailer.';
-const TRAILER_FIX = 'Add the decision trailer.';
-
 async function run(...args: string[]) {
     const out: string[] = [];
     const err: string[] = [];
@@ -56,34 +48,24 @@ async function expectReportSchema(report: Record<string, unknown>) {
     const reportSchema = schema.definitions.report;
     if ('items' in report) {
         expectKeys(report, schema.definitions.sheet);
-        for (const item of report.items as { topic: object; questions: string[]; proposals: string[]; confirmation?: { asked?: string } }[]) {
+        for (const item of report.items as { topic: object; questions: string[] }[]) {
             const itemSchema = schema.definitions.sheet.properties.items.items;
             expectKeys(item, itemSchema);
             expectKeys(item.topic, schema.definitions.topic);
-            expect(item.questions).toHaveLength(item.confirmation?.asked ? 0 : 2);
-            if (item.confirmation) expectKeys(item.confirmation, itemSchema.properties.confirmation);
-        }
-        for (const confirmation of (report.confirm ?? []) as { topic: object }[]) {
-            expectKeys(confirmation, schema.definitions.sheet.properties.confirm.items);
-            expectKeys(confirmation.topic, schema.definitions.topic);
+            expect(item.questions).toHaveLength(2);
         }
         return;
     }
     expectKeys(report, reportSchema);
     expectKeys(report.totals as object, reportSchema.properties.totals);
-    expectKeys((report.totals as { answers: object }).answers, reportSchema.properties.totals.properties.answers);
-    for (const decision of (report.decisions ?? []) as object[]) expectKeys(decision, reportSchema.properties.decisions.items);
     for (const change of (report.topicChanges ?? []) as object[]) expectKeys(change, reportSchema.properties.topicChanges.items);
     const questionSchema = schema.definitions.question;
-    const checkAnswer = (answer: { kind: string }) => expectKeys(answer, schema.definitions.answer.oneOf[answer.kind === 'compensate' ? 1 : 0]);
     const checkQuestion = (question: {
         topic: object;
         initiators: { competing: object; emitting?: object };
         ask: object;
         pairs: object[];
         emittedBy: object[];
-        answer?: { kind: string };
-        previousAnswer?: { kind: string };
         touchedBy?: { kind: string }[];
     }) => {
         expectKeys(question, questionSchema);
@@ -99,8 +81,6 @@ async function expectReportSchema(report: Record<string, unknown>) {
             expectKeys(reason, reasonSchema);
             expect(reasonSchema.properties.kind.enum).toContain(reason.kind);
         }
-        if (question.answer) checkAnswer(question.answer);
-        if (question.previousAnswer) checkAnswer(question.previousAnswer);
     };
     for (const question of report.questions as Parameters<typeof checkQuestion>[0][]) checkQuestion(question);
     for (const gone of (report.gone ?? []) as { question: Parameters<typeof checkQuestion>[0]; reason: string }[]) {
@@ -110,7 +90,7 @@ async function expectReportSchema(report: Record<string, unknown>) {
     }
 }
 
-test('dt questions shows both orders and keeps findings for an answered topic', async () => {
+test('dt questions shows both orders until the model removes the conflict', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-questions-'));
     try {
         await writeFile(join(root, 'ordering.dt'), ORDER);
@@ -120,14 +100,14 @@ test('dt questions shows both orders and keeps findings for an answered topic', 
         const listed = await run(...args);
         expect(listed.code).toBe(0);
         expect(listed.err).toEqual([]);
-        expect(listed.out[0]).toBe('“dispatch” / “cancel” [Dispatch.Shipment.dispatch~Ordering.Order.cancel] — open');
+        expect(listed.out[0]).toBe('“dispatch” / “cancel” [Dispatch.Shipment.dispatch~Ordering.Order.cancel]');
         const listing = listed.out.join('\n');
         expect(listing).toContain('Suppose “dispatch” has already been done. Should “cancel” still be allowed then?');
         expect(listing).toContain('Suppose “cancel” has already been done.');
         expect(listing).not.toContain('called directly');
         expect(listed.out).toContain('  findings:');
         const scenario = listed.out.find((line) => line.includes('from “Requested” to “Dispatched” [Requested -> Dispatched]'))!.trim();
-        expect((await run(...args, '--fail-on-open')).code).toBe(1);
+        expect((await run(...args, '--fail-on-topics')).code).toBe(1);
         const json = await run(...args, '--json');
         expect(json.code).toBe(0);
         const question = {
@@ -152,60 +132,18 @@ test('dt questions shows both orders and keeps findings for an answered topic', 
                     'Suppose “cancel” has already been done. The follow-up step “cancel” for “cancel” has yet to finish. Should “dispatch” still be allowed then? If so, what should the final outcome be?',
             },
         };
-        const unanswered = JSON.parse(json.out[0]!);
-        await expectReportSchema(unanswered);
-        expect(unanswered).toEqual({
-            questions: [question],
-            totals: {
-                topics: 1,
-                openTopics: 1,
-                answeredTopics: 0,
-                scenarios: 1,
-                answered: 0,
-                open: 1,
-                untouchedOpen: 0,
-                answers: { accept: 0, prevent: 0, compensate: 0 },
-            },
-        });
-        expect((await run('-r', root, 'check')).out).toEqual(['2 file(s) checked: 0 error(s), 0 warning(s).']);
-
-        await writeFile(shipment, ANSWERED);
-        const defaultListing = await run(...args, '--fail-on-open');
-        expect(defaultListing.code).toBe(0);
-        expect(defaultListing.out[0]).toEndWith('— answered');
-        expect(defaultListing.out).toContain('  findings:');
-        expect(defaultListing.out.join('\n')).toContain(`after dispatch: accept "${reason}"`);
-        expect(defaultListing.out.at(-1)).toContain('1 topic (0 open, 1 answered), 1 scenario (0 open, 1 answered:');
-        expect((await run(...args, '--open')).out).toEqual([defaultListing.out.at(-1)!]);
-        expect((await run(...args, '--all')).out.join('\n')).toContain(scenario);
-        expect((await run(...args, '--ask')).out).toEqual([
-            'Please confirm these proposals',
-            '',
-            `- “dispatch” / “cancel” (ref: ${question.topic.id}) — If “cancel” cannot be done after “dispatch”, leave the follow-up step undone (${reason}).`,
-        ]);
+        const report = JSON.parse(json.out[0]!);
+        await expectReportSchema(report);
+        expect(report).toEqual({ questions: [question], totals: { topics: 1, scenarios: 1 } });
         const sheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
         await expectReportSchema(sheet);
-        expect(sheet.items).toEqual([]);
-        expect(sheet.confirm).toHaveLength(1);
-        const answered = JSON.parse((await run(...args, '--json')).out[0]!);
-        await expectReportSchema(answered);
-        expect(answered).toEqual({
-            questions: [{ ...question, answer: { kind: 'accept', reason } }],
-            totals: {
-                topics: 1,
-                openTopics: 0,
-                answeredTopics: 1,
-                scenarios: 1,
-                answered: 1,
-                open: 0,
-                untouchedOpen: 0,
-                answers: { accept: 1, prevent: 0, compensate: 0 },
-            },
-        });
-        expect(JSON.parse((await run(...args, '--open', '--json')).out[0]!)).toEqual({ ...answered, questions: [] });
+        expect(sheet.items).toEqual([{ topic: question.topic, questions: Object.values(question.ask) }]);
+        expect((await run('-r', root, 'check')).out).toEqual(['2 file(s) checked: 0 error(s), 0 warning(s).']);
 
-        const generated = generateFromAnalysis(await check({ 'ordering.dt': ORDER, 'dispatch.dt': ANSWERED }));
-        expect(generated.map(({ content }) => content).join('\n')).toContain(` * After dispatch: accepted — ${reason}.\n`);
+        await writeFile(shipment, SHIPMENT.replace('Requested -> Cancelled', 'Requested | Dispatched -> Cancelled'));
+        const clean = await run(...args, '--json', '--fail-on-topics');
+        expect(clean.code).toBe(0);
+        expect(JSON.parse(clean.out[0]!)).toEqual({ questions: [], totals: { topics: 0, scenarios: 0 } });
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -247,7 +185,7 @@ test('dt questions uses the declared business labels alongside the model names',
         );
         expect(listing).toContain('also in topic Dispatch.Shipment.dispatch~Ordering.Order.revoke');
         expect(listing).toContain('also in topic Dispatch.Shipment.dispatch~Ordering.Order.cancel');
-        expect(listed.out.at(-1)).toStartWith('2 topics (2 open, 0 answered), 1 scenario');
+        expect(listed.out.at(-1)).toStartWith('2 topics, 1 scenario');
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -324,23 +262,14 @@ test('dt questions reports kinds and competing-command policies without an emitt
     }
 });
 
-test.each(['.', '!', '?', '。', '！', '？'])('generated policy JSDoc keeps the terminal %s', async (punctuation) => {
-    const punctuated = reason + punctuation;
-    const dispatch = ANSWERED.replace(reason, punctuated);
-    const generated = generateFromAnalysis(await check({ 'ordering.dt': ORDER, 'dispatch.dt': dispatch }));
-    expect(generated.map(({ content }) => content).join('\n')).toContain(` * After dispatch: accepted — ${punctuated}\n`);
-});
-
 test('both help pages mention policy questions', async () => {
     expect((await run('--help')).out.join('\n')).toContain('questions');
     const help = (await run('questions', '--help')).out.join('\n');
-    expect(help).toContain('Exit codes: 0 on success, 1 for unresolved topics with --fail-on-open, 2 for errors.');
-    expect((await run('questions', '--open', '--all')).code).toBe(2);
-    for (const option of ['--open', '--all', '--ask', '--base', '--fail-on-open', '--json', '--lang']) expect(help).toContain(option);
+    expect(help).toContain('Exit codes: 0 on success, 1 for topics in scope with --fail-on-topics, 2 for errors.');
+    for (const option of ['--ask', '--base', '--fail-on-topics', '--json', '--lang']) expect(help).toContain(option);
 });
 
-const policy = (name: string, answer?: string) =>
-    `  policy ${name} when Ordering.OrderCancelled -> Shipment.cancel${answer ? ` { after dispatch: ${answer} }` : ''}`;
+const policy = (name: string) => `  policy ${name} when Ordering.OrderCancelled -> Shipment.cancel`;
 const withPolicies = (...policies: string[]) => SHIPMENT.replace(policy('CancelShipmentOnOrderCancelled'), policies.join('\n'));
 
 function repository(root: string) {
@@ -355,7 +284,6 @@ function repository(root: string) {
             'commit.gpgsign=false',
             'commit',
             '--allow-empty',
-            '--cleanup=verbatim',
             '--quiet',
             '-m',
             message,
@@ -371,144 +299,76 @@ function commitBaseline(root: string) {
     return repo;
 }
 
-test('dt questions --base reports new, gone, touched and answered scenarios from working tree edits', async () => {
+test('dt questions --base reports new, gone and touched scenarios from working tree edits', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-base-questions-'));
     try {
         const shipment = join(root, 'dispatch.dt');
         await writeFile(join(root, 'ordering.dt'), ORDER);
-        await writeFile(
-            shipment,
-            withPolicies(
-                policy('Untouched'),
-                policy('Gone'),
-                policy('Closed'),
-                policy('Touched'),
-                policy('TouchedAnswered', 'accept "Existing decision"'),
-                policy('Changed', 'accept "Original decision"'),
-                policy('Reopened', 'accept "Original decision"'),
-            ),
-        );
+        await writeFile(shipment, withPolicies(policy('Untouched'), policy('Gone'), policy('Touched')));
         commitBaseline(root);
         const args = ['-r', root, 'questions'];
-        const unchanged = await run(...args, '--base', 'HEAD', '--fail-on-open');
+        const base = [...args, '--base', 'HEAD'];
+        const unchanged = await run(...base, '--json', '--fail-on-topics');
         expect(unchanged.code).toBe(0);
-        expect(unchanged.out).toContain('No topics to review.');
-        expect((await run(...args, '--base', 'HEAD', '--ask')).out).toEqual(['No topics to review.']);
-        expect(unchanged.out.at(-1)).toContain('0 open, 0 answered');
-        expect(unchanged.out.at(-1)).toContain('(4 other open scenarios outside the topics touched since base HEAD)');
-        const unchangedJson = JSON.parse((await run(...args, '--base', 'HEAD', '--json')).out[0]!);
-        expect(unchangedJson.totals).toMatchObject({ open: 0, untouchedOpen: 4, answered: 0 });
-        expect((await run(...args, '--fail-on-open')).code).toBe(1);
+        expect(JSON.parse(unchanged.out[0]!)).toEqual({
+            base: 'HEAD',
+            questions: [],
+            gone: [],
+            totals: { topics: 0, scenarios: 0 },
+            topicChanges: [],
+        });
+        expect((await run(...base, '--ask')).out).toEqual(['No topics to review.']);
+        expect((await run(...args, '--fail-on-topics')).code).toBe(1);
 
         await writeFile(
             shipment,
-            withPolicies(
-                policy('Untouched'),
-                policy('Closed', 'accept "Closed by requester"'),
-                policy('Touched').replace('Touched when', 'Touched "Changed label" when'),
-                policy('Added'),
-                policy('TouchedAnswered', 'accept "Existing decision"').replace('TouchedAnswered when', 'TouchedAnswered "New label" when'),
-                policy('Changed', 'prevent "Revised decision"'),
-                policy('Reopened'),
-            ),
+            withPolicies(policy('Untouched'), policy('Touched').replace('Touched when', 'Touched "Changed label" when'), policy('Added')),
         );
-        const base = [...args, '--base', 'HEAD'];
-        const output = await run(...base, '--json', '--fail-on-open');
+        const output = await run(...base, '--json', '--fail-on-topics');
         expect(output.code).toBe(1);
-        expect(output.err).toEqual([BLOCKING, `Dispatch.Shipment.dispatch~Ordering.Order.cancel — open / answered, no recorded decision. ${OPEN_FIX}`]);
+        expect(output.err).toEqual([]);
         const diff = JSON.parse(output.out[0]!);
         await expectReportSchema(diff);
         expect(diff.base).toBe('HEAD');
-        expect(diff.questions).toHaveLength(7);
+        expect(diff.questions).toHaveLength(3);
         expect(diff.questions.every(({ topic }: { topic: { scope: string } }) => topic.scope === 'existing')).toBe(true);
         expect(diff.questions).toEqual(
             expect.arrayContaining([
                 expect.objectContaining({ policy: 'Dispatch.Untouched' }),
                 expect.objectContaining({ policy: 'Dispatch.Touched', change: 'touched', touchedBy: [{ kind: 'policy', name: 'Dispatch.Touched' }] }),
-                expect.objectContaining({ policy: 'Dispatch.Closed', change: 'answer-added', answer: { kind: 'accept', reason: 'Closed by requester' } }),
                 expect.objectContaining({ policy: 'Dispatch.Added', change: 'new' }),
-                expect.objectContaining({ policy: 'Dispatch.TouchedAnswered', change: 'touched', answer: { kind: 'accept', reason: 'Existing decision' } }),
-                expect.objectContaining({
-                    policy: 'Dispatch.Changed',
-                    change: 'answer-changed',
-                    previousAnswer: { kind: 'accept', reason: 'Original decision' },
-                    answer: { kind: 'prevent', reason: 'Revised decision' },
-                }),
-                expect.objectContaining({ policy: 'Dispatch.Reopened', change: 'reopened', previousAnswer: { kind: 'accept', reason: 'Original decision' } }),
             ]),
         );
         expect(diff.gone).toEqual([{ question: expect.objectContaining({ policy: 'Dispatch.Gone' }), reason: 'model-changed' }]);
-        expect(diff.totals).toEqual({
-            topics: 1,
-            openTopics: 1,
-            answeredTopics: 0,
-            scenarios: 7,
-            open: 4,
-            untouchedOpen: 0,
-            answered: 3,
-            answers: { accept: 2, prevent: 1, compensate: 0 },
-        });
+        expect(diff.totals).toEqual({ topics: 1, scenarios: 3 });
         const text = (await run(...base)).out.join('\n');
         expect(text).toContain('[touched: policy Dispatch.Touched changed] “Changed label” [Dispatch.Touched]');
-        expect(text).toContain('[answered since HEAD · answered, no recorded decision] “Closed” [Dispatch.Closed]');
-        expect(text).toContain('[answer changed · answered, no recorded decision] “Changed” [Dispatch.Changed]');
-        const touchedAnswer = text.split('\n').filter((line) => line.startsWith('    - ') && line.includes('TouchedAnswered'));
-        expect(touchedAnswer).toEqual([expect.stringMatching(/^    - \[touched, answered: policy Dispatch\.TouchedAnswered changed\].*accept/)]);
         expect(text).toContain('Gone (model changed): Dispatch.Gone');
         expect(text).toContain('Dispatch.Untouched');
-        const open = (await run(...base, '--open')).out.join('\n');
-        expect(open).toContain('Dispatch.Closed');
-        expect(open).toContain('Dispatch.TouchedAnswered');
-        expect(open).toContain('Revised decision');
-        const sheet = JSON.parse((await run(...base, '--ask', '--json')).out[0]!);
-        expect(sheet.items[0].proposals.join('\n')).toContain('Revised decision');
     } finally {
         await rm(root, { recursive: true, force: true });
     }
 });
 
-test('dt questions --base separates introduced and existing topics in both languages, including new findings with answers', async () => {
+test('dt questions --base separates introduced and existing topics in both languages', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-scoped-questions-'));
     try {
         await writeFile(join(root, 'ordering.dt'), ORDER);
         const shipment = join(root, 'dispatch.dt');
         await writeFile(shipment, SHIPMENT);
         commitBaseline(root);
-        await writeFile(
-            shipment,
-            withPolicies(
-                policy('CancelShipmentOnOrderCancelled').replace('Shipment.cancel', 'Shipment.cancel { after reroute: accept "Handle manually" }'),
-            ).replace('    command cancel()', '    command reroute() Requested -> Dispatched\n    command cancel()'),
-        );
+        await writeFile(shipment, SHIPMENT.replace('    command cancel()', '    command reroute() Requested -> Dispatched\n    command cancel()'));
         const args = ['-r', root, 'questions', '--base', 'HEAD'];
         const introduced = 'Dispatch.Shipment.reroute~Ordering.Order.cancel';
         const existing = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
-        for (const [lang, newHeading, existingHeading, intro, missing, open, askFix, trailerFix] of [
-            [
-                'en',
-                'Introduced by this change',
-                'Existing topics this change affects',
-                'Ask every item below, including existing topics',
-                'answered, no recorded decision',
-                'open',
-                OPEN_FIX,
-                TRAILER_FIX,
-            ],
-            [
-                'ja',
-                '今回の変更で新たに生じたトピック',
-                '今回の変更が影響する既存のトピック',
-                '既存のトピックも含め、以下のすべての項目を質問してください',
-                '回答済み・決定の記録なし',
-                '未回答',
-                '依頼者に質問し、モデルの `after K:` に回答を書き、決定トレーラーを追加してください。',
-                '決定トレーラーを追加してください。',
-            ],
+        for (const [lang, newHeading, existingHeading, intro] of [
+            ['en', 'Introduced by this change', 'Existing topics this change affects', 'Ask every item below, including existing topics'],
+            ['ja', '今回の変更で新たに生じたトピック', '今回の変更が影響する既存のトピック', '既存のトピックも含め、以下のすべての項目を質問してください'],
         ]) {
             for (const mode of [[], ['--ask']]) {
-                const { code, out, err } = await run(...args, ...mode, '--lang', lang, '--fail-on-open');
+                const { code, out, err } = await run(...args, ...mode, '--lang', lang, '--fail-on-topics');
                 expect(code).toBe(1);
-                expect(err).toEqual([BLOCKING, `${introduced} — ${missing}. ${trailerFix}`, `${existing} — ${open}. ${askFix}`]);
+                expect(err).toEqual([]);
                 const [before, after] = out.join('\n').split(existingHeading);
                 expect(before).toContain(newHeading);
                 expect(before).toContain(introduced);
@@ -533,7 +393,7 @@ test('dt questions --base separates introduced and existing topics in both langu
     }
 });
 
-test('dt questions --base touches open scenarios for emitter, competing and target declaration changes', async () => {
+test('dt questions --base touches scenarios for emitter, competing and target declaration changes', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-touched-questions-'));
     try {
         const ordering = join(root, 'ordering.dt');
@@ -541,7 +401,7 @@ test('dt questions --base touches open scenarios for emitter, competing and targ
         await writeFile(ordering, ORDER);
         await writeFile(shipment, SHIPMENT);
         commitBaseline(root);
-        const args = ['-r', root, 'questions', '--base', 'HEAD', '--fail-on-open'];
+        const args = ['-r', root, 'questions', '--base', 'HEAD', '--fail-on-topics'];
         for (const [order, dispatch, kind, name, command] of [
             [ORDER.replace('command cancel()', 'command cancel() "Cancel order"'), SHIPMENT, 'emitter', 'Ordering.Order', 'cancel'],
             [ORDER, SHIPMENT.replace('command dispatch()', 'command dispatch() "Dispatch"'), 'target', 'Dispatch.Shipment', 'dispatch'],
@@ -552,10 +412,7 @@ test('dt questions --base touches open scenarios for emitter, competing and targ
             await writeFile(shipment, dispatch);
             const result = await run(...args);
             expect(result.code).toBe(1);
-            expect(result.err).toEqual([
-                BLOCKING,
-                `Dispatch.Shipment.dispatch~${order.includes('emits OrderCancelled') ? 'Ordering.Order.cancel' : 'Ordering.OrderCancelled'} — open. ${OPEN_FIX}`,
-            ]);
+            expect(result.err).toEqual([]);
             expect(result.out.join('\n')).toContain(`[touched: aggregate ${name} changed (command ${command})]`);
             const report = JSON.parse((await run(...args, '--json')).out[0]!);
             expect(report.questions[0].touchedBy).toEqual([{ kind, name, commands: [command] }]);
@@ -573,7 +430,6 @@ test('dt questions --base touches open scenarios for emitter, competing and targ
         expect(formattingOnly.code).toBe(0);
         expect(formattingOnly.err).toEqual([]);
         expect(formattingOnly.out).toContain('No topics to review.');
-        expect(formattingOnly.out.at(-1)).toContain('(1 other open scenarios outside the topics touched since base HEAD)');
         await rm(ordering);
         await rm(shipment);
         const removed = await run(...args);
@@ -596,28 +452,28 @@ test('dt questions --base compares whole target and emitter aggregates and ignor
         await writeFile(ordering, ORDER);
         await writeFile(shipment, dispatch);
         commitBaseline(root);
-        const args = ['-r', root, 'questions', '--base', 'HEAD', '--fail-on-open'];
+        const args = ['-r', root, 'questions', '--base', 'HEAD', '--fail-on-topics'];
 
         await writeFile(shipment, dispatch.replace('command register(id: DepotId)', 'command register(id: DepotId) "Register depot"'));
         const unrelated = await run(...args, '--json');
         expect(unrelated.code).toBe(0);
         expect(unrelated.err).toEqual([]);
-        expect(JSON.parse(unrelated.out[0]!)).toMatchObject({ questions: [], totals: { open: 0, untouchedOpen: 1 } });
+        expect(JSON.parse(unrelated.out[0]!)).toMatchObject({ questions: [], totals: { topics: 0, scenarios: 0 } });
 
         await writeFile(shipment, dispatch.replace('command request(id: ShipmentId)', 'command request(id: ShipmentId) "Request shipment"'));
         const targetOnly = await run(...args);
         expect(targetOnly.code).toBe(1);
-        expect(targetOnly.err).toEqual([BLOCKING, `Dispatch.Shipment.dispatch~Ordering.Order.cancel — open. ${OPEN_FIX}`]);
+        expect(targetOnly.err).toEqual([]);
         expect(targetOnly.out.join('\n')).toContain('[touched: aggregate Dispatch.Shipment changed]');
         const weakSheet = (await run(...args, '--ask')).out.join('\n');
-        expect(weakSheet).toContain('## Open topics on aggregates this change touched (asked once; answered topics stop appearing)');
+        expect(weakSheet).toContain('## Existing topics this change affects');
         expect(weakSheet).toContain('This change touched “Shipment”.');
         expect(weakSheet).not.toContain('affected: weak');
 
         await writeFile(ordering, ORDER.replace('state Placed', 'state Placed "Order placed"'));
         const both = await run(...args, '--json');
         expect(both.code).toBe(1);
-        expect(both.err).toEqual([BLOCKING, `Dispatch.Shipment.dispatch~Ordering.Order.cancel — open. ${OPEN_FIX}`]);
+        expect(both.err).toEqual([]);
         const report = JSON.parse(both.out[0]!);
         await expectReportSchema(report);
         expect(report.questions).toEqual([
@@ -631,13 +487,13 @@ test('dt questions --base compares whole target and emitter aggregates and ignor
                 ],
             }),
         ]);
-        expect(report.totals).toMatchObject({ open: 1, untouchedOpen: 0 });
+        expect(report.totals).toMatchObject({ topics: 1, scenarios: 1 });
     } finally {
         await rm(root, { recursive: true, force: true });
     }
 });
 
-test('dt questions --base orders strong before weak and reports blockers after trailer warnings', async () => {
+test('dt questions --base orders strong before weak', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-question-tiers-'));
     try {
         const ordering = join(root, 'ordering.dt');
@@ -647,22 +503,16 @@ test('dt questions --base orders strong before weak and reports blockers after t
         );
         await writeFile(ordering, twoEmitters);
         await writeFile(join(root, 'dispatch.dt'), SHIPMENT);
-        const { git, commit } = commitBaseline(root);
+        const { git } = commitBaseline(root);
         const base = git('rev-parse', 'HEAD');
-        commit('Incomplete reply\n\nDecision: incomplete');
         await writeFile(ordering, twoEmitters.replace('command cancelAgain()', 'command cancelAgain() "注文を取り消す"'));
         const args = ['-r', root, 'questions', '--base', base];
         const strong = 'Dispatch.Shipment.dispatch~Ordering.Order.cancelAgain';
         const weak = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
-        const sheet = await run(...args, '--ask', '--fail-on-open');
+        const sheet = await run(...args, '--ask', '--fail-on-topics');
         expect(sheet.code).toBe(1);
-        expect(sheet.err).toEqual([
-            expect.stringContaining('incomplete decision group'),
-            BLOCKING,
-            `${strong} — open. ${OPEN_FIX}`,
-            `${weak} — open. ${OPEN_FIX}`,
-        ]);
-        const [strongSection, weakSection] = sheet.out.join('\n').split('## Open topics on aggregates this change touched');
+        expect(sheet.err).toEqual([]);
+        const [strongSection, weakSection] = sheet.out.join('\n').split('2. ');
         expect(strongSection).toContain('## Existing topics this change affects\n\n');
         expect(strongSection).toContain(`(ref: ${strong})`);
         expect(strongSection).toContain('“注文を取り消す” changed.');
@@ -677,43 +527,6 @@ test('dt questions --base orders strong before weak and reports blockers after t
             [strong, 'strong'],
             [weak, 'weak'],
         ]);
-    } finally {
-        await rm(root, { recursive: true, force: true });
-    }
-});
-
-test('dt questions --ask puts newly resolved weak touches under answers to record', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dt-record-weak-questions-'));
-    try {
-        const shipment = join(root, 'dispatch.dt');
-        const dispatch = withPolicies(policy('CancelShipmentOnOrderCancelled', 'compensate by RecordReturn'));
-        await writeFile(join(root, 'ordering.dt'), ORDER);
-        await writeFile(shipment, dispatch);
-        commitBaseline(root);
-        await writeFile(
-            shipment,
-            dispatch.replace('state Requested', 'state Requested "Requested shipment"').replace(
-                '\n}',
-                `
-  id ReturnId: UUID
-  aggregate Return {
-    id: ReturnId
-    state Pending
-    state Recorded
-    create command request(id: ReturnId) -> Pending changes id = id
-    command record() Pending -> Recorded
-  }
-  policy RecordReturn "Record return" when Ordering.OrderCancelled -> Return.record
-}`,
-            ),
-        );
-        const args = ['-r', root, 'questions', '--base', 'HEAD', '--ask'];
-        const sheet = JSON.parse((await run(...args, '--json')).out[0]!);
-        expect(sheet.items).toEqual([expect.objectContaining({ topic: expect.objectContaining({ affected: expect.objectContaining({ tier: 'weak' }) }) })]);
-        const text = (await run(...args)).out.join('\n');
-        expect(text).toContain('## Answers to record');
-        expect(text).toContain('follow up with “Record return”.');
-        expect(text).not.toContain('## Open topics');
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -744,7 +557,7 @@ test('dt questions --base exits 2 when the model at the ref has a syntax error',
         await writeFile(dispatch, 'context Dispatch {');
         commitBaseline(root);
         await writeFile(dispatch, SHIPMENT);
-        const result = await run('-r', root, 'questions', '--base', 'HEAD', '--fail-on-open');
+        const result = await run('-r', root, 'questions', '--base', 'HEAD', '--fail-on-topics');
         expect(result.code).toBe(2);
         expect(result.out).toEqual([]);
         expect(result.err.join('\n')).toContain("The model at 'HEAD' has syntax errors");
@@ -766,16 +579,16 @@ test('dt questions --base matches workspace-relative sources in a repository sub
         await writeFile(join(workspace, 'dispatch.dt'), SHIPMENT);
         commitBaseline(root);
 
-        const args = ['-r', workspace, 'questions', '--base', 'HEAD', '--json', '--fail-on-open'];
+        const args = ['-r', workspace, 'questions', '--base', 'HEAD', '--json', '--fail-on-topics'];
         const unchanged = await run(...args);
         expect(unchanged.code).toBe(0);
         expect(unchanged.err).toEqual([]);
-        expect(JSON.parse(unchanged.out[0]!)).toMatchObject({ questions: [], gone: [], totals: { open: 0, untouchedOpen: 1 } });
+        expect(JSON.parse(unchanged.out[0]!)).toMatchObject({ questions: [], gone: [], totals: { topics: 0, scenarios: 0 } });
 
         await writeFile(join(workspace, 'ordering.dt'), ORDER.replace('command cancel()', 'command cancel() "Cancel order"'));
         const edited = await run(...args);
         expect(edited.code).toBe(1);
-        expect(edited.err).toEqual([BLOCKING, `Dispatch.Shipment.dispatch~Ordering.Order.cancel — open. ${OPEN_FIX}`]);
+        expect(edited.err).toEqual([]);
         const report = JSON.parse(edited.out[0]!);
         expect(report.questions).toEqual([expect.objectContaining({ file: 'dispatch.dt', change: 'touched' })]);
         expect(report.questions[0].emittedBy).toEqual([{ aggregate: 'Ordering.Order', command: 'cancel', file: 'ordering.dt', line: 9 }]);
@@ -784,7 +597,7 @@ test('dt questions --base matches workspace-relative sources in a repository sub
     }
 });
 
-test('shop report and ask sheet group opposite findings and show a model answer as a proposal', async () => {
+test('shop report and ask sheet group opposite findings', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-shop-questions-'));
     try {
         const order = ORDER.replace('event OrderCancelled', 'event OrderCancelled "Order cancelled"')
@@ -792,7 +605,7 @@ test('shop report and ask sheet group opposite findings and show a model answer 
             .replace('command cancel()', 'command cancel() "Cancel order"')
             .replace('emits OrderCancelled', 'emits OrderCancelled\n    command ship() "Mark order shipped" Placed -> Shipped')
             .replace('\n}', '\n  policy ShipOrder "Mark the dispatched order shipped" when Dispatch.ShipmentDispatched -> Order.ship\n}');
-        const dispatch = ANSWERED.replace(
+        const dispatch = SHIPMENT.replace(
             'id ShipmentId: UUID',
             'id ShipmentId: UUID\n  event ShipmentDispatched "Shipment dispatched" { shipmentId: ShipmentId }',
         )
@@ -814,9 +627,6 @@ test('shop report and ask sheet group opposite findings and show a model answer 
         await expectReportSchema(sheet);
         expect(sheet.items).toHaveLength(1);
         expect(sheet.items[0].questions[0]).toContain('The follow-up step “Mark order shipped” for “Dispatch shipment” has yet to finish.');
-        expect(sheet.items[0].proposals).toEqual([
-            `If “Cancel shipment” cannot be done after “Dispatch shipment”, leave the follow-up step undone (${reason}).`,
-        ]);
         const ja = await run(...args, '--ask', '--lang', 'ja');
         expect(ja.code).toBe(0);
         expect(ja.out.join('\n')).toMatchSnapshot('Japanese ask sheet');
@@ -827,7 +637,6 @@ test('shop report and ask sheet group opposite findings and show a model answer 
             .replace('    command ship()', '    command recordDispatch() "Record dispatch" Placed -> Shipped\n    command ship()')
             .replace('\n}', '\n  policy RecordDispatch when Dispatch.ShipmentDispatched -> Order.recordDispatch\n}');
         const withExtraCancellation = dispatch
-            .replace(` {\n    after dispatch: accept "${reason}"\n  }`, '')
             .replace('    command cancel()', '    command voidRequest() "Void request" Requested -> Cancelled\n    command cancel()')
             .replace('\n}', '\n  policy VoidRequest when Ordering.OrderCancelled -> Shipment.voidRequest\n}');
         await writeFile(join(root, 'ordering.dt'), withExtraStep);
@@ -838,13 +647,6 @@ test('shop report and ask sheet group opposite findings and show a model answer 
         const mergedSheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
         const [first] = mergedSheet.items[0].questions;
         expect(first.match(/If so/g)).toHaveLength(1);
-        const trailers = `Decision: ${mergedSheet.items[0].topic.id}\nAsked: ${first.replaceAll('\n', '\n ')}\nAnswer: Yes\nAnswered-By: requester`;
-        const message = `Record business decision\n\n${trailers}\n`;
-        const cleaned = execFileSync('git', ['stripspace'], { cwd: root, input: message, encoding: 'utf8' });
-        expect(cleaned).toBe(message);
-        expect(execFileSync('git', ['interpret-trailers', '--parse'], { cwd: root, input: cleaned, encoding: 'utf8' })).toContain(
-            `Asked: ${first.replaceAll('\n', ' ')}\n`,
-        );
         await writeFile(join(root, 'dispatch.dt'), dispatch);
 
         const upstream = order
@@ -870,183 +672,6 @@ test('shop report and ask sheet group opposite findings and show a model answer 
     }
 });
 
-test('dt questions --base lists repeated decision trailers with their own replies, independently of model edits', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dt-decision-trailers-'));
-    try {
-        await writeFile(join(root, 'ordering.dt'), ORDER);
-        await writeFile(join(root, 'dispatch.dt'), SHIPMENT);
-        const { git, commit } = commitBaseline(root);
-        commit('Older decision\n\nDecision: old-topic\nAsked: Old question?\nAnswer: Outside the range\nAnswered-By: requester');
-        const base = git('rev-parse', 'HEAD');
-        const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
-        const args = ['-r', root, 'questions', '--base', base];
-        const ask = JSON.parse((await run('-r', root, 'questions', '--ask', '--json')).out[0]!);
-        const [first, second] = ask.items[0].questions;
-        commit(
-            [
-                'Record business decisions',
-                '',
-                `Decision: ${topic}`,
-                'Asked: First question?',
-                'Answer: Body reply.',
-                'Answered-By: owner',
-                '',
-                'Decision: bad-group',
-                'Asked: A question?',
-                'Answer: A reply with a line break.',
-                'Continuation without indentation.',
-                'Answered-By: owner',
-                '',
-                'Decision: missing-fields',
-                '',
-                'Decisions are recorded below.',
-                '',
-                `Decision: ${topic}`,
-                `Asked: ${[first, second].join('\n').replaceAll('\n', '\n ')}`,
-                'Answer:  Cancel the order.  ',
-                ' ',
-                ' Pay for a return if the parcel shipped.',
-                'Answered-By: requester',
-                'Decision: Another.topic~Removed.command',
-                'Asked: What should we do?',
-                'Answer: you choose',
-                'Answered-By: requester',
-                '',
-                'Context following the decisions.',
-            ]
-                .join('\n')
-                .replaceAll('\n', '\r\n'),
-        );
-        const recordedAt = git('rev-parse', 'HEAD');
-        commit('No decision\n\nAnswer: This reply has no topic.');
-        const report = await run(...args, '--json');
-        expect(report.code).toBe(0);
-        const json = JSON.parse(report.out[0]!);
-        await expectReportSchema(json);
-        expect(json.questions).toEqual([]);
-        expect(report.err).toEqual([
-            expect.stringContaining('incomplete decision group for "bad-group" (missing answered-by)'),
-            expect.stringContaining('incomplete decision group for "missing-fields" (missing asked, answer, answered-by)'),
-        ]);
-        expect(json.decisions).toEqual([
-            { topic, commit: recordedAt, asked: 'First question?', answer: 'Body reply.' },
-            {
-                topic,
-                commit: recordedAt,
-                asked: [first, second].join('\n'),
-                answer: ' Cancel the order.  \n\nPay for a return if the parcel shipped.',
-            },
-            { topic: 'Another.topic~Removed.command', commit: recordedAt, asked: 'What should we do?', answer: 'you choose', unknownTopic: true },
-        ]);
-        const text = (await run(...args)).out.join('\n');
-        expect(text).toContain(
-            `  ${topic}\n    ${recordedAt.slice(0, 12)} Body reply.\n    ${recordedAt.slice(0, 12)}  Cancel the order.  \n    \n    Pay for a return if the parcel shipped.`,
-        );
-        expect(text).toContain(`  Another.topic~Removed.command (unknown topic)\n    ${recordedAt.slice(0, 12)} you choose`);
-        expect((await run('-r', root, 'questions', '--ask')).out[0]).toContain(topic);
-    } finally {
-        await rm(root, { recursive: true, force: true });
-    }
-});
-
-test('dt questions --base keeps fully answered topics in review until a decision is recorded for that ID', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dt-proposed-questions-'));
-    try {
-        const shipment = join(root, 'dispatch.dt');
-        await writeFile(join(root, 'ordering.dt'), ORDER);
-        await writeFile(shipment, SHIPMENT);
-        const { git, commit } = commitBaseline(root);
-        const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
-        const base = git('rev-parse', 'HEAD');
-        const args = ['-r', root, 'questions', '--base', base];
-        await writeFile(shipment, ANSWERED);
-        git('add', 'dispatch.dt');
-        commit('Model proposal');
-        commit('Another decision\n\nDecision: old-topic\nAsked: Other question?\nAnswer: Agreed\nAnswered-By: requester');
-        const gated = await run(...args, '--fail-on-open', '--json');
-        expect(gated.code).toBe(1);
-        expect(gated.err).toEqual([BLOCKING, `${topic} — answered, no recorded decision. ${TRAILER_FIX}`]);
-        expect(JSON.parse(gated.out[0]!).totals.open).toBe(0);
-        expect((await run('-r', root, 'questions', '--fail-on-open')).code).toBe(0);
-        const listed = (await run(...args, '--open')).out.join('\n');
-        expect(listed).toContain(`[${topic}] — answered, no recorded decision`);
-        expect(listed).toContain("The developer's proposal — confirm or change");
-        const ask = (await run(...args, '--ask')).out.join('\n');
-        expect(ask).toContain(`(ref: ${topic})`);
-        expect(ask).toContain("The developer's proposal — confirm or change");
-        expect(ask).toContain(reason);
-
-        const strongEdit = ANSWERED.replace('command dispatch()', 'command dispatch() "Dispatch shipment"');
-        await writeFile(shipment, strongEdit);
-        const fallback = JSON.parse((await run('-r', root, 'questions', '--base', 'HEAD', '--ask', '--json')).out[0]!);
-        await expectReportSchema(fallback);
-        expect(fallback.items[0]).toMatchObject({
-            confirmation: {},
-            questions: [expect.stringContaining('Should'), expect.stringContaining('Should')],
-            proposals: [expect.stringContaining(reason)],
-        });
-        await writeFile(shipment, ANSWERED);
-
-        commit(`Record first reply\n\nDecision: ${topic}\nAsked: Can we handle returns?\nAnswer: Superseded\nAnswered-By: requester`);
-        commit(
-            `Record reply\n\nDecision: ${topic}\nAsked: Can we handle returns?\n What happens to the shipment number?\nAnswer: Yes, use returns.\n Keep the original shipment number.\nAnswered-By: requester`,
-        );
-        commit('Unrelated commit after the decision');
-        const recorded = await run(...args, '--fail-on-open');
-        expect(recorded.code).toBe(0);
-        expect(recorded.err).toEqual([]);
-        expect(recorded.out.join('\n')).not.toContain('no recorded decision');
-        expect(JSON.parse((await run(...args, '--ask', '--json')).out[0]!)).toEqual({ items: [] });
-
-        const answeredBase = git('rev-parse', 'HEAD');
-        const sinceAnswer = ['-r', root, 'questions', '--base', answeredBase, '--fail-on-open'];
-        await writeFile(shipment, ANSWERED.replace('state Requested', 'state Requested "Requested shipment"'));
-        const weak = await run(...sinceAnswer);
-        expect(weak.code).toBe(0);
-        expect(weak.out.join('\n')).toContain('affected: weak — another part of aggregate Dispatch.Shipment changed');
-        expect((await run(...sinceAnswer, '--ask')).out).toEqual(['No topics to review.']);
-
-        await writeFile(shipment, strongEdit);
-        const touched = await run(...sinceAnswer, '--ask');
-        expect(touched.code).toBe(0);
-        expect(touched.err).toEqual([]);
-        const confirmationText = touched.out.join('\n').split('Existing topics this change affects')[1];
-        expect(confirmationText).toContain(topic);
-        expect(confirmationText).toContain('Please confirm the earlier answer still holds.');
-        expect(confirmationText).toContain('Recorded Question: “Can we handle returns?');
-        expect(confirmationText).toContain('What happens to the shipment number?”');
-        expect(confirmationText).toContain('Recorded Answer: “Yes, use returns.');
-        expect(confirmationText).toContain('Keep the original shipment number.”');
-        expect(confirmationText).toContain('Model answer');
-        expect(confirmationText).toContain(reason);
-        expect(confirmationText).not.toContain('Superseded');
-        const sheet = JSON.parse((await run(...sinceAnswer, '--ask', '--json')).out[0]!);
-        await expectReportSchema(sheet);
-        expect(sheet.items[0]).toMatchObject({
-            topic: { affected: { tier: 'strong' } },
-            confirmation: {
-                asked: 'Can we handle returns?\nWhat happens to the shipment number?',
-                answer: 'Yes, use returns.\nKeep the original shipment number.',
-            },
-            questions: [],
-            proposals: [expect.stringContaining(reason)],
-        });
-        await writeFile(shipment, ANSWERED.replace(reason, 'Revised model answer'));
-        const revised = await run(...sinceAnswer, '--open');
-        expect(revised.code).toBe(1);
-        expect(revised.err).toEqual([BLOCKING, `${topic} — answered, no recorded decision. ${TRAILER_FIX}`]);
-
-        await writeFile(shipment, strongEdit);
-        commit(`Incomplete confirmation\n\nDecision: ${topic}\nAsked: Still valid?\nAnswer: Yes`);
-        expect((await run(...sinceAnswer, '--ask')).out.join('\n')).toContain('Please confirm the earlier answer still holds.');
-        commit(`Confirm reply\n\nDecision: ${topic}\nAsked: Still valid?\nAnswer: Yes\nAnswered-By: requester`);
-        expect(JSON.parse((await run(...sinceAnswer, '--ask', '--json')).out[0]!)).toEqual({ items: [] });
-        expect((await run(...sinceAnswer, '--ask')).out).toEqual(['No topics to review.']);
-    } finally {
-        await rm(root, { recursive: true, force: true });
-    }
-});
-
 test('dt questions --base reports traced policy edits and maps old topic IDs when tracing changes', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-rekey-questions-'));
     try {
@@ -1061,7 +686,7 @@ test('dt questions --base reports traced policy edits and maps old topic IDs whe
                 '    command release() emits Ready\n    command cancel()',
             ),
         );
-        const { git, commit } = commitBaseline(root);
+        const { git } = commitBaseline(root);
         const base = git('rev-parse', 'HEAD');
         const args = ['-r', root, 'questions', '--base', base];
         const oldTopic = 'Ordering.Order.cancel~Ordering.Order.release';
@@ -1072,7 +697,6 @@ test('dt questions --base reports traced policy edits and maps old topic IDs whe
         expect((await run(...args, '--ask')).out.join('\n')).toContain('“dispatch” can also be called directly, not only after “release”.');
 
         await writeFile(shipment, dispatch.replace('\n}', '\n  policy DispatchWhenCancelled when Ordering.OrderCancelled -> Shipment.dispatch\n}'));
-        commit(`Record old decision\n\nDecision: ${oldTopic}\nAsked: Shall we dispatch?\nAnswer: Yes\nAnswered-By: requester`);
         const rekeyed = JSON.parse((await run(...args, '--json')).out[0]!);
         await expectReportSchema(rekeyed);
         expect(rekeyed.topicChanges).toEqual([]);
@@ -1084,50 +708,11 @@ test('dt questions --base reports traced policy edits and maps old topic IDs whe
             expect(text.split('Existing topics this change affects')[0]).toContain(newTopic);
             expect(text).not.toContain('renamed from');
         }
-        // Another finding still uses the old ID, so its recorded decision stays known.
-        expect(rekeyed.decisions[0].topic).toBe(oldTopic);
-        expect(rekeyed.decisions[0]).not.toHaveProperty('unknownTopic');
         await writeFile(shipment, SHIPMENT);
         const renamed = JSON.parse((await run(...args, '--json')).out[0]!);
         expect(renamed.topicChanges).toEqual([{ from: oldTopic, to: newTopic }]);
         expect(renamed.questions[0].topic).toMatchObject({ scope: 'existing', renamedFrom: [oldTopic], affected: { tier: 'strong' } });
-        expect(renamed.decisions[0]).toMatchObject({ topic: oldTopic, unknownTopic: true });
         expect((await run(...args)).out.join('\n')).toContain(`${oldTopic} → ${newTopic}`);
-    } finally {
-        await rm(root, { recursive: true, force: true });
-    }
-});
-
-test('dt questions --ask prefers the newest decision across renamed IDs and honors a decision in range', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'dt-renamed-decision-'));
-    try {
-        const shipment = join(root, 'dispatch.dt');
-        await writeFile(shipment, ANSWERED.replace('\n}', '\n  policy DispatchWhenReady when Ordering.Ready -> Shipment.dispatch\n}'));
-        await writeFile(
-            join(root, 'ordering.dt'),
-            ORDER.replace('  aggregate Order {', '  event Ready { orderId: OrderId }\n  aggregate Order {').replace(
-                '    command cancel()',
-                '    command release() emits Ready\n    command cancel()',
-            ),
-        );
-        const { git, commit } = commitBaseline(root);
-        const oldTopic = 'Ordering.Order.cancel~Ordering.Order.release';
-        const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
-        const decision = (id: string, asked: string, answer: string) => `Decision: ${id}\nAsked: ${asked}\nAnswer: ${answer}\nAnswered-By: requester`;
-        commit(`Previous decision\n\n${decision(topic, 'Original question?', 'Original answer')}`);
-        commit(`Updated decisions\n\n${decision(oldTopic, 'Draft question?', 'Draft answer')}\n${decision(oldTopic, 'Use returns?', 'Yes, use returns')}`);
-        const base = git('rev-parse', 'HEAD');
-        await writeFile(shipment, ANSWERED);
-        const args = ['-r', root, 'questions', '--base', base, '--ask', '--json'];
-        const sheet = JSON.parse((await run(...args)).out[0]!);
-        expect(sheet.items).toEqual([
-            expect.objectContaining({
-                topic: expect.objectContaining({ id: topic, renamedFrom: [oldTopic] }),
-                confirmation: { asked: 'Use returns?', answer: 'Yes, use returns' },
-            }),
-        ]);
-        commit(`Confirm decision after topic changed\n\n${decision(oldTopic, 'Still use returns?', 'Yes')}`);
-        expect(JSON.parse((await run(...args)).out[0]!)).toEqual({ items: [] });
     } finally {
         await rm(root, { recursive: true, force: true });
     }
