@@ -37,7 +37,13 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   separately reported overlapping schedule. Missing read/commit support or matched scenarios fails the suite
   unless the adapter explicitly skips the scope with a reason. Shop uses a per-family lock and rechecks the guard
   before saving to keep concurrent cancellation and payment mutually exclusive.
-  See `dt guide tests` and the Shop example.
+  See `dt guide rule-scenarios` and the Shop example.
+
+- Generated scenarios require a second-command refusal only when the descriptor credits that decision.
+  Zero-credit cases report `admission not asserted (no rule answers it)` and still check the rule and positive
+  controls. A delivered reaction normally requires a commit. An observed refusal or an explicit no-op with a
+  target ID is accepted for a missing target, an unavailable state or kind, or a target with a data requirement
+  that can fail. Record-level snapshots match sibling commits to each affected record.
 
 - Declare static correlation with `references order: OrderId -> Order unique` and an event role such as
   `references orderId: OrderId -> Order from emitter`. A policy can bind automatically through one declared

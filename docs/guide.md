@@ -2817,7 +2817,8 @@ register(M.contract(impl, { arbitraries: { M: { Tree: tree } } }));
 services) and the constraints without an expression where you pass no check. The model-based and rule scenario suites
 can exercise application code through adapters.
 
-#### Rule scenario tests
+<!-- topic: rule-scenarios -->
+### Rule scenario tests
 
 Opt a context in with `rules.contexts.<Context>: "tests"` or `"verify"` in `domaintrail.jsonc` (see
 [Configuration](#configuration)). `generate.ts.tests` controls the test output and runner. If you omit it,
@@ -2847,19 +2848,26 @@ Call and await the observer at the commit or refusal boundary, before later work
 reports the command, outcome, instance and its prior record. A refusal reports the command, error and instance.
 Use the invocation's attempt ID so the harness can compare the reported observation with the returned result.
 `snapshot` returns comparable plain data for the family's records, versions, events and other application effects.
-Keep delivery bookkeeping in `work`. A change to the family snapshot during a command or delivery requires a
-matching participant commit observation.
+Keep delivery bookkeeping in `work`. Participant changes require matching commit observations. If an occurrence
+runs several subscribers together, use `RuleFamilySnapshot` with `kind: 'byRecord'` and observe every affected
+record under the same delivery ID. Include record-owned versions, events and effects in that record's snapshot
+value. Each changed record must match its observed commit. Independent effects must stay unchanged.
 
 Hold automatic reactions per family and expose queued occurrences and in-flight work through `work`. `deliver`
 runs one occurrence and allows it to be replayed by the same ID. Carry the originating attempt through reactions
 and compensation. Use the delivery ID as the reaction target command's observed attempt so the suite can witness
-its commit. When an application-selected policy takes work outside the tracked family, return
+its commit or refusal. A refusal or an explicit `{ kind: 'noop', reason, id }` can witness delivery when the target
+is absent, its state or kind is outside the command's source states, or the descriptor identifies a data requirement
+that can fail there. An explicit no-op always needs the intended target ID. Otherwise the delivery must commit the
+target command. When an application-selected policy takes work outside the tracked family, return
 `{ unsupportedScope: reason }` from `work` so the case reports the missing scope. You can supply
 `waitForInFlight` when in-flight work can finish with queued deliveries held.
 
 - **Serial schedules** hold reactions until after the second command or drain the first command's family before
-  the second attempt. Admission cases require an observed refusal and an unchanged family. Outcome cases witness
-  both declared outcomes when applicable. A `never` rule is checked at initialization, binding creation and every
+  the second attempt. A descriptor credited with refusal requires an observed refusal and an unchanged family.
+  An answered outcome requiring success witnesses both declared outcomes. Zero-credit cases run the second command
+  and check the rule at its observation points. Their names report `admission not asserted (no rule answers it)`.
+  A `never` rule is checked at initialization, binding creation and every
   participant commit. Step rules check the before and after binding, including candidate creation. A `settled`
   rule is checked after the family's pending and in-flight work finishes. Every rule form checks correlation
   matches and cardinality at quiescence. Passing serial cases establishes behavior for the tested ordering

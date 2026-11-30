@@ -2095,6 +2095,7 @@ interface RuleScenarioDescriptor<Item extends RuleScenarioItem = RuleScenarioIte
         readonly candidateOnCreation?: { readonly participant: string; readonly applies: boolean };
     };
     readonly observationPoints: readonly { readonly at: string; readonly participant?: string }[];
+    readonly reactionSources?: Readonly<Record<string, readonly { readonly state?: string; readonly kind?: string; readonly requires?: boolean }[]>>;
     readonly items: readonly Item[];
     readonly holds: (...records: never[]) => boolean;
 }
@@ -2126,7 +2127,18 @@ export interface RuleReaction {
     readonly origin: string;
 }
 
+/** Report an intentional no-op after running the occurrence, with the ID of the intended target. */
+export type RuleDeliveryResult = { readonly kind: 'noop'; readonly reason: string; readonly id: string };
+
 export type RuleFamilyWork = { readonly pending: readonly RuleReaction[]; readonly inFlight: number } | { readonly unsupportedScope: string };
+
+/** A family snapshot that can account for commits to individual records, including siblings outside the rule. */
+export interface RuleFamilySnapshot {
+    readonly kind: 'byRecord';
+    readonly records: readonly { readonly aggregate: string; readonly id: string; readonly value: unknown }[];
+    /** Effects independent of any record. Include record-owned versions and effects in that record's value. */
+    readonly effects?: unknown;
+}
 
 export type RuleSchedule = 'pre-drain' | 'post-drain' | 'duplicate delivery' | 'overlapping reads' | 'first alone' | 'second alone';
 
@@ -2140,14 +2152,14 @@ export interface RuleScenarioSession<Command extends string = string, Aggregate 
     /** Hold automatic delivery for this family. Explicit deliver calls still run the named work. */
     hold(family: string): void | Promise<void>;
     work(family: string): RuleFamilyWork | Promise<RuleFamilyWork>;
-    /** Delivers and awaits the occurrence, retaining its identity for replay. Enqueue any resulting work causally. */
-    deliver(family: string, reaction: RuleReaction): void | Promise<void>;
+    /** Deliver and await the occurrence. Observe its commit or refusal, or report an intentional no-op. Retain its identity for replay. */
+    deliver(family: string, reaction: RuleReaction): RuleDeliveryResult | void | Promise<RuleDeliveryResult | void>;
     /** Wait for in-flight work that can finish while queued work is held. */
     waitForInFlight?(family: string): void | Promise<void>;
     read(aggregate: Aggregate, id: string): object | undefined | Promise<object | undefined>;
     /** Return all matching IDs even for a unique reference. */
     matches(aggregate: Aggregate, reference: string, family: string): readonly string[] | Promise<readonly string[]>;
-    /** Plain, structured-cloneable family records, versions, events and effects. Report delivery bookkeeping via work(). */
+    /** Plain, structured-cloneable records and effects. Use RuleFamilySnapshot to account for sibling commits. Report delivery bookkeeping via work(). */
     snapshot(family: string): object | Promise<object>;
     /** Complete all decision reads before returning the continuation, with writes deferred until commit. */
     split?(call: RuleInvocation<Command>): Promise<{ commit(): RuleCommandResult | Promise<RuleCommandResult> }>;
@@ -2257,6 +2269,11 @@ async function observeRule<A extends string>(
 interface RecordedRuleObservation {
     readonly event: RuleObservation;
     readonly after: unknown;
+    readonly snapshotRecord: RuleFamilySnapshot['records'][number] | undefined;
+}
+
+function isRecordSnapshot(snapshot: object): snapshot is RuleFamilySnapshot {
+    return 'kind' in snapshot && snapshot.kind === 'byRecord';
 }
 
 function witness(
@@ -2302,7 +2319,7 @@ function witness(
 }
 
 function refusalExpected(item: RuleScenarioItem) {
-    return item.question === 'admission' || item.credit.decision === 'notApplicable';
+    return item.credit.kind === 'answered' && item.credit.decision === 'refused';
 }
 
 async function runRuleScenario<I extends RuleScenarioItem, C extends string, A extends string>(
@@ -2314,8 +2331,10 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
     swapFamilies: boolean,
 ) {
     const observations: RecordedRuleObservation[] = [];
-    const delivered: { reaction: RuleReaction; family: string }[] = [];
+    const delivered: RuleReaction[] = [];
     const observationErrors: unknown[] = [];
+    const secondExpected = refusalExpected(item) ? 'refusal' : item.credit.decision === 'required' ? 'success' : undefined;
+    const reactionTargets = [item.targetCommand, ...item.pathCommands.slice(1)];
     let session: RuleScenarioSession<C, A> | undefined;
     const opened = await adapter.open({ rule: rule.id, item, schedule }, async (event) => {
         if (!session) return; // fixture setup precedes initialization
@@ -2324,8 +2343,16 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             const relevant =
                 rule.binding.participants.some(({ aggregate }) => aggregate === event.aggregate) ||
                 [item.first.command, item.second.command].includes(event.command);
-            const after = event.at === 'commit' && relevant ? await session.read(event.aggregate as A, event.id) : undefined;
-            observations.push(structuredClone({ event, after }));
+            const after =
+                (event.at === 'commit' && relevant) || (event.at === 'refusedAttempt' && reactionTargets.includes(event.command))
+                    ? await session.read(event.aggregate as A, event.id)
+                    : undefined;
+            const snapshot = event.at === 'commit' ? await session.snapshot(event.family) : undefined;
+            const snapshotRecord =
+                snapshot && isRecordSnapshot(snapshot)
+                    ? snapshot.records.find(({ aggregate, id }) => aggregate === event.aggregate && id === event.id)
+                    : undefined;
+            observations.push(structuredClone({ event, after, snapshotRecord }));
             await observeRule(rule, session, event.family, event);
         } catch (error) {
             observationErrors.push(error);
@@ -2367,9 +2394,14 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                 }
                 const next = pending[0];
                 if (!next) break;
-                await checkedWork(key, () => opened.deliver(key, next));
-                delivered.push({ reaction: next, family: key });
-                if (replay && scenarioPolicies.includes(next.policy)) await checkedWork(key, () => opened.deliver(key, next), next);
+                const witnessed = await checkedWork(key, () => deliver(key, next));
+                if ((await work(key)).pending.some(({ id }) => id === next.id)) fail(`delivery ${next.id} of ${next.policy} remained pending`);
+                if (scenarioPolicies.includes(next.policy) && !witnessed)
+                    fail(
+                        `delivery ${next.id} of ${next.policy} did not observe a commit or refusal of ${policyTarget(next.policy)}, or report an explicit no-op`,
+                    );
+                delivered.push(next);
+                if (replay && scenarioPolicies.includes(next.policy)) await checkedWork(key, () => deliver(key, next), next);
             }
             const bindings = await ruleBindings(rule, opened, key);
             if (requireBinding && !bindings.length) throw new UnsupportedRuleScope(`no complete binding for ${rule.id} at quiescence of ${key}`);
@@ -2384,12 +2416,46 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
         }
 
         const scenarioPolicies = [item.policy, ...item.pathPolicies];
+        const policyTarget = (policy: string) => (policy === item.policy ? item.targetCommand : item.pathCommands[item.pathPolicies.indexOf(policy) + 1]);
         const invocation = async (step: RuleScenarioStep, key: string, attempt: string): Promise<RuleInvocation<C>> => {
             // The generated command union contains both commands of each item.
             const command = step.command as C;
             return { attempt, family: key, command, id: await opened.target(command, key, attempt) };
         };
         const otherFamily = (key: string) => (key === family ? unrelated : family);
+
+        async function deliver(key: string, reaction: RuleReaction) {
+            const start = observations.length;
+            const noop = await opened.deliver(key, reaction);
+            if (observationErrors.length) throw observationErrors[0];
+            if (noop && !noop.id?.trim()) fail(`delivery ${reaction.id} of ${reaction.policy} reported a no-op without a target ID`);
+            const target = policyTarget(reaction.policy);
+            if (!scenarioPolicies.includes(reaction.policy) || !target) return false;
+            const aggregate = target.slice(0, target.lastIndexOf(':'));
+            const matches = observations
+                .slice(start)
+                .filter(({ event }) => event.command === target && event.aggregate === aggregate && event.attempt === reaction.id && event.family === key);
+            const sources = rule.reactionSources?.[target];
+            const matchingSources = (record: unknown) => {
+                const state = record as { state?: string; kind?: string } | undefined;
+                return state && sources?.filter((source) => source.state === state.state && source.kind === state.kind);
+            };
+            const requireCommitIfAvailable = (id: string, record: unknown) => {
+                const available = matchingSources(record);
+                if (record !== undefined && (!sources || (available?.length && !available.some(({ requires }) => requires))))
+                    fail(`delivery ${reaction.id} of ${reaction.policy} expected a commit of ${target} on ${id} in ${show(record)}`);
+            };
+            for (const { event, after } of matches) {
+                if (event.at === 'refusedAttempt') requireCommitIfAvailable(event.id, after);
+                else if (matchingSources(event.before)?.length === 0)
+                    fail(`delivery ${reaction.id} of ${reaction.policy} expected a refusal of ${target} in ${show(event.before)}`);
+            }
+            if (noop) {
+                if (!noop.reason.trim() || matches.length) fail(`delivery ${reaction.id} of ${reaction.policy} reported an inconsistent no-op`);
+                requireCommitIfAvailable(noop.id, await opened.read(aggregate as A, noop.id));
+            }
+            return !!noop || matches.length > 0;
+        }
 
         async function isolated<T>(key: string, action: () => T | Promise<T>): Promise<T> {
             const other = otherFamily(key);
@@ -2413,7 +2479,13 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             const after = await opened.snapshot(key);
             if (replay && !deepEqual(before, after)) fail(`replaying ${replay.policy} delivery ${replay.id} changed family ${key}`);
 
-            const commits = observations.slice(start).filter(({ event }) => event.at === 'commit');
+            const recordKey = ({ aggregate, id }: { aggregate: string; id: string }) => JSON.stringify([aggregate, id]);
+            const commits = new Map(
+                observations
+                    .slice(start)
+                    .filter(({ event }) => event.at === 'commit')
+                    .map((commit) => [recordKey(commit.event), commit]),
+            );
             const current = await records();
             let participantCommitted = false;
             for (const [index, { aggregate }] of participants.entries()) {
@@ -2421,21 +2493,36 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                 const newRecords = new Map(current[index]!.map(({ id, record }) => [id, record]));
                 for (const id of new Set([...oldRecords.keys(), ...newRecords.keys()])) {
                     const actual = newRecords.get(id);
-                    const lastCommit = [...commits].reverse().find((c: RecordedRuleObservation) => c.event.aggregate === aggregate && c.event.id === id);
+                    const lastCommit = commits.get(recordKey({ aggregate, id }));
                     const matched = lastCommit !== undefined && deepEqual(lastCommit.after, actual);
                     if (!deepEqual(oldRecords.get(id), actual) && !matched)
                         fail(`family ${key}: ${aggregate} ${id} changed without a matching commit observation`);
                     participantCommitted ||= matched;
                 }
             }
-            if (!deepEqual(before, after) && !participantCommitted) fail(`family ${key} changed without a matching participant commit observation`);
+            if (isRecordSnapshot(before) !== isRecordSnapshot(after)) fail(`family ${key} changed its snapshot format`);
+            if (isRecordSnapshot(before) && isRecordSnapshot(after)) {
+                const oldRecords = new Map(before.records.map((record) => [recordKey(record), record]));
+                const newRecords = new Map(after.records.map((record) => [recordKey(record), record]));
+                for (const id of new Set([...oldRecords.keys(), ...newRecords.keys()])) {
+                    const actual = newRecords.get(id);
+                    const commit = commits.get(id);
+                    if (!deepEqual(oldRecords.get(id), actual) && (!commit || !deepEqual(commit.snapshotRecord, actual)))
+                        fail(`family ${key}: ${id} changed without a matching commit observation`);
+                }
+                if (!deepEqual(before.effects, after.effects)) fail(`family ${key} changed effects without a matching record commit observation`);
+            } else if (!deepEqual(before, after)) {
+                if (!participantCommitted) fail(`family ${key} changed without a matching participant commit observation`);
+                if ([...commits.values()].some(({ event }) => !participants.some(({ aggregate }) => aggregate === event.aggregate)))
+                    fail(`family ${key} requires a record snapshot to match sibling commit observations`);
+            }
             return result;
         }
 
         async function run(
             call: RuleInvocation<C>,
             step: RuleScenarioStep,
-            expected: 'success' | 'refusal',
+            expected: 'success' | 'refusal' | undefined,
             execute: () => RuleCommandResult | Promise<RuleCommandResult> = () => opened.run(call),
         ) {
             const before = await snapshot(call.family);
@@ -2446,24 +2533,14 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                     fail(`refused ${call.command} changed family ${call.family}`);
                 return result;
             });
-            witness(call, result, observations, step, expected);
+            if (expected) witness(call, result, observations, step, expected);
             return result.ok;
         }
 
         function checkDelivery(policy: string, origin: string) {
-            const matching = delivered.filter(({ reaction }) => reaction.policy === policy && reaction.origin === origin);
-            if (!matching.length) {
+            if (!delivered.some((reaction) => reaction.policy === policy && reaction.origin === origin)) {
                 if (!requiredPolicies.includes(policy)) throw new UnsupportedRuleScope(`optional policy ${policy} produced no observable work for ${origin}`);
                 fail(`expected delivery of ${policy} for ${origin}`);
-            }
-            const target = policy === item.policy ? item.targetCommand : item.pathCommands[item.pathPolicies.indexOf(policy) + 1];
-            for (const { reaction, family } of matching) {
-                if (
-                    !observations.some(
-                        ({ event }) => event.at === 'commit' && event.command === target && event.attempt === reaction.id && event.family === family,
-                    )
-                )
-                    fail(`delivery ${reaction.id} of ${policy} did not observe a commit of ${target}`);
             }
         }
 
@@ -2487,7 +2564,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             if (!deepEqual(beforeReads, await snapshot(family)) || observations.length !== observationsBeforeReads)
                 fail('the read/commit split changed state or reported a decision before either commit');
             await run(first, item.first, 'success', () => a.commit());
-            const succeeded = await run(second, item.second, refusalExpected(item) ? 'refusal' : 'success', () => b.commit());
+            const succeeded = await run(second, item.second, secondExpected, () => b.commit());
             await drain(family, false, item.question === 'outcome' && succeeded);
             firstPolicies.forEach((policy) => checkDelivery(policy, first.attempt));
             if (succeeded) secondPolicies.forEach((policy) => checkDelivery(policy, second.attempt));
@@ -2496,13 +2573,13 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
 
         await run(first, item.first, 'success');
         // The two timing cases run different controls mid-scenario so neither inherits the other's writes.
-        const replayControl = schedule === 'duplicate delivery' && refusalExpected(item) && secondPolicies.length > 0;
+        const replayControl = schedule === 'duplicate delivery' && secondPolicies.length > 0;
         const control = schedule === 'pre-drain' ? item.first : item.second;
         await run(await invocation(control, unrelated, 'unrelated control'), control, 'success');
         await drain(unrelated, replayControl);
         if (schedule === 'post-drain') await drain(family);
         const second = await invocation(item.second, family, 'second');
-        const succeeded = await run(second, item.second, refusalExpected(item) ? 'refusal' : 'success');
+        const succeeded = await run(second, item.second, secondExpected);
         await drain(family, schedule === 'duplicate delivery', item.question === 'outcome' && succeeded);
         firstPolicies.forEach((policy) => checkDelivery(policy, first.attempt));
         if (succeeded) secondPolicies.forEach((policy) => checkDelivery(policy, second.attempt));
@@ -2535,7 +2612,12 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
             item.question !== 'outcome' ||
             item.credit.decision !== 'notApplicable' ||
             !rule.items.some(
-                (peer) => peer.question === 'admission' && peer.findingId === item.findingId && peer.pathId === item.pathId && peer.order === item.order,
+                (peer) =>
+                    peer.question === 'admission' &&
+                    refusalExpected(peer) &&
+                    peer.findingId === item.findingId &&
+                    peer.pathId === item.pathId &&
+                    peer.order === item.order,
             ),
     );
     const seed = adapter.seed ?? DEFAULT_SEED;
@@ -2544,7 +2626,8 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
         rule.id,
         items.map((item, index) => {
             const swap = swaps[index]!;
-            const name = `${item.id} ${item.question}: ${item.first.command} then ${item.second.command} (seed ${seed}, primary fixture ${swap ? 2 : 1})`;
+            const admission = item.credit.kind === 'zero' ? ' · admission not asserted (no rule answers it)' : '';
+            const name = `${item.id} ${item.question}: ${item.first.command} then ${item.second.command} (seed ${seed}, primary fixture ${swap ? 2 : 1})${admission}`;
             const scenario = (schedule: RuleSchedule): TestCase => ({
                 name: schedule,
                 run: () => runRuleScenario(rule, item, adapter, schedule, requiredPolicies, swap),

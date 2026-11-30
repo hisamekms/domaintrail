@@ -31,6 +31,7 @@ function observation(topic: string, finding: QuestionFinding, path: QuestionPath
           ? scenario.causal
           : scenario.successes(second, scenario.allStates(scenario.secondNode!));
     const unknown = result.relatedRules?.find(({ kind }) => kind === 'unknownTerm');
+    const refused = result.answer?.decision === 'refused';
     const region = (node: typeof scenario.target) => scenario.statesAt(scenario.region, node).map(record);
     return {
         id: stableQuestionId([finding.id, path.id, order, question]),
@@ -57,7 +58,7 @@ function observation(topic: string, finding: QuestionFinding, path: QuestionPath
                       `No lasting success of ${second.command} is excluded by the rule.`,
                   ...(unknown?.term && { unknownTerm: unknown.term }),
               },
-        observationPoints: ['commit', ...(question === 'admission' ? ['refusedAttempt'] : [])],
+        observationPoints: ['commit', ...(refused ? ['refusedAttempt'] : [])],
         positiveControls: {
             alone: [first.id, second.id],
             unrelatedFamilyMidScenario: [first.id, second.id],

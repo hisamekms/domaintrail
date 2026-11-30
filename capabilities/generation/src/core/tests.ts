@@ -245,6 +245,8 @@ function ruleScenarios(model: DomainModel, ctx: string, items: ReturnType<typeof
         for (const item of items.get(rule.id) ?? []) {
             for (const { command } of [item.first, item.second]) {
                 commands.add(command);
+            }
+            for (const command of [item.first.command, item.second.command, item.targetCommand, ...item.pathCommands.slice(1)]) {
                 aggregates.add(command.slice(0, command.lastIndexOf(':')));
             }
             [item.policy, ...item.pathPolicies].forEach((policy) => scenarioPolicies.add(policy));

@@ -353,7 +353,7 @@ exports[`scenario adapter generation is opt-in and preserves policy modes 2`] = 
 "const $ruleScenarios = [Billing.CancelledOrderIsNotChargedRuleDescriptor, Billing.NoPaymentOnWaivedInvoiceRuleDescriptor, Billing.WaivedInvoiceIsNotChargedRuleDescriptor, Billing.WaiverNeedsInvoiceRuleDescriptor, Billing.NoEntryOnWaivedOrOfflineInvoiceRuleDescriptor] as const;
 export type ScenarioItem = (typeof $ruleScenarios)[number]['items'][number];
 export type ScenarioCommand = 'Billing.Invoice:pay' | 'Ordering.PurchaseOrder:waiveInvoice' | 'Ordering.PurchaseOrder:cancel' | 'Ordering.PurchaseOrder:cancelLine';
-export type ScenarioAggregate = 'Ordering.PurchaseOrder' | 'Billing.Invoice';
+export type ScenarioAggregate = 'Ordering.PurchaseOrder' | 'Billing.Invoice' | 'Dispatch.Shipment';
 
 /** Application adapter for the rule scenarios of Billing. */
 export interface ScenarioAdapter extends testing.RuleScenarioAdapter<ScenarioItem, ScenarioCommand, ScenarioAggregate> {}

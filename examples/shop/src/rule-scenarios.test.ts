@@ -1,8 +1,8 @@
 import { rejects } from 'node:assert/strict';
-import { test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import type { Billing as BillingTypes, Sales } from '../generated/domain/index.js';
 import { Billing, register } from '../generated/domain/tests/index.js';
-import { cases, type RuleReaction } from 'domaintrail/testing';
+import { cases, type RuleObservation, type RuleReaction } from 'domaintrail/testing';
 import type { Stored, DomainEvent } from './app/event-store.js';
 import { fixedProviders } from './app/providers.js';
 import { createShop } from './app/shop.js';
@@ -11,7 +11,9 @@ import { idOf, makeInvoiceId, makeOrderId } from './domain/primitives.js';
 const orderId = (id: string) => idOf(makeOrderId(id));
 const invoiceId = (id: string) => idOf(makeInvoiceId(id));
 
-const adapter = (afterReplay?: (shop: ReturnType<typeof createShop>, order: Sales.OrderId) => Promise<void>): Billing.ScenarioAdapter => ({
+type Mutation = 'no-op with ID' | 'no-op without ID' | 'always refuse voidInvoice';
+
+const adapter = (afterReplay?: (shop: ReturnType<typeof createShop>, order: Sales.OrderId) => Promise<void>, mutation?: Mutation): Billing.ScenarioAdapter => ({
     async open(_request, observe) {
         const held = new Set<string>();
         const pending = new Map<string, RuleReaction[]>();
@@ -32,6 +34,23 @@ const adapter = (afterReplay?: (shop: ReturnType<typeof createShop>, order: Sale
                 deliveries.set(reaction.id, deliver);
             },
         });
+        if (mutation === 'always refuse voidInvoice') {
+            shop.app.voidInvoice = async (id, cause) => {
+                const invoice = await shop.invoices.load(id);
+                if (!invoice || !cause) throw new Error('Expected a correlated void attempt');
+                const error = { type: 'NotAllowed', command: 'void', state: invoice.aggregate.state } as const;
+                await observe({
+                    at: 'refusedAttempt',
+                    command: 'Billing.Invoice:void',
+                    aggregate: 'Billing.Invoice',
+                    family: invoice.aggregate.order,
+                    id,
+                    attempt: cause.causationId ?? cause.correlationId,
+                    error,
+                });
+                return { ok: false, error };
+            };
+        }
 
         const customer = await shop.app.registerCustomer('Test Customer', 'scenario@example.com');
         if (!customer.ok) throw new Error(customer.error.type);
@@ -95,6 +114,11 @@ const adapter = (afterReplay?: (shop: ReturnType<typeof createShop>, order: Sale
                     family,
                     (pending.get(family) ?? []).filter(({ id }) => id !== reaction.id),
                 );
+                if (reaction.policy === 'Billing.VoidCancelledInvoice' && (mutation === 'no-op with ID' || mutation === 'no-op without ID')) {
+                    const result = { kind: 'noop', id: targets.get(family)!.invoice, reason: 'ignored cancellation' } as const;
+                    if (mutation === 'no-op without ID') Reflect.deleteProperty(result, 'id');
+                    return result;
+                }
                 inFlight.set(family, (inFlight.get(family) ?? 0) + 1);
                 try {
                     await deliver();
@@ -125,6 +149,37 @@ const adapter = (afterReplay?: (shop: ReturnType<typeof createShop>, order: Sale
 });
 
 register(Billing.scenarios(adapter()));
+
+test.each([
+    ['no-op with ID', /expected a commit of Billing\.Invoice:void/],
+    ['no-op without ID', /reported a no-op without a target ID/],
+    ['always refuse voidInvoice', /expected a commit of Billing\.Invoice:void/],
+] as const)('rejects a dropped cancellation reaction (%s)', async (mutation, diagnostic) => {
+    const entry = cases(Billing.scenarios(adapter(undefined, mutation))).find(
+        ({ name }) => name.includes('Sales.Order:cancel then Billing.Invoice:pay') && name.endsWith(' > first alone'),
+    );
+    if (!entry) throw new Error('Expected a first-alone cancellation scenario');
+    await rejects(async () => entry.run(), diagnostic);
+});
+
+test('replaying cancellation witnesses that the already voided invoice refuses a second void', async () => {
+    const shopAdapter = adapter();
+    const observations: RuleObservation[] = [];
+    const suite = Billing.scenarios({
+        open: (request, observe) =>
+            shopAdapter.open(request, async (event) => {
+                observations.push(event);
+                await observe(event);
+            }),
+    });
+    const entry = cases(suite).find(({ name }) => name.endsWith(' > duplicate delivery'));
+    if (!entry) throw new Error('Expected a duplicate-delivery scenario');
+    await entry.run();
+    const voids = observations.filter(({ command }) => command === 'Billing.Invoice:void');
+    const commit = voids.find(({ at }) => at === 'commit');
+    expect(commit).toBeDefined();
+    expect(voids).toContainEqual(expect.objectContaining({ at: 'refusedAttempt', attempt: commit!.attempt, id: commit!.id }));
+});
 
 const replay = async (effect: NonNullable<Parameters<typeof adapter>[0]>, diagnostic: RegExp) => {
     const entry = cases(Billing.scenarios(adapter(effect))).find(({ name }) => name.endsWith(' > duplicate delivery'));
