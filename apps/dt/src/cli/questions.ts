@@ -1,7 +1,8 @@
-import { elementOf, policyQuestions, questionAnswers, type DomainModel, type PolicyQuestion } from '@domaintrail/modeling';
-import { modelFindingGroups, topicFindings, type FindingGroup } from './question-items.js';
-import { bindingChangesText, compareBindings } from './question-bindings.js';
+import { elementOf, policyQuestions, questionAnswers, stableQuestionId, type DomainModel, type PolicyQuestion } from '@domaintrail/modeling';
+import { evidenceKey, modelFindingGroups, topicFindings, type FindingGroup } from './question-items.js';
+import { bindingChangeText, compareBindings } from './question-bindings.js';
 import { compareQuestions, questionKey, type ReportQuestion, type TouchReason } from './question-baseline.js';
+import { compactEvidence, compareReview } from './question-review.js';
 
 type QuestionModel = Parameters<typeof compareQuestions>[0] & {
     diagnostics?: readonly { severity: string; elementId?: string }[];
@@ -16,6 +17,8 @@ export interface QuestionOptions {
 
 type CommandRef = PolicyQuestion['initiator'];
 type Topic = PolicyQuestion['topics'][number];
+type Finding = PolicyQuestion['findings'][number];
+type Path = Finding['paths'][number];
 interface TopicReview {
     scope: 'introduced' | 'existing';
     renamedFrom?: string[];
@@ -98,17 +101,18 @@ function businessQuestion({ first, second, sameCommand, followUps, blocked }: Bu
 
 function describeOrder(
     model: DomainModel,
-    question: Pick<PolicyQuestion, 'event' | 'aggregate' | 'command' | 'after'>,
+    finding: Finding,
     initiators: { competing: CommandRef; emitting?: CommandRef },
     order: Order,
     lang: Lang,
 ): BusinessOrder {
+    const { edge, competing: blockerCommand } = finding;
     const competing = commandWording(model, initiators.competing, lang);
     const emitting = initiators.emitting
         ? commandWording(model, initiators.emitting, lang)
-        : wording(elementOf(model, question.event), localName(question.event), lang);
-    const reaction = commandWording(model, question, lang);
-    const blocker = commandWording(model, { aggregate: question.aggregate, command: question.after }, lang);
+        : wording(elementOf(model, edge.event), localName(edge.event), lang);
+    const reaction = commandWording(model, edge.target, lang);
+    const blocker = commandWording(model, blockerCommand, lang);
     return {
         first: order === 'competingFirst' ? competing : emitting,
         second: order === 'competingFirst' ? emitting : competing,
@@ -217,7 +221,24 @@ function relatedTopics(questions: PolicyQuestion[]): Map<string, string[]> {
 export function questionReport(current: QuestionModel, options: QuestionOptions, baseline?: QuestionModel) {
     const all = policyQuestions(current.model);
     const lang = options.lang ?? 'en';
-    const comparison = baseline && compareQuestions(current, baseline, all);
+    const answers = (model: QuestionModel) =>
+        questionAnswers(
+            model.model,
+            model.sourceModel,
+            new Set(model.diagnostics?.flatMap(({ severity, elementId }) => (severity === 'error' && elementId ? [elementId] : []))),
+        );
+    const coverage = answers(current);
+    const currentItems = modelFindingGroups(all, coverage, !!baseline);
+    const previous = baseline && policyQuestions(baseline.model);
+    const previousCoverage = baseline && answers(baseline);
+    const previousItems = previous && previousCoverage && modelFindingGroups(previous, previousCoverage, true);
+    const comparison = baseline && previous && previousItems && compareQuestions(current, baseline, all, previous, currentItems, previousItems);
+    const reviewDiff =
+        baseline &&
+        comparison &&
+        previousCoverage &&
+        previousItems &&
+        compareReview(current.model, baseline.model, coverage, previousCoverage, all, currentItems, previousItems, comparison);
     const related = relatedTopics(all);
     const renamed = new Map<string, string[]>();
     for (const { from, to } of comparison?.topicChanges ?? []) {
@@ -253,35 +274,56 @@ export function questionReport(current: QuestionModel, options: QuestionOptions,
             }),
     );
     const topics = groupTopics(questions);
-    const invalid = new Set(current.diagnostics?.flatMap(({ severity, elementId }) => (severity === 'error' && elementId ? [elementId] : [])));
-    const coverage = questionAnswers(current.model, current.sourceModel, invalid);
-    const allGroups = [...modelFindingGroups(all, coverage).values()];
+    const allGroups = [...currentItems.values()];
     const groups = allGroups.filter(({ topic }) => !selected || selected.has(topic));
-    const persistent = allGroups.filter(({ id, status }) => comparison && status === 'open' && !comparison.affectedItems.has(id));
+    const affected = comparison ? scopedItems(groups, comparison.affectedEvidence) : groups;
+    const openIds = new Set(affected.filter(({ status }) => status === 'open').map(({ id }) => id));
+    const persistent = comparison
+        ? allGroups.flatMap((group) => {
+              if (openIds.has(group.id)) return [];
+              const evidence = group.evidence.filter(({ result }) => !result?.answer);
+              return evidence.length ? [{ ...group, evidence }] : [];
+          })
+        : [];
+    const bindingChanges = baseline && compareBindings(baseline.model, current.model);
+    const review = baseline && reviewDiff && bindingChanges && buildReview(baseline.model, topics, reviewDiff, bindingChanges, lang);
     const topicResults = topics.map(({ topic, findings }) => {
         const items = groups.filter((group) => group.topic === topic.id);
         const openItems = items.filter(({ status }) => status === 'open').length;
         return { topic: topic.id, label: topic.label, openItems, answeredItems: items.length - openItems, scenarios: findings.length };
     });
+    const findingGroups: FindingGroup[] = comparison
+        ? affected.map(({ evidence, ...group }) => ({
+              ...group,
+              evidence: evidence.map(({ findingId, pathId, order }) => ({ findingId, pathId, order })),
+          }))
+        : groups;
     return {
         questions: topics.flatMap(({ findings }) => findings),
-        findingGroups: groups,
-        totals: { topics: topics.length, scenarios: inScope.length, items: groups.length },
+        findingGroups,
+        totals: {
+            topics: new Set([...topics.map(({ topic }) => topic.id), ...(review?.topics.map(({ id }) => id) ?? [])]).size,
+            scenarios: inScope.length,
+            items: groups.length,
+        },
         topicResults,
         unmatchedRules: coverage.unmatched(),
         ...(baseline &&
             comparison &&
+            review &&
+            bindingChanges &&
             options.base !== undefined && {
                 base: options.base,
                 gone: comparison.gone.flatMap(({ question, reason }) =>
                     question.topics.map((topic) => ({ question: describeScenario(baseline.model, question, topic, lang), reason })),
                 ),
                 topicChanges: comparison.topicChanges,
-                bindingChanges: compareBindings(baseline.model, current.model),
+                bindingChanges,
+                review,
                 affectedItemIds: [...comparison.affectedItems].sort(),
-                removedItems: comparison.removedItems,
+                removedItems: withoutReview(comparison.removedItems),
                 removedFindings: referencedFindings(comparison.previous, comparison.removedItems),
-                persistent,
+                persistent: withoutReview(persistent),
                 persistentFindings: referencedFindings(
                     all,
                     persistent.filter(({ topic }) => !comparison.topicIds.has(topic)),
@@ -290,45 +332,352 @@ export function questionReport(current: QuestionModel, options: QuestionOptions,
     };
 }
 
+function withoutReview(groups: FindingGroup[]): FindingGroup[] {
+    return groups.map(({ evidence, ...group }) => ({ ...group, evidence: evidence.map(({ review: _review, ...entry }) => entry) }));
+}
+
+function scopedItems(groups: FindingGroup[], affected: ReadonlyMap<string, ReadonlySet<string>>): FindingGroup[] {
+    return groups.flatMap((group) => {
+        const keys = affected.get(group.id);
+        const evidence = group.evidence.filter((entry) => keys?.has(evidenceKey(entry)));
+        return evidence.length ? [{ ...group, evidence, status: evidence.every(({ result }) => result?.answer) ? 'answered' : 'open' }] : [];
+    });
+}
+
 function referencedFindings(questions: PolicyQuestion[], items: FindingGroup[]) {
     const ids = new Set(items.flatMap(({ evidence }) => evidence.map(({ findingId }) => findingId)));
     return questions.flatMap(({ findings }) => findings.filter(({ id }) => ids.has(id)));
 }
 
-function topicQuestions(model: DomainModel, findings: Scenario[], items: FindingGroup[], lang: Lang): string[] {
+type ReviewDiff = ReturnType<typeof compareReview>;
+type ReviewPath = { finding: Finding; path: Path };
+type BindingChanges = ReturnType<typeof compareBindings>;
+type Evidence = FindingGroup['evidence'][number];
+
+function routeChange(entry: ReviewPath) {
+    const { finding, path } = entry;
+    return {
+        findingId: finding.id,
+        pathId: path.id,
+        targetRelation: path.targetRelation,
+        bindings: [finding.edge, ...path.edges].map(({ policy, event, emitter, target, binding }) => ({
+            policy,
+            event,
+            emitter: emitter && commandName(emitter),
+            target: commandName(target),
+            binding,
+        })),
+    };
+}
+
+function bindingIdsFor({ finding, path }: ReviewPath, changes: BindingChanges) {
+    const edges = [finding.edge, ...path.edges];
+    return changes.flatMap(({ id, before, after }) => {
+        const entry = (after ?? before)!;
+        const applies = edges.some(({ policy, event, target, emitter, binding: { route } }) => {
+            if (entry.kind === 'policy') return policy === id;
+            if (entry.kind === 'role') return id.startsWith(event + '.');
+            return route && (id === `${target.aggregate}.${route.targetField}` || (emitter && id === `${emitter.aggregate}.${route.emitterField}`));
+        });
+        return applies ? [id] : [];
+    });
+}
+
+function topicLabel(model: DomainModel, id: string, lang: Lang) {
+    return id
+        .split('~')
+        .map((name) => {
+            const split = name.lastIndexOf('.');
+            const event = elementOf(model, name);
+            return event?.kind === 'event'
+                ? wording(event, localName(name), lang)
+                : commandWording(model, { aggregate: name.slice(0, split), command: name.slice(split + 1) }, lang);
+        })
+        .join(' / ');
+}
+
+function orderGroups<T extends { first: string; second: string }>(items: T[]) {
+    const orders = new Map<string, { first: string; second: string; items: T[] }>();
+    for (const item of items) {
+        const { first, second } = item;
+        const key = JSON.stringify([first, second]);
+        const order = orders.get(key) ?? { first, second, items: [] };
+        order.items.push(item);
+        orders.set(key, order);
+    }
+    return [...orders.values()];
+}
+
+function buildReview(baseline: DomainModel, topics: ReturnType<typeof groupTopics>, diff: ReviewDiff, bindingChanges: BindingChanges, lang: Lang) {
+    const labels = new Map(topics.map(({ topic }) => [topic.id, topic.label]));
+    const changedRules = new Set<string>(diff.ruleChanges.map(({ id }) => id));
+    const rules = new Map<string, { id: string; label: string; reading: string }>();
+    const edges = new Map<string, { id: string } & ReturnType<typeof routeChange>['bindings'][number]>();
+    type Route = Pick<ReturnType<typeof routeChange>, 'findingId' | 'pathId' | 'targetRelation'> & { edgeIds: string[] };
+    const routes = { before: new Map<string, Route>(), after: new Map<string, Route>() };
+    const routeRef = (entry: ReviewPath | undefined, phase: keyof typeof routes) => {
+        if (!entry) return undefined;
+        const { bindings, ...route } = routeChange(entry);
+        const { findingId, pathId } = route;
+        const edgeIds = bindings.map((binding) => {
+            const id = stableQuestionId([binding]);
+            edges.set(id, { id, ...binding });
+            return id;
+        });
+        routes[phase].set(`${findingId}/${pathId}`, { ...route, edgeIds });
+        return { findingId, pathId };
+    };
+    const evaluations = new Map<string, { id: string } & Pick<ReturnType<typeof compactEvidence>, 'result' | 'review'>>();
+    const evidenceFor = (group: FindingGroup | undefined) =>
+        group && {
+            status: group.status,
+            evidence: group.evidence.map((entry) => {
+                const references = [entry.result?.answer?.rule, ...(entry.result?.relatedRules ?? []), ...(entry.review?.rules.map(({ rule }) => rule) ?? [])];
+                for (const rule of references) {
+                    if (rule && !changedRules.has(rule.id)) rules.set(rule.id, { id: rule.id, label: rule.label, reading: rule.reading });
+                }
+                const { result, review, ...reference } = compactEvidence(entry);
+                if (!result && !review) return { ...reference, evaluationId: undefined };
+                const evaluationId = stableQuestionId([result, review]);
+                evaluations.set(evaluationId, { id: evaluationId, result, review });
+                return { ...reference, evaluationId };
+            }),
+        };
+
+    const topicIds = new Set([...diff.topics.keys(), ...diff.beforePaths.keys(), ...diff.afterPaths.keys()]);
+    const reviewTopics = [...topicIds]
+        .sort((a, b) => a.localeCompare(b))
+        .flatMap((id) => {
+            const topic = diff.topics.get(id);
+            const available = [...(diff.beforePaths.get(id)?.values() ?? []), ...(diff.afterPaths.get(id)?.values() ?? [])];
+            const bindingIds = [...new Set(available.flatMap((entry) => bindingIdsFor(entry, bindingChanges)))].sort();
+            if (!topic && !bindingIds.length) return [];
+            const { items, paths, ruleIds } = topic ?? { items: [], paths: [], ruleIds: [] };
+            return [
+                {
+                    id,
+                    label: labels.get(id) ?? topicLabel(baseline, id, lang),
+                    ruleIds: [...ruleIds].sort(),
+                    bindingIds,
+                    routeChanges: paths.map(({ change, before, after }) => ({
+                        change,
+                        before: routeRef(before, 'before'),
+                        after: routeRef(after, 'after'),
+                    })),
+                    orders: orderGroups(
+                        items.map(({ before, after, ...item }) => {
+                            const { first, second } = (after ?? before)!;
+                            return { ...item, first, second, before: evidenceFor(before), after: evidenceFor(after) };
+                        }),
+                    ).map(({ first, second, items }) => ({
+                        first,
+                        second,
+                        items: items.map(({ first: _first, second: _second, ...item }) => item),
+                    })),
+                },
+            ];
+        });
+    return {
+        ruleChanges: diff.ruleChanges,
+        rules: [...rules.values()].sort((a, b) => a.id.localeCompare(b.id)),
+        topics: reviewTopics,
+        edges: [...edges.values()],
+        evaluations: [...evaluations.values()],
+        routes: { before: [...routes.before.values()], after: [...routes.after.values()] },
+    };
+}
+
+type Review = ReturnType<typeof buildReview>;
+
+function ruleChangeText({ id, change, before, after, fields }: Review['ruleChanges'][number]): string[] {
+    const details = (phase: string, rule: NonNullable<typeof before>) => [
+        `    ${phase} “${rule.label}” — ${rule.reading}${rule.unmatched ? ' (no matching finding)' : ''}`,
+        `      ${rule.form} ${onOneLine(rule.source)}`,
+        `      Participants ${rule.participants.map(({ name, aggregate, reference, optional, unique }) => `${name} ${aggregate}${reference ? ` by ${reference}` : ''}${optional ? ' optional' : ''}${unique ? ' unique' : ''}`).join(', ')}`,
+    ];
+    return [
+        `  Rule ${id} · ${change === 'matchingChanged' ? 'matching changed' : change}${change === 'changed' ? ` (${fields.join(', ')})` : ''}`,
+        ...(before ? details('Base', before) : []),
+        ...(after ? details('Current', after) : []),
+    ];
+}
+
+function routeText({ bindings }: Pick<ReturnType<typeof routeChange>, 'bindings'>): string[] {
+    return bindings.map(({ policy, event, emitter, target, binding: { route, status } }) => {
+        const equality = route
+            ? ` · ${target.slice(0, target.lastIndexOf('.'))}.${route.targetField} = ${event}.${route.eventField}${route.emitterField && emitter ? ` = ${emitter.slice(0, emitter.lastIndexOf('.'))}.${route.emitterField}` : ''}${route.unique ? ' (to one)' : ''}`
+            : '';
+        return `${policy} → ${target} · ${status}${equality}`;
+    });
+}
+
+const displayCommand = (id: string) => id.replace(':', '.');
+
+function decisionReading(
+    answer: Pick<NonNullable<NonNullable<Evidence['result']>['answer']>, 'decision' | 'assurance' | 'witness'> & {
+        ruleId?: string;
+        reading?: string;
+    },
+) {
+    const { ruleId, reading } = answer;
+    const decision = {
+        refused: 'refused',
+        availability: 'accepted by behaviour',
+        required: 'outcome',
+        notApplicable: 'outcome',
+    }[answer.decision];
+    return `${decision}: ${[ruleId, reading].filter(Boolean).join(' · ')} (${answer.assurance}${answer.witness ? `, ${answer.witness}` : ''})`;
+}
+
+type ReviewResult = NonNullable<Review['topics'][number]['orders'][number]['items'][number]['after']>;
+type ReviewEvidence = ReviewResult['evidence'][number];
+
+function reviewEvaluations(review: Review) {
+    const map = new Map(review.evaluations.map((entry) => [entry.id, entry]));
+    return ({ evaluationId, ...reference }: ReviewEvidence) => ({ ...reference, ...map.get(evaluationId ?? '') });
+}
+
+function decisionText({ status, evidence }: ReviewResult, resolve: ReturnType<typeof reviewEvaluations>, bindingPaths?: ReadonlySet<string>): string {
+    const details = new Set<string>();
+    const related = new Set<string>();
+    const immediate = new Set<string>();
+    const region = new Set<string>();
+    for (const { findingId, pathId, result, review } of evidence.map(resolve)) {
+        if (result?.answer) details.add(decisionReading(result.answer));
+        if (result?.openReason && !bindingPaths?.has(`${findingId}/${pathId}`)) details.add(onOneLine(result.openReason));
+        const addReasons = (candidate: typeof result) => {
+            for (const { id, detail } of candidate?.relatedRules ?? []) related.add(`Related rule ${id} · ${detail}`);
+        };
+        addReasons(result);
+        for (const { ruleId, result: candidate } of review?.rules ?? []) {
+            if (candidate?.answer && ruleId === result?.answer?.ruleId) continue;
+            if (candidate?.answer) details.add(decisionReading(candidate.answer));
+            else if (candidate?.relatedRules?.length) addReasons(candidate);
+            else related.add(`Related rule ${ruleId} · no static credit`);
+        }
+        if (review?.immediate?.length) immediate.add(review.immediate.join(', '));
+        if (review?.region?.length) region.add(review.region.join(', '));
+    }
+    return (
+        [
+            ...(status === 'open' ? ['open'] : []),
+            ...details,
+            ...(immediate.size ? [`Immediate states · ${[...immediate].join(' / ')}`] : []),
+            ...(region.size ? [`Reachable states · ${[...region].join(' / ')}`] : []),
+            ...related,
+        ].join(' · ') || status
+    );
+}
+
+function reviewText(review: Review, bindingChanges: BindingChanges, lang: Lang) {
+    const resolve = reviewEvaluations(review);
+    const changes = new Map(bindingChanges.map((change) => [change.id, change]));
+    const printed = new Set<string>();
+    const routeKey = ({ findingId, pathId }: { findingId: string; pathId: string }) => `${findingId}/${pathId}`;
+    const beforeRoutes = new Map(review.routes.before.map((route) => [routeKey(route), route]));
+    const afterRoutes = new Map(review.routes.after.map((route) => [routeKey(route), route]));
+    const edges = new Map(review.edges.map((edge) => [edge.id, edge]));
+    const describeRoute = ({ edgeIds }: Review['routes']['before'][number]) =>
+        routeText({
+            bindings: edgeIds.map((id) => edges.get(id)!),
+        });
+    const renderedRoutes = new Set<string>();
+    const renderTopic = ({ ruleIds, bindingIds, routeChanges, orders }: Review['topics'][number], bindingPaths?: ReadonlySet<string>) => {
+        const routes = new Set<string>();
+        for (const { change, before, after } of routeChanges) {
+            const previous = before && beforeRoutes.get(routeKey(before));
+            const current = after && afterRoutes.get(routeKey(after));
+            const oldText = previous ? describeRoute(previous) : [];
+            const newText = current ? describeRoute(current) : [];
+            const gone = oldText.filter((line) => !newText.includes(line));
+            const added = newText.filter((line) => !oldText.includes(line));
+            if (gone.length || added.length) {
+                routes.add(`  Route equality · ${change} · ${gone.join(' / ') || '—'} → ${added.join(' / ') || '—'}`);
+            } else if (previous && current && previous.targetRelation.kind !== current.targetRelation.kind) {
+                routes.add(`  Target relation · ${previous.targetRelation.kind} → ${current.targetRelation.kind}`);
+            }
+        }
+        const references = bindingIds.filter((id) => printed.has(id));
+        const bindings = bindingIds
+            .filter((id) => !printed.has(id))
+            .map((id) => {
+                printed.add(id);
+                return `  Binding · ${bindingChangeText(changes.get(id)!)}`;
+            });
+        const routeChangesText = [...routes].filter((line) => {
+            if (renderedRoutes.has(line)) return false;
+            renderedRoutes.add(line);
+            return true;
+        });
+        return [
+            ...(ruleIds.length ? [`  Rules · ${ruleIds.join(', ')}`] : []),
+            ...bindings,
+            ...(references.length ? [`  Bindings · ${references.join(', ')}`] : []),
+            ...routeChangesText,
+            ...orders.flatMap(({ first, second, items }) => {
+                const details = items.map(({ question, change, before, after }) => {
+                    const previous = before && decisionText(before, resolve);
+                    const current = after && decisionText(after, resolve, bindingPaths);
+                    return `${question}${change ? ` (${change})` : ''} · ${previous && previous !== current ? `Base ${previous} → ` : ''}${current ?? 'removed'}`;
+                });
+                return details.length ? [`  ${displayCommand(first)} → ${displayCommand(second)} · ${details.join(' | ')}`] : [];
+            }),
+        ];
+    };
+    return {
+        renderTopic,
+        finish: () => {
+            const ungrouped = bindingChanges.filter(({ id }) => !printed.has(id));
+            return [
+                ...(ungrouped.length ? ['', '## Binding changes', ...ungrouped.map((change) => `- ${bindingChangeText(change)}`)] : []),
+                ...(review.ruleChanges.length || review.rules.length
+                    ? [
+                          '',
+                          lang === 'ja' ? '## ルール' : '## Rules',
+                          ...review.ruleChanges.flatMap(ruleChangeText),
+                          ...review.rules.map(({ id, label, reading }) => `- ${id} “${label}” — ${reading}`),
+                      ]
+                    : []),
+            ];
+        },
+    };
+}
+
+type QuestionEvidence = Pick<Evidence, 'findingId' | 'pathId' | 'order'> & { result?: { answer?: unknown } };
+type OpenQuestion = Pick<FindingGroup, 'question' | 'status'> & { evidence: QuestionEvidence[] };
+
+function topicQuestions(model: DomainModel, findings: Finding[], items: OpenQuestion[], lang: Lang, reviewing = false): string[] {
     const byOrder = new Map<string, { wording: BusinessOrder; admission: boolean; outcome: boolean }>();
     const allOpen = items.every(({ evidence }) => evidence.every(({ result }) => !result?.answer));
     const open = items.filter(({ status }) => status === 'open');
     for (const finding of findings) {
-        for (const evidence of finding.findings) {
-            for (const path of allOpen ? evidence.paths.slice(0, 1) : evidence.paths) {
-                for (const order of orders) {
-                    const pathFirst = order === 'competingFirst';
-                    const matching = open.filter((item) =>
-                        item.evidence.some(
-                            ({ findingId, pathId, order: direction, result }) =>
-                                findingId === evidence.id && pathId === path.id && direction === (pathFirst ? 'pathFirst' : 'emitterFirst') && !result?.answer,
-                        ),
-                    );
-                    if (!matching.length) continue;
-                    const { emitting } = finding.initiators;
-                    const emitterName = emitting ? commandName(emitting) : finding.event;
-                    const competingName = commandName(path.initiator);
-                    const first = pathFirst ? competingName : emitterName;
-                    const second = pathFirst ? emitterName : competingName;
-                    const key = JSON.stringify([first, second, ...(first === second ? [order] : [])]);
-                    const next = describeOrder(model, finding, { competing: path.initiator, emitting }, order, lang);
-                    const row = byOrder.get(key) ?? { wording: next, admission: false, outcome: false };
-                    row.admission ||= matching.some(({ question }) => question === 'admission');
-                    row.outcome ||= matching.some(({ question }) => question === 'outcome');
-                    for (const reaction of next.followUps) row.wording.followUps.add(reaction);
-                    for (const [reaction, blockers] of next.blocked) {
-                        const merged = row.wording.blocked.get(reaction) ?? new Set<string>();
-                        for (const blocker of blockers) merged.add(blocker);
-                        row.wording.blocked.set(reaction, merged);
-                    }
-                    byOrder.set(key, row);
+        for (const path of allOpen && !reviewing ? finding.paths.slice(0, 1) : finding.paths) {
+            for (const order of orders) {
+                const pathFirst = order === 'competingFirst';
+                const matching = open.filter((item) =>
+                    item.evidence.some(
+                        ({ findingId, pathId, order: direction, result }) =>
+                            findingId === finding.id && pathId === path.id && direction === (pathFirst ? 'pathFirst' : 'emitterFirst') && !result?.answer,
+                    ),
+                );
+                if (!matching.length) continue;
+                const emitting = finding.edge.emitter ?? undefined;
+                const emitterName = emitting ? commandName(emitting) : finding.edge.event;
+                const competingName = commandName(path.initiator);
+                const first = pathFirst ? competingName : emitterName;
+                const second = pathFirst ? emitterName : competingName;
+                const key = JSON.stringify([first, second, ...(first === second ? [order] : [])]);
+                const next = describeOrder(model, finding, { competing: path.initiator, emitting }, order, lang);
+                const row = byOrder.get(key) ?? { wording: next, admission: false, outcome: false };
+                row.admission ||= matching.some(({ question }) => question === 'admission');
+                row.outcome ||= matching.some(({ question }) => question === 'outcome');
+                for (const reaction of next.followUps) row.wording.followUps.add(reaction);
+                for (const [reaction, blockers] of next.blocked) {
+                    const merged = row.wording.blocked.get(reaction) ?? new Set<string>();
+                    for (const blocker of blockers) merged.add(blocker);
+                    row.wording.blocked.set(reaction, merged);
                 }
+                byOrder.set(key, row);
             }
         }
     }
@@ -360,7 +709,7 @@ function pathNotes(model: DomainModel, scenarios: Scenario[], lang: Lang): strin
 const noTopics = (lang: Lang) => (lang === 'ja' ? '確認が必要なトピックはありません。' : 'No topics to review.');
 
 function scopedSections<T extends { topic: Scenario['topic'] }>(items: T[], render: (item: T) => string[], lang: Lang): string[] {
-    if (!items.length) return [noTopics(lang), ''];
+    if (!items.length) return [];
     const headings = {
         introduced: lang === 'ja' ? '今回の変更で新たに生じたトピック' : 'Introduced by this change',
         existing: lang === 'ja' ? '今回の変更が影響する既存のトピック' : 'Existing topics this change affects',
@@ -375,61 +724,128 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof ques
     return {
         items: groupTopics(report.questions)
             .filter(({ topic }) => report.topicResults.some((result) => result.topic === topic.id && result.openItems))
-            .map(({ topic, findings }) => {
-                const groups = report.findingGroups.filter((item) => item.topic === topic.id);
-                const details = missingBindings(model, findings, groups, lang).details;
-                return {
-                    topic,
-                    questions: topicQuestions(model, findings, groups, lang),
-                    paths: pathNotes(model, findings, lang),
-                    ...(details.length && { details }),
-                };
+            .flatMap(({ topic, findings }) => {
+                const orders = report.review?.topics.find(({ id }) => id === topic.id)?.orders;
+                const groups =
+                    orders && report.review ? reviewedQuestions(report.review, orders) : report.findingGroups.filter((item) => item.topic === topic.id);
+                const evidence = findings.flatMap(({ findings }) => findings);
+                const questions = topicQuestions(model, evidence, groups, lang, !!report.review);
+                if (!questions.length) return [];
+                const { details } = missingBindings(model, evidence, groups, lang);
+                return [
+                    {
+                        topic,
+                        questions,
+                        paths: pathNotes(model, findings, lang),
+                        ...(details.length && { details }),
+                    },
+                ];
             }),
-        ...(report.base !== undefined && { base: report.base, bindingChanges: report.bindingChanges, persistent: itemCounts(report.persistent) }),
+        ...(report.base !== undefined && {
+            base: report.base,
+            bindingChanges: report.bindingChanges,
+            persistent: persistentTopics(model, report, lang),
+            review: report.review,
+        }),
     };
 }
 
-function missingBindings(model: DomainModel, scenarios: Scenario[], groups: FindingGroup[], lang: Lang) {
+function reviewedQuestions(review: Review, orders: Review['topics'][number]['orders']) {
+    const resolve = reviewEvaluations(review);
+    return orders.flatMap(({ items }) =>
+        items.flatMap(({ question, after }) => (after ? [{ question, status: after.status, evidence: after.evidence.map(resolve) }] : [])),
+    );
+}
+
+function missingBindings(model: DomainModel, findings: Finding[], groups: Pick<OpenQuestion, 'evidence'>[], lang: Lang) {
     const openPaths = new Set(
         groups.flatMap(({ evidence }) => evidence.flatMap(({ findingId, pathId, result }) => (result?.answer ? [] : [`${findingId}/${pathId}`]))),
     );
     const bindingPaths = new Set<string>();
     const details = new Set<string>();
-    for (const { findings } of scenarios) {
-        for (const { id, edge, paths } of findings) {
-            for (const path of paths) {
-                const relation = path.targetRelation;
-                const key = `${id}/${path.id}`;
-                if (relation.kind === 'sameInstance' || !openPaths.has(key)) continue;
+    for (const finding of findings) {
+        for (const path of finding.paths) {
+            const key = `${finding.id}/${path.id}`;
+            if (!openPaths.has(key)) continue;
+            const fact = bindingFact(model, finding, path, lang);
+            if (fact) {
                 bindingPaths.add(key);
-                const subject = wording(elementOf(model, edge.target.aggregate), localName(edge.target.aggregate), lang);
-                if (relation.kind === 'possiblyDifferent') {
-                    const root = wording(elementOf(model, relation.root), localName(relation.root), lang);
-                    details.add(
-                        lang === 'ja'
-                            ? `同じ${root}でも、後続処理は別々の${subject}に対して行われることがあります。`
-                            : `The follow-up actions can affect different ${subject} records for the same ${root}.`,
-                    );
-                    continue;
-                }
-                const event = wording(elementOf(model, edge.event), localName(edge.event), lang);
-                details.add(
-                    lang === 'ja'
-                        ? `${event}がどの${subject}に関する出来事か、現在のモデルでは特定できません。`
-                        : `The model cannot tell which ${subject} the event ${event} concerns.`,
-                );
+                details.add(fact);
             }
         }
     }
     return { bindingPaths, details: [...details] };
 }
 
+function bindingFact(model: DomainModel, { edge }: Finding, { targetRelation: relation }: Path, lang: Lang) {
+    if (relation.kind === 'sameInstance') return undefined;
+    const subject = wording(elementOf(model, edge.target.aggregate), localName(edge.target.aggregate), lang);
+    if (relation.kind === 'possiblyDifferent') {
+        const root = wording(elementOf(model, relation.root), localName(relation.root), lang);
+        return lang === 'ja'
+            ? `同じ${root}でも、後続処理は別々の${subject}に対して行われることがあります。`
+            : `The follow-up actions can affect different ${subject} records for the same ${root}.`;
+    }
+    const event = wording(elementOf(model, edge.event), localName(edge.event), lang);
+    return lang === 'ja'
+        ? `${event}がどの${subject}に関する出来事か、現在のモデルでは特定できません。`
+        : `The model cannot tell which ${subject} the event ${event} concerns.`;
+}
+
+function persistentTopics(model: DomainModel, report: ReturnType<typeof questionReport>, lang: Lang) {
+    const groups = new Map<string, FindingGroup[]>();
+    const findings = new Map(
+        [...report.questions.flatMap(({ findings }) => findings), ...(report.persistentFindings ?? [])].map((finding) => [finding.id, finding]),
+    );
+    for (const item of report.persistent ?? []) {
+        const items = groups.get(item.topic) ?? [];
+        items.push(item);
+        groups.set(item.topic, items);
+    }
+    return [...groups]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([id, items]) => ({
+            label: topicLabel(model, id, lang),
+            orders: orderGroups(items).map(({ first, second, items }) => {
+                const relevant = [...new Set(items.flatMap(({ evidence }) => evidence.flatMap(({ findingId }) => findings.get(findingId) ?? [])))];
+                const { bindingPaths, details } = missingBindings(model, relevant, items, lang);
+                const needsDecision = items.some(({ evidence }) => evidence.some(({ findingId, pathId }) => !bindingPaths.has(`${findingId}/${pathId}`)));
+                return {
+                    label: `${action(first)} → ${action(second)}`,
+                    needsDecision,
+                    questions: topicQuestions(model, relevant, items, lang, true),
+                    ...(details.length && { missingFacts: details }),
+                };
+            }),
+        }));
+
+    function action(id: string) {
+        const [aggregate, command] = id.split(':');
+        return command ? commandWording(model, { aggregate, command }, lang) : wording(elementOf(model, id), localName(id), lang);
+    }
+}
+
+function persistentText(topics: ReturnType<typeof persistentTopics> = [], lang: Lang, ask = false): string[] {
+    if (!topics.length) return [];
+    const decision = lang === 'ja' ? '未回答：判断が必要' : 'open: needs a decision';
+    const missing = (fact: string) => (lang === 'ja' ? `まだモデルに表せない（不足している事実：${fact}）` : `cannot be stated yet (missing fact: ${fact})`);
+    return [
+        '',
+        lang === 'ja' ? '## 引き続き未回答の項目' : '## Persistent open items',
+        ...topics.flatMap(({ label, orders }) => [
+            `  ${label}`,
+            ...orders.flatMap(({ label, questions, needsDecision, missingFacts }) => [
+                `    ${label} · ${[...(needsDecision ? [decision] : []), ...(missingFacts ?? []).map(missing)].join(' · ')}`,
+                ...(ask ? questions.flatMap((question) => markdownQuestion(question, '      ', '- ')) : []),
+            ]),
+        ]),
+    ];
+}
+
 function markdownQuestion(question: string, indent: string, marker: string): string[] {
     const [first, ...rest] = question.split('\n');
     return [indent + marker + first, ...rest.map((line) => `${indent}${' '.repeat(marker.length)}${line}`)];
 }
-
-const topicReference = ({ label, id }: Scenario['topic']) => `${label} (ref: ${id})`;
 
 function reasonText({ kind, name, commands }: TouchReason, lang: Lang): string {
     const qualified = commands?.map((command) => `${name}.${command}`).join(', ');
@@ -447,21 +863,6 @@ function affectedText({ affected, renamedFrom }: Scenario['topic'], lang: Lang):
     return `${lang === 'ja' ? '影響' : 'affected'}: ${tier}${reasons.length ? ` — ${[...new Set(reasons)].join(lang === 'ja' ? '、' : ', ')}` : ''}`;
 }
 
-function sheetChanges(model: DomainModel, topic: Scenario['topic'], lang: Lang): string[] {
-    if (!topic.affected) return [];
-    const changes = topic.affected.reasons.flatMap(({ kind, name, commands }) => {
-        if (commands) return commands.map((command) => commandWording(model, { aggregate: name, command }, lang)).map(changed);
-        const subject = wording(elementOf(model, name), localName(name), lang);
-        return [kind === 'policy' ? changed(subject) : lang === 'ja' ? `今回の変更は${subject}に関係します。` : `This change touched ${subject}.`];
-    });
-    if (!changes.length) changes.push(lang === 'ja' ? 'このトピックの検出内容が変わりました。' : 'The findings for this topic changed.');
-    return [...new Set(changes)];
-
-    function changed(subject: string): string {
-        return lang === 'ja' ? `${subject}が変わりました。` : `${subject} changed.`;
-    }
-}
-
 function itemCounts(items: FindingGroup[] = []) {
     const counts = new Map<string, number>();
     for (const { topic } of items) counts.set(topic, (counts.get(topic) ?? 0) + 1);
@@ -473,45 +874,16 @@ function countSection(heading: string, counts: ReturnType<typeof itemCounts>, la
     return ['', `## ${heading}`, ...counts.map(({ topic, count }) => `- ${topic} · ${count}${lang === 'ja' ? '件' : count === 1 ? ' item' : ' items'}`)];
 }
 
-function persistentText(counts: ReturnType<typeof itemCounts> = [], lang: Lang) {
-    return countSection(lang === 'ja' ? '引き続き未回答の項目' : 'Persistent open items', counts, lang);
-}
-
-export function sheetText(
-    model: DomainModel,
-    { items, persistent, bindingChanges }: ReturnType<typeof questionSheet>,
-    { base, lang = 'en' }: QuestionOptions,
-): string[] {
-    const numbers = new Map(items.map(({ topic }, index) => [topic.id, index + 1]));
-    const render = ({ topic, questions, paths, details }: (typeof items)[number]) => {
-        const number = `${numbers.get(topic.id)}. `;
-        const indent = ' '.repeat(number.length);
-        return [
-            number + topicReference(topic),
-            ...sheetChanges(model, topic, lang).map((change) => `${indent}- ${change}`),
-            ...questions.flatMap((question) => markdownQuestion(question, indent, '- ')),
-            ...paths.map((path) => `${indent}- ${path}`),
-            ...(details ?? []).flatMap((detail) => markdownQuestion(detail, indent, '- ')),
-            ...(topic.related ?? []).flatMap((id) => {
-                const related = numbers.get(id);
-                return related === undefined
-                    ? []
-                    : [
-                          `${indent}- ${lang === 'ja' ? '関連' : 'Related topic'} ${related}${lang === 'ja' ? '（同じ事例を扱うトピック）' : ' (covers the same scenario)'}`,
-                      ];
-            }),
-        ];
-    };
-    const lines = base === undefined ? (items.length ? items.flatMap((item) => [...render(item), '']) : [noTopics(lang)]) : scopedSections(items, render, lang);
+export function sheetText({ items, persistent }: ReturnType<typeof questionSheet>, { base, lang = 'en' }: QuestionOptions): string[] {
+    const render = ({ topic, questions, details }: (typeof items)[number]) => [
+        topic.label,
+        ...questions.flatMap((question) => markdownQuestion(question, '  ', '- ')),
+        ...(details ?? []).map((detail) => `  - ${detail}`),
+    ];
+    const lines = base === undefined ? items.flatMap((item) => [...render(item), '']) : scopedSections(items, render, lang);
     if (lines.at(-1) === '') lines.pop();
-    const bindings = bindingChanges?.length
-        ? [
-              lang === 'ja'
-                  ? `どの対象に後続処理を行うかに関する設定が${bindingChanges.length}件変わりました。`
-                  : `Binding changes affected how follow-up actions find their targets (${bindingChanges.length} changes).`,
-          ]
-        : [];
-    return [...lines, ...bindings, ...persistentText(persistent, lang)];
+    if (!items.length && !persistent?.length) lines.push(lang === 'ja' ? '未回答の質問はありません。' : 'No open business questions.');
+    return [...lines, ...persistentText(persistent, lang, true)];
 }
 
 function goneText({ question }: { question: Scenario }): string {
@@ -534,15 +906,20 @@ function findingText(question: Scenario, lang: Lang): string[] {
     ];
 }
 
-function evidenceText(groups: FindingGroup[], bindingPaths: ReadonlySet<string>): string[] {
+function evidenceText(groups: FindingGroup[], bindingPaths: ReadonlySet<string>, rules: Map<string, { id: string; label: string; reading: string }>): string[] {
     return groups.flatMap(({ first, second, question, status, evidence }) => {
         const entries = new Set<string>();
-        const rules = new Map<string, { heading: string; details: Set<string> }>();
+        const reasons = new Map<string, Set<string>>();
         for (const { result, findingId, pathId } of evidence) {
             const answer = result?.answer;
             if (answer) {
+                if (answer.rule) rules.set(answer.rule.id, answer.rule);
                 entries.add(
-                    `${answer.rule ? `${answer.rule.id} “${answer.rule.label}” — ` : ''}${answer.reading} (${answer.assurance}${answer.witness ? `, ${answer.witness}` : ''})`,
+                    decisionReading({
+                        ...answer,
+                        ruleId: answer.rule?.id,
+                        reading: answer.rule?.reading === answer.reading ? undefined : answer.reading,
+                    }),
                 );
             }
             const related = result?.relatedRules ?? [];
@@ -557,60 +934,69 @@ function evidenceText(groups: FindingGroup[], bindingPaths: ReadonlySet<string>)
                 if (reason) entries.add(reason);
             }
             for (const { id, label, reading, detail } of related) {
-                const rule = rules.get(id) ?? { heading: `Related rule ${id} “${label}” — ${reading}`, details: new Set() };
-                rule.details.add(detail);
-                rules.set(id, rule);
+                rules.set(id, { id, label, reading });
+                const details = reasons.get(id) ?? new Set();
+                details.add(detail);
+                reasons.set(id, details);
             }
         }
-        for (const { heading, details } of rules.values()) {
-            entries.add(`${heading} (${[...details].join('. ')})${status === 'open' ? '; question open' : ''}`);
+        for (const [id, details] of reasons) {
+            entries.add(`Related rule ${id} · ${[...details].join('. ')}${status === 'open' ? ' · question open' : ''}`);
         }
         return entries.size
-            ? [`  ${first} → ${second} · ${question} · ${status}`, ...[...entries].flatMap((entry) => entry.split('\n').map((line) => `    ${line}`))]
+            ? [
+                  `  ${displayCommand(first)} → ${displayCommand(second)} · ${question} · ${status}`,
+                  ...[...entries].flatMap((entry) => entry.split('\n').map((line) => `    ${line}`)),
+              ]
             : [];
     });
 }
 
-export function questionText(
-    model: DomainModel,
-    {
-        questions,
-        totals,
-        topicResults,
-        findingGroups,
-        unmatchedRules,
-        base,
-        gone,
-        topicChanges,
-        bindingChanges,
-        removedItems,
-        persistent,
-    }: ReturnType<typeof questionReport>,
-    options: QuestionOptions,
-): string[] {
+export function questionText(model: DomainModel, report: ReturnType<typeof questionReport>, options: QuestionOptions): string[] {
+    const { questions, totals, topicResults, findingGroups, unmatchedRules, base, gone, topicChanges, bindingChanges, removedItems, review } = report;
     const lines: string[] = [];
     if (base !== undefined) lines.push(`State-transition conflicts against base ${base}:`, '');
     const lang = options.lang ?? 'en';
     const open = topicResults.filter(({ openItems }) => openItems);
     const closed = topicResults.filter(({ openItems }) => !openItems);
-    const topics = groupTopics(questions).filter(({ topic }) => open.some((result) => result.topic === topic.id));
+    const openItemCount = review ? findingGroups.filter(({ status }) => status === 'open').length : open.reduce((sum, row) => sum + row.openItems, 0);
+    const formatter = review && reviewText(review, bindingChanges ?? [], lang);
+    const reviewTopics = new Map(review?.topics.map((topic) => [topic.id, topic]));
+    const rules = new Map<string, (typeof unmatchedRules)[number]>();
+    const topics = groupTopics(questions).filter(({ topic }) => review || open.some((result) => result.topic === topic.id));
     const render = ({ topic, findings }: (typeof topics)[number]) => {
         const affected = affectedText(topic, lang);
         const groups = findingGroups.filter((item) => item.topic === topic.id);
-        const { details, bindingPaths } = missingBindings(model, findings, groups, lang);
+        const evidence = findings.flatMap(({ findings }) => findings);
+        const delta = reviewTopics.get(topic.id);
+        const { details, bindingPaths } = missingBindings(model, evidence, review && delta ? reviewedQuestions(review, delta.orders) : groups, lang);
+        reviewTopics.delete(topic.id);
         return [
-            `${topic.label} [${topic.id}]`,
-            ...(affected ? [`  ${affected}`] : []),
-            ...(topic.related ?? []).map((id) => `  related: ${id}`),
-            ...topicQuestions(model, findings, groups, lang).flatMap((question, index) => markdownQuestion(question, '  ', `${index + 1}. `)),
-            ...pathNotes(model, findings, lang).map((note) => `  ${note}`),
-            ...details.map((detail) => `  ${detail}`),
-            '  findings:',
-            ...findings.flatMap((finding) => findingText(finding, lang)),
-            ...evidenceText(groups, bindingPaths),
+            `${topic.label} [${topic.id}]${affected ? ` · ${affected}` : ''}`,
+            ...(review
+                ? [
+                      ...(delta && formatter ? formatter.renderTopic(delta, bindingPaths) : []),
+                      ...(details.length ? [`  ${details.join(' ')}`] : []),
+                      ...findings.filter(({ change, touchedBy }) => change === 'new' || touchedBy?.length).map((finding) => findingText(finding, lang)[0]),
+                  ]
+                : [
+                      ...(topic.related ?? []).map((id) => `  related: ${id}`),
+                      ...topicQuestions(model, evidence, groups, lang).flatMap((question, index) => markdownQuestion(question, '  ', `${index + 1}. `)),
+                      ...pathNotes(model, findings, lang).map((note) => `  ${note}`),
+                      ...details.map((detail) => `  ${detail}`),
+                      '  findings:',
+                      ...findings.flatMap((finding) => findingText(finding, lang)),
+                      ...evidenceText(groups, bindingPaths, rules),
+                  ]),
         ];
     };
     lines.push(...(base === undefined ? topics.flatMap(render) : scopedSections(topics, render, lang)));
+    if (formatter) {
+        for (const topic of reviewTopics.values()) {
+            lines.push(`${topic.label} [${topic.id}]`, ...formatter.renderTopic(topic));
+        }
+    }
+    if (base !== undefined && !totals.topics && !review?.ruleChanges.length && !bindingChanges?.length) lines.push(noTopics(lang));
     if (!totals.topics && base === undefined) lines.push('No finding detected.');
     if (closed.length) {
         lines.push(
@@ -619,17 +1005,24 @@ export function questionText(
             ...closed.map(({ topic, label, answeredItems }) => `- ${label} [${topic}] · ${answeredItems} answered items (stated, not tested)`),
         );
     }
-    if (unmatchedRules.length) {
+    if (rules.size) {
+        lines.push('', '## Rules', ...[...rules.values()].map(({ id, label, reading }) => `- ${id} “${label}” — ${reading}`));
+    }
+    if (!review && unmatchedRules.length) {
         lines.push('', '## Rules with no matching finding', ...unmatchedRules.map(({ id, label, reading }) => `- ${id} “${label}” — ${reading}`));
     }
     for (const { from, to } of topicChanges ?? []) lines.push(`Topic ID changed: ${from} → ${to}`);
     for (const item of gone ?? []) lines.push(goneText(item));
-    lines.push(...bindingChangesText(bindingChanges));
-    lines.push(...countSection(lang === 'ja' ? '解消された項目' : 'Removed open items', itemCounts(removedItems), lang));
-    lines.push(...persistentText(itemCounts(persistent), lang));
+    if (formatter) lines.push(...formatter.finish());
     lines.push(
-        `${open.length} ${open.length === 1 ? 'topic' : 'topics'}${closed.length ? ` open, ${closed.length} closed` : ''}, ` +
-            `${totals.scenarios} ${totals.scenarios === 1 ? 'scenario' : 'scenarios'}, ${open.reduce((sum, row) => sum + row.openItems, 0)} open items. State-transition conflicts only. See \`dt guide questions\`.`,
+        ...countSection(lang === 'ja' ? '解消された項目' : 'Removed open items', itemCounts(removedItems?.filter(({ status }) => status === 'open')), lang),
+    );
+    if (review) lines.push(...persistentText(persistentTopics(model, report, lang), lang));
+    lines.push(
+        (review
+            ? `${totals.topics} ${totals.topics === 1 ? 'topic' : 'topics'} reviewed, `
+            : `${open.length} ${open.length === 1 ? 'topic' : 'topics'}${closed.length ? ` open, ${closed.length} closed` : ''}, `) +
+            `${totals.scenarios} ${totals.scenarios === 1 ? 'scenario' : 'scenarios'}, ${openItemCount} open items. State-transition conflicts only. See \`dt guide questions\`.`,
     );
     return lines;
 }

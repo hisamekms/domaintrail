@@ -1,17 +1,8 @@
 import type { SourceFile } from '@domaintrail/kernel';
-import {
-    analyzeDomain,
-    commandId,
-    policyQuestions,
-    written,
-    type DomainAnalysis,
-    type DomainModel,
-    type PolicyQuestion,
-    type Site,
-} from '@domaintrail/modeling';
+import { analyzeDomain, commandId, written, type DomainAnalysis, type DomainModel, type PolicyQuestion, type Site } from '@domaintrail/modeling';
 import { createGitRevisions, UnknownRevisionError } from '@domaintrail/visualization';
 import { CstUtils, isLeafCstNode } from 'langium';
-import { modelFindingGroups, pathItems, topicFindings } from './question-items.js';
+import { evidenceKey, pathItems, topicFindings, type FindingGroup } from './question-items.js';
 import type { ResolvedConfig } from '../config/config.js';
 
 export class QuestionBaselineError extends Error {}
@@ -93,8 +84,14 @@ export interface GoneQuestion {
     reason: 'model-changed';
 }
 
-export function compareQuestions(current: QuestionModel, baseline: QuestionModel, questions: PolicyQuestion[]) {
-    const previous = policyQuestions(baseline.model);
+export function compareQuestions(
+    current: QuestionModel,
+    baseline: QuestionModel,
+    questions: PolicyQuestion[],
+    previous: PolicyQuestion[],
+    currentItems: ReadonlyMap<string, FindingGroup>,
+    previousItems: ReadonlyMap<string, FindingGroup>,
+) {
     const previousTopicIds = new Set(previous.flatMap(({ topics }) => topics.map(({ id }) => id)));
     const currentTopicIds = new Set(questions.flatMap(({ topics }) => topics.map(({ id }) => id)));
     const previousByKey = new Map(previous.map((question) => [questionKey(question), question]));
@@ -110,9 +107,8 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
     const changed = new Map<string, ReportQuestion>();
     const gone: GoneQuestion[] = [];
     const affectedItems = new Set<string>();
+    const affectedEvidence = new Map<string, Set<string>>();
     const attributeAffectedTopics = new Set<string>();
-    const currentItems = modelFindingGroups(questions);
-    const previousItems = modelFindingGroups(previous);
     const removedItems = [...previousItems.values()].filter(({ id }) => !currentItems.has(id));
 
     for (const key of new Set([...currentByKey.keys(), ...previousByKey.keys()])) {
@@ -227,7 +223,14 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
                             ? pathPolicies.includes(name)
                             : pathCommands.some((ref) => ref?.aggregate === name && (!commands || commands.includes(ref.command))),
                     );
-                    if (changed || touched) for (const { id } of pathItems(topic.id, finding, path)) affectedItems.add(id);
+                    if (changed || touched) {
+                        for (const { id, evidence } of pathItems(topic.id, finding, path)) {
+                            affectedItems.add(id);
+                            const entries = affectedEvidence.get(id) ?? new Set<string>();
+                            entries.add(evidenceKey(evidence));
+                            affectedEvidence.set(id, entries);
+                        }
+                    }
                 }
             }
             for (const { finding, path } of oldPaths.values()) {
@@ -260,8 +263,8 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
         previousTopicIds,
         touches,
         affectedItems,
+        affectedEvidence,
         removedItems,
-        currentItems,
         previous,
         attributeAffectedTopics,
         topicChanges: [...topicChanges.values()],

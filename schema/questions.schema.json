@@ -108,9 +108,6 @@
         },
         "findingGroups": {
           "type": "array",
-          "items": {
-            "$ref": "#/definitions/findingGroup"
-          },
           "description": "One item per topic, ordered command pair and question type. Answered requires an answer on every evidence entry."
         },
         "removedFindings": {
@@ -161,10 +158,13 @@
           "items": {
             "$ref": "#/definitions/questionRule"
           }
+        },
+        "review": {
+          "$ref": "#/definitions/baseReview"
         }
       },
       "dependencies": {
-        "base": ["gone", "topicChanges", "bindingChanges", "affectedItemIds", "removedItems", "persistent", "removedFindings", "persistentFindings"],
+        "base": ["gone", "topicChanges", "bindingChanges", "affectedItemIds", "removedItems", "persistent", "removedFindings", "persistentFindings", "review"],
         "gone": ["base"],
         "topicChanges": ["base"],
         "bindingChanges": ["base"],
@@ -172,7 +172,31 @@
         "removedItems": ["base"],
         "persistent": ["base"],
         "removedFindings": ["base"],
-        "persistentFindings": ["base"]
+        "persistentFindings": ["base"],
+        "review": ["base"]
+      },
+      "if": {
+        "required": ["base"]
+      },
+      "then": {
+        "properties": {
+          "findingGroups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/baseFindingGroup"
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "findingGroups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/findingGroup"
+            }
+          }
+        }
       }
     },
     "sheet": {
@@ -198,14 +222,18 @@
         "persistent": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/topicCount"
+            "$ref": "#/definitions/persistentTopic"
           }
+        },
+        "review": {
+          "$ref": "#/definitions/baseReview"
         }
       },
       "dependencies": {
-        "base": ["bindingChanges", "persistent"],
+        "base": ["bindingChanges", "persistent", "review"],
         "bindingChanges": ["base"],
-        "persistent": ["base"]
+        "persistent": ["base"],
+        "review": ["base"]
       }
     },
     "topic": {
@@ -875,6 +903,9 @@
         },
         "result": {
           "$ref": "#/definitions/questionResult"
+        },
+        "review": {
+          "$ref": "#/definitions/scenarioReview"
         }
       }
     },
@@ -914,7 +945,11 @@
         }
       },
       "if": {
-        "properties": { "status": { "const": "answered" } }
+        "properties": {
+          "status": {
+            "const": "answered"
+          }
+        }
       },
       "then": {
         "properties": {
@@ -922,24 +957,12 @@
             "items": {
               "required": ["result"],
               "properties": {
-                "result": { "required": ["answer"] }
+                "result": {
+                  "required": ["answer"]
+                }
               }
             }
           }
-        }
-      }
-    },
-    "topicCount": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["topic", "count"],
-      "properties": {
-        "topic": {
-          "type": "string"
-        },
-        "count": {
-          "type": "integer",
-          "minimum": 1
         }
       }
     },
@@ -1002,7 +1025,11 @@
         }
       },
       "if": {
-        "properties": { "kind": { "const": "unknownTerm" } }
+        "properties": {
+          "kind": {
+            "const": "unknownTerm"
+          }
+        }
       },
       "then": {
         "required": ["term"]
@@ -1040,11 +1067,657 @@
         }
       },
       "if": {
-        "properties": { "decision": { "const": "notApplicable" } }
+        "properties": {
+          "decision": {
+            "const": "notApplicable"
+          }
+        }
       },
       "then": {
         "not": {
-          "anyOf": [{ "required": ["reach"] }, { "required": ["witness"] }]
+          "anyOf": [
+            {
+              "required": ["reach"]
+            },
+            {
+              "required": ["witness"]
+            }
+          ]
+        }
+      }
+    },
+    "scenarioReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rules"],
+      "properties": {
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["rule"],
+            "properties": {
+              "rule": {
+                "$ref": "#/definitions/questionRule"
+              },
+              "result": {
+                "$ref": "#/definitions/questionResult"
+              }
+            }
+          }
+        },
+        "immediate": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "region": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ruleVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "form", "participants", "body", "source", "reading", "unmatched"],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "form": {
+          "enum": ["never", "settled"]
+        },
+        "participants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "aggregate", "optional", "unique"],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "aggregate": {
+                "type": "string"
+              },
+              "optional": {
+                "type": "boolean"
+              },
+              "unique": {
+                "type": "boolean"
+              },
+              "reference": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "body": {
+          "type": "object",
+          "required": ["k"],
+          "properties": {
+            "k": {
+              "type": "string"
+            }
+          }
+        },
+        "source": {
+          "type": "string"
+        },
+        "reading": {
+          "type": "string"
+        },
+        "unmatched": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ruleChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "change", "fields"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "change": {
+          "enum": ["added", "removed", "changed", "matchingChanged"]
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "enum": ["label", "participants", "form", "body"]
+          }
+        },
+        "before": {
+          "$ref": "#/definitions/ruleVersion"
+        },
+        "after": {
+          "$ref": "#/definitions/ruleVersion"
+        }
+      },
+      "anyOf": [
+        {
+          "required": ["before"]
+        },
+        {
+          "required": ["after"]
+        }
+      ]
+    },
+    "reviewEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findingId", "pathId", "order"],
+      "properties": {
+        "findingId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "pathId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "order": {
+          "enum": ["pathFirst", "emitterFirst"]
+        },
+        "evaluationId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        }
+      }
+    },
+    "routeChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["change"],
+      "properties": {
+        "change": {
+          "enum": ["added", "removed", "changed"]
+        },
+        "before": {
+          "$ref": "#/definitions/pathReference"
+        },
+        "after": {
+          "$ref": "#/definitions/pathReference"
+        }
+      },
+      "anyOf": [
+        {
+          "required": ["before"]
+        },
+        {
+          "required": ["after"]
+        }
+      ]
+    },
+    "reviewResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "evidence"],
+      "properties": {
+        "status": {
+          "enum": ["open", "answered"]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/reviewEvidence"
+          }
+        }
+      }
+    },
+    "reviewItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "question"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "Hash of the topic, first and second command IDs, and question type."
+        },
+        "question": {
+          "enum": ["admission", "outcome"]
+        },
+        "change": {
+          "enum": ["added", "removed", "changed"]
+        },
+        "before": {
+          "$ref": "#/definitions/reviewResult"
+        },
+        "after": {
+          "$ref": "#/definitions/reviewResult"
+        }
+      },
+      "anyOf": [
+        {
+          "required": ["before"]
+        },
+        {
+          "required": ["after"]
+        }
+      ]
+    },
+    "reviewTopic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "ruleIds", "routeChanges", "orders", "bindingIds"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "ruleIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "routeChanges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/routeChange"
+          }
+        },
+        "orders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["first", "second", "items"],
+            "properties": {
+              "first": {
+                "type": "string"
+              },
+              "second": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/reviewItem"
+                }
+              }
+            }
+          }
+        },
+        "bindingIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "persistentTopic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "orders"],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "orders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "needsDecision", "questions"],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "needsDecision": {
+                "type": "boolean"
+              },
+              "questions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "missingFacts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "baseReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ruleChanges", "rules", "topics", "routes", "edges", "evaluations"],
+      "properties": {
+        "ruleChanges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ruleChange"
+          }
+        },
+        "topics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/reviewTopic"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/questionRule"
+          }
+        },
+        "routes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["before", "after"],
+          "properties": {
+            "before": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/reviewRoute"
+              }
+            },
+            "after": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/reviewRoute"
+              }
+            }
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/reviewEdge"
+          }
+        },
+        "evaluations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/reviewEvaluation"
+          }
+        }
+      }
+    },
+    "pathReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findingId", "pathId"],
+      "properties": {
+        "findingId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "pathId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        }
+      }
+    },
+    "reviewRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findingId", "pathId", "targetRelation", "edgeIds"],
+      "properties": {
+        "findingId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "pathId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "targetRelation": {
+          "$ref": "#/definitions/path/properties/targetRelation"
+        },
+        "edgeIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$"
+          }
+        }
+      }
+    },
+    "reviewQuestionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "$ref": "#/definitions/reviewAnswer"
+        },
+        "openReason": {
+          "type": "string"
+        },
+        "relatedRules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/reviewRuleReason"
+          }
+        }
+      }
+    },
+    "reviewAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "decision", "assurance"],
+      "properties": {
+        "source": {
+          "enum": ["rule", "behaviour"]
+        },
+        "reading": {
+          "type": "string"
+        },
+        "decision": {
+          "enum": ["refused", "availability", "required", "notApplicable"]
+        },
+        "assurance": {
+          "const": "stated, not tested"
+        },
+        "reach": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "witness": {
+          "const": "no execution witness"
+        },
+        "ruleId": {
+          "type": "string"
+        }
+      },
+      "if": {
+        "properties": {
+          "decision": {
+            "const": "notApplicable"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": ["reach"]
+            },
+            {
+              "required": ["witness"]
+            }
+          ]
+        }
+      }
+    },
+    "reviewRuleReason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "detail"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": ["contradiction", "restatement", "unknownTerm", "partial", "siblingExclusion", "evaluationLimit", "noProjection"]
+        },
+        "term": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "unknownTerm"
+          }
+        }
+      },
+      "then": {
+        "required": ["term"]
+      }
+    },
+    "reviewScenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rules"],
+      "properties": {
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ruleId"],
+            "properties": {
+              "ruleId": {
+                "type": "string"
+              },
+              "result": {
+                "$ref": "#/definitions/reviewQuestionResult"
+              }
+            }
+          }
+        },
+        "immediate": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "region": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "reviewEdge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "policy", "event", "emitter", "target", "binding"],
+      "properties": {
+        "policy": {
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "emitter": {
+          "type": ["string", "null"]
+        },
+        "target": {
+          "type": "string"
+        },
+        "binding": {
+          "$ref": "#/definitions/edge/properties/binding"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        }
+      }
+    },
+    "reviewEvaluation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "result": {
+          "$ref": "#/definitions/reviewQuestionResult"
+        },
+        "review": {
+          "$ref": "#/definitions/reviewScenario"
+        }
+      }
+    },
+    "baseFindingGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "topic", "first", "second", "question", "status", "evidence"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "Hash of the topic, first and second command IDs, and question type."
+        },
+        "topic": {
+          "type": "string"
+        },
+        "first": {
+          "type": "string",
+          "description": "Semantic ID of the first command, or the qualified event name for an external emitter."
+        },
+        "second": {
+          "type": "string",
+          "description": "Semantic ID of the second command, or the qualified event name for an external emitter."
+        },
+        "question": {
+          "enum": ["admission", "outcome"]
+        },
+        "status": {
+          "enum": ["open", "answered"]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/baseEvidence"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "baseEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findingId", "pathId", "order"],
+      "properties": {
+        "findingId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "pathId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "order": {
+          "enum": ["pathFirst", "emitterFirst"]
         }
       }
     }

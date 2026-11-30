@@ -9,6 +9,11 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Changed
 
+- `dt questions --base <ref>` reviews the resolved Git base and working models. The report and JSON group binding
+  and decision changes by topic and use IDs to refer to shared evidence. Coverage includes unchanged rules that
+  gain or lose answers, matching rules with zero static credit, and edited rules without a matching finding.
+  The requester sheet gives questions in business terms and identifies missing facts, including for persistent items.
+
 - Declare a cross-aggregate `rule` over instances that share a root. `never` can forbid coexistence, entry into
   a state, or a field value changing. `settled` states what must hold when pending work for that family is done.
   M041–M044 check the binding, expression, detectable vacuity, and settled scope. `dt show <Rule>`,
