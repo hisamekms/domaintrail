@@ -1,5 +1,5 @@
 import { elementOf, outcomePatternText, policyQuestions, type DomainModel, type PolicyQuestion } from '@domaintrail/modeling';
-import { compareQuestions, questionKey, type DecisionTrailer, type ReportQuestion } from './question-baseline.js';
+import { compareQuestions, questionKey, type DecisionTrailer, type ReportQuestion, type TouchReason } from './question-baseline.js';
 
 type QuestionModel = Parameters<typeof compareQuestions>[0];
 export interface QuestionOptions {
@@ -14,6 +14,11 @@ export interface QuestionOptions {
 
 type CommandRef = PolicyQuestion['initiator'];
 type Topic = PolicyQuestion['topics'][number];
+interface TopicReview {
+    scope: 'introduced' | 'existing';
+    renamedFrom?: string[];
+    affected?: { tier: 'strong' | 'weak'; reasons: TouchReason[] };
+}
 type Order = 'competingFirst' | 'eventFirst';
 const orders: Order[] = ['competingFirst', 'eventFirst'];
 const commandName = ({ aggregate, command }: CommandRef) => `${aggregate}.${command}`;
@@ -131,7 +136,13 @@ function emitterWording(model: DomainModel, { emittedBy, event }: PolicyQuestion
     return [...groups].map(([id, group]) => `${group.label} [${id}] via ${group.details.join(' or ')}`).join(' or ');
 }
 
-function describeScenario(model: DomainModel, question: ReportQuestion, topic: Topic, lang: Lang, related?: string[], unrecorded = false) {
+function describeScenario(
+    model: DomainModel,
+    question: ReportQuestion,
+    topic: Topic,
+    lang: Lang,
+    { related, unrecorded, review }: { related?: string[]; unrecorded?: boolean; review?: TopicReview } = {},
+) {
     const { initiator, initiatorPolicies: _policies, initiatorHasSeveralTriggers: _triggers, topics, ...finding } = question;
     const alsoIn = topics
         .map(({ id }) => id)
@@ -154,7 +165,7 @@ function describeScenario(model: DomainModel, question: ReportQuestion, topic: T
     const names = emitterName < commandName(initiator) ? [competingFirst.second, competingFirst.first] : [competingFirst.first, competingFirst.second];
     return {
         ...finding,
-        topic: { id: topic.id, label: names.join(' / '), ...(related?.length && { related }) },
+        topic: { id: topic.id, label: names.join(' / '), ...(related?.length && { related }), ...review },
         ...(alsoIn.length && { alsoIn }),
         ...(unrecorded && { unrecorded: true as const }),
         initiators,
@@ -171,6 +182,9 @@ function describeScenario(model: DomainModel, question: ReportQuestion, topic: T
 
 type Finding = ReturnType<typeof describeScenario>;
 
+const section = ({ scope, affected }: Finding['topic']) => (scope === 'existing' ? (affected?.tier === 'weak' ? 'weak' : 'existing') : 'introduced');
+const sectionOrder = { introduced: 0, existing: 1, weak: 2 };
+
 function groupTopics(findings: Finding[]) {
     const topics = new Map<string, Finding[]>();
     for (const finding of findings) {
@@ -185,7 +199,12 @@ function groupTopics(findings: Finding[]) {
             open: findings.some(({ answer }) => !answer),
             unrecorded: findings.some(({ unrecorded }) => unrecorded),
         }))
-        .sort((a, b) => Number(b.open) - Number(a.open) || (a.topic.id < b.topic.id ? -1 : a.topic.id > b.topic.id ? 1 : 0));
+        .sort(
+            (a, b) =>
+                sectionOrder[section(a.topic)] - sectionOrder[section(b.topic)] ||
+                Number(b.open) - Number(a.open) ||
+                (a.topic.id < b.topic.id ? -1 : a.topic.id > b.topic.id ? 1 : 0),
+        );
 }
 
 function relatedTopics(questions: PolicyQuestion[]): Map<string, string[]> {
@@ -230,16 +249,38 @@ export function questionReport(current: QuestionModel, options: QuestionOptions,
     const related = relatedTopics(all);
     const currentTopicIds = new Set(all.flatMap(({ topics }) => topics.map(({ id }) => id)));
     const recordedTopicIds = new Set(baseline?.decisions.map(({ topic }) => topic));
-    const changes = new Map(comparison?.changed.map((question) => [questionKey(question), question]));
+    const renamed = new Map<string, string[]>();
+    for (const { from, to } of comparison?.topicChanges ?? []) {
+        const sources = renamed.get(to) ?? [];
+        sources.push(from);
+        renamed.set(to, sources);
+    }
+    const reviews = new Map<string, TopicReview>();
+    for (const id of comparison?.topicIds ?? []) {
+        const renamedFrom = renamed.get(id);
+        const declared = [...(comparison?.touches.get(id)?.values() ?? [])];
+        const commandAggregates = new Set(declared.filter(({ commands }) => commands?.length).map(({ name }) => name));
+        const reasons = declared.filter(({ kind, name, commands }) => kind === 'policy' || commands || !commandAggregates.has(name));
+        const tier = renamedFrom || reasons.some(({ kind, commands }) => kind === 'policy' || commands?.length) ? 'strong' : 'weak';
+        reviews.set(id, {
+            scope: renamedFrom || comparison?.previousTopicIds.has(id) ? 'existing' : 'introduced',
+            ...(renamedFrom && { renamedFrom }),
+            ...((renamedFrom || reasons.length) && { affected: { tier, reasons } }),
+        });
+    }
     const selected = comparison?.topicIds;
     const inScope = all.filter(({ topics }) => !selected || topics.some(({ id }) => selected.has(id)));
     const questions = inScope.flatMap((question) =>
         question.topics
             .filter(({ id }) => !selected || selected.has(id))
             .map((topic) => {
-                const finding = changes.get(questionKey(question));
-                const unrecorded = (finding?.change === 'answer-added' || finding?.change === 'answer-changed') && !recordedTopicIds.has(topic.id);
-                return describeScenario(current.model, finding ?? question, topic, lang, related.get(topic.id), unrecorded);
+                const finding = comparison?.changed.get(questionKey(question));
+                const unrecorded = finding && hasNewAnswer(finding) && !recordedTopicIds.has(topic.id);
+                return describeScenario(current.model, finding ?? question, topic, lang, {
+                    related: related.get(topic.id),
+                    unrecorded,
+                    review: reviews.get(topic.id),
+                });
             }),
     );
     const topics = groupTopics(questions);
@@ -349,22 +390,85 @@ function proposals(model: DomainModel, findings: Finding[], lang: Lang): string[
 }
 
 const proposalHeading = (lang: Lang) => (lang === 'ja' ? '開発者の提案（確認または修正してください）' : "The developer's proposal — confirm or change");
+const openStatus = (lang: Lang) => (lang === 'ja' ? '未回答' : 'open');
+const unrecordedStatus = (lang: Lang) => (lang === 'ja' ? '回答済み・決定の記録なし' : 'answered, no recorded decision');
 
-export function questionSheet(model: DomainModel, { questions, base, decisions }: ReturnType<typeof questionReport>, lang: Lang = 'en') {
+const noTopics = (lang: Lang) => (lang === 'ja' ? '確認が必要なトピックはありません。' : 'No topics to review.');
+
+function scopedSections<T extends { topic: Finding['topic'] }>(items: T[], render: (item: T) => string[], lang: Lang, openIds?: Set<string>): string[] {
+    if (!items.length) return [noTopics(lang), ''];
+    const headings = {
+        introduced: lang === 'ja' ? '今回の変更で新たに生じたトピック' : 'Introduced by this change',
+        existing: lang === 'ja' ? '今回の変更が影響する既存のトピック' : 'Existing topics this change affects',
+        weak:
+            lang === 'ja'
+                ? openIds
+                    ? '今回変更した集約の未回答トピック（一度だけ質問し、回答済みのものは表示しません）'
+                    : '今回変更した集約のトピック'
+                : openIds
+                  ? 'Open topics on aggregates this change touched (asked once; answered topics stop appearing)'
+                  : 'Topics on aggregates this change touched',
+        record: lang === 'ja' ? '記録が必要な回答' : 'Answers to record',
+    };
+    const sections = items.map((item) => {
+        const key = section(item.topic);
+        return { item, key: key === 'weak' && openIds && !openIds.has(item.topic.id) ? 'record' : key };
+    });
+    return (['introduced', 'existing', 'weak', 'record'] as const).flatMap((key) => {
+        const entries = sections.filter((entry) => entry.key === key);
+        if (!entries.length) return [];
+        return [`## ${headings[key]}`, '', ...entries.flatMap(({ item }) => [...render(item), ''])];
+    });
+}
+
+export function scopedQuestionBlockers(report: ReturnType<typeof questionReport>, lang: Lang = 'en'): string[] {
+    const ask =
+        lang === 'ja'
+            ? '依頼者に質問し、モデルの `after K:` に回答を書き、決定トレーラーを追加してください。'
+            : 'Ask the requester, write the answer into the model (`after K:`), and add the decision trailer.';
+    const record = lang === 'ja' ? '決定トレーラーを追加してください。' : 'Add the decision trailer.';
+    return groupTopics(report.questions).flatMap(({ topic, open, unrecorded }) => {
+        const statuses = [...(open ? [openStatus(lang)] : []), ...(unrecorded ? [unrecordedStatus(lang)] : [])];
+        return statuses.length ? [`${topic.id} — ${statuses.join(' / ')}. ${open ? ask : record}`] : [];
+    });
+}
+
+function hasNewAnswer({ answer, change }: Pick<ReportQuestion, 'answer' | 'change'>): boolean {
+    return !!answer && (change === 'new' || change === 'answer-added' || change === 'answer-changed');
+}
+
+function latestDecision(decisions: DecisionTrailer[], topicIds: Set<string>): DecisionTrailer | undefined {
+    // Git lists commits newest first. Within a commit, the last matching group wins.
+    const newest = decisions.find(({ topic }) => topicIds.has(topic));
+    return newest && decisions.findLast(({ commit, topic }) => commit === newest.commit && topicIds.has(topic));
+}
+
+export function questionSheet(
+    model: DomainModel,
+    { questions, base, decisions }: ReturnType<typeof questionReport>,
+    lang: Lang = 'en',
+    earlierDecisions: DecisionTrailer[] = [],
+) {
     const topics = groupTopics(questions);
     const recorded = new Set(decisions?.map(({ topic }) => topic));
-    const items = topics
-        .filter(({ open, unrecorded }) => open || unrecorded)
-        .map(({ topic, findings, open }) => {
-            const selected = findings.filter(({ answer, unrecorded }) => !answer || unrecorded);
-            const direct = directCalls(model, findings, lang);
-            return {
+    const items = topics.flatMap(({ topic, findings, open, unrecorded }) => {
+        const confirmation = !open && !unrecorded && topic.scope === 'existing' && topic.affected?.tier === 'strong' && !findings.some(hasNewAnswer);
+        if (!open && !unrecorded && !confirmation) return [];
+        const ids = new Set([topic.id, ...(topic.renamedFrom ?? [])]);
+        if (confirmation && latestDecision(decisions ?? [], ids)) return [];
+        const earlier = confirmation ? latestDecision(earlierDecisions, ids) : undefined;
+        const pending = findings.filter(({ answer, unrecorded }) => !answer || unrecorded);
+        const direct = confirmation ? [] : directCalls(model, findings, lang);
+        return [
+            {
                 topic,
-                questions: topicQuestions(model, selected, lang),
-                proposals: recorded.has(topic.id) ? [] : proposals(model, open ? findings : selected, lang),
+                questions: earlier ? [] : topicQuestions(model, confirmation ? findings : pending, lang),
+                proposals: !confirmation && recorded.has(topic.id) ? [] : proposals(model, open || confirmation ? findings : pending, lang),
+                ...(confirmation && { confirmation: earlier ? { asked: earlier.asked, answer: earlier.answer } : {} }),
                 ...(direct.length && { direct }),
-            };
-        });
+            },
+        ];
+    });
     const confirm =
         base === undefined ? topics.filter(({ open }) => !open).map(({ topic, findings }) => ({ topic, proposals: proposals(model, findings, lang) })) : [];
     return { items, ...(confirm.length && { confirm }) };
@@ -377,31 +481,92 @@ function markdownQuestion(question: string, indent: string, marker: string): str
 
 const topicReference = ({ label, id }: Finding['topic']) => `${label} (ref: ${id})`;
 
-export function sheetText({ items, confirm }: ReturnType<typeof questionSheet>, lang: Lang = 'en'): string[] {
-    if (!items.length && !confirm?.length) return [lang === 'ja' ? '確認が必要なトピックはありません。' : 'No topics to review.'];
+function reasonText({ kind, name, commands }: TouchReason, lang: Lang): string {
+    const qualified = commands?.map((command) => `${name}.${command}`).join(', ');
+    if (lang === 'ja') return qualified ? `コマンド ${qualified} を変更` : `${kind === 'policy' ? 'ポリシー' : '集約'} ${name} を変更`;
+    if (qualified) return `${commands?.length === 1 ? 'command' : 'commands'} ${qualified} changed`;
+    return kind === 'policy' ? `policy ${name} changed` : `another part of aggregate ${name} changed`;
+}
+
+function affectedText({ affected, renamedFrom }: Finding['topic'], lang: Lang): string | undefined {
+    if (!affected) return undefined;
+    const renames = renamedFrom?.join(', ');
+    const reasons = affected.reasons.map((reason) => reasonText(reason, lang));
+    if (renames) reasons.unshift(lang === 'ja' ? `既存（${renames} から改名）` : `existing (renamed from ${renames})`);
+    const tier = lang === 'ja' ? (affected.tier === 'strong' ? '強' : '弱') : affected.tier;
+    return `${lang === 'ja' ? '影響' : 'affected'}: ${tier} — ${[...new Set(reasons)].join(lang === 'ja' ? '、' : ', ')}`;
+}
+
+function sheetChanges(model: DomainModel, topic: Finding['topic'], lang: Lang): string[] {
+    if (!topic.affected) return [];
+    const changes = topic.affected.reasons.flatMap(({ kind, name, commands }) => {
+        if (commands) return commands.map((command) => commandWording(model, { aggregate: name, command }, lang)).map(changed);
+        const subject = wording(elementOf(model, name), localName(name), lang);
+        return [kind === 'policy' ? changed(subject) : lang === 'ja' ? `今回の変更は${subject}に関係します。` : `This change touched ${subject}.`];
+    });
+    if (!changes.length) changes.push(lang === 'ja' ? 'このトピックで扱う操作が変わりました。' : 'The actions in this topic changed.');
+    return [...new Set(changes)];
+
+    function changed(subject: string): string {
+        return lang === 'ja' ? `${subject}が変わりました。` : `${subject} changed.`;
+    }
+}
+
+export function sheetText(
+    model: DomainModel,
+    { items, confirm }: ReturnType<typeof questionSheet>,
+    { base, lang = 'en' }: QuestionOptions,
+    findings: Finding[],
+): string[] {
+    if (!items.length && !confirm?.length) {
+        return [noTopics(lang)];
+    }
     const numbers = new Map(items.map(({ topic }, index) => [topic.id, index + 1]));
-    const lines = items.flatMap(({ topic, questions, proposals, direct }, index) => {
-        const number = `${index + 1}. `;
+    const render = ({ topic, questions, proposals, direct, confirmation }: (typeof items)[number]) => {
+        const number = `${numbers.get(topic.id)}. `;
         const indent = ' '.repeat(number.length);
+        const confirmEarlier = lang === 'ja' ? '以前の回答が引き続き有効か確認してください。' : 'Please confirm the earlier answer still holds.';
         return [
             number + topicReference(topic),
+            ...sheetChanges(model, topic, lang).map((change) => `${indent}- ${change}`),
+            ...(confirmation ? [`${indent}- ${confirmEarlier}`] : []),
+            ...(confirmation?.asked === undefined || confirmation.answer === undefined
+                ? []
+                : [
+                      ...markdownQuestion(quote(confirmation.asked, lang), indent, lang === 'ja' ? '- 記録された質問: ' : '- Recorded Question: '),
+                      ...markdownQuestion(quote(confirmation.answer, lang), indent, lang === 'ja' ? '- 記録された回答: ' : '- Recorded Answer: '),
+                  ]),
             ...questions.flatMap((question) => markdownQuestion(question, indent, '- ')),
             ...(direct?.length ? [`${indent}- ${direct.join(lang === 'ja' ? '' : ' ')}`] : []),
-            ...(proposals.length ? [`${indent}- ${proposalHeading(lang)}`, ...proposals.map((proposal) => `${indent}  - ${proposal}`)] : []),
+            ...(proposals.length
+                ? [
+                      `${indent}- ${confirmation ? (lang === 'ja' ? 'モデルの回答' : 'Model answer') : proposalHeading(lang)}`,
+                      ...proposals.map((proposal) => `${indent}  - ${proposal}`),
+                  ]
+                : []),
             ...(topic.related ?? []).flatMap((id) => {
                 const related = numbers.get(id);
                 return related === undefined ? [] : [`${indent}- ${lang === 'ja' ? '関連' : 'related'}: ${related}`];
             }),
-            '',
         ];
-    });
+    };
+    const lines =
+        base === undefined
+            ? items.flatMap((item) => [...render(item), ''])
+            : [
+                  lang === 'ja'
+                      ? '既存のトピックも含め、以下のすべての項目を質問してください。今回の変更で、既存のトピックでも起こることが変わり得ます。'
+                      : 'Ask every item below, including existing topics, because this change can alter how they play out.',
+                  '',
+                  ...scopedSections(items, render, lang, new Set(findings.filter(({ answer }) => !answer).map(({ topic }) => topic.id))),
+              ];
     if (confirm?.length) {
         lines.push(
             lang === 'ja' ? '提案を確認してください' : 'Please confirm these proposals',
             '',
             ...confirm.map(({ topic, proposals }) => `- ${topicReference(topic)} — ${proposals.join(' ')}`),
         );
-    } else {
+    } else if (lines.at(-1) === '') {
         lines.pop();
     }
     return lines;
@@ -426,7 +591,7 @@ function findingText(question: Finding, options: QuestionOptions, lang: Lang): s
         'answer-changed': 'answer changed',
         reopened: 'reopened',
     };
-    const decisionStatus = question.unrecorded ? ' · answered, no recorded decision' : '';
+    const decisionStatus = question.unrecorded ? ` · ${unrecordedStatus(lang)}` : '';
     const prefix = change ? `[${changeText[change]}${decisionStatus}] ` : '';
     const previous = previousAnswer ? ` (was ${previousAnswer.kind} ${answerText(previousAnswer)})` : '';
     const resolution = answer ? `${answer.kind} ${answerText(answer)}` : 'open';
@@ -443,12 +608,15 @@ export function questionText(
     options: QuestionOptions,
 ): string[] {
     const lines: string[] = [];
-    if (base !== undefined) lines.push(`State-transition conflicts against base ${base}:`);
+    if (base !== undefined) lines.push(`State-transition conflicts against base ${base}:`, '');
     const lang = options.lang ?? 'en';
-    for (const { topic, findings, open, unrecorded } of groupTopics(questions)) {
-        const status = open ? 'open' : unrecorded ? 'answered, no recorded decision' : 'answered';
-        lines.push(
+    const topics = groupTopics(questions);
+    const render = ({ topic, findings, open, unrecorded }: (typeof topics)[number]) => {
+        const status = open ? openStatus(lang) : unrecorded ? unrecordedStatus(lang) : lang === 'ja' ? '回答済み' : 'answered';
+        const affected = affectedText(topic, lang);
+        return [
             `${topic.label} [${topic.id}] — ${status}`,
+            ...(affected ? [`  ${affected}`] : []),
             ...topicQuestions(model, findings, lang).flatMap((question, index) => markdownQuestion(question, '  ', `${index + 1}. `)),
             ...directCalls(model, findings, lang).map((note) => `  ${note}`),
             ...(unrecorded
@@ -464,8 +632,9 @@ export function questionText(
             ...(topic.related ?? []).map((id) => `  related: ${id}`),
             '  findings:',
             ...findings.flatMap((finding) => findingText(finding, options, lang)),
-        );
-    }
+        ];
+    };
+    lines.push(...(base === undefined ? topics.flatMap(render) : scopedSections(topics, render, lang)));
     for (const { from, to } of topicChanges ?? []) lines.push(`Topic ID changed: ${from} → ${to}`);
     for (const item of gone ?? []) lines.push(goneText(item));
     if (decisions?.length) {

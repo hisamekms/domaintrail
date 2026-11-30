@@ -9,7 +9,7 @@ import {
     type PolicyQuestion,
     type Site,
 } from '@domaintrail/modeling';
-import { commitMessagesSince, createGitRevisions, UnknownRevisionError } from '@domaintrail/visualization';
+import { commitMessagesAt, commitMessagesSince, createGitRevisions, UnknownRevisionError } from '@domaintrail/visualization';
 import { CstUtils, isLeafCstNode } from 'langium';
 import type { ResolvedConfig } from '../config/config.js';
 
@@ -20,6 +20,7 @@ export const isModelSource = ({ path }: SourceFile): boolean => path.endsWith('.
 export interface DecisionTrailer {
     topic: string;
     commit: string;
+    asked: string;
     answer: string;
 }
 
@@ -32,6 +33,7 @@ function readDecisions(messages: Awaited<ReturnType<typeof commitMessagesSince>>
         const finish = () => {
             if (!fields.has('decision')) return;
             const topic = fields.get('decision')!.join('\n').trim();
+            const asked = fields.get('asked')?.join('\n');
             const answer = fields.get('answer')?.join('\n');
             const missing = ['decision', 'asked', 'answer', 'answered-by'].filter((key) => !fields.get(key)?.join('\n').trim());
             if (missing.length) {
@@ -39,7 +41,7 @@ function readDecisions(messages: Awaited<ReturnType<typeof commitMessagesSince>>
                     `warning: ${commit.slice(0, 12)} incomplete decision group for ${JSON.stringify(topic)} (missing ${missing.join(', ')}). Indent every continuation line.`,
                 );
             } else {
-                decisions.push({ topic, commit, answer: answer! });
+                decisions.push({ topic, commit, asked: asked!, answer: answer! });
             }
             fields = new Map();
             continuation = undefined;
@@ -64,12 +66,14 @@ function readDecisions(messages: Awaited<ReturnType<typeof commitMessagesSince>>
     return { decisions, warnings };
 }
 
-export async function questionBaseline(cfg: ResolvedConfig, ref: string) {
+export async function questionBaseline(cfg: ResolvedConfig, ref: string, includeHistory = false) {
     const git = createGitRevisions(cfg.root);
     if (!(await git.gitDirs())) throw new QuestionBaselineError(`--base requires a Git repository (workspace: ${cfg.root}).`);
-    const [sources, messages] = await git
+    const [sources, messages, history] = await git
         .resolveCommit(ref)
-        .then(({ hash }) => Promise.all([git.sourcesAt(hash, cfg.sources), commitMessagesSince(cfg.root, hash)]))
+        .then(({ hash }) =>
+            Promise.all([git.sourcesAt(hash, cfg.sources), commitMessagesSince(cfg.root, hash), includeHistory ? commitMessagesAt(cfg.root, hash) : []]),
+        )
         .catch((error: unknown) => {
             if (error instanceof UnknownRevisionError) throw new QuestionBaselineError(`Unknown Git revision '${ref}'.`);
             const message = error instanceof Error ? error.message : String(error);
@@ -79,7 +83,7 @@ export async function questionBaseline(cfg: ResolvedConfig, ref: string) {
     if (!analysis.model || analysis.diagnostics.some(({ code }) => code === 'SYNTAX')) {
         throw new QuestionBaselineError(`The model at '${ref}' has syntax errors and cannot be compared.`);
     }
-    return { ...analysis, model: analysis.model, ...readDecisions(messages) };
+    return { ...analysis, model: analysis.model, ...readDecisions(messages), earlierDecisions: readDecisions(history).decisions };
 }
 
 type QuestionModel = Pick<DomainAnalysis, 'documents' | 'resolveFile' | 'sourceModel'> & { model: DomainModel };
@@ -129,7 +133,7 @@ function declarationTexts({ documents, resolveFile, sourceModel }: QuestionModel
 export const questionKey = ({ policy, event, aggregate, command, after }: PolicyQuestion) => JSON.stringify([policy, event, aggregate, command, after]);
 
 type Change = 'new' | 'touched' | 'answer-added' | 'answer-changed' | 'reopened';
-interface TouchReason {
+export interface TouchReason {
     kind: 'policy' | 'target' | 'emitter' | 'initiator';
     name: string;
     commands?: string[];
@@ -142,80 +146,109 @@ export interface GoneQuestion {
 
 export function compareQuestions(current: QuestionModel, baseline: QuestionModel, questions: PolicyQuestion[]) {
     const previous = policyQuestions(baseline.model);
+    const previousTopicIds = new Set(previous.flatMap(({ topics }) => topics.map(({ id }) => id)));
+    const currentTopicIds = new Set(questions.flatMap(({ topics }) => topics.map(({ id }) => id)));
     const previousByKey = new Map(previous.map((question) => [questionKey(question), question]));
     const currentByKey = new Map(questions.map((question) => [questionKey(question), question]));
     const beforeTexts = declarationTexts(baseline);
     const afterTexts = declarationTexts(current);
     const declarationChanged = (id: string) => beforeTexts.get(id) !== afterTexts.get(id);
 
-    const changed: ReportQuestion[] = questions.flatMap((question): ReportQuestion[] => {
-        const before = previousByKey.get(questionKey(question));
-        if (!before) return [{ ...question, change: 'new' }];
-        if (!before.answer && question.answer) return [{ ...question, change: 'answer-added' }];
-        if (before.answer && !question.answer) return [{ ...question, change: 'reopened', previousAnswer: before.answer }];
-        if (JSON.stringify(before.answer) !== JSON.stringify(question.answer)) {
-            return [{ ...question, change: 'answer-changed', previousAnswer: before.answer }];
-        }
-        const { aggregate, command, after, policy } = question;
-        const touchedBy: TouchReason[] = [];
-        const policies = new Set([policy, ...question.initiatorPolicies, ...before.initiatorPolicies]);
-        for (const name of policies) if (declarationChanged(name)) touchedBy.push({ kind: 'policy', name });
-
-        const recordAggregate = (kind: 'target' | 'emitter' | 'initiator', name: string, commands: Iterable<string>) => {
-            if (!declarationChanged(name)) return;
-            const changedCommands = [...commands].filter((command) => declarationChanged(commandId(name, command)));
-            touchedBy.push({ kind, name, ...(changedCommands.length && { commands: changedCommands }) });
-        };
-        recordAggregate('target', aggregate, [command, after]);
-        const emitters = new Map<string, Set<string>>();
-        for (const { aggregate, command } of [...before.emittedBy, ...question.emittedBy]) {
-            const commands = emitters.get(aggregate) ?? new Set<string>();
-            commands.add(command);
-            emitters.set(aggregate, commands);
-        }
-        for (const [name, commands] of emitters) recordAggregate('emitter', name, commands);
-        for (const { aggregate: name, command } of [question.initiator, before.initiator]) {
-            if (name !== aggregate && !emitters.has(name) && !touchedBy.some((reason) => reason.name === name)) {
-                recordAggregate('initiator', name, [command]);
-            }
-        }
-        if (
-            !touchedBy.length &&
-            (JSON.stringify(before.topics.map(({ id }) => id).sort()) !== JSON.stringify(question.topics.map(({ id }) => id).sort()) ||
-                JSON.stringify([...before.runByPolicies].sort()) !== JSON.stringify([...question.runByPolicies].sort()))
-        ) {
-            touchedBy.push({ kind: 'initiator', name: aggregate, commands: [after] });
-        }
-        return touchedBy.length ? [{ ...question, change: 'touched', touchedBy }] : [];
-    });
-    const gone = previous.flatMap((question): GoneQuestion[] => {
-        const now = currentByKey.get(questionKey(question));
-        if (!now) return [{ question, reason: 'model-changed' }];
-        return [];
-    });
+    type Topic = PolicyQuestion['topics'][number];
+    const touches = new Map<string, Map<string, TouchReason>>();
     const topicIds = new Set<string>();
-    const includeTopics = (question: PolicyQuestion | undefined) => {
-        for (const { id } of question?.topics ?? []) topicIds.add(id);
-    };
-    for (const question of changed) {
-        includeTopics(question);
-        includeTopics(previousByKey.get(questionKey(question)));
-    }
-    for (const { question } of gone) includeTopics(question);
     const topicChanges = new Map<string, { from: string; to: string }>();
-    for (const question of questions) {
-        const before = previousByKey.get(questionKey(question));
-        if (!before) continue;
-        const oldIds = before.topics.map(({ id }) => id);
-        const newIds = question.topics.map(({ id }) => id);
-        const removed = oldIds.filter((id) => !newIds.includes(id));
-        const added = newIds.filter((id) => !oldIds.includes(id));
-        if (!removed.length && !added.length) continue;
-        for (const from of removed.length ? removed : oldIds) {
-            for (const to of added.length ? added : newIds) {
-                if (from !== to) topicChanges.set(JSON.stringify([from, to]), { from, to });
+    const changed = new Map<string, ReportQuestion>();
+    const gone: GoneQuestion[] = [];
+
+    for (const key of new Set([...currentByKey.keys(), ...previousByKey.keys()])) {
+        const before = previousByKey.get(key);
+        const now = currentByKey.get(key);
+        const question = now ?? before!;
+        const { aggregate, command, after, policy } = question;
+        const oldTopics = before?.topics ?? [];
+        const newTopics = now?.topics ?? [];
+        const oldIds = new Set(oldTopics.map(({ id }) => id));
+        const newIds = new Set(newTopics.map(({ id }) => id));
+        const removed = oldTopics.filter(({ id }) => !newIds.has(id));
+        const added = newTopics.filter(({ id }) => !oldIds.has(id));
+        const oldTopicsByNewId = new Map<string, Topic[]>();
+        if (now) {
+            for (const from of removed) {
+                if (currentTopicIds.has(from.id)) continue;
+                for (const to of added.length ? added : newTopics) {
+                    if (from.id === to.id) continue;
+                    topicChanges.set(JSON.stringify([from.id, to.id]), { from: from.id, to: to.id });
+                    const sources = oldTopicsByNewId.get(to.id) ?? [];
+                    sources.push(from);
+                    oldTopicsByNewId.set(to.id, sources);
+                }
             }
         }
+
+        const policyReasons: TouchReason[] = [];
+        for (const name of new Set([policy, ...question.initiatorPolicies, ...(before?.initiatorPolicies ?? [])])) {
+            if (declarationChanged(name)) policyReasons.push({ kind: 'policy', name });
+        }
+
+        function aggregateReasons(kind: 'target' | 'emitter' | 'initiator', refs: PolicyQuestion['initiator'][]): TouchReason[] {
+            const byAggregate = new Map<string, Set<string>>();
+            for (const { aggregate, command } of refs) {
+                const commands = byAggregate.get(aggregate) ?? new Set<string>();
+                commands.add(command);
+                byAggregate.set(aggregate, commands);
+            }
+            return [...byAggregate].flatMap<TouchReason>(([name, commands]) => {
+                const changedCommands = [...commands].filter((command) => declarationChanged(commandId(name, command)));
+                if (changedCommands.length) return [{ kind, name, commands: changedCommands }];
+                return kind !== 'initiator' && declarationChanged(name) ? [{ kind, name }] : [];
+            });
+        }
+
+        const targets = aggregateReasons('target', [
+            { aggregate, command },
+            { aggregate, command: after },
+        ]);
+        const initiators = aggregateReasons('initiator', [question.initiator, ...(before ? [before.initiator] : [])]);
+        const allReasons = new Map<string, TouchReason>();
+        const sameAnswer = JSON.stringify(before?.answer) === JSON.stringify(now?.answer);
+        for (const topic of [...newTopics, ...removed]) {
+            const relatedEmitters = [topic, ...oldTopics.filter(({ id }) => id === topic.id), ...(oldTopicsByNewId.get(topic.id) ?? [])].flatMap(
+                ({ emitter }) => (emitter ? [emitter] : []),
+            );
+            const emitters = aggregateReasons('emitter', relatedEmitters);
+            // Every emitting aggregate can affect the scenario. Only this topic's emitting command makes its touch strong.
+            for (const name of new Set([...(before?.emittedBy ?? []), ...(now?.emittedBy ?? [])].map(({ aggregate }) => aggregate))) {
+                if (declarationChanged(name) && !emitters.some((reason) => reason.name === name)) emitters.push({ kind: 'emitter', name });
+            }
+            const reasons = [
+                ...policyReasons,
+                ...targets,
+                ...emitters,
+                ...initiators.filter(({ name, commands }) =>
+                    commands?.some((command) => ![...targets, ...emitters].some((r) => r.name === name && r.commands?.includes(command))),
+                ),
+            ];
+            if (reasons.length || !sameAnswer || !oldIds.has(topic.id) || !newIds.has(topic.id)) {
+                topicIds.add(topic.id);
+                const topicReasons = touches.get(topic.id) ?? new Map<string, TouchReason>();
+                for (const reason of reasons) {
+                    const reasonKey = JSON.stringify(reason);
+                    topicReasons.set(reasonKey, reason);
+                    allReasons.set(reasonKey, reason);
+                }
+                touches.set(topic.id, topicReasons);
+            }
+        }
+
+        if (!now) gone.push({ question, reason: 'model-changed' });
+        else if (!before) changed.set(key, { ...now, change: 'new' });
+        else if (!sameAnswer) {
+            const change = !before.answer ? 'answer-added' : !now.answer ? 'reopened' : 'answer-changed';
+            changed.set(key, { ...now, change, ...(before.answer && { previousAnswer: before.answer }) });
+        } else if (allReasons.size || removed.length || added.length) {
+            changed.set(key, { ...now, change: 'touched', ...(allReasons.size && { touchedBy: [...allReasons.values()] }) });
+        }
     }
-    return { changed, gone, topicIds, topicChanges: [...topicChanges.values()] };
+    return { changed, gone, topicIds, previousTopicIds, touches, topicChanges: [...topicChanges.values()] };
 }

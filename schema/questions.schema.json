@@ -17,7 +17,7 @@
       "required": ["questions", "totals"],
       "properties": {
         "questions": {
-          "description": "Scenarios grouped by topic, open topics first. A scenario with multiple emitters appears once per applicable topic. --open omits fully answered topics unless they have a new or revised answer without a recorded decision.",
+          "description": "Scenarios grouped by topic. With --base, introduced topics come before strongly and then weakly affected existing topics. Open topics come first within each group. A scenario with multiple emitters appears once per applicable topic. --open omits fully answered topics unless they have a new or revised answer without a recorded decision.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/question"
@@ -106,12 +106,15 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["topic", "commit", "answer"],
+            "required": ["topic", "commit", "asked", "answer"],
             "properties": {
               "topic": {
                 "type": "string"
               },
               "commit": {
+                "type": "string"
+              },
+              "asked": {
                 "type": "string"
               },
               "answer": {
@@ -126,7 +129,7 @@
         },
         "topicChanges": {
           "type": "array",
-          "description": "Pairs of topic IDs from the base and current model that share a finding.",
+          "description": "Pairs of disappeared and current topic IDs that share a finding.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -166,7 +169,6 @@
               },
               "questions": {
                 "type": "array",
-                "minItems": 2,
                 "maxItems": 2,
                 "items": {
                   "type": "string"
@@ -178,6 +180,22 @@
                   "type": "string"
                 }
               },
+              "confirmation": {
+                "type": "object",
+                "description": "Confirm an existing model answer after a strong touch. The sheet supplies the current questions when a recorded decision is unavailable.",
+                "additionalProperties": false,
+                "properties": {
+                  "asked": {
+                    "type": "string",
+                    "description": "The verbatim recorded Asked from the base or its history, when found."
+                  },
+                  "answer": {
+                    "type": "string",
+                    "description": "The verbatim recorded Answer from the base or its history, when found."
+                  }
+                },
+                "dependencies": { "asked": ["answer"], "answer": ["asked"] }
+              },
               "direct": {
                 "type": "array",
                 "items": {
@@ -185,7 +203,10 @@
                 },
                 "description": "Commands with a direct route in addition to their traced route."
               }
-            }
+            },
+            "if": { "required": ["confirmation"], "properties": { "confirmation": { "required": ["asked"] } } },
+            "then": { "properties": { "questions": { "maxItems": 0 } } },
+            "else": { "properties": { "questions": { "minItems": 2 } } }
           }
         },
         "confirm": {
@@ -221,6 +242,26 @@
         },
         "label": {
           "type": "string"
+        },
+        "scope": {
+          "enum": ["introduced", "existing"],
+          "description": "With --base, a topic is existing if its ID existed at the base or topicChanges links it to a previous ID."
+        },
+        "renamedFrom": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "affected": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tier", "reasons"],
+          "properties": {
+            "tier": { "enum": ["strong", "weak"] },
+            "reasons": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/question/properties/touchedBy/items" }
+            }
+          }
         },
         "related": {
           "type": "array",

@@ -48,7 +48,7 @@ import {
     TunnelError,
 } from './ports.js';
 import { checkSvgOptions, exportSvg, SvgExportError, type SvgExportOptions } from './export-svg.js';
-import { questionReport, questionSheet, questionText, sheetText, type QuestionOptions } from './questions.js';
+import { questionReport, questionSheet, questionText, scopedQuestionBlockers, sheetText, type QuestionOptions } from './questions.js';
 import { isModelSource, questionBaseline, QuestionBaselineError } from './question-baseline.js';
 import { lookup, showJson, showText } from './show.js';
 import { showTypeScript, showTypeScriptText } from './show-typescript.js';
@@ -1417,25 +1417,25 @@ Examples:
         .option('--ask', 'print questions and proposals for the person making the decisions')
         .addOption(new Option('--lang <lang>', 'language of the questions and ask sheet (default: en)').choices(['ja', 'en']))
         .option('--base <ref>', 'review changed topics and recorded decisions against a Git revision')
-        .option('--fail-on-open', 'exit 1 if the report has open scenarios in scope after applying --base')
+        .option('--fail-on-open', 'exit 1 for open topics or, with --base, added or changed answers without a recorded decision')
         .option('--json', 'print one JSON document')
         .addHelpText(
             'after',
-            '\nFindings are grouped by topic. See `dt guide questions` for how to ask and record decisions.\nExit codes: 0 on success, 1 for open scenarios with --fail-on-open, 2 for errors.',
+            '\nFindings are grouped by topic. See `dt guide questions` for how to ask and record decisions.\nExit codes: 0 on success, 1 for unresolved topics with --fail-on-open, 2 for errors.',
         )
         .action(async (options: QuestionOptions) => {
             try {
                 const cfg = await config();
-                const baseline = options.base === undefined ? undefined : await questionBaseline(cfg, options.base);
+                const baseline = options.base === undefined ? undefined : await questionBaseline(cfg, options.base, options.ask);
                 const { analysis, model, errors } = await analyzeModel(cfg, baseline !== undefined);
                 if (analysis.diagnostics.some(({ code }) => code === 'SYNTAX')) {
                     throw new CliError('The model has syntax errors; run `dt check` and fix them first.');
                 }
                 const report = questionReport({ ...analysis, model }, options, baseline);
                 if (options.ask) {
-                    const sheet = questionSheet(model, report, options.lang);
+                    const sheet = questionSheet(model, report, options.lang, baseline?.earlierDecisions);
                     if (options.json) io.out(JSON.stringify(sheet, null, 2));
-                    else for (const line of sheetText(sheet, options.lang)) io.out(line);
+                    else for (const line of sheetText(model, sheet, options, report.questions)) io.out(line);
                 } else if (options.json) {
                     io.out(JSON.stringify(report, null, 2));
                 } else {
@@ -1443,7 +1443,14 @@ Examples:
                 }
                 for (const warning of baseline?.warnings ?? []) io.err(warning);
                 if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
-                if (options.failOnOpen && report.totals.open) exitCode = 1;
+                if (options.failOnOpen) {
+                    const blockers = baseline ? scopedQuestionBlockers(report, options.lang) : [];
+                    if (blockers.length) {
+                        io.err('Blocking topics (--fail-on-open):');
+                        for (const blocker of blockers) io.err(blocker);
+                    }
+                    if (report.totals.open || blockers.length) exitCode = 1;
+                }
             } catch (error) {
                 if (error instanceof QuestionBaselineError || error instanceof CliError || (error instanceof Error && errorCode(error))) {
                     throw new CliError(error.message, 2);
