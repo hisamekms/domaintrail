@@ -76,6 +76,7 @@ export {
     type OutcomePatternModel,
     type OutcomeModel,
     type PolicyElement,
+    type PolicyAnswerModel,
     type PolicyModel,
     type PrimitiveName,
     type QualifiedName,
@@ -197,3 +198,5 @@ export { DomainModule } from './infrastructure/syntax/domain-module.js';
 export { docComment, LabelResolver } from './infrastructure/syntax/labels.js';
 export { ModelIndex } from './infrastructure/syntax/model-index.js';
 export { elementIdOf } from './infrastructure/syntax/element-id.js';
+
+export { policyQuestions, type PolicyQuestion } from './domain/rules/policy-questions.js';

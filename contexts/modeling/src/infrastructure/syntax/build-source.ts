@@ -35,6 +35,8 @@ import {
     isNullLiteral,
     isOwnsField,
     isPolicy,
+    isPolicyAccept,
+    isPolicyCompensate,
     isPrimitiveDecl,
     isQuantifierExpr,
     isRangeExpr,
@@ -473,6 +475,15 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
                 event: ref<src.EventDecl>(el, 'event', el.event),
                 aggregate: ref<src.AggregateDecl>(el, 'aggregate', el.aggregate),
                 command: ref<src.CommandDecl>(el, 'command', el.command),
+                answers: el.answers.map((answer) => {
+                    const { command, resolution } = answer;
+                    return {
+                        command: ref<src.CommandDecl>(answer, 'command', command),
+                        resolution: isPolicyCompensate(resolution)
+                            ? { kind: 'compensate', policy: ref<src.PolicyDecl>(resolution, 'policy', resolution.policy) }
+                            : { kind: isPolicyAccept(resolution) ? 'accept' : 'prevent', reason: resolution.reason, at: site(resolution, 'reason') },
+                    };
+                }),
             };
         if (isEventDecl(el)) return { ...base, kind: 'event', ...fieldSets(), persistent: el.persistent, members: el.members.map((f: Field) => field(f)) };
         if (isErrorDecl(el)) return { ...base, kind: 'error', ...fieldSets(), members: el.members.map((f: Field) => field(f)) };

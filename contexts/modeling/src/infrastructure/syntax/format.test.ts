@@ -54,6 +54,38 @@ function scramble(text: string): string {
 }
 
 describe('formatDomain', () => {
+    test('indents policy answers relative to a wrapped when clause', () => {
+        const name = `Cancel${'Pending'.repeat(12)}Shipment`;
+        const formatted = formatDomain(
+            `context Dispatch { policy ${name} when Ordering.OrderCancelled -> Shipment.cancel {after dispatch: accept "Returns handles it"} }`,
+        );
+        expect(formatted).toBe(`context Dispatch {
+  policy ${name}
+    when Ordering.OrderCancelled -> Shipment.cancel {
+      after dispatch: accept "Returns handles it"
+    }
+}
+`);
+        expect(formatDomain(formatted)).toBe(formatted);
+    });
+
+    test('drops empty policy body braces and keeps bodies containing comments', () => {
+        const formatted = formatDomain(`context Dispatch {
+  policy A when E -> Shipment.cancel {}
+  policy B when E -> Shipment.cancel {
+    // Pending decision.
+  }
+}`);
+        expect(formatted).toBe(`context Dispatch {
+  policy A when E -> Shipment.cancel
+  policy B when E -> Shipment.cancel {
+    // Pending decision.
+  }
+}
+`);
+        expect(formatDomain(formatted)).toBe(formatted);
+    });
+
     test('keeps spaces around conditional operators in every expression context', () => {
         const input = `context T {
   id ItemId: UUID

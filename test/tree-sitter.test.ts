@@ -65,6 +65,18 @@ describe('tree-sitter grammar', () => {
         expect(problems('context A { aggregate G { command c() -> } }')).not.toEqual([]);
     });
 
+    test('parses policy answer keywords in identifier positions', () => {
+        expect(
+            problems(`context after {
+              function accept(s: Decimal(1)): Decimal(1) { s }
+              function call(s: Decimal(1)): Decimal(1) { accept(s) }
+              enum prevent { compensate }
+              union compensate { accept { amount: Int } after }
+              value View { item: after.compensate kind: prevent }
+            }`),
+        ).toEqual([]);
+    });
+
     test('parses kinds, named outcomes, readonly fields and external checks', () => {
         const source = `context Delivery {
           error Unavailable
@@ -92,7 +104,10 @@ describe('tree-sitter grammar', () => {
         const langium = await readFile(path.join(ROOT, 'contexts', 'modeling', 'src', 'infrastructure', 'syntax', 'domain.langium'), 'utf8');
         const grammar = await readFile(path.join(GRAMMAR_DIR, 'grammar.js'), 'utf8');
         const quoted = (s: string) => [...s.matchAll(/'([^']+)'/g)].map((m) => m[1]).sort();
-        expect(quoted(/FEATURE_KEYWORDS = \[([^\]]*)\]/.exec(grammar)![1])).toEqual(quoted(/FeatureName returns string:([^;]*);/.exec(langium)![1]));
+        const featureNames = quoted(/FeatureName returns string:([^;]*);/.exec(langium)![1]);
+        const identifierKeywords = quoted(/Identifier returns string:([^;]*);/.exec(langium)![1]);
+        expect(quoted(/FEATURE_KEYWORDS = \[([^\]]*)\]/.exec(grammar)![1])).toEqual(featureNames);
+        expect(quoted(/IDENTIFIER_KEYWORDS = \[([^\]]*)\]/.exec(grammar)![1])).toEqual(identifierKeywords);
         expect(quoted(/VALUE_KEYWORDS = \[([^\]]*)\]/.exec(grammar)![1])).toEqual(quoted(/ValueName returns string:([^;]*);/.exec(langium)![1]));
         expect(quoted(/primitive_type: \(_\) => choice\(([^)]*)\)/.exec(grammar)![1])).toEqual(
             quoted(/PrimitiveType returns string:([^;]*);/.exec(langium)![1]),

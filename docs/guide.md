@@ -92,6 +92,8 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `errors E` — errors it may return besides those of `else`; on an error it emits no event.
 - `verified V of T for C? errors E` — evidence of a check outside the aggregate, as a parameter (`dt guide verified`).
 - `policy P when E -> A.c` — when event `E` happens, command `A.c` eventually runs (`dt guide reactions`).
+  Run `dt questions` and answer with `after K: accept "reason"`, `after K: prevent "reason"`, or
+  `after K: compensate by Context.Policy` in the policy body (`dt guide questions`).
 
 **The commands:**
 
@@ -107,6 +109,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `dt check` — check model, stormings, journey and file knowledge (`--format json` for JSON). `--no-knowledge` skips knowledge;
   `--scope dtes` reports only stormings, reads `.dt` for refs, skips journey/knowledge and fails if `.dt` cannot parse. Combining flags adds nothing.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
+- `dt questions` — unanswered questions about policy command ordering.
 - `dt show <name>` — one element, command or state resolved, with who uses it; read it instead of the `.dt` files.
 - `dt lsp` — language server over stdio: the diagnostics of `dt check`, definitions, references, hover, rename.
 - `dt knowledge` — list, show and manage items (`dt guide knowledge`); `dt mcp` — read-only knowledge over stdio (`dt guide mcp`).
@@ -1641,8 +1644,8 @@ context Billing {
 
 - `policy Name "label" when Event -> Aggregate.command`. The aggregate is one of the policy's own context, named
   without its context; the event may be of any context (`Sales.OrderConfirmed`). A shared context has no policies.
-- **Only the reaction.** How the command's arguments come from the event, conditions, compensation and ordering are not
-  part of the DSL; your code computes the arguments (below).
+- **Reaction and its answers.** A policy can answer [ordering questions](#policy-ordering-questions) about rejected
+  commands. Your application computes the command's arguments, arranges delivery and implements the answers.
 - **"Eventually", by any mechanism.** The rule holds whether the command runs in the same use case, through an event
   bus, from a queue or by a nightly batch. Nothing in the generated code chooses or forces a mechanism.
 - Declaring a reaction is optional. Declare the ones across contexts at least: they are the dependencies of the
@@ -1707,6 +1710,80 @@ export function billingPolicies({ loadOrder, newInvoiceId }: PolicyDeps): Billin
     };
 }
 ```
+
+<!-- topic: questions -->
+### Policy ordering questions
+
+An event can happen before its policy delivers the target command. If another command on the same aggregate
+can move it from a state the target command accepts to one it rejects, `dt questions` asks what should happen.
+It lists one question per policy and competing command, with all such state pairs and any policies that run the
+competing command. An application can also run that command directly.
+
+In a policy body, `after K:` means “if command K ran first and the policy's command is rejected.”
+
+- Use `accept "reason"` when the rejection is an acceptable business outcome.
+- Use `prevent "reason"` when K cannot run in that window. State what prevents it.
+- Use `compensate by PolicyName` when another policy makes up for the rejection. Name it directly in the same
+  context or use `Context.PolicyName` for another context. The check only verifies that you named another
+  existing policy. The modeller determines how that policy relates to K and makes up for the rejection.
+
+```dt
+// dispatch/policies.dt
+context Ordering {
+  event OrderCancelled
+}
+
+context Dispatch {
+  id ShipmentId: UUID
+  event ShipmentDiverted {
+    shipmentId: ShipmentId
+  }
+  aggregate Shipment {
+    id: ShipmentId
+    state Requested
+    state Dispatched
+    state Lost
+    state Diverted
+    state Cancelled
+    create command request(id: ShipmentId)
+      -> Requested
+      changes id = id
+    command dispatch() Requested -> Dispatched
+    command markLost() Requested -> Lost
+    command divert()
+      Requested -> Diverted
+      emits ShipmentDiverted
+    command cancel() Requested -> Cancelled
+  }
+  policy CancelShipmentOnOrderCancelled when Ordering.OrderCancelled -> Shipment.cancel {
+    after dispatch: accept "Dispatched shipments go through returns"
+    after markLost: prevent "The carrier cannot report a loss while cancellation is pending"
+    after divert: compensate by Returns.RecoverDivertedShipment
+  }
+}
+
+context Returns {
+  id RecoveryId: UUID
+  aggregate Recovery {
+    id: RecoveryId
+    create command open(id: RecoveryId) changes id = id
+  }
+  policy RecoverDivertedShipment when Dispatch.ShipmentDiverted -> Recovery.open
+}
+```
+
+M033 checks that K names a command on the target aggregate. M034 checks that each K has at most one answer.
+M035 checks that compensation names another policy, and M036 requires a non-empty reason. M037 warns when a model
+change leaves an answer without a question. Generated TypeScript records the answers in the handler type's doc comment.
+
+The analysis compares transitions and named outcomes separately for each kind where both commands exist.
+Each reported pair identifies its kind when the aggregate has kinds. The analysis does not evaluate
+`requires`, correlate which aggregate instance each command acts on, or check wrong results when both commands succeed.
+Duplicate delivery of the policy's own command is a delivery concern and is excluded.
+
+Run `dt questions` for unanswered questions. Add `--all` to include answers and `--json` for structured output.
+The JSON format is defined by `schema/questions.schema.json` in the package.
+Unanswered questions do not appear in `dt check` and do not affect the listing's exit code.
 
 <!-- topic: modeling-practice -->
 ### Modeling with DomainTrail
@@ -4146,8 +4223,13 @@ storming](#diagnostics-of-a-storming).
 | M028 | lifecycle declarations: a kind (or, without kinds, the aggregate with named outcomes) has an initial state, outcomes have valid sources and targets and change the fields of their kind, outcome names are unique, and choice and external-check annotations are well formed |
 | M029 | unexpressed decisions in `select`, `requires` or `invariant`, and shorthand transitions with several distinct targets for one input during generation |
 | M030 | the kinds of an aggregate (ADR 0037): a common command has its behaviour in itself or in an `on` case of every kind, never both; an `on` case names a common command that is not a factory; the create commands are the kinds', one per kind; no field is named `kind`; with states, commands name their outcomes; no field of an aggregate and no parameter of its commands is named `this` or `emitted` |
-| M032 | a function's body has its declared type; a call names a function of its context or of a shared context, with arguments of the parameters' types (for an aggregate parameter, that aggregate itself: `this`, `before`, `after` or such a parameter); an aggregate parameter is one aggregate of the function's context, and no function returns an aggregate; no function calls itself, directly or through others |
 | M031 | (warning) kinds that declare nothing (a readonly enum field); `on` cases of a common command that are alike in every kind (a common behaviour); a field every kind declares with the same type (a common field); a state no kind reaches; optional fields an aggregate without kinds requires only for some values of an enum field (the fields of kinds) |
+| M032 | a function's body has its declared type; a call names a function of its context or of a shared context, with arguments of the parameters' types (for an aggregate parameter, that aggregate itself: `this`, `before`, `after` or such a parameter); an aggregate parameter is one aggregate of the function's context, and no function returns an aggregate; no function calls itself, directly or through others |
+| M033 | `after` names a command of the policy's target aggregate |
+| M034 | a policy gives at most one answer per competing command |
+| M035 | `compensate by` names another existing policy |
+| M036 | `accept` and `prevent` give a non-empty reason |
+| M037 | warning when an answer no longer matches a policy ordering question |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |

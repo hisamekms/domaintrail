@@ -36,6 +36,8 @@ import {
     isInvariant,
     isOwnsField,
     isPolicy,
+    isPolicyAccept,
+    isPolicyCompensate,
     isPrimitiveDecl,
     isReferenceField,
     isUnionDecl,
@@ -197,7 +199,17 @@ export function buildModel(index: ModelIndex, fileOf: FileResolver): DomainModel
                     ...head,
                     kind: 'policy',
                     ...common,
-                    policy: { event: refName(el.event), aggregate: refName(el.aggregate), command: el.command.$refText },
+                    policy: {
+                        event: refName(el.event),
+                        aggregate: refName(el.aggregate),
+                        command: el.command.$refText,
+                        answers: el.answers.map(({ command, resolution }) => ({
+                            command: command.$refText,
+                            resolution: isPolicyCompensate(resolution)
+                                ? { kind: 'compensate', policy: refName(resolution.policy) }
+                                : { kind: isPolicyAccept(resolution) ? 'accept' : 'prevent', reason: resolution.reason },
+                        })),
+                    },
                 };
             }
             if (isFieldSet(el)) return { ...head, kind: 'fieldSet', ...common, fields: fieldsOf(el.members).map(field) };

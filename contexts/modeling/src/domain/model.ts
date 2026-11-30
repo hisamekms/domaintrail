@@ -31,6 +31,7 @@ export type {
     LabelSource,
     OutcomePatternModel,
     OutcomeModel,
+    PolicyAnswerModel,
     PolicyModel,
     PrimitiveName,
     QualifiedName,

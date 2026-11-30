@@ -23,6 +23,7 @@ import {
     isNameRef,
     isNullLiteral,
     isPolicy,
+    isPolicyAnswer,
     isPrimitiveDecl,
     isUnionDecl,
     isValueObject,
@@ -45,7 +46,7 @@ export interface ParsedDomain {
     /** The documents, in the order of the sources. */
     documents: DomainDocument[];
     index: ModelIndex;
-    /** The diagnostics of the syntax (SYNTAX) and of the links (M001, M006, M007, M016, M023), in the order found. */
+    /** The diagnostics of the syntax (SYNTAX) and of the links (M001, M006, M007, M016, M023, M033, M035), in the order found. */
     diagnostics: Diagnostic[];
     /** True when every `.dt` file parsed without lexer/parser errors. */
     syntaxOk: boolean;
@@ -104,7 +105,9 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
             const property = data?.property ?? '';
             const node = isLink ? nodeAt(doc, d.range.start.line, d.range.start.character) : undefined;
             const policy = node && AstUtils.getContainerOfType(node, isPolicy);
-            const link = policy ? policyLink(index, policy, property, data?.refText ?? '') : undefined;
+            const answer = node && AstUtils.getContainerOfType(node, isPolicyAnswer);
+            const answerLink = answer && policy && policyAnswerLink(index, policy, property, data?.refText ?? '');
+            const link = answer ? answerLink : policy ? policyLink(index, policy, property, data?.refText ?? '') : undefined;
             if (link === null) continue;
             const hint = link ? link.hint : node && linkHint(index, node, property, data?.refText ?? '');
             diagnostics.push({
@@ -112,7 +115,7 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                 start: { line: d.range.start.line + 1, column: d.range.start.character + 1 },
                 end: { line: d.range.end.line + 1, column: d.range.end.character + 1 },
                 severity: d.severity === 2 ? 'warning' : 'error',
-                code: link ? 'M023' : isLink ? (LINK_RULES[property] ?? 'M001') : 'SYNTAX',
+                code: answerLink ? answerLink.code : link ? 'M023' : isLink ? (LINK_RULES[property] ?? 'M001') : 'SYNTAX',
                 message: link
                     ? link.message
                     : isLink
@@ -305,6 +308,29 @@ function policyLink(index: ModelIndex, policy: Policy, property: string, refText
     return {
         message: `Policy '${policy.name}' runs '${policy.aggregate.$refText}.${refText}', but '${policy.aggregate.$refText}' has no command '${refText}'.`,
         hint: suggestFrom(refText, commands, `a command of '${policy.aggregate.$refText}'`),
+    };
+}
+
+function policyAnswerLink(index: ModelIndex, policy: Policy, property: string, name: string): { code: ModelingRuleId; message: string; hint: string } | null {
+    if (property === 'command') {
+        const aggregate = policy.aggregate.ref;
+        if (!aggregate) return null; // already reported on the policy header
+        const commands = commandsOf(aggregate).map((command) => command.name);
+        return {
+            code: 'M033',
+            message: `After '${name}' in policy '${policy.name}' must name a command of '${aggregate.name}'.`,
+            hint: commands.length ? `commands of '${aggregate.name}': ${commands.join(', ')}` : `'${aggregate.name}' declares no commands`,
+        };
+    }
+    const context = name.includes('.') ? name.split('.')[0] : policy.$container.name;
+    const policies = index.elements
+        .filter(isPolicy)
+        .filter((p) => p.$container.name === context)
+        .map((p) => p.name);
+    return {
+        code: 'M035',
+        message: `Compensation policy '${name}' does not exist.`,
+        hint: policies.length ? `policies of '${context}': ${policies.join(', ')}` : `'${context}' declares no policies`,
     };
 }
 
