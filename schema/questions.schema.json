@@ -2,88 +2,268 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://domaintrail.dev/schema/questions.schema.json",
   "title": "DomainTrail policy questions (dt questions --json)",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["questions", "totals"],
-  "properties": {
-    "questions": {
-      "description": "Current scenarios in scope, open first. --open omits answered scenarios.",
-      "type": "array",
-      "items": {
-        "$ref": "#/definitions/question"
-      }
+  "oneOf": [
+    {
+      "$ref": "#/definitions/report"
     },
-    "totals": {
-      "description": "Counts of distinct current scenarios and their policies in scope, including answered scenarios hidden by --open. Gone scenarios are excluded.",
+    {
+      "$ref": "#/definitions/sheet"
+    }
+  ],
+  "definitions": {
+    "report": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["policies", "open", "answered", "answers", "untouchedOpen"],
+      "required": ["questions", "totals"],
       "properties": {
-        "policies": {
-          "type": "integer",
-          "minimum": 0
+        "questions": {
+          "description": "Scenarios grouped by topic, open topics first. A scenario with multiple emitters appears once per applicable topic. --open omits fully answered topics unless they have a new or revised answer without a recorded decision.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/question"
+          }
         },
-        "answered": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "open": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "answers": {
+        "totals": {
+          "description": "Counts of topics and distinct current scenarios in scope, including fully answered topics hidden by --open.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["accept", "prevent", "compensate"],
+          "required": ["topics", "openTopics", "answeredTopics", "scenarios", "open", "answered", "answers", "untouchedOpen"],
           "properties": {
-            "accept": {
+            "topics": {
               "type": "integer",
               "minimum": 0
             },
-            "prevent": {
+            "openTopics": {
               "type": "integer",
               "minimum": 0
             },
-            "compensate": {
+            "answeredTopics": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "scenarios": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "answered": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "open": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "answers": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["accept", "prevent", "compensate"],
+              "properties": {
+                "accept": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "prevent": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "compensate": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "untouchedOpen": {
+              "description": "Open scenarios outside the topics selected by --base. Zero without --base.",
               "type": "integer",
               "minimum": 0
             }
           }
         },
-        "untouchedOpen": {
-          "description": "Open scenarios excluded by --base because they were unchanged. Zero without --base.",
-          "type": "integer",
-          "minimum": 0
+        "gone": {
+          "type": "array",
+          "description": "Baseline scenarios removed by model changes. --open omits scenarios that were answered at the base.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question", "reason"],
+            "properties": {
+              "question": {
+                "$ref": "#/definitions/question"
+              },
+              "reason": {
+                "const": "model-changed"
+              }
+            }
+          }
+        },
+        "base": {
+          "type": "string",
+          "description": "Git revision supplied with --base."
+        },
+        "decisions": {
+          "type": "array",
+          "description": "Complete decision groups read from commit messages in base..HEAD.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["topic", "commit", "answer"],
+            "properties": {
+              "topic": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "answer": {
+                "type": "string"
+              },
+              "unknownTopic": {
+                "const": true,
+                "description": "The recorded topic ID does not occur in the current model."
+              }
+            }
+          }
+        },
+        "topicChanges": {
+          "type": "array",
+          "description": "Pairs of topic IDs from the base and current model that share a finding.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to"],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            }
+          }
         }
+      },
+      "dependencies": {
+        "base": ["gone", "decisions", "topicChanges"],
+        "gone": ["base"],
+        "decisions": ["base"],
+        "topicChanges": ["base"]
       }
     },
-    "gone": {
-      "type": "array",
-      "description": "Baseline scenarios removed by model changes. --open omits scenarios that were answered at the base.",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["question", "reason"],
-        "properties": {
-          "question": {
-            "$ref": "#/definitions/question"
-          },
-          "reason": {
-            "const": "model-changed"
+    "sheet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["topic", "questions", "proposals"],
+            "properties": {
+              "topic": {
+                "$ref": "#/definitions/topic"
+              },
+              "questions": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "proposals": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "direct": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Commands with a direct route in addition to their traced route."
+              }
+            }
+          }
+        },
+        "confirm": {
+          "type": "array",
+          "description": "Proposals grouped by fully answered topic when no base was supplied.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["topic", "proposals"],
+            "properties": {
+              "topic": {
+                "$ref": "#/definitions/topic"
+              },
+              "proposals": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
     },
-    "base": {
-      "type": "string",
-      "description": "Git revision supplied with --base."
-    }
-  },
-  "definitions": {
+    "topic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Sorted qualified command names separated by ~. If the event has no modeled emitter, its qualified name takes the emitter position."
+        },
+        "label": {
+          "type": "string"
+        },
+        "related": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "IDs of topics where the same conflict continues across a command with several triggers."
+        }
+      }
+    },
+    "commandRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aggregate", "command"],
+      "properties": {
+        "aggregate": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        }
+      }
+    },
     "question": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["policy", "event", "aggregate", "command", "after", "pairs", "emittedBy", "runByPolicies", "file", "line", "policyLabel", "scenario", "ask"],
+      "required": [
+        "policy",
+        "event",
+        "aggregate",
+        "command",
+        "after",
+        "pairs",
+        "emittedBy",
+        "runByPolicies",
+        "file",
+        "line",
+        "policyLabel",
+        "scenario",
+        "ask",
+        "topic",
+        "initiators"
+      ],
       "properties": {
         "policy": {
           "type": "string",
@@ -187,7 +367,7 @@
             "required": ["kind", "name"],
             "properties": {
               "kind": {
-                "enum": ["policy", "target", "emitter"]
+                "enum": ["policy", "target", "emitter", "initiator"]
               },
               "name": {
                 "type": "string",
@@ -197,7 +377,9 @@
                 "description": "Local names of changed scenario commands on this aggregate, including changes to their kind on cases.",
                 "type": "array",
                 "minItems": 1,
-                "items": { "type": "string" }
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -216,15 +398,43 @@
         "ask": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["emitting", "rejected"],
+          "required": ["competingFirst", "eventFirst"],
           "properties": {
-            "emitting": {
+            "competingFirst": {
               "type": "string"
             },
-            "rejected": {
+            "eventFirst": {
               "type": "string"
             }
           }
+        },
+        "topic": {
+          "$ref": "#/definitions/topic"
+        },
+        "initiators": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["competing"],
+          "properties": {
+            "competing": {
+              "$ref": "#/definitions/commandRef"
+            },
+            "emitting": {
+              "$ref": "#/definitions/commandRef",
+              "description": "The emitting command for this topic. Omitted when the event has no modeled emitter."
+            }
+          }
+        },
+        "alsoIn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Other topic IDs sharing this finding and its model answer."
+        },
+        "unrecorded": {
+          "const": true,
+          "description": "With --base, an added or changed model answer without a recorded decision for this topic."
         }
       }
     },
@@ -258,9 +468,5 @@
         }
       ]
     }
-  },
-  "dependencies": {
-    "base": ["gone"],
-    "gone": ["base"]
   }
 }

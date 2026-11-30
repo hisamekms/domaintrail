@@ -36,8 +36,17 @@ export async function resolveCommit(root: string, ref: string): Promise<GitCommi
     } catch {
         throw new UnknownRevisionError(`Unknown revision '${ref}'`);
     }
-    const [subject = '', date = ''] = (await git(root, ['log', '-1', '--format=%s%x00%cI', hash])).trimEnd().split('\0');
+    const [subject = '', date = ''] = (await git(root, ['log', '--no-show-signature', '-1', '--format=%s%x00%cI', hash])).trimEnd().split('\0');
     return { hash, subject, date };
+}
+
+/** Full commit messages in base..HEAD. The base is a hash resolved by resolveCommit. */
+export async function commitMessagesSince(root: string, base: string): Promise<{ commit: string; message: string }[]> {
+    const output = await git(root, ['log', '--no-show-signature', '-z', '--format=%H%x00%B', `${base}..HEAD`, '--']);
+    const fields = output.split('\0');
+    const messages: { commit: string; message: string }[] = [];
+    for (let i = 0; i + 1 < fields.length; i += 2) messages.push({ commit: fields[i], message: fields[i + 1] });
+    return messages;
 }
 
 /** Branches, tags and the last `limit` commits of HEAD; empty lists outside a repository or before the first commit. */
@@ -47,7 +56,7 @@ export async function listRefs(root: string, limit = 30): Promise<GitRefs> {
     const [branches, tags, log] = await Promise.all([
         refs('refs/heads'),
         refs('refs/tags'),
-        git(root, ['log', `-${limit}`, '--format=%H%x00%h%x00%s%x00%cI', 'HEAD', '--']).then(lines, () => []),
+        git(root, ['log', '--no-show-signature', `-${limit}`, '--format=%H%x00%h%x00%s%x00%cI', 'HEAD', '--']).then(lines, () => []),
     ]);
     const commits = log.map((l) => {
         const [hash, short, subject, date] = l.split('\0');
