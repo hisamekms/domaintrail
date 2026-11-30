@@ -234,6 +234,7 @@ const declarationsOf = (model: SourceModel): SemanticDeclaration[] => {
     for (const el of model.elements) {
         add(el.id, el.kind, el.name, el.at);
         const owner = el.id;
+        if (el.kind === 'rule') for (const p of el.participants) add(parameterId(owner, p.name), 'ruleParticipant', p.name, p.at);
         // fields from field sets are fields of each element that uses them (the field set's site)
         if ('fieldSets' in el) for (const { field } of includedFields(el)) add(fieldId(owner, field.name), 'field', field.name, field.at);
         if ('members' in el) {
@@ -496,6 +497,7 @@ const expressionRoots = (model: SourceModel): { expr: Expr; id: string }[] => {
         for (const item of items) if (item.kind === 'invariant' && item.expr) roots.push({ expr: item.expr, id: invariantId(ownerId, item.name) });
     };
     for (const el of model.elements) {
+        if (el.kind === 'rule') roots.push({ id: el.id, expr: el.body });
         if (el.kind === 'id' || el.kind === 'primitive') {
             for (const inv of el.invariants) if (inv.expr) roots.push({ expr: inv.expr, id: invariantId(el.id, inv.name) });
             if (el.constraint) roots.push({ expr: el.constraint, id: invariantId(el.id, 'valid') });
@@ -716,6 +718,7 @@ export function buildSemanticIR(model: SourceModel, typed: DomainModel, facts: R
     for (const f of model.fragments.flatMap((c) => c.functions)) for (const p of f.params) declarationIds.set(p, parameterId(f.id, p.name));
     for (const el of model.elements) {
         declarationIds.set(el, el.id);
+        if (el.kind === 'rule') for (const p of el.participants) declarationIds.set(p, parameterId(el.id, p.name));
         if ('members' in el) for (const field of fieldsOf(el.members)) declarationIds.set(field, fieldId(el.id, field.name));
         if (el.kind === 'enum') for (const value of el.values) declarationIds.set(value, enumValueId(el.id, value.name));
         if (el.kind === 'aggregate') for (const state of statesOf(el)) declarationIds.set(state, state.id);
@@ -859,6 +862,7 @@ export function exprModelIndex(ir: SemanticIR, model: DomainModel): Map<ExprMode
             if (item.ensures) roots.push({ id: ensuresId(outcomeId(owner, item.name)), expr: item.ensures.expr });
         });
     for (const element of model.elements) {
+        if (element.kind === 'rule') roots.push({ id: element.id, expr: element.rule.body });
         if ('invariants' in element) invariants(element.id, element.invariants);
         if (element.kind === 'union') for (const variant of element.variants) invariants(variantId(element.id, variant.name), variant.invariants);
         if (element.kind !== 'aggregate') continue;

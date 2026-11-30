@@ -1,0 +1,115 @@
+==================
+Cross-aggregate rule forms
+==================
+
+context Billing {
+  rule Prohibited "Cannot coexist" {
+    for o: Sales.Order, i: Invoice by order
+    never (o is Closed && i is Paid | Refunded)
+  }
+  rule Entry "Cannot enter paid" {
+    for o: Sales.Order, i: Invoice? by order;
+    never (o.waived && i becomes Paid)
+  }
+  rule Lines "Cannot change lines" {
+    for o: Sales.Order, i: Invoice by order
+    never (i is Paid && o.lines changes)
+  }
+  rule Outcome "Voided when settled" {
+    for o: Sales.Order, i: Invoice by order
+    settled (!(o is Closed) || i is Voided)
+  }
+}
+
+---
+
+(source_file
+  (context
+    (identifier)
+    (rule_declaration
+      (identifier)
+      (string)
+      (rule_participant
+        (identifier)
+        (qualified_name
+          (identifier)
+          (identifier)))
+      (rule_participant
+        (identifier)
+        (qualified_name
+          (identifier))
+        (identifier))
+      (parenthesized_expression
+        (binary_expression
+          (rule_state_atom
+            (identifier)
+            (identifier))
+          (rule_state_atom
+            (identifier)
+            (identifier)
+            (identifier)))))
+    (rule_declaration
+      (identifier)
+      (string)
+      (rule_participant
+        (identifier)
+        (qualified_name
+          (identifier)
+          (identifier)))
+      (rule_participant
+        (identifier)
+        (qualified_name
+          (identifier))
+        (identifier))
+      (parenthesized_expression
+        (binary_expression
+          (member_expression
+            (identifier)
+            (identifier))
+          (rule_state_atom
+            (identifier)
+            (identifier)))))
+    (rule_declaration
+      (identifier)
+      (string)
+      (rule_participant
+        (identifier)
+        (qualified_name
+          (identifier)
+          (identifier)))
+      (rule_participant
+        (identifier)
+        (qualified_name
+          (identifier))
+        (identifier))
+      (parenthesized_expression
+        (binary_expression
+          (rule_state_atom
+            (identifier)
+            (identifier))
+          (rule_change_atom
+            (identifier)
+            (identifier)))))
+    (rule_declaration
+      (identifier)
+      (string)
+      (rule_participant
+        (identifier)
+        (qualified_name
+          (identifier)
+          (identifier)))
+      (rule_participant
+        (identifier)
+        (qualified_name
+          (identifier))
+        (identifier))
+      (parenthesized_expression
+        (binary_expression
+          (not_expression
+            (parenthesized_expression
+              (rule_state_atom
+                (identifier)
+                (identifier))))
+          (rule_state_atom
+            (identifier)
+            (identifier)))))))

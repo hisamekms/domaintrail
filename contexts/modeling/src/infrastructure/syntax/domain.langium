@@ -21,7 +21,7 @@ TermEntry:
     name=FeatureName ':' label=STRING;
 
 ContextElement:
-    IdType | PrimitiveDecl | VerifiedDecl | EnumDecl | ValueObject | UnionDecl | Entity | Aggregate | EventDecl | ErrorDecl | FieldSet | Policy;
+    IdType | PrimitiveDecl | VerifiedDecl | EnumDecl | ValueObject | UnionDecl | Entity | Aggregate | EventDecl | ErrorDecl | FieldSet | Policy | RuleDecl;
 
 // Types that may appear on the right-hand side of a field declaration.
 type TypeDecl = IdType | PrimitiveDecl | VerifiedDecl | EnumDecl | ValueObject | UnionDecl | Entity | Aggregate;
@@ -187,6 +187,17 @@ Policy:
 PolicyBinding:
     'by' (application?='application' | targetField=[BindingField:BindingName] ('=' eventField=[EventRoleField:FeatureName])? (all?='all')?);
 
+// A missing label is parsed so the rule checker can give M041.
+RuleDecl:
+    'rule' name=Identifier label=STRING? '{' 'for' participants+=RuleParticipant (',' participants+=RuleParticipant)*
+    ';'? form=('never' | 'settled') body=Expression '}';
+
+RuleParticipant:
+    name=Identifier ':' aggregate=[Aggregate:QualifiedName] optional?='?'? ('by' join=[ReferenceField:FeatureName])?;
+
+type RuleSelector = State | Kind;
+type RuleField = Field | ReferenceField | OwnsField;
+
 type BindingField = Field | ReferenceField;
 
 ErrorDecl:
@@ -251,6 +262,9 @@ Postfix infers Expression:
 
 Primary infers Expression:
     '(' Expression ')'
+    | {infer RuleStateAtom} subject=[RuleParticipant:Identifier] operator=('is' | 'becomes')
+        selectors+=[RuleSelector:Identifier] ('|' selectors+=[RuleSelector:Identifier])*
+    | {infer RuleChangeAtom} subject=[RuleParticipant:Identifier] '.' field=[RuleField:ValueName] 'changes'
     | {infer CountExpr} 'count' '(' collection=Expression ')'
     | {infer ExistsExpr} 'exists' '(' operand=Expression ')'
     | {infer LengthExpr} 'length' '(' operand=Expression ')'
@@ -298,7 +312,7 @@ FeatureName returns string:
     BindingName | 'application';
 
 BindingName returns string:
-    ID | 'from' | 'emitter' | 'id' | 'value' | 'by' | 'persistent' | 'fields' | 'with' | 'requires' | 'else' | 'when' | 'changes' | 'verified' | 'of' | 'for' | 'policy'
+    ID | 'rule' | 'never' | 'settled' | 'is' | 'becomes' | 'from' | 'emitter' | 'id' | 'value' | 'by' | 'persistent' | 'fields' | 'with' | 'requires' | 'else' | 'when' | 'changes' | 'verified' | 'of' | 'for' | 'policy'
     | 'context' | 'shared' | 'terms' | 'primitive' | 'enum' | 'union' | 'entity' | 'aggregate' | 'state' | 'owns' | 'references' | 'create'
     | 'command' | 'emits' | 'errors' | 'event' | 'error' | 'invariant'
     | 'readonly' | 'initial' | 'kind' | 'on' | 'outcome' | 'select'
@@ -315,7 +329,7 @@ QualifiedName returns string:
 
 // Contextual keywords added for correlation are identifiers outside their clauses.
 Identifier returns string:
-    ID | 'from' | 'emitter' | 'application';
+    ID | 'from' | 'emitter' | 'application' | 'rule' | 'never' | 'settled' | 'is' | 'becomes';
 
 hidden terminal WS: /\s+/;
 terminal DECIMAL returns string: /\d+\.\d+/;

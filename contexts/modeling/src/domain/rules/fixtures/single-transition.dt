@@ -1,0 +1,20 @@
+context Billing {
+  id OrderId: UUID
+  id InvoiceId: UUID
+  aggregate Order "注文" {
+    id: OrderId
+    waived: Bool "請求免除済み"
+  }
+  aggregate Invoice "請求書" {
+    id: InvoiceId
+    references order: OrderId -> Order
+    state Issued "発行済み"
+    state Paid "支払済み"
+    initial Issued
+    command pay() Issued -> Paid
+  }
+  rule NoPayment "請求を免除した注文は支払えない" {
+    for o: Order, i: Invoice by order
+    never (o.waived && i becomes Paid)
+  }
+}

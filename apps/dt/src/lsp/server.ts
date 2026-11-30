@@ -385,6 +385,8 @@ function kindOf(node: AstNode): string | undefined {
     if (ast.isEventDecl(node)) return node.persistent ? 'persistent event' : 'event';
     if (ast.isErrorDecl(node)) return 'error';
     if (ast.isPolicy(node)) return 'policy';
+    if (ast.isRuleDecl(node)) return 'rule';
+    if (ast.isRuleParticipant(node)) return 'participant';
     if (ast.isField(node)) return 'field';
     if (ast.isOwnsField(node)) return 'owns';
     if (ast.isEventRoleField(node)) return 'event role';
@@ -448,6 +450,7 @@ class DomainHoverProvider extends AstNodeHoverProvider {
             );
         }
         if (ast.isRequirement(node)) lines.push(`\`\`\`dt\n${node.expr ? `{ ${cstText(node.expr)} } ` : ''}else ${node.error?.$refText ?? ''}\n\`\`\``);
+        if (ast.isRuleDecl(node)) lines.push(`\`\`\`dt\nfor ${node.participants.map(cstText).join(', ')}\n${node.form} ${cstText(node.body)}\n\`\`\``);
         if (ast.isPolicy(node)) {
             lines.push(
                 `\`\`\`dt\nwhen ${node.event.$refText} -> ${node.aggregate.$refText}.${node.command.$refText}${node.binding ? ` ${cstText(node.binding)}` : ''}\n\`\`\``,
@@ -501,8 +504,8 @@ class DomainNodeKindProvider extends DefaultNodeKindProvider {
         if (stormingAst.isEsTimeline(node) || stormingAst.isEsGroup(node)) return SymbolKind.Array;
         if (stormingAst.isEsActor(node) || stormingAst.isEsExternal(node) || stormingAst.isEsReadModel(node)) return SymbolKind.Object;
         if (stormingAst.isEsHotspot(node)) return SymbolKind.Key;
-        if (ast.isParameter(node)) return SymbolKind.Variable;
-        if (ast.isInvariant(node) || ast.isRequirement(node)) return SymbolKind.Boolean;
+        if (ast.isParameter(node) || ast.isRuleParticipant(node)) return SymbolKind.Variable;
+        if (ast.isInvariant(node) || ast.isRequirement(node) || ast.isRuleDecl(node)) return SymbolKind.Boolean;
         return SymbolKind.Field;
     }
 
@@ -553,8 +556,8 @@ class DomainRenameProvider extends DefaultRenameProvider {
         const leaf = this.leafAt(document, position);
         if (!leaf) return undefined;
         const documents = this.services.shared.workspace.LangiumDocuments;
-        const fieldOf = (node: AstNode): node is ast.ReferenceField | ast.EventRoleField =>
-            ast.isEventRoleField(node) || (ast.isReferenceField(node) && ast.isAggregate(node.$container));
+        const fieldOf = (node: AstNode): node is ast.ReferenceField | ast.EventRoleField | ast.RuleParticipant =>
+            ast.isRuleParticipant(node) || ast.isEventRoleField(node) || (ast.isReferenceField(node) && ast.isAggregate(node.$container));
         let targets = new Set(this.targets(document, position));
         let expressionUses: ReturnType<typeof expressionReferences> | undefined;
         const domainDocuments = documents.all.filter((doc) => ast.isModel(doc.parseResult.value)).toArray();
@@ -640,6 +643,7 @@ class DomainRenameProvider extends DefaultRenameProvider {
                   .filter(
                       (target) =>
                           ast.isState(target) ||
+                          ast.isRuleParticipant(target) ||
                           ast.isCommand(target) ||
                           ast.isContext(target.$container) ||
                           ast.isEventRoleField(target) ||

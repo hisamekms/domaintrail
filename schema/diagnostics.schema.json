@@ -11,6 +11,20 @@
       "type": "array",
       "items": { "$ref": "#/definitions/diagnostic" }
     },
+    "rules": {
+      "description": "check --explain only: the declared rules and their generated readings.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "reading"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "reading": { "type": "string" }
+        }
+      }
+    },
     "summary": {
       "type": "object",
       "additionalProperties": false,

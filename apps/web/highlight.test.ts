@@ -65,3 +65,20 @@ describe('keywords as names', () => {
         ]);
     });
 });
+
+test('highlights cross-aggregate rule clauses and operators', () => {
+    const source = `rule Hold "Business label" {
+  for o: Order, i: Invoice? by order
+  never (o is Cancelled && i becomes Paid)
+}
+rule Final "Final state" {
+  for o: Order, i: Invoice by order
+  settled (!(o is Cancelled) || i is Voided)
+}`;
+    expect(
+        highlight(source)
+            .flat()
+            .filter((token) => token.kind === 'keyword')
+            .map((token) => token.text),
+    ).toEqual(['rule', 'for', 'by', 'never', 'is', 'becomes', 'rule', 'for', 'by', 'settled', 'is', 'is']);
+});

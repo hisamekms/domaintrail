@@ -1,4 +1,5 @@
 import { buildModel } from '../infrastructure/syntax/build.js';
+import { checkCrossAggregateRules } from '../domain/rules/cross-aggregate.js';
 import { resolveBindings } from '../domain/rules/correlation.js';
 import { checkCompleteness } from '../domain/rules/completeness.js';
 import { buildSourceModel } from '../infrastructure/syntax/build-source.js';
@@ -104,7 +105,12 @@ export async function analyzeDomain(sources: readonly SourceFile[]): Promise<Dom
     }
 
     const hints = new RuleSink();
-    const model = sourceModel && buildModel(index, resolveFile, sourceModel, resolveBindings(sourceModel, rules, hints));
+    const bindings = sourceModel && resolveBindings(sourceModel, rules, hints);
+    if (sourceModel && bindings)
+        checkCrossAggregateRules(sourceModel, bindings, rules, (fact) => {
+            expressionFacts.set(fact.expression, { ...expressionFacts.get(fact.expression), ...fact });
+        });
+    const model = sourceModel && bindings && buildModel(index, resolveFile, sourceModel, bindings);
     diagnostics.sort(compareDiagnostics);
     return {
         files: sources.map((s) => s.path),

@@ -1,4 +1,4 @@
-import type { RuleSink } from '../diagnostics.js';
+import { RuleSink } from '../diagnostics.js';
 import type { ModelingRuleId } from '../rule-ids.js';
 import { didYouMean, suggestFrom, type Candidate } from '@domaintrail/kernel';
 import {
@@ -30,12 +30,15 @@ import {
     type OutcomeDecl,
     type ParamDecl,
     type RequirementDecl,
+    type RuleDecl,
+    type RuleParticipantDecl,
     type Site,
     type SourceModel,
     type StateDecl,
     type UnionDecl,
 } from '../source-model.js';
 import { canonicalTemporal, isOrderedTemporal, isTemporal, TEMPORAL_EXAMPLE, TEMPORAL_FORM } from '../temporal.js';
+import { gridTruth } from './rule-grid.js';
 import { fieldId } from '../ids.js';
 import { lifecyclesOf } from '../lifecycle.js';
 import {
@@ -120,6 +123,7 @@ interface Scope {
      * about the aggregate as it is (`requires`, choice rules, the aggregate's own invariants).
      */
     frames?: ReadonlyMap<string, Ty>;
+    participants?: ReadonlyMap<string, RuleParticipantDecl>;
     changes?: { stateAssignment?: { states: readonly StateDecl[]; transition: string } };
 }
 
@@ -394,7 +398,7 @@ function checkFunctions(model: SourceModel, rules: RuleSink, sink?: ExpressionFa
 }
 
 /** The direct subexpressions of an expression, in order. */
-function childExprs(x: Expr): Expr[] {
+export function childExprs(x: Expr): Expr[] {
     switch (x.k) {
         case 'member':
             return [x.receiver];
@@ -1062,6 +1066,35 @@ function checkInvariant(
     }
 }
 
+export const RESERVED_RULE_NAMES = new Set(['this', 'before', 'after', 'emitted']);
+
+export function checkRuleExpression(rule: RuleDecl, model: SourceModel, rules: RuleSink, sink?: ExpressionFactsSink): boolean {
+    const local = new RuleSink();
+    const participants = new Map(rule.participants.map((p) => [p.name, p]));
+    const frames = new Map<string, Ty>();
+    for (const [name, participant] of participants) {
+        const aggregate = participant.aggregate.target;
+        if (!aggregate) continue;
+        const frame = wholeAggregateTy(aggregate, name);
+        const common = frame.k === 'frame' ? { ...frame, fields: commonOf(aggregate) } : frame;
+        frames.set(name, participant.optional ? { k: 'opt', inner: common } : common);
+    }
+    const rootFact: NonNullable<ExpressionFact['scope']> = { owner: rule, fields: [], parameters: rule.participants, lambdas: [] };
+    sink?.({ expression: rule.body, scope: rootFact });
+    const t = new ExprChecker(model, local, sink, (name, binding) => rootFact.lambdas.push({ name, binding })).check(rule.body, {
+        ctx: rule.context,
+        fields: new Map(),
+        hidden: new Map(),
+        lambdas: [],
+        present: new Set(),
+        frames,
+        participants,
+    });
+    if (t.k !== 'error' && !isBool(t)) local.error('M042', `The body of rule '${rule.name}' must be Bool, but has type '${showType(t)}'.`, rule.body.at);
+    rules.items.push(...local.items.map((item) => ({ ...item, code: 'M042' as const })));
+    return t.k !== 'error' && !local.items.length;
+}
+
 type ExprOf<K extends Expr['k']> = Extract<Expr, { k: K }>;
 
 class ExprChecker {
@@ -1111,6 +1144,9 @@ class ExprChecker {
 
     private inferNode(e: Expr, scope: Scope): Ty {
         switch (e.k) {
+            case 'ruleState':
+            case 'ruleChange':
+                return this.ruleAtom(e, scope);
             case 'int':
                 return { k: 'prim', name: 'Int', literal: true };
             case 'decimal':
@@ -1140,6 +1176,18 @@ class ExprChecker {
             case 'exists': {
                 // Evaluate the operand without narrowing so that `exists(x)` checks the declared optionality.
                 const t = this.check(e.operand, { ...scope, present: new Set() });
+                if (e.operand.k === 'name' && this.symbols.get(e.operand)?.kind === 'frame') {
+                    const participant = scope.participants?.get(e.operand.name);
+                    if (participant) {
+                        if (!participant.optional)
+                            this.rules.error(
+                                'M009',
+                                `Required participant '${participant.name}' is always present. A null comparison requires an optional participant.`,
+                                e.operandAt,
+                            );
+                        return BOOL;
+                    }
+                }
                 if (t.k !== 'error' && t.k !== 'opt') {
                     this.rules.error('M009', `'!= null' and '== null' compare an optional value, but '${showType(t)}' is always present.`, e.operandAt);
                 }
@@ -1375,7 +1423,7 @@ class ExprChecker {
                 const branch = (x: Expr, holds: boolean): Ty => {
                     const paths = guards(e.test, holds);
                     if (paths.length) this.sink?.({ expression: x, paths });
-                    return this.check(x, { ...scope, present: new Set([...scope.present, ...paths]) });
+                    return this.check(x, this.guardedScope(scope, e.test, holds));
                 };
                 const a = branch(e.ifTrue, true);
                 const b = branch(e.ifFalse, false);
@@ -1742,6 +1790,69 @@ class ExprChecker {
         return result ?? ERROR;
     }
 
+    private guardedScope(scope: Scope, guard: Expr, holds: boolean): Scope {
+        const present = new Set([...scope.present, ...guards(guard, holds)]);
+        if (!scope.participants) return { ...scope, present };
+        const frames = new Map(scope.frames);
+        for (const [name, ty] of frames) {
+            if (scope.lambdas.some(([local]) => local === name)) continue;
+            const frame = ty.k === 'opt' ? ty.inner : ty;
+            if (frame.k !== 'frame' || !frame.aggregate) continue;
+            const read = (expr: Expr) => {
+                const symbol = this.symbols.get(expr);
+                return symbol?.kind === 'frame' && symbol.name === name ? name : undefined;
+            };
+            const truthWith = (before?: { state?: string; kind?: string }) => {
+                const positions = new Map([[name, { before }]]);
+                const truth = (expr: Expr): boolean | undefined => {
+                    if (expr.k === 'ruleChange' || (expr.k === 'ruleState' && expr.operator === 'becomes')) return undefined;
+                    return gridTruth(expr, positions, truth, read);
+                };
+                return truth(guard);
+            };
+            if (ty.k === 'opt' && truthWith() === !holds) present.add(name);
+            const pairs = frame.aggregate.pairs.filter((pair) => truthWith({ state: pair.from?.name, kind: pair.kind?.name }) !== !holds);
+            if (!pairs.length || pairs.length === frame.aggregate.pairs.length) continue;
+            const narrowed = aggregateFrameTy(name, { ...frame.aggregate, pairs });
+            frames.set(name, ty.k === 'opt' ? { k: 'opt', inner: narrowed } : narrowed);
+        }
+        return { ...scope, frames, present };
+    }
+
+    private ruleAtom(e: ExprOf<'ruleState'> | ExprOf<'ruleChange'>, scope: Scope): Ty {
+        if (!scope.participants) {
+            this.rules.error('M042', `'${e.text}' is only allowed in a cross-aggregate rule.`, e.at);
+            return ERROR;
+        }
+        const participant = scope.participants.get(e.participant);
+        const aggregate = participant?.aggregate.target;
+        if (!aggregate || scope.lambdas.some(([name]) => name === e.participant)) {
+            this.rules.error('M042', `'${e.participant}' must name a rule participant.`, e.at);
+            return ERROR;
+        }
+        if (e.k === 'ruleState') {
+            this.symbols.set(e, { kind: 'frame', name: e.participant, declaration: participant });
+            const states = statesOf(aggregate);
+            const kinds = kindsOf(aggregate);
+            const byState = e.selectors.every((name) => states.some((state) => state.name === name));
+            const byKind = e.selectors.every((name) => kinds.some((kind) => kind.name === name));
+            if (!byState && !byKind) {
+                this.rules.error('M042', `'${e.text}' must name only states or only kinds of '${aggregate.name}'.`, e.at);
+                return ERROR;
+            }
+        } else {
+            const type = scope.frames?.get(e.participant);
+            const frame = type?.k === 'opt' ? type.inner : type;
+            const field = frame?.k === 'frame' ? frame.fields.get(e.field) : undefined;
+            if (!field) {
+                this.rules.error('M042', `'${e.text}' must name a field visible on '${aggregate.name}' before the step.`, e.at);
+                return ERROR;
+            }
+            this.symbols.set(e, { kind: 'field', name: field.name, declaration: field });
+        }
+        return BOOL;
+    }
+
     private binary(e: ExprOf<'binary'>, scope: Scope): Ty {
         const { op } = e;
         if (op === 'and' || op === 'or' || op === 'implies') {
@@ -1749,7 +1860,7 @@ class ExprChecker {
             // `a && b` / `a implies b`: b is evaluated only when a holds; `a || b`: only when a does not. What a's
             // outcome there shows present (`exists(x)` holding, `!exists(x)` not holding) is present in b.
             const guardedPaths = guards(e.left, op !== 'or');
-            const rightScope = { ...scope, present: new Set([...scope.present, ...guardedPaths]) };
+            const rightScope = this.guardedScope(scope, e.left, op !== 'or');
             if (guardedPaths.length) this.sink?.({ expression: e.right, paths: guardedPaths });
             const r = this.check(e.right, rightScope);
             for (const [side, t, at] of [
@@ -1892,11 +2003,21 @@ class ExprChecker {
     }
 
     private name(name: string, node: Expr, scope: Scope): Ty {
+        if (scope.participants && RESERVED_RULE_NAMES.has(name)) {
+            this.rules.error('M042', `'${name}' is not readable in a cross-aggregate rule.`, node.at);
+            return ERROR;
+        }
+        const participant = scope.participants?.get(name);
+        const ruleFrame = participant && !scope.lambdas.some(([local]) => local === name) ? scope.frames?.get(name) : undefined;
+        if (ruleFrame) {
+            this.symbols.set(node, { kind: 'frame', name, declaration: participant });
+            return narrow(ruleFrame, name, scope);
+        }
         // a lambda parameter or binding named `this` is reported where it is declared (M021): read it as that
         // (and a field or parameter named `this` where it is declared, M030), outside a `match` subject
         const selfAt = this.matchSubjects.has(node) || this.aggregateArgs.has(node);
         const declaredThis = name === 'this' && (scope.lambdas.some(([n]) => n === 'this') || (scope.fields.has('this') && !selfAt));
-        const found = declaredThis ? undefined : scope.frames?.get(name);
+        const found = declaredThis || participant ? undefined : scope.frames?.get(name);
         // a function's aggregate parameter is a parameter: a lambda parameter or binding of its name hides it
         const frame = found?.k === 'frame' && found.param && scope.lambdas.some(([n]) => n === name) ? undefined : found;
         if (frame?.k === 'frame' && frame.param) {

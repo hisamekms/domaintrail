@@ -12,6 +12,8 @@ context Modeling {
     error
     fieldSet
     policy
+    rule
+    ruleParticipant
     field
     invariant
     state

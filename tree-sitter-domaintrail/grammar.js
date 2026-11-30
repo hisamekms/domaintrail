@@ -26,7 +26,7 @@ const PREC = {
 
 /** Keywords that may also name fields, parameters, terms, commands and lambda parameters (FeatureName). */
 const BINDING_KEYWORDS = [
-  'id', 'value', 'by', 'persistent', 'fields', 'with', 'requires', 'else', 'when', 'changes', 'verified', 'of', 'for', 'policy',
+  'rule', 'never', 'settled', 'is', 'becomes', 'id', 'value', 'by', 'persistent', 'fields', 'with', 'requires', 'else', 'when', 'changes', 'verified', 'of', 'for', 'policy',
   'context', 'shared', 'terms', 'primitive', 'enum', 'union', 'entity', 'aggregate', 'state', 'owns', 'references', 'create',
   'command', 'emits', 'errors', 'event', 'error', 'invariant',
   'readonly', 'initial', 'kind', 'on', 'outcome', 'select', 'from', 'emitter',
@@ -34,7 +34,7 @@ const BINDING_KEYWORDS = [
 ];
 
 /** The other keywords that may name enum values, union variants and members after `.` (ValueName). */
-const CONTEXTUAL_KEYWORDS = ['from', 'emitter', 'application'];
+const CONTEXTUAL_KEYWORDS = ['from', 'emitter', 'application', 'rule', 'never', 'settled', 'is', 'becomes'];
 const OTHER_FEATURE_KEYWORDS = BINDING_KEYWORDS.filter((keyword) => !CONTEXTUAL_KEYWORDS.includes(keyword));
 const VALUE_KEYWORDS = ['not', 'in', 'and', 'or', 'implies', 'true', 'false', 'null', 'String', 'Int', 'Decimal', 'Bool', 'Timestamp', 'UUID', 'Date', 'Time', 'YearMonth', 'DateTime', 'ZonedDateTime', 'TimeZone'];
 
@@ -54,6 +54,8 @@ module.exports = grammar({
     [$.outcome_pattern],
     [$.reference_field],
     [$.event_role_field],
+    [$.rule_change_atom, $._feature_name],
+    [$.rule_state_atom, $._feature_name],
   ],
 
   rules: {
@@ -102,6 +104,7 @@ module.exports = grammar({
       $.error_declaration,
       $.field_set_declaration,
       $.policy_declaration,
+      $.rule_declaration,
     ),
 
     // ---- Types ----
@@ -363,6 +366,26 @@ module.exports = grammar({
       )),
     ),
 
+    rule_declaration: ($) => seq(
+      'rule', field('name', $._name), optional(field('label', $.string)), '{',
+      'for', commaSep1($.rule_participant), optional(';'),
+      field('form', choice('never', 'settled')), field('body', $._expression), '}',
+    ),
+
+    rule_participant: ($) => seq(
+      field('name', $._name), ':', field('aggregate', $.qualified_name),
+      optional('?'), optional(seq('by', field('reference', $._feature_name))),
+    ),
+
+    rule_state_atom: ($) => seq(
+      field('participant', $._name), field('operator', choice('is', 'becomes')),
+      pipeSep1(field('selector', $._name)),
+    ),
+
+    rule_change_atom: ($) => seq(
+      field('participant', $._name), '.', field('field', $._value_name), 'changes',
+    ),
+
     // ---- Events and errors ----
 
     event_declaration: ($) => seq(
@@ -398,6 +421,8 @@ module.exports = grammar({
 
     _expression: ($) => choice(
       $.conditional_expression,
+      $.rule_state_atom,
+      $.rule_change_atom,
       $.binary_expression,
       $.range_expression,
       $.not_expression,

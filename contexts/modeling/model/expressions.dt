@@ -46,6 +46,16 @@ context Modeling {
       member: String
       optional: Bool?
     }
+    ruleState {
+      participant: String
+      enters: Bool
+      selectors: String[0..*]
+      byKind: Bool
+    }
+    ruleChange {
+      participant: String
+      field: String
+    }
     not {
       operand: ExprModel
     }

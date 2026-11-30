@@ -30,7 +30,14 @@ import {
     isEventRoleField,
     isField,
     isPolicy,
+    isOwnsField,
     isPolicyBinding,
+    isRuleDecl,
+    isRuleParticipant,
+    isRuleStateAtom,
+    isRuleChangeAtom,
+    isKind,
+    isState,
     isReferenceField,
     type Model,
 } from './generated/ast.js';
@@ -81,6 +88,17 @@ export class DomainScopeProvider extends DefaultScopeProvider {
 
     override getScope(context: ReferenceInfo): Scope {
         const node = context.container;
+        if (isRuleParticipant(node) && context.property === 'join') {
+            const aggregate = node.aggregate?.ref;
+            return this.createScopeForNodes(aggregate ? commonFields(aggregate).filter(isReferenceField) : []);
+        }
+        if (isRuleStateAtom(node) || isRuleChangeAtom(node)) {
+            if (context.property === 'subject') return this.createScopeForNodes(AstUtils.getContainerOfType(node, isRuleDecl)?.participants ?? []);
+            const aggregate = node.subject?.ref?.aggregate?.ref;
+            if (!aggregate) return this.createScopeForNodes([]);
+            if (isRuleStateAtom(node)) return this.createScopeForNodes(aggregate.members.filter((m) => isState(m) || isKind(m)));
+            return this.createScopeForNodes(AstUtils.streamAllContents(aggregate).filter((m) => isField(m) || isReferenceField(m) || isOwnsField(m)));
+        }
         if (isPolicyBinding(node)) {
             if (context.property === 'eventField') {
                 return this.createScopeForNodes(node.$container.event?.ref?.members.filter(isEventRoleField) ?? []);

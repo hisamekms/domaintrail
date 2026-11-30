@@ -1,4 +1,12 @@
-import { contextDependencies, type DomainModel, type ElementKind, elementsIn, groupByContext, supportingContexts } from '@domaintrail/modeling';
+import {
+    contextDependencies,
+    type Dependency,
+    type DomainModel,
+    type ElementKind,
+    elementsIn,
+    groupByContext,
+    supportingContexts,
+} from '@domaintrail/modeling';
 import { named, sized } from './build.js';
 import { maxUnits, perLang, sameText, type Graph, type GraphEdge, type GraphLine, type GraphNode, type Texts } from './ir.js';
 
@@ -26,14 +34,16 @@ const COUNTED: { kind: ElementKind; ja: string; en: string }[] = [
     { kind: 'primitive', ja: 'ドメインプリミティブ', en: 'primitives' },
     { kind: 'id', ja: 'ID', en: 'IDs' },
     { kind: 'event', ja: 'ドメインイベント', en: 'events' },
+    { kind: 'rule', ja: 'ルール', en: 'rules' },
 ];
 
 /** `ID 12 · 型 3 · イベント 1` / `ID 12 · type 3 · event 1`, leaving out zero counts. */
-export function dependencyCounts(ids: number, types: number, events = 0): Texts {
+export function dependencyCounts(ids: number, types: number, events = 0, uses: readonly Dependency[] = []): Texts {
+    const rules = new Set(uses.filter((use) => use.kind === 'rule').map((use) => use.source)).size;
     const part = (word: string, n: number): string[] => (n ? [`${word} ${n}`] : []);
     return perLang({
-        ja: [...part('ID', ids), ...part('型', types), ...part('イベント', events)].join(' · '),
-        en: [...part('ID', ids), ...part('type', types), ...part('event', events)].join(' · '),
+        ja: [...part('ID', ids), ...part('型', types), ...part('イベント', events), ...part('ルール', rules)].join(' · '),
+        en: [...part('ID', ids), ...part('type', types), ...part('event', events), ...part('rule', rules)].join(' · '),
     });
 }
 
@@ -75,10 +85,10 @@ export function buildContextMapGraph(model: DomainModel, opts: { all?: boolean }
         .map((g) => ({
             // `<from>|<to>`: selecting the edge selects the dependent context
             id: `${g.from}|${g.to}`,
-            kind: g.types > 0 || g.events > 0 ? 'dependsOn' : 'references',
+            kind: g.uses.some((use) => use.kind !== 'id') ? 'dependsOn' : 'references',
             source: contextNodeId(g.from),
             target: contextNodeId(g.to),
-            label: dependencyCounts(g.ids, g.types, g.events),
+            label: dependencyCounts(g.ids, g.types, g.events, g.uses),
         }));
     return { id: opts.all ? CONTEXT_MAP_ALL_GRAPH_ID : CONTEXT_MAP_GRAPH_ID, nodes, edges };
 }

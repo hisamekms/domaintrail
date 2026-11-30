@@ -50,7 +50,7 @@ function idType(aggregate: AggregateDecl) {
 }
 
 /** The named outcomes (including `on` cases), or the common changes of an inline command. */
-function effects(aggregate: AggregateDecl, command: CommandDecl) {
+export function commandEffects(aggregate: AggregateDecl, command: CommandDecl) {
     const named = [
         ...command.outcomes.map((outcome) => ({ outcome, kind: command.ofKind })),
         ...kindsOf(aggregate).flatMap((kind) =>
@@ -64,13 +64,17 @@ function effects(aggregate: AggregateDecl, command: CommandDecl) {
         });
     const transitions = command.transitions.flatMap((t) =>
         (command.factory ? [undefined] : t.from.map((r) => r.text)).flatMap((from) =>
-            t.to.map((to) => ({ changes: command.changes, emits: emits(from, to.text), outcome: undefined, kind: command.ofKind })),
+            t.to.map((to) => ({ from: [from], to: to.text, changes: command.changes, emits: emits(from, to.text), outcome: undefined, kind: command.ofKind })),
         ),
     );
     return [
-        ...(!named.length && !command.transitions.length ? [{ changes: command.changes, emits: emits(), outcome: undefined, kind: command.ofKind }] : []),
+        ...(!named.length && !command.transitions.length
+            ? [{ from: [undefined], to: undefined, changes: command.changes, emits: emits(), outcome: undefined, kind: command.ofKind }]
+            : []),
         ...transitions,
         ...named.map(({ outcome, kind }) => ({
+            from: command.factory ? [undefined] : outcome.from.map((r) => r.text),
+            to: outcome.to.text,
             changes: outcome.changes,
             emits: [
                 ...outcome.emits,
@@ -85,7 +89,7 @@ function effects(aggregate: AggregateDecl, command: CommandDecl) {
 interface Emission {
     aggregate: AggregateDecl;
     command: CommandDecl;
-    changes: ReturnType<typeof effects>[number]['changes'];
+    changes: ReturnType<typeof commandEffects>[number]['changes'];
     emit: EmitDecl;
 }
 
@@ -94,7 +98,7 @@ function collectEmissions(model: SourceModel): Map<EventDecl, Emission[]> {
     for (const aggregate of model.elements) {
         if (aggregate.kind !== 'aggregate') continue;
         for (const command of commandsOf(aggregate))
-            for (const effect of effects(aggregate, command))
+            for (const effect of commandEffects(aggregate, command))
                 for (const emit of effect.emits) {
                     const event = emit.event.target;
                     if (!event) continue;
@@ -283,7 +287,7 @@ function resolve(
     const resolved = route(side, selected);
     if (command.factory) {
         const parameters: FactoryParameter[] = [];
-        for (const effect of effects(aggregate, command)) {
+        for (const effect of commandEffects(aggregate, command)) {
             const value = effect.changes.find((change) => change.name === side.name)?.value;
             if (value?.k !== 'name' || !command.params.some((parameter) => parameter.name === value.name)) {
                 return fail(

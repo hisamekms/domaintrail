@@ -42,6 +42,7 @@ export function contextDependencies(model: DomainModel): Dependency[] {
             if (el.verified.for?.type.kind === 'ref') add(el.verified.for.type.ref, 'for');
             for (const e of el.verified.errors) add(e, `⇒ ${shortName(e)}`);
         }
+        if (el.kind === 'rule') for (const participant of el.rule.participants) add(participant.aggregate, `for ${participant.name}`, 'rule');
         if (el.kind === 'policy') add(el.policy.event, `when ${shortName(el.policy.event)}`, 'event');
         for (const c of commandsOf(el)) {
             for (const p of c.params) field(p, `${c.name}(${p.name})`);
@@ -61,7 +62,7 @@ export function groupByContext(deps: readonly Dependency[]): ContextDependency[]
         g.uses.push(d);
         if (d.kind === 'id') g.ids++;
         else if (d.kind === 'event') g.events++;
-        else g.types++;
+        else if (d.kind === 'type') g.types++;
         byPair.set(key, g);
     }
     return [...byPair.values()];

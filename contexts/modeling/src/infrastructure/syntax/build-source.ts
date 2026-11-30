@@ -36,6 +36,9 @@ import {
     isNullLiteral,
     isOwnsField,
     isPolicy,
+    isRuleDecl,
+    isRuleStateAtom,
+    isRuleChangeAtom,
     isPrimitiveDecl,
     isQuantifierExpr,
     isRangeExpr,
@@ -190,6 +193,9 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
             const exists: src.Expr = { ...base, k: 'exists', operand: expr(nullCompared.operand), operandAt: site(nullCompared.operand) };
             return nullCompared.present ? exists : { ...base, k: 'not', operand: exists };
         }
+        if (isRuleStateAtom(e))
+            return { ...base, k: 'ruleState', participant: e.subject.$refText, operator: e.operator, selectors: e.selectors.map((r) => r.$refText) };
+        if (isRuleChangeAtom(e)) return { ...base, k: 'ruleChange', participant: e.subject.$refText, field: e.field.$refText };
         if (isNullLiteral(e)) return { ...base, k: 'bool', value: false }; // `null` alone is reported (parse.ts)
         if (isNotExpr(e)) return { ...base, k: 'not', operand: expr(e.operand) };
         if (isBinaryExpr(e))
@@ -493,6 +499,19 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
                               ? kind(id, m)
                               : dataMember(m),
                 ),
+            };
+        if (isRuleDecl(el))
+            return {
+                ...base,
+                kind: 'rule',
+                form: el.form,
+                participants: el.participants.map((p) => ({
+                    ...declared(p),
+                    aggregate: ref<src.AggregateDecl>(p, 'aggregate', p.aggregate),
+                    join: p.join && ref<src.FieldDecl>(p, 'join', p.join),
+                    optional: p.optional,
+                })),
+                body: expr(el.body),
             };
         if (isPolicy(el))
             return {

@@ -74,6 +74,28 @@ describe('Context Map', () => {
             ['Billing|Sales', 'dependsOn'],
         ]);
     });
+
+    test('counts each rule once per context edge when several participants are from the same context', async () => {
+        const a = await check({
+            'sales.dt': `context Sales {
+                id OrderId: UUID
+                id ShipmentId: UUID
+                aggregate Order { id: OrderId cancelled: Bool }
+                aggregate Shipment { id: ShipmentId references order: OrderId -> Order shipped: Bool }
+            }`,
+            'billing.dt': `context Billing {
+                id InvoiceId: UUID
+                aggregate Invoice { id: InvoiceId references order: Sales.OrderId -> Sales.Order paid: Bool }
+                rule R "Business rule" {
+                    for o: Sales.Order, s: Sales.Shipment by order, i: Invoice by order
+                    never (o.cancelled && s.shipped && i.paid)
+                }
+            }`,
+        });
+        expect(a.diagnostics).toEqual([]);
+        const edge = buildContextMapGraph(a.model!).edges.find((e) => e.id === 'Billing|Sales');
+        expect(edge?.label).toEqual(perLang({ ja: 'ID 1 · ルール 1', en: 'ID 1 · rule 1' }));
+    });
 });
 
 describe('focused Structure View', () => {

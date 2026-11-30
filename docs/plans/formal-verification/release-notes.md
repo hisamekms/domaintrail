@@ -9,6 +9,11 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Changed
 
+- Declare a cross-aggregate `rule` over instances that share a root. `never` can forbid coexistence, entry into
+  a state, or a field value changing. `settled` states what must hold when pending work for that family is done.
+  M041–M044 check the binding, expression, detectable vacuity, and settled scope. `dt show <Rule>`,
+  `dt check --explain`, and the Live View show the rule's generated reading beside its label.
+
 - Declare static correlation with `references order: OrderId -> Order unique` and an event role such as
   `references orderId: OrderId -> Order from emitter`. A policy can bind automatically through one declared
   to-one route, select a route with `by order = orderId`, declare fan-out with `by order all`, or pin

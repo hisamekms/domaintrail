@@ -571,3 +571,26 @@ describe('dt show generated TypeScript', () => {
         expect((await json(dir, 'Item')).ts.upToDate).toBe(true);
     });
 });
+
+test('show and check --explain put the rule reading beside the author’s label', async () => {
+    const fixture = (name: string) => Bun.file(new URL(`../contexts/modeling/src/domain/rules/fixtures/${name}.dt`, import.meta.url)).text();
+    const root = await workspace({ 'core.dt': await fixture('trial-aggregates'), 'orders.dt': await fixture('y1-rules') });
+    const reading = '請求書 cannot enter 支払済み while 注文 is 請求免除済み';
+    const label = '請求免除を受け付けた注文の請求書は、支払えない';
+    const show = await run('-r', root, 'show', 'NoPaymentOnWaivedInvoice');
+    expect(show.code).toBe(0);
+    expect(show.out.join('\n')).toContain(`"${label}"  // orders.dt:3\n  Reading: ${reading}`);
+    const showJson = await run('-r', root, 'show', 'NoPaymentOnWaivedInvoice', '--format', 'json');
+    expect(show.out.some((line) => /^ts\b/.test(line))).toBe(false);
+    const detail = JSON.parse(showJson.out.join('\n'));
+    expect(detail.element.rule.reading).toBe(reading);
+    expect(detail).not.toHaveProperty('ts');
+
+    const plain = await run('-r', root, 'check');
+    expect(plain.out).toEqual(['2 file(s) checked: 0 error(s), 0 warning(s).']);
+    const explain = await run('-r', root, 'check', '--explain');
+    expect(explain.code).toBe(0);
+    expect(explain.out.join('\n')).toContain(`"${label}"\n  Reading: ${reading}`);
+    const json = await run('-r', root, 'check', '--explain', '--format', 'json');
+    expect(JSON.parse(json.out.join('\n')).rules).toContainEqual({ id: 'Billing.NoPaymentOnWaivedInvoice', label, reading });
+});

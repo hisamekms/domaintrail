@@ -37,6 +37,9 @@ import {
     isInvariant,
     isOwnsField,
     isPolicy,
+    isRuleDecl,
+    isRuleStateAtom,
+    isRuleChangeAtom,
     isPrimitiveDecl,
     isReferenceField,
     isUnionDecl,
@@ -61,6 +64,7 @@ import { expressionText } from './format.js';
 import { cardinality, multiplicityText } from '../../domain/types.js';
 import type { FileResolver } from './site.js';
 import { regexSource } from './regex-source.js';
+import { ruleReading } from '../../domain/rules/rule-reading.js';
 import type { SourceModel } from '../../domain/source-model.js';
 import type { PolicyModel } from '../../domain/model.js';
 import { lifecyclesOf } from '../../domain/lifecycle.js';
@@ -199,6 +203,27 @@ export function buildModel(
                     ),
                 };
             }
+            if (isRuleDecl(el)) {
+                const declaration = source.byName.get(id)?.find((entry) => entry.kind === 'rule');
+                return {
+                    ...head,
+                    kind: 'rule',
+                    ...common,
+                    rule: {
+                        form: el.form,
+                        participants: el.participants.map((p) => ({
+                            name: p.name,
+                            aggregate: refName(p.aggregate),
+                            ...(p.join && { reference: p.join.$refText }),
+                            optional: p.optional,
+                            unique: p.join?.ref?.unique ?? false,
+                        })),
+                        body: exprModel(el.body),
+                        source: sourceText(el.body),
+                        reading: declaration ? ruleReading(declaration, source) : sourceText(el.body),
+                    },
+                };
+            }
             if (isPolicy(el)) {
                 return {
                     ...head,
@@ -280,6 +305,7 @@ function kindOf(el: ContextElement): ElementKind {
     if (isErrorDecl(el)) return 'error';
     if (isFieldSet(el)) return 'fieldSet';
     if (isPolicy(el)) return 'policy';
+    if (isRuleDecl(el)) return 'rule';
     throw new Error(`unknown element ${(el as AstNode).$type}`);
 }
 
@@ -399,6 +425,15 @@ function exprModel(e: Expression): ExprModel {
             };
         return { k: 'member', receiver: exprModel(e.receiver), member: e.member, ...(e.optional && { optional: true }) };
     }
+    if (isRuleStateAtom(e))
+        return {
+            k: 'ruleState',
+            participant: e.subject.$refText,
+            enters: e.operator === 'becomes',
+            selectors: e.selectors.map((s) => s.$refText),
+            byKind: e.selectors.every((s) => isKind(s.ref)),
+        };
+    if (isRuleChangeAtom(e)) return { k: 'ruleChange', participant: e.subject.$refText, field: e.field.$refText };
     if (isNotExpr(e)) return { k: 'not', operand: exprModel(e.operand) };
     const nullCompared = nullComparison(e);
     if (nullCompared) {

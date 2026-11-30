@@ -67,6 +67,11 @@ describe('tree-sitter grammar', () => {
         expect(problems('context A { aggregate G { command c() -> } }')).not.toEqual([]);
     });
 
+    test.each(['true and false', 'true or false', 'not true', 'true implies false'])('rejects legacy expression %s', (expr) => {
+        expect(problems(`context A { function f(): Bool { ${expr} } }`)).not.toEqual([]);
+        expect(problems(`context A { rule R "label" { for a: A, b: B by a never (${expr}) } }`)).not.toEqual([]);
+    });
+
     test('parses after, accept, prevent and compensate as identifiers', () => {
         expect(
             problems(`context after {
