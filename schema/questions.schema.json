@@ -230,6 +230,24 @@
             "$ref": "#/definitions/sheetTopic"
           }
         },
+        "developer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["missingFacts"],
+          "properties": {
+            "missingFacts": {
+              "type": "array",
+              "items": { "type": "string" },
+              "uniqueItems": true,
+              "description": "Distinct missing facts across the sheet, including persistent open items."
+            },
+            "persistentOpenItems": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "With a base revision, the number of persistent open items outside the questions on this sheet."
+            }
+          }
+        },
         "base": {
           "type": "string"
         },
@@ -250,7 +268,7 @@
         }
       },
       "dependencies": {
-        "base": ["bindingChanges", "persistent", "review"],
+        "base": ["bindingChanges", "developer", "persistent", "review"],
         "bindingChanges": ["base"],
         "persistent": ["base"],
         "review": ["base"]
@@ -727,7 +745,7 @@
     "sheetTopic": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["topic", "questions", "paths"],
+      "required": ["topic", "questions", "followUps", "paths"],
       "properties": {
         "topic": {
           "$ref": "#/definitions/topic"
@@ -735,9 +753,35 @@
         "questions": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "itemIds"],
+            "properties": {
+              "text": { "type": "string" },
+              "itemIds": {
+                "type": "array",
+                "items": { "type": "string" },
+                "minItems": 1,
+                "uniqueItems": true,
+                "description": "Open item IDs covered by this order question. A shared action may have the same item ID in both orders."
+              }
+            }
           },
-          "minItems": 1
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "followUps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "directSteps": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Additional commands that the topic also covers when invoked directly."
         },
         "paths": {
           "type": "array",
@@ -1390,19 +1434,13 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["label", "needsDecision", "questions"],
+            "required": ["label", "needsDecision"],
             "properties": {
               "label": {
                 "type": "string"
               },
               "needsDecision": {
                 "type": "boolean"
-              },
-              "questions": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
               },
               "missingFacts": {
                 "type": "array",

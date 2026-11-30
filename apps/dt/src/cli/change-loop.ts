@@ -2,7 +2,7 @@ export const CHANGE_LOOP = `The loop for a change:
 1. Read the relevant model and code.
 2. Change the model first.
 3. Run \`npx dt fmt\`, then \`npx dt check\` until clean. Use the starting commit as \`<base>\`.
-   Run \`npx dt questions --base <base> --ask\` and ask the requester each open item using its printed questions.
+   Run \`npx dt questions --base <base> --ask\` and ask the requester about every numbered topic, including existing affected topics.
    Record each answer as behaviour when one aggregate can express it, or as a \`rule\` for a condition across aggregates.
    Use \`never\` for forbidden coexistence, step \`never\` with \`becomes\` or \`changes\` for a refused transition,
    and \`settled\` for the final outcome after both actions succeed. Write a rule only for an answer the requester gave.

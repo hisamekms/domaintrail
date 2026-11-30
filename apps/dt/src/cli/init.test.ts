@@ -50,7 +50,7 @@ describe('AI-first init', () => {
         const instructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
         expect(instructions).toContain('The `.dt` model is the source of truth');
         expect(instructions).toContain('`npx dt fmt`, then `npx dt check`');
-        expect(instructions).toContain('ask the requester each open item using its printed questions');
+        expect(instructions).toContain('ask the requester about every numbered topic, including existing affected topics');
         expect(instructions).toContain('`npx dt questions --base <base> --ask`');
         expect(instructions).toContain('Record each answer as behaviour when one aggregate can express it');
         expect(instructions).toContain('Write a rule only for an answer the requester gave.');

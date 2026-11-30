@@ -175,8 +175,15 @@ test('dt questions shows both orders until the model removes the conflict', asyn
         const sheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
         await expectReportSchema(sheet);
         expect(sheet.items).toMatchObject([{ topic: question.topic, paths: ['Also reached directly via “dispatch”'] }]);
+        expect(sheet.items[0]).not.toHaveProperty('directSteps');
         expect(sheet.items[0].questions).toHaveLength(2);
-        expect(sheet.items[0].questions[0]).toContain('Should “cancel” still be allowed then?');
+        expect(sheet.items[0].questions[0]).toEqual({
+            text: 'After “dispatch”, may “cancel” still go ahead, and what should happen if both succeed?',
+            itemIds: report.findingGroups
+                .slice(0, 2)
+                .map(({ id }: { id: string }) => id)
+                .sort(),
+        });
         expect((await run('-r', root, 'check')).out).toEqual(['2 file(s) checked: 0 error(s), 0 warning(s).']);
 
         await writeFile(shipment, SHIPMENT.replace('Requested -> Cancelled', 'Requested | Dispatched -> Cancelled'));
@@ -439,14 +446,22 @@ test('dt questions --base reports new, gone and touched scenarios from working t
             totals: { topics: 0, scenarios: 0, items: 0 },
             topicChanges: [],
         });
-        for (const flags of [[], ['--ask']]) {
-            const text = (await run(...base, ...flags)).out;
-            const start = text.indexOf('## Persistent open items');
-            expect(start).toBeGreaterThanOrEqual(0);
-            const persistent = text.slice(start + 1).join('\n');
-            expect(persistent).toContain('cannot be stated yet (missing fact:');
-            expect(persistent).not.toContain('4 items');
-        }
+        const reportText = (await run(...base)).out.join('\n');
+        expect(reportText).toContain('## Persistent open items');
+        expect(reportText).toContain('cannot be stated yet (missing fact:');
+        expect(reportText.split('## Persistent open items')[1]).not.toContain('4 items');
+        expect((await run(...base, '--ask')).out).toEqual([
+            'No open business questions for this change.',
+            '',
+            '## For the developer (not for the requester)',
+            '',
+            '- The model cannot tell which “Shipment” the event “OrderCancelled” concerns.',
+            '- Persistent open items outside this change: 4.',
+        ]);
+        const unchangedSheet = JSON.parse((await run(...base, '--ask', '--json')).out[0]!);
+        await expectReportSchema(unchangedSheet);
+        expect(unchangedSheet.persistent[0].orders[0].missingFacts).toHaveLength(1);
+        expect(unchangedSheet.developer).toEqual({ missingFacts: unchangedSheet.persistent[0].orders[0].missingFacts, persistentOpenItems: 4 });
         expect((await run(...args, '--fail-on-topics')).code).toBe(1);
 
         await writeFile(
@@ -482,7 +497,7 @@ test('dt questions --base reports new, gone and touched scenarios from working t
     }
 });
 
-test('dt questions --base separates introduced and existing topics in both languages', async () => {
+test('dt questions --base tags introduced and existing topics in one requester list in both languages', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-scoped-questions-'));
     try {
         await writeFile(join(root, 'ordering.dt'), ORDER);
@@ -493,23 +508,20 @@ test('dt questions --base separates introduced and existing topics in both langu
         const args = ['-r', root, 'questions', '--base', 'HEAD'];
         const introduced = 'Dispatch.Shipment.reroute~Ordering.Order.cancel';
         const existing = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
-        for (const [lang, newHeading, existingHeading] of [
-            ['en', 'Introduced by this change', 'Existing topics this change affects'],
-            ['ja', '今回の変更で新たに生じたトピック', '今回の変更が影響する既存のトピック'],
+        for (const [lang, intro, newTag, existingTag] of [
+            ['en', 'Ask every topic below.', 'new', 'existing, affected by this change'],
+            ['ja', 'すべてのトピックを確認してください。', '新規', '今回の変更が影響する既存トピック'],
         ]) {
-            for (const mode of [[], ['--ask']]) {
-                const { code, out, err } = await run(...args, ...mode, '--lang', lang, '--fail-on-topics');
-                expect(code).toBe(1);
-                expect(err).toEqual([]);
-                const [before, after] = out.join('\n').split(existingHeading);
-                expect(before).toContain(newHeading);
-                const introducedLabel = mode.length ? (lang === 'ja' ? '「reroute」' : '“reroute”') : introduced;
-                const existingLabel = mode.length ? (lang === 'ja' ? '「dispatch」' : '“dispatch”') : existing;
-                expect(before).toContain(introducedLabel);
-                expect(before).not.toContain(existingLabel);
-                expect(after).toContain(existingLabel);
-                expect(after).not.toContain(introducedLabel);
-            }
+            const { code, out, err } = await run(...args, '--ask', '--lang', lang, '--fail-on-topics');
+            expect(code).toBe(1);
+            expect(err).toEqual([]);
+            expect(out[0]).toBe(intro);
+            expect(out.filter((line) => /^\d+\. /.test(line))).toEqual(
+                lang === 'ja'
+                    ? [`1. 「reroute」 / 「cancel」 [${newTag}]`, `2. 「dispatch」 / 「cancel」 [${existingTag}]`]
+                    : [`1. “reroute” / “cancel” [${newTag}]`, `2. “dispatch” / “cancel” [${existingTag}]`],
+            );
+            expect(out.filter((line) => line.startsWith('   - '))).toHaveLength(4);
         }
         const sheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
         await expectReportSchema(sheet);
@@ -600,8 +612,8 @@ test('dt questions --base compares whole target and emitter aggregates and ignor
         expect(targetOnly.err).toEqual([]);
         expect(targetOnly.out.join('\n')).toContain('[touched: aggregate Dispatch.Shipment changed]');
         const weakSheet = (await run(...args, '--ask')).out.join('\n');
-        expect(weakSheet).toContain('## Existing topics this change affects');
-        expect(weakSheet).toContain('Should');
+        expect(weakSheet).toContain('[existing, affected by this change]');
+        expect(weakSheet).toContain('may “cancel” still go ahead');
         expect(weakSheet).not.toContain('affected: weak');
 
         await writeFile(ordering, ORDER.replace('state Placed', 'state Placed "Order placed"'));
@@ -647,7 +659,7 @@ test('dt questions --base orders strong before weak', async () => {
         expect(sheet.code).toBe(1);
         expect(sheet.err).toEqual([]);
         const english = sheet.out.join('\n');
-        expect(english).toContain('## Existing topics this change affects');
+        expect(english.match(/\[existing, affected by this change\]/g)).toHaveLength(2);
         expect(english.indexOf('“注文を取り消す”')).toBeLessThan(english.indexOf('“cancel”'));
         expect(english).not.toContain(strong);
         expect(english).not.toContain(weak);
@@ -759,12 +771,15 @@ test('shop report and ask sheet group opposite findings', async () => {
         await expectReportSchema(sheet);
         expect(sheet.items).toHaveLength(1);
         expect(sheet.items[0].questions).toHaveLength(2);
-        expect(sheet.items[0].questions.join(' ')).toContain('The follow-up step “Mark order shipped” for “Dispatch shipment” has yet to finish.');
+        expect(sheet.items[0].followUps).toEqual(['“Cancel shipment”', '“Mark order shipped”']);
+        expect(sheet.items[0].details).toHaveLength(2);
+        expect(sheet.developer.missingFacts).toEqual(sheet.items[0].details);
+        expect(ask.out.join('\n').split('## For the developer')[0]).not.toContain('The model cannot tell which');
         const ja = await run(...args, '--ask', '--lang', 'ja');
         expect(ja.code).toBe(0);
         expect(ja.out.join('\n')).toMatchSnapshot('Japanese ask sheet');
         const jaSheet = JSON.parse((await run(...args, '--ask', '--lang', 'ja', '--json')).out[0]!);
-        expect(jaSheet.items[0].questions.join(' ')).toContain('後続処理');
+        expect(jaSheet.items[0].followUps).toContain('「Mark order shipped」');
         expect((await run(...args, '--lang', 'fr')).code).toBe(2);
 
         const withExtraStep = order
@@ -859,7 +874,9 @@ test('dt questions describes a shared initiator and emitter as two calls to the 
             SHIPMENT.replace('command dispatch() Requested -> Dispatched', 'command dispatch() Requested -> Dispatched emits Ordering.OrderCancelled'),
         );
         const ask = (await run('-r', root, 'questions', '--ask')).out.join('\n');
-        expect(ask.match(/Should both be allowed\?/g)).toHaveLength(2);
+        expect(ask.match(/If “dispatch” is attempted twice/g)).toHaveLength(2);
+        expect(ask).toContain('the first attempt affects the second’s follow-up steps');
+        expect(ask).toContain('before the first attempt’s follow-up steps finish');
         const report = JSON.parse((await run('-r', root, 'questions', '--json')).out[0]!);
         const items = report.findingGroups.filter(({ first, second }: { first: string; second: string }) => first === second);
         expect(items).toHaveLength(2);
@@ -1050,6 +1067,7 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
             first: string;
             second: string;
             question: string;
+            status: 'open' | 'answered';
             evidence: { findingId: string; pathId: string }[];
         };
         for (const item of report.findingGroups as Item[]) {
@@ -1060,11 +1078,40 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
         expect(ids.size).toBe(report.totals.items);
         expect(keys.size).toBe(report.totals.items);
         for (const language of ['en', 'ja']) {
-            const raw = await run('-r', root, 'questions', '--ask', '--lang', language, '--json');
+            const args = ['-r', root, 'questions', '--ask', '--lang', language];
+            const raw = await run(...args, '--json');
             const sheet = JSON.parse(raw.out[0]!);
             await expectReportSchema(sheet);
             expect(sheet.items).toHaveLength(6);
-            expect(sheet.items.every(({ questions }: { questions: string[] }) => questions.length >= 2)).toBe(true);
+            const { out } = await run(...args);
+            const prompts = out.filter((line) => line.startsWith('   - ')).map((line) => line.trim().slice(2));
+            const directLines = out.filter((line) =>
+                language === 'en' ? line.includes('Also applies when ') : line.endsWith('を直接実行する場合も同様です。'),
+            );
+            const directTopics = sheet.items.filter(({ directSteps }: { directSteps?: string[] }) => directSteps);
+            expect(directTopics.length).toBeGreaterThan(0);
+            expect(directLines).toHaveLength(directTopics.length);
+            const rendered: string[] = [];
+            const quoted = language === 'en' ? /“[^”]+”/g : /「[^」]+」/g;
+            for (const { topic, questions, followUps } of sheet.items) {
+                expect(questions).toHaveLength(2);
+                expect(new Set(followUps).size).toBe(followUps.length);
+                const covered = new Set<string>(questions.flatMap(({ itemIds }: { itemIds: string[] }) => itemIds));
+                const open = (report.findingGroups as Item[]).filter(({ topic: id, status }) => id === topic.id && status === 'open');
+                expect([...covered].sort()).toEqual(open.map(({ id }) => id).sort());
+                const commands = (topic.label as string).match(quoted)!.sort();
+                const orderedCommands = questions.map(({ text }: { text: string }) =>
+                    text
+                        .split(language === 'en' ? 'Still to decide · ' : '残る判断 · ')
+                        .at(-1)!
+                        .match(quoted),
+                );
+                expect(orderedCommands[0]?.toSorted()).toEqual(commands);
+                expect(orderedCommands[1]).toEqual(orderedCommands[0]?.toReversed());
+                for (const { text } of questions) rendered.push(text);
+            }
+            for (const [index, { directSteps }] of directTopics.entries()) expect(directLines[index]?.match(quoted)).toEqual(directSteps);
+            expect(rendered).toEqual(prompts);
         }
     } finally {
         await rm(root, { recursive: true, force: true });
@@ -1079,7 +1126,7 @@ test('X4 event role removals keep the base review compact and the requester shee
         await writeFile(file, model);
         commitBaseline(root);
         const args = ['-r', root, 'questions', '--base', 'HEAD'];
-        const [unchangedText, unchangedAsk, unchangedJson] = await Promise.all([run(...args), run(...args, '--ask'), run(...args, '--json')]);
+        const [unchangedText, unchangedJson] = await Promise.all([run(...args), run(...args, '--json')]);
         for (const event of ['OrderCancelled', 'OrderLineCancelled', 'ShipmentDispatched']) {
             const changed = model.replace(new RegExp(`(event ${event} \\{[^}]*?)references (order(?:Id)?: [\\w.]+) -> [\\w.]+ from emitter`), '$1$2');
             expect(changed).not.toBe(model);
@@ -1092,7 +1139,8 @@ test('X4 event role removals keep the base review compact and the requester shee
             ]);
             expect(text.err).toEqual([]);
             expect(text.out.length).toBeLessThanOrEqual(unchangedText.out.length * 1.55);
-            expect(ask.out.length).toBeLessThanOrEqual(unchangedAsk.out.length * 1.5);
+            expect(ask.out.join('\n').length).toBeLessThanOrEqual(4_000);
+            expect(ask.out.filter((line) => /^\s+- /.test(line)).length).toBeLessThanOrEqual(2 * ask.out.filter((line) => /^\d+\. /.test(line)).length);
             expect(Buffer.byteLength(json.out[0]!)).toBeLessThanOrEqual(Buffer.byteLength(unchangedJson.out[0]!) * 2.1);
             expect(ask.out.join('\n')).not.toMatch(/[0-9a-f]{16}|Route equality|Reachable states|\w+\.\w+:/);
             expect(japanese.out.join('\n').replace(/「[^」]*」/g, '')).not.toMatch(/[A-Za-z]/);
@@ -1211,10 +1259,20 @@ test('waiver settlement projects both orders and a step refuses only payment aft
         const ask = await run(...args, '--ask', '--json');
         const sheet = JSON.parse(ask.out[0]!);
         await expectReportSchema(sheet);
-        expect(sheet.items[0].questions).toEqual([
-            'Suppose “支払を記録する” has already been done. May “Waive order invoice” succeed after “支払を記録する”?',
-            'Suppose “Waive order invoice” has already been done. The follow-up step “void” for “Waive order invoice” has yet to finish. May “支払を記録する” succeed after “Waive order invoice”?',
-        ]);
+        expect(sheet.items[0].questions).toEqual(
+            [
+                [pay, waive, 'After “支払を記録する”, may “Waive order invoice” still go ahead?'],
+                [waive, pay, 'After “Waive order invoice”, may “支払を記録する” still go ahead?'],
+            ].map(([first, second, text]) => ({
+                text: expect.stringContaining(text),
+                itemIds: [closureItem(settled, first, second, 'admission').id],
+            })),
+        );
+        for (const { text } of sheet.items[0].questions) {
+            expect(text).toContain('Already decided');
+            expect(text).toContain('“Refund a paid invoice when waived”');
+            expect(text).not.toContain('what should happen if both succeed');
+        }
 
         const stepped = await read(billing(WAIVER_SETTLED + WAIVER_STEP));
         expect(closureItem(stepped, waive, pay, 'admission').status).toBe('answered');
@@ -1248,8 +1306,8 @@ test('waiver settlement projects both orders and a step refuses only payment aft
             expect(closureItem(stepped, pay, waive, question)).toEqual(closureItem(settled, pay, waive, question));
         }
         const remaining = (await run(...args, '--ask')).out.join('\n');
-        expect(remaining).toContain('May “Waive order invoice” succeed after “支払を記録する”?');
-        expect(remaining).not.toContain('May “支払を記録する” succeed');
+        expect(remaining).toContain('After “支払を記録する”, may “Waive order invoice” still go ahead?');
+        expect(remaining.match(/\?/g)).toHaveLength(1);
         expect((await run(...args, '--fail-on-topics')).code).toBe(1);
     });
 });
@@ -1513,7 +1571,10 @@ test('base review follows a role moved to another event field', async () => {
         expect(reportText).toContain('Sales.Invoice.order = Sales.Waived.orderId = Sales.Order.id');
         expect(reportText).toContain('Sales.Invoice.order = Sales.Waived.alternate');
         expect(evaluationOf(review, order.items[1].after)?.review?.region).toEqual([]);
-        expect(ask).toContain('The model cannot tell which');
+        expect(reportText).toContain('The model cannot tell which');
+        const [requester, developer] = ask.split('## For the developer (not for the requester)');
+        expect(requester).not.toContain('The model cannot tell which');
+        expect(developer).toContain('The model cannot tell which');
         expect(ask).toContain('“支払を記録する”');
         expect(ask).not.toMatch(/Sales\.|Route equality|[0-9a-f]{16}/);
     });
@@ -1536,11 +1597,13 @@ test('base review reports coverage and the same-child assumption when unique is 
             after: { status: 'open' },
         });
         expect(review.ruleChanges.every(({ fields }) => !fields.includes('participants'))).toBe(true);
-        for (const output of text) expect(output).toContain('The follow-up actions can affect different “請求書” records');
+        const detail = 'The follow-up actions can affect different “請求書” records';
+        expect(text[0]).toContain(detail);
+        expect(text[1].split('## For the developer (not for the requester)')[1]).toContain(detail);
     });
 });
 
-test('base review shows unmatched, removed and label-only rules and keeps persistent decisions on the sheet', async () => {
+test('base review shows unmatched, removed and label-only rules and keeps unrelated open decisions in the report', async () => {
     const unmatched = `rule NoDispatchOnWaivedOrder "A waived order cannot dispatch" {
       for o: Order, s: Shipment by order
       never (o.invoiceWaived && s is Dispatched)
@@ -1566,11 +1629,11 @@ test('base review shows unmatched, removed and label-only rules and keeps persis
         expect(reportText).toContain('no matching finding');
         expect(reportText).toContain('1 topic reviewed');
         expect(reportText).not.toContain('No topics to review.');
-        for (const output of text) {
-            expect(output).toContain('open: needs a decision');
-            expect(output).not.toContain('cannot be stated yet');
-        }
-        expect(ask).not.toContain('once settled');
+        expect(reportText).toContain('open: needs a decision');
+        expect(reportText).not.toContain('cannot be stated yet');
+        expect(ask).toBe(
+            'No open business questions for this change.\n\n## For the developer (not for the requester)\n\n- Persistent open items outside this change: 2.',
+        );
     });
 });
 
