@@ -1807,9 +1807,11 @@ scenarios too. The summary counts distinct current scenarios in scope, including
 `--base <ref>` compares the current workspace, including uncommitted edits, with tracked model files at the
 revision selected by the current workspace's source globs. Use the commit the change started from, for example
 `git merge-base HEAD main`. The report includes new and removed scenarios, answers added, changed or removed,
-and open and answered scenarios whose policy, target command, competing command or emitting command changed.
-The comparison includes kind `on` cases and ignores whitespace and comments. Review touched answers to
-confirm they still hold. The summary also counts untouched open scenarios.
+and open and answered scenarios touched by a change to their policy, target aggregate or any aggregate that
+emits the triggering event in either revision. The comparison uses whole aggregate declarations, including
+fields, states, kinds, commands and invariants, and ignores whitespace and comments. The report names the
+changed declarations and identifies changes to the target, competing and emitting commands, including their
+kind `on` cases. Review touched answers to confirm they still hold. The summary also counts untouched open scenarios.
 In shallow CI checkouts, fetch the base ref or set a fetch depth that includes the base commit.
 
 The listing normally exits 0. `--fail-on-open` exits 1 if there are open scenarios in scope after applying
@@ -1825,7 +1827,9 @@ and an optional `answer`. The `policyLabel`, `scenario` and `ask` fields give th
 With `--base`, the report adds `base` and `gone`. Each `gone` entry contains the scenario at the base and
 the reason `model-changed`. With `--open`, only previously open scenarios appear in `gone`. Current scenarios
 carry `change`, including `answer-added` for a newly answered scenario. They carry `previousAnswer` when the
-answer changed or was removed.
+answer changed or was removed. Scenarios with `change: "touched"` carry `touchedBy` entries with a `kind`
+(`policy`, `target` or `emitter`), the declaration's qualified `name` and, when applicable, the local names of
+changed scenario `commands` on that aggregate.
 See `schema/questions.schema.json` in the package for the schema.
 
 <!-- topic: modeling-practice -->
