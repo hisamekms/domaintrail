@@ -10,6 +10,7 @@ import {
     type DomainModel,
     type QualifiedName,
 } from '../model.js';
+import { questionFindings, type QuestionFinding, type TraceStep } from './question-paths.js';
 
 interface StatePair {
     from: string;
@@ -37,6 +38,7 @@ interface QuestionTopic {
 }
 
 export interface PolicyQuestion {
+    findings: QuestionFinding[];
     policy: string;
     event: string;
     aggregate: string;
@@ -59,12 +61,14 @@ function traceInitiator(model: DomainModel, emitters: ReadonlyMap<QualifiedName,
     let initiator = competing;
     const seen = new Set([commandName(initiator)]);
     const initiatorPolicies: string[] = [];
+    const chain: TraceStep[] = [];
     for (;;) {
         const triggers = policiesRunning(model, initiator.aggregate, initiator.command);
         initiatorPolicies.push(...triggers.map(({ id }) => id));
-        if (triggers.length !== 1) return { initiator, initiatorPolicies, initiatorHasSeveralTriggers: triggers.length > 1 };
+        if (triggers.length !== 1) return { chain, initiator, initiatorPolicies, initiatorHasSeveralTriggers: triggers.length > 1 };
         const [emitter, otherEmitter] = emitters.get(triggers[0].policy.event) ?? [];
-        if (!emitter || otherEmitter || seen.has(commandName(emitter))) return { initiator, initiatorPolicies, initiatorHasSeveralTriggers: false };
+        if (!emitter || otherEmitter || seen.has(commandName(emitter))) return { chain, initiator, initiatorPolicies, initiatorHasSeveralTriggers: false };
+        chain.push({ policy: triggers[0], emitter });
         initiator = { aggregate: emitter.aggregate, command: emitter.command };
         seen.add(commandName(initiator));
     }
@@ -96,7 +100,13 @@ export function policyQuestions(model: DomainModel): PolicyQuestion[] {
             }
         }
     }
-    return policies.flatMap(({ id, location: { file, line }, policy: { event, aggregate, command } }) => {
+    const findingsFor = questionFindings(model);
+    return policies.flatMap((policy) => {
+        const {
+            id,
+            location: { file, line },
+            policy: { event, aggregate, command },
+        } = policy;
         const target = elementOf(model, aggregate);
         if (target?.kind !== 'aggregate' || !target.states.length || elementOf(model, event)?.kind !== 'event') return [];
         const delivered = target.commands.find((candidate) => candidate.name === command);
@@ -118,25 +128,24 @@ export function policyQuestions(model: DomainModel): PolicyQuestion[] {
                     .map((pair) => ({ ...pair, acceptedStates }));
             });
             if (!pairs.length) return [];
-            const trace = traceInitiator(model, emitters, { aggregate, command: candidate.name });
+            const { chain, ...trace } = traceInitiator(model, emitters, { aggregate, command: candidate.name });
             const emittedBy = emitters.get(event) ?? [];
             const topicId = (source: string) => [source, commandName(trace.initiator)].sort().join('~');
-            return [
-                {
-                    policy: id,
-                    event,
-                    aggregate,
-                    command,
-                    after: candidate.name,
-                    pairs,
-                    emittedBy,
-                    runByPolicies: policiesRunning(model, aggregate, candidate.name).map(({ id }) => id),
-                    ...trace,
-                    topics: emittedBy.length ? emittedBy.map((emitter) => ({ id: topicId(commandName(emitter)), emitter })) : [{ id: topicId(event) }],
-                    file,
-                    line,
-                },
-            ];
+            const question = {
+                policy: id,
+                event,
+                aggregate,
+                command,
+                after: candidate.name,
+                pairs,
+                emittedBy,
+                runByPolicies: policiesRunning(model, aggregate, candidate.name).map(({ id }) => id),
+                ...trace,
+                topics: emittedBy.length ? emittedBy.map((emitter) => ({ id: topicId(commandName(emitter)), emitter })) : [{ id: topicId(event) }],
+                file,
+                line,
+            };
+            return [{ ...question, findings: findingsFor(question, policy, chain) }];
         });
     });
 }

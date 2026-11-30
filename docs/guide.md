@@ -1823,72 +1823,46 @@ DomainTrail checks declarations and generates readings. Runtime enforcement is f
 <!-- topic: questions -->
 ### Policy ordering questions
 
-For a policy `P when E -> Y.T`, `dt questions` finds **state-transition conflicts**. Each scenario describes a
-command `K` that moves `Y` out of a state where `T` can run. A topic pairs a command that emits `E` with the
-initiator of `K`. Starting at `K`, the report walks back through policies while there is exactly one triggering
-policy and one command that can emit its event. It stops when either count differs from one, or before revisiting a
-command. The findings name the policies that trigger `K`. When `K` differs from its traced initiator, the report
-and ask sheet also describe the direct call to `K`. Related topics are cross-referenced when the same conflict
-continues through a command where tracing stops at several triggers.
+For a policy `P when E -> Y.T`, `dt questions` detects when a competing command `K` can move an instance
+of `Y` out of a state where `T` can run. The report groups these conflicts into topics. `--ask` gives the
+requester one block per topic with questions for both command orders and one line for each path.
 
-The topic ID joins the two qualified command names, sorted lexically, with `~` (for example,
-`Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel`). Moving files or reordering declarations preserves
-the ID. Renaming either command or changing where tracing stops, for example by adding a trigger or an emitter
-along the path, can change it. With no modeled emitter, the qualified event name takes its place in the ID.
-An event with several emitters contributes a finding to each corresponding topic. The finding lists its other
-topics.
+A topic pairs the event's emitting command with the traced initiator of the competing command. The topic ID
+joins their qualified names in lexical order with `~`, as in
+`Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel`. An external event uses its qualified name.
+Tracing stops when a command has zero or multiple triggering policies, when a trigger has zero or multiple
+modeled emitting commands, or before revisiting a command. Related topics link conflicts across these boundaries.
+For `B -> P1 -> M -> P2 -> K`, the paths are from `B`, directly via `M` with `P2 -> K`, and directly via `K`.
 
-Each topic asks about both sequences. Question 1 starts with the action on the left of the topic heading.
-The heading follows the qualified-name order of the topic ID. Question 2 reverses the order. For two calls to the same command,
-question 1 puts the competing call first. The questions name whose follow-up steps are pending or may fail
-and ask what should happen.
-If the emitting command must refuse, pass the relevant fact about `Y` as a parameter or verified type
-and check it in `requires` (see `dt guide verified`).
+Use `dt questions --base <ref> --ask` to ask the requester about each introduced and affected topic in both
+orders. Ask whether the second action may go ahead and what outcome the requester expects. Model the
+agreed behaviour where the DSL can express it and record other decisions in the change summary.
+Use `--lang ja` for Japanese questions or `--lang en` for English, the default.
 
-Use `dt questions --base <ref> --ask` to ask the requester about every topic on the sheet, including existing ones.
-Use the printed questions and model the agreed outcome as behaviour wherever the DSL can express it.
-If the DSL cannot yet express the agreed outcome, leave the model unchanged, tell the requester the topic
-will keep appearing, and mention it in the change summary.
-The sheet uses model labels and shows stable topic IDs. Related items link by sheet number when they appear
-together. Use `--lang ja` for Japanese or `--lang en` for English (the default).
+`--base <ref>` compares the working model with the tracked model at the starting revision. Introduced
+topics precede affected topics. Changes to scenario commands, policies or resolved bindings are strong
+touches. Changes elsewhere in a target or emitting aggregate are weak touches. Persistent open items are
+summarized as one count per topic. The report also shows changes to references, event roles, bindings, and
+available routes and links topic IDs that changed.
+`--fail-on-topics` exits 1 when a current topic is in scope. The command otherwise exits 0 on success and
+2 for errors such as invalid syntax or an unknown base revision.
 
-`dt questions` is read-only and stateless. Every detected topic remains open until the model no longer produces it,
-through a change in behaviour or, in the future, a cross-aggregate `rule`. The totals count topics and distinct
-scenarios. Findings appear in `dt questions` only.
+The detector covers state-transition conflicts. Delivery order, missing targets, requirements over data,
+and what happens after the conflict require separate review. All items are open and the analysis is stateless.
 
-The analysis compares transitions and named outcomes separately for each kind where both commands exist
-and reports each pair's kind when the aggregate declares kinds. The detector covers state-transition conflicts. Its limits include:
+`--json` includes the emitter outcomes and kinds, competing transitions, and policy paths in `questions`.
+A policy edge records the event field, target field and resolved binding. A `from emitter` role ties the
+event field to the emitter's ID or reference (M039). A policy using `by application` leaves target selection
+to the application (M040). When the emitter and initiator carry the same root key, a path can establish
+that the actions target the same instance through a `unique` reference (M038). Through a non-unique
+reference, the actions may target different instances with the same root key.
 
-- Whether the emitting command needs a fact from another aggregate, or whether such a fact is current when
-  the command commits. Pass the fact in and check it as described above.
-- Delivery of T before Y exists, including creation order and reordering across policies.
-- Data changes that make T's `requires` fail without a state change.
-- Duplicate or lost delivery.
-- Interactions between two policies on the same target.
-- Two commands that both succeed but produce a wrong combined result.
-- Effects on other aggregates, including whether the commands refer to corresponding instances.
-
-`--base <ref>` compares the current workspace, including uncommitted edits, with the tracked model at the
-starting revision. For example, use `git merge-base HEAD main` to find the starting revision. The report and sheet
-list introduced topics first, followed by existing topics the change affects. Strong touches precede weak ones.
-A change to the policy, a traced policy, a scenario command, or the topic ID is a strong touch. Scenario commands
-include the policy command, the competing command, the traced initiator, and the emitting command for that topic.
-A change elsewhere in a target or emitting aggregate is a weak touch. When a topic disappears and one of its
-findings survives under a different ID, the report links the old and new IDs and treats the topic as existing.
-The sheet describes the changes using business labels.
-
-The command exits 0 by default and 2 on errors such as invalid model syntax or an unknown base revision.
-`--fail-on-topics` exits 1 when any topic is in scope. With `--base` the scope includes introduced topics and all
-affected existing topics, including weak touches. Without `--base` it includes every current topic.
-The report also lists findings that disappeared since the base.
-
-`--json` prints `questions` and `totals`. Each finding has a `topic` with `id` and `label`, `initiators` identifying
-the competing initiator and the emitting command when present, and `ask.competingFirst` and `ask.eventFirst`
-with the two questions for that finding. A finding appears once per topic it belongs to. With `--base`, JSON also
-gives `base`, `gone`, and `topicChanges`. Current topics have `scope` (`introduced` or `existing`),
-`renamedFrom` for changed IDs, and `affected` for the touch tier and reasons. Use `--ask --json` for structured sheet
-`items` with `topic`, `questions`, and `direct` when a command can also be called directly.
-See `schema/questions.schema.json` in the package.
+Each open item in `findingGroups` is keyed by topic, first command, second command, and question type
+(`admission` or `outcome`). Its evidence links all matching findings and paths across outcomes, transitions,
+and kinds. Short IDs come from those structural fields. With `--base`, a binding change can affect an item
+while retaining its ID. The JSON report includes `affectedItemIds`, `removedItems`, `bindingChanges`,
+`persistent`, `gone`, and `topicChanges`. `--ask --json` gives the topic questions, path notes, and
+persistent counts. See `schema/questions.schema.json` in the package.
 
 <!-- topic: modeling-practice -->
 ### Modeling with DomainTrail

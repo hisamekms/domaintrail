@@ -1,0 +1,159 @@
+/// X4 ordering graph from the saved trial, reduced to the states, outcomes, events and policies in the findings.
+context Ordering {
+  id OrderId: UUID
+
+  aggregate PurchaseOrder {
+    id: OrderId
+    state Draft
+    state Placed
+    state Shipped
+    state Cancelled
+    create command draft(id: OrderId)
+      -> Draft
+      changes id = id
+    command place()
+      Draft -> Placed
+      emits OrderPlaced
+    command cancelLine()
+      Placed -> Placed
+      emits OrderLineCancelled
+    command markShipped()
+      Placed -> Shipped
+      emits OrderShipped
+    command cancel()
+      Draft | Placed -> Cancelled
+      emits OrderCancelled
+  }
+
+  event OrderPlaced {
+    references orderId: OrderId -> PurchaseOrder from emitter
+  }
+  event OrderLineCancelled {
+    references orderId: OrderId -> PurchaseOrder from emitter
+  }
+  event OrderShipped {
+    references orderId: OrderId -> PurchaseOrder from emitter
+  }
+  event OrderCancelled {
+    references orderId: OrderId -> PurchaseOrder from emitter
+  }
+
+  policy CancelOrderOnAllocationFailure when Stock.AllocationFailed -> PurchaseOrder.cancel
+  policy CancelOrderOnCreditRefusal when Billing.CreditRefused -> PurchaseOrder.cancel by application
+  policy MarkOrderShippedOnDispatch when Dispatch.ShipmentDispatched -> PurchaseOrder.markShipped
+}
+
+context Dispatch {
+  id ShipmentId: UUID
+  aggregate Shipment {
+    id: ShipmentId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder unique
+    state Requested
+    state Dispatched
+    state Cancelled
+    create command request(id: ShipmentId, order: Ordering.OrderId)
+      -> Requested
+      changes id = id, order = order
+    command dispatch()
+      Requested -> Dispatched
+      emits ShipmentDispatched
+    command removeLine() Requested -> Requested
+    command cancel() Requested -> Cancelled
+  }
+
+  event ShipmentDispatched {
+    shipmentId: ShipmentId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder from emitter
+  }
+  policy RequestShipmentForInvoicedOrder when Billing.InvoiceIssued -> Shipment.request by order
+  policy RemoveShipmentLineOnOrderLineCancelled when Ordering.OrderLineCancelled -> Shipment.removeLine
+  policy CancelShipmentOnOrderCancelled when Ordering.OrderCancelled -> Shipment.cancel
+}
+
+context Stock {
+  id AllocationId: UUID
+  aggregate Allocation {
+    id: AllocationId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder unique
+    state Held
+    state Released
+    state Consumed
+    state Failed
+    create command hold(id: AllocationId, order: Ordering.OrderId)
+      -> Held
+      changes id = id, order = order
+      emits AllocationHeld
+    create command refuse(id: AllocationId, order: Ordering.OrderId)
+      -> Failed
+      changes id = id, order = order
+      emits AllocationFailed
+    command releaseLine() Held -> Held
+    command release() Held -> Released
+    command consume() Held -> Consumed
+  }
+
+  event AllocationHeld {
+    allocationId: AllocationId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder from emitter
+  }
+  event AllocationFailed {
+    allocationId: AllocationId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder from emitter
+  }
+  policy HoldStockForPlacedOrder when Ordering.OrderPlaced -> Allocation.hold by order
+  policy RefuseAllocationOnShortage when Ordering.OrderPlaced -> Allocation.refuse by order
+  policy ReleaseStockOnOrderCancelled when Ordering.OrderCancelled -> Allocation.release
+  policy ReleaseStockOnOrderLineCancelled when Ordering.OrderLineCancelled -> Allocation.releaseLine
+  policy ConsumeStockOnDispatch when Dispatch.ShipmentDispatched -> Allocation.consume
+}
+
+context Billing {
+  id CreditLineId: UUID
+  aggregate CreditLine {
+    id: CreditLineId
+    create command open(id: CreditLineId) changes id = id
+    command charge()
+    command refuse() emits CreditRefused
+  }
+
+  id InvoiceId: UUID
+  aggregate Invoice {
+    id: InvoiceId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder unique
+    state Issued
+    state Paid
+    state Voided
+    state Refunded
+    create command issue(id: InvoiceId, order: Ordering.OrderId)
+      -> Issued
+      changes id = id, order = order
+      emits InvoiceIssued
+    command removeLine()
+      Issued -> Issued
+      Paid -> Paid
+    command void() Issued -> Voided
+    command pay()
+      Issued -> Paid
+      emits InvoicePaid
+    command refund() Paid -> Refunded
+  }
+
+  event CreditRefused {
+    creditLineId: CreditLineId
+    order: Ordering.OrderId
+  }
+  event InvoiceIssued {
+    invoiceId: InvoiceId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder from emitter
+  }
+  event InvoicePaid {
+    invoiceId: InvoiceId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder from emitter
+  }
+  policy InvoiceChargedOrder when Stock.AllocationHeld -> Invoice.issue by order
+  policy ChargeCreditForHeldStock when Stock.AllocationHeld -> CreditLine.charge by application
+  policy RefuseCreditOverLimit when Stock.AllocationHeld -> CreditLine.refuse by application
+  policy VoidInvoiceOnOrderCancelled when Ordering.OrderCancelled -> Invoice.void
+  policy RefundInvoiceOnOrderCancelled when Ordering.OrderCancelled -> Invoice.refund
+  policy RemoveInvoiceLineOnOrderLineCancelled when Ordering.OrderLineCancelled -> Invoice.removeLine
+}

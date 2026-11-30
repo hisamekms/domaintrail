@@ -24,7 +24,7 @@ const SHIPMENT = `
 test('groups state pairs by policy and competing command and reports its issuing policies', async () => {
     const { model, diagnostics } = await checkSales(SHIPMENT);
     expect(diagnostics).toEqual([]);
-    expect(policyQuestions(model!).filter(({ policy }) => policy === 'Sales.CancelShipment')).toEqual([
+    expect(policyQuestions(model!).filter(({ policy }) => policy === 'Sales.CancelShipment')).toMatchObject([
         {
             policy: 'Sales.CancelShipment',
             event: 'Sales.OrderCancelled',
@@ -89,6 +89,11 @@ test.each([
     expect(question?.initiatorHasSeveralTriggers).toBe(route === 'two policies');
     if (route === 'two hops') expect(question?.initiatorPolicies).toEqual(['Sales.DispatchShipment', 'Sales.ApproveOrder']);
     if (route === 'two policies') expect(question?.runByPolicies).toEqual(['Sales.DispatchShipment', 'Sales.OverrideDispatch']);
+    for (const { paths } of question!.findings) {
+        expect(paths[0].initiator.id).toBe(`Sales.${aggregate}:${command}`);
+        expect(new Set(paths.map(({ initiator }) => initiator.id)).size).toBe(paths.length);
+        if (aggregate === 'Shipment') expect(paths.map(({ kind, edges }) => [kind, edges.length])).toEqual([['direct', 0]]);
+    }
 });
 
 test('traces emitters in kind cases and keeps the same topic ID after moving and reordering declarations', async () => {
@@ -157,11 +162,18 @@ test('finds emitters across contexts, including named outcomes and kind cases', 
 `,
     });
     expect(diagnostics).toEqual([]);
-    expect(policyQuestions(model!).find(({ policy }) => policy === 'Sales.CancelShipment')?.emittedBy).toEqual([
+    const question = policyQuestions(model!).find(({ policy }) => policy === 'Sales.CancelShipment')!;
+    expect(question.emittedBy).toEqual([
         { aggregate: 'Orders.Order', command: 'cancel', file: 'orders.dt', line: 7 },
         { aggregate: 'Support.Ticket', command: 'close', file: 'support.dt', line: 7 },
         { aggregate: 'Support.Ticket', command: 'abandon', file: 'support.dt', line: 15 },
     ]);
+    expect(question.findings.filter(({ competing }) => competing.from === 'Requested').map(({ edge }) => edge.emissions)).toMatchObject([
+        [{ id: 'Orders.Order:cancel' }],
+        [{ id: 'Support.Ticket:close', outcome: 'cancelled', from: 'Open', to: 'Closed', kind: 'Web' }],
+        [{ id: 'Support.Ticket:abandon', outcome: 'abandoned', from: 'Open', to: 'Closed', kind: 'Phone' }],
+    ]);
+    expect(new Set(question.findings.map(({ id }) => id)).size).toBe(6);
 });
 
 test('uses named outcomes and on cases, including duplicate pairs across kinds', async () => {
@@ -213,6 +225,10 @@ test('uses named outcomes and on cases, including duplicate pairs across kinds',
         ],
         runByPolicies: [],
     });
+    const findings = questions[0].findings;
+    expect(findings).toHaveLength(2);
+    expect(findings[0].transitions.map(({ kind }) => kind)).toEqual(['Local', 'Remote']);
+    expect(findings[0].paths).toHaveLength(1);
 });
 
 const JOB = `

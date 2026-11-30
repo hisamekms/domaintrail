@@ -14,10 +14,10 @@
     "report": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["questions", "totals"],
+      "required": ["questions", "totals", "findingGroups"],
       "properties": {
         "questions": {
-          "description": "Scenarios grouped by topic. With --base, introduced topics come before strongly and then weakly affected existing topics. A scenario with multiple emitters appears once per applicable topic.",
+          "description": "Topic scenarios with structural findings, outcomes, bindings and paths.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/question"
@@ -27,13 +27,17 @@
           "description": "Counts of topics and distinct current scenarios in scope.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["topics", "scenarios"],
+          "required": ["topics", "scenarios", "items"],
           "properties": {
             "topics": {
               "type": "integer",
               "minimum": 0
             },
             "scenarios": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "items": {
               "type": "integer",
               "minimum": 0
             }
@@ -76,12 +80,64 @@
               }
             }
           }
+        },
+        "bindingChanges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/bindingChange"
+          }
+        },
+        "affectedItemIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$"
+          }
+        },
+        "removedItems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/findingGroup"
+          }
+        },
+        "persistent": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/findingGroup"
+          }
+        },
+        "findingGroups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/findingGroup"
+          },
+          "description": "One open item per topic, ordered command pair and question type."
+        },
+        "removedFindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/finding"
+          },
+          "description": "Baseline evidence for removed finding groups."
+        },
+        "persistentFindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/finding"
+          },
+          "description": "Current evidence for persistent groups outside the selected topics."
         }
       },
       "dependencies": {
-        "base": ["gone", "topicChanges"],
+        "base": ["gone", "topicChanges", "bindingChanges", "affectedItemIds", "removedItems", "persistent", "removedFindings", "persistentFindings"],
         "gone": ["base"],
-        "topicChanges": ["base"]
+        "topicChanges": ["base"],
+        "bindingChanges": ["base"],
+        "affectedItemIds": ["base"],
+        "removedItems": ["base"],
+        "persistent": ["base"],
+        "removedFindings": ["base"],
+        "persistentFindings": ["base"]
       }
     },
     "sheet": {
@@ -92,31 +148,29 @@
         "items": {
           "type": "array",
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["topic", "questions"],
-            "properties": {
-              "topic": {
-                "$ref": "#/definitions/topic"
-              },
-              "questions": {
-                "type": "array",
-                "maxItems": 2,
-                "items": {
-                  "type": "string"
-                },
-                "minItems": 2
-              },
-              "direct": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "Commands with a direct route in addition to their traced route."
-              }
-            }
+            "$ref": "#/definitions/sheetTopic"
+          }
+        },
+        "base": {
+          "type": "string"
+        },
+        "bindingChanges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/bindingChange"
+          }
+        },
+        "persistent": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/topicCount"
           }
         }
+      },
+      "dependencies": {
+        "base": ["bindingChanges", "persistent"],
+        "bindingChanges": ["base"],
+        "persistent": ["base"]
       }
     },
     "topic": {
@@ -195,9 +249,9 @@
         "line",
         "policyLabel",
         "scenario",
-        "ask",
         "topic",
-        "initiators"
+        "initiators",
+        "findings"
       ],
       "properties": {
         "policy": {
@@ -324,19 +378,6 @@
           "type": "string",
           "description": "The conflict described using model labels where available."
         },
-        "ask": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["competingFirst", "eventFirst"],
-          "properties": {
-            "competingFirst": {
-              "type": "string"
-            },
-            "eventFirst": {
-              "type": "string"
-            }
-          }
-        },
         "topic": {
           "$ref": "#/definitions/topic"
         },
@@ -360,6 +401,487 @@
             "type": "string"
           },
           "description": "Other topic IDs sharing this finding."
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/finding"
+          }
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "aggregate", "command"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "aggregate": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      }
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["targetField", "eventField", "aggregate", "fromEmitter"],
+      "properties": {
+        "targetField": {
+          "type": "string"
+        },
+        "eventField": {
+          "type": "string"
+        },
+        "aggregate": {
+          "type": "string"
+        },
+        "fromEmitter": {
+          "type": "boolean"
+        }
+      }
+    },
+    "edgeRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["targetField", "eventField", "aggregate", "fromEmitter", "unique"],
+      "properties": {
+        "targetField": {
+          "type": "string"
+        },
+        "eventField": {
+          "type": "string"
+        },
+        "aggregate": {
+          "type": "string"
+        },
+        "fromEmitter": {
+          "type": "boolean"
+        },
+        "emitterField": {
+          "type": "string"
+        },
+        "unique": {
+          "type": "boolean"
+        }
+      }
+    },
+    "bindingStatus": {
+      "enum": ["application", "automatic", "explicit", "fanOut", "factory", "invalid"]
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy", "event", "emitter", "target", "binding", "emissions"],
+      "properties": {
+        "policy": {
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "emitter": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/step"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "$ref": "#/definitions/step"
+        },
+        "binding": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": {
+            "status": {
+              "$ref": "#/definitions/bindingStatus"
+            },
+            "route": {
+              "$ref": "#/definitions/edgeRoute"
+            }
+          }
+        },
+        "emissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/step"
+          },
+          "description": "Modeled emitter outcomes and kinds for this command and event."
+        }
+      }
+    },
+    "path": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "initiator", "edges", "targetRelation"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "Hash of the initiating command and ordered policy and emitter-command pairs."
+        },
+        "kind": {
+          "enum": ["from", "direct"]
+        },
+        "initiator": {
+          "$ref": "#/definitions/step"
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/edge"
+          }
+        },
+        "targetRelation": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind"],
+              "properties": {
+                "kind": {
+                  "const": "unknown"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "root", "emitterField", "initiatorField"],
+              "properties": {
+                "kind": {
+                  "enum": ["sameInstance", "possiblyDifferent"]
+                },
+                "root": {
+                  "type": "string"
+                },
+                "emitterField": {
+                  "type": "string"
+                },
+                "initiatorField": {
+                  "type": "string"
+                }
+              }
+            }
+          ],
+          "description": "A same-instance or possibly-different relation is conditional on the two named fields carrying the same present root key."
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "edge", "competing", "transitions", "paths"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "Hash of the event, emitter command, policy, target command and competing command transition."
+        },
+        "edge": {
+          "$ref": "#/definitions/edge"
+        },
+        "competing": {
+          "$ref": "#/definitions/step"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/path"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to", "acceptedStates"],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "description": "Set when the aggregate declares kinds."
+              },
+              "acceptedStates": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "States where the policy's target command is accepted for this pair's kind, or for the aggregate if it has no kinds."
+              }
+            }
+          },
+          "description": "Competing transition variants and accepted states by kind."
+        }
+      }
+    },
+    "sheetTopic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic", "questions", "paths"],
+      "properties": {
+        "topic": {
+          "$ref": "#/definitions/topic"
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "bindingEntry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "id", "target", "unique", "optional"],
+          "properties": {
+            "kind": {
+              "const": "reference"
+            },
+            "id": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "unique": {
+              "type": "boolean"
+            },
+            "optional": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "id", "target", "fromEmitter"],
+          "properties": {
+            "kind": {
+              "const": "role"
+            },
+            "id": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "fromEmitter": {
+              "type": "boolean"
+            },
+            "emitterReference": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "id", "event", "target", "routes", "binding"],
+          "properties": {
+            "kind": {
+              "const": "policy"
+            },
+            "id": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "routes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/route"
+              }
+            },
+            "binding": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status"],
+              "properties": {
+                "status": {
+                  "$ref": "#/definitions/bindingStatus"
+                },
+                "route": {
+                  "$ref": "#/definitions/route"
+                },
+                "factory": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["parameters"],
+                  "properties": {
+                    "parameters": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["parameter"],
+                        "properties": {
+                          "outcome": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "parameter": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "selection": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["targetField", "all"],
+              "properties": {
+                "targetField": {
+                  "type": "string"
+                },
+                "eventField": {
+                  "type": "string"
+                },
+                "all": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "bindingChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "before": {
+          "$ref": "#/definitions/bindingEntry"
+        },
+        "after": {
+          "$ref": "#/definitions/bindingEntry"
+        }
+      },
+      "anyOf": [
+        {
+          "required": ["before"]
+        },
+        {
+          "required": ["after"]
+        }
+      ]
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findingId", "pathId", "order"],
+      "properties": {
+        "findingId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "pathId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "order": {
+          "enum": ["pathFirst", "emitterFirst"]
+        }
+      }
+    },
+    "findingGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "topic", "first", "second", "question", "status", "evidence"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "Hash of the topic, first and second command IDs, and question type."
+        },
+        "topic": {
+          "type": "string"
+        },
+        "first": {
+          "type": "string",
+          "description": "Semantic ID of the first command, or the qualified event name for an external emitter."
+        },
+        "second": {
+          "type": "string",
+          "description": "Semantic ID of the second command, or the qualified event name for an external emitter."
+        },
+        "question": {
+          "enum": ["admission", "outcome"]
+        },
+        "status": {
+          "const": "open"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/evidence"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "topicCount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic", "count"],
+      "properties": {
+        "topic": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

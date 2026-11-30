@@ -41,53 +41,68 @@ async function run(...args: string[]) {
 
 async function expectReportSchema(report: Record<string, unknown>) {
     const schema = JSON.parse(await readFile(join(import.meta.dir, '../schema/questions.schema.json'), 'utf8'));
-    const expectKeys = (value: object, shape: { required: string[]; properties: object }) => {
+    const shapes = schema.definitions;
+    interface Shape {
+        $ref?: string;
+        oneOf?: Shape[];
+        anyOf?: Shape[];
+        const?: unknown;
+        enum?: unknown[];
+        type?: string;
+        required?: string[];
+        properties?: Record<string, Shape>;
+        dependencies?: Record<string, string[]>;
+        items?: Shape;
+        minItems?: number;
+        maxItems?: number;
+        minimum?: number;
+        pattern?: string;
+    }
+    const check = (value: unknown, shape: Shape): void => {
+        if (shape.$ref) {
+            let target = schema;
+            for (const key of shape.$ref.slice(2).split('/')) target = target[key];
+            return check(value, target);
+        }
+        const alternatives = shape.oneOf ?? shape.anyOf;
+        if (alternatives) {
+            const matches = alternatives.filter((alternative) => {
+                try {
+                    check(value, alternative);
+                    return true;
+                } catch {
+                    return false;
+                }
+            });
+            if (shape.oneOf) expect(matches).toHaveLength(1);
+            else expect(matches.length).toBeGreaterThan(0);
+            return;
+        }
+        if ('const' in shape) expect(value).toBe(shape.const);
+        if (shape.enum) expect(shape.enum).toContain(value);
+        if (shape.type === 'null') expect(value).toBeNull();
         for (const key of shape.required ?? []) expect(value).toHaveProperty(key);
-        for (const key of Object.keys(value)) expect(Object.keys(shape.properties)).toContain(key);
-    };
-    const reportSchema = schema.definitions.report;
-    if ('items' in report) {
-        expectKeys(report, schema.definitions.sheet);
-        for (const item of report.items as { topic: object; questions: string[] }[]) {
-            const itemSchema = schema.definitions.sheet.properties.items.items;
-            expectKeys(item, itemSchema);
-            expectKeys(item.topic, schema.definitions.topic);
-            expect(item.questions).toHaveLength(2);
+        if (shape.type === 'object') {
+            expect(value).toBeObject();
+            for (const [key, child] of Object.entries(value as object)) {
+                expect(shape.properties).toHaveProperty(key);
+                check(child, shape.properties![key]);
+            }
+            for (const [key, dependencies] of Object.entries(shape.dependencies ?? {})) {
+                if (key in (value as object)) for (const dependency of dependencies) expect(value).toHaveProperty(dependency);
+            }
         }
-        return;
-    }
-    expectKeys(report, reportSchema);
-    expectKeys(report.totals as object, reportSchema.properties.totals);
-    for (const change of (report.topicChanges ?? []) as object[]) expectKeys(change, reportSchema.properties.topicChanges.items);
-    const questionSchema = schema.definitions.question;
-    const checkQuestion = (question: {
-        topic: object;
-        initiators: { competing: object; emitting?: object };
-        ask: object;
-        pairs: object[];
-        emittedBy: object[];
-        touchedBy?: { kind: string }[];
-    }) => {
-        expectKeys(question, questionSchema);
-        expectKeys(question.topic, schema.definitions.topic);
-        expectKeys(question.initiators, questionSchema.properties.initiators);
-        expectKeys(question.initiators.competing, schema.definitions.commandRef);
-        if (question.initiators.emitting) expectKeys(question.initiators.emitting, schema.definitions.commandRef);
-        expectKeys(question.ask, questionSchema.properties.ask);
-        for (const pair of question.pairs) expectKeys(pair, questionSchema.properties.pairs.items);
-        for (const emitter of question.emittedBy) expectKeys(emitter, questionSchema.properties.emittedBy.items);
-        for (const reason of question.touchedBy ?? []) {
-            const reasonSchema = questionSchema.properties.touchedBy.items;
-            expectKeys(reason, reasonSchema);
-            expect(reasonSchema.properties.kind.enum).toContain(reason.kind);
+        if (shape.type === 'array') {
+            if (!Array.isArray(value)) throw new Error('Expected an array');
+            if (shape.minItems) expect(value.length).toBeGreaterThanOrEqual(shape.minItems);
+            if (shape.maxItems) expect(value.length).toBeLessThanOrEqual(shape.maxItems);
+            for (const child of value) check(child, shape.items!);
         }
+        if (shape.type === 'string' || shape.type === 'boolean') expect(typeof value).toBe(shape.type);
+        if (shape.pattern) expect(value).toMatch(new RegExp(shape.pattern));
+        if (shape.type === 'integer') expect(typeof value === 'number' && Number.isInteger(value) && value >= (shape.minimum ?? -Infinity)).toBe(true);
     };
-    for (const question of report.questions as Parameters<typeof checkQuestion>[0][]) checkQuestion(question);
-    for (const gone of (report.gone ?? []) as { question: Parameters<typeof checkQuestion>[0]; reason: string }[]) {
-        expectKeys(gone, reportSchema.properties.gone.items);
-        expect(gone.reason).toBe(reportSchema.properties.gone.items.properties.reason.const);
-        checkQuestion(gone.question);
-    }
+    check(report, 'items' in report ? shapes.sheet : shapes.report);
 }
 
 test('dt questions shows both orders until the model removes the conflict', async () => {
@@ -102,9 +117,9 @@ test('dt questions shows both orders until the model removes the conflict', asyn
         expect(listed.err).toEqual([]);
         expect(listed.out[0]).toBe('“dispatch” / “cancel” [Dispatch.Shipment.dispatch~Ordering.Order.cancel]');
         const listing = listed.out.join('\n');
-        expect(listing).toContain('Suppose “dispatch” has already been done. Should “cancel” still be allowed then?');
-        expect(listing).toContain('Suppose “cancel” has already been done.');
-        expect(listing).not.toContain('called directly');
+        expect(listing).toContain('Should “cancel” still be allowed then?');
+        expect(listing).toContain('Should “dispatch” still be allowed then?');
+        expect(listing).toContain('Also reached directly via “dispatch”');
         expect(listed.out).toContain('  findings:');
         const scenario = listed.out.find((line) => line.includes('from “Requested” to “Dispatched” [Requested -> Dispatched]'))!.trim();
         expect((await run(...args, '--fail-on-topics')).code).toBe(1);
@@ -125,25 +140,38 @@ test('dt questions shows both orders until the model removes the conflict', asyn
             line: 12,
             policyLabel: 'CancelShipmentOnOrderCancelled',
             scenario,
-            ask: {
-                competingFirst:
-                    'Suppose “dispatch” has already been done. Should “cancel” still be allowed then? If so, the follow-up step “cancel” for “cancel” cannot run if “dispatch” has already been done. What should happen instead?',
-                eventFirst:
-                    'Suppose “cancel” has already been done. The follow-up step “cancel” for “cancel” has yet to finish. Should “dispatch” still be allowed then? If so, what should the final outcome be?',
-            },
         };
         const report = JSON.parse(json.out[0]!);
         await expectReportSchema(report);
-        expect(report).toEqual({ questions: [question], totals: { topics: 1, scenarios: 1 } });
+        expect(report).toMatchObject({ questions: [question], totals: { topics: 1, scenarios: 1, items: 4 } });
+        const finding = report.questions[0].findings[0];
+        expect(finding.edge).toMatchObject({
+            emitter: { id: 'Ordering.Order:cancel' },
+            emissions: [{ id: 'Ordering.Order:cancel', from: 'Placed', to: 'Cancelled' }],
+            binding: { status: 'application' },
+        });
+        expect(finding.paths).toHaveLength(1);
+        const path = finding.paths[0];
+        expect(path).toMatchObject({ kind: 'direct', edges: [], targetRelation: { kind: 'unknown' } });
+        expect(
+            report.findingGroups.map(({ first, second, question, status }: (typeof report.findingGroups)[number]) => [first, second, question, status]),
+        ).toEqual([
+            ['Dispatch.Shipment:dispatch', 'Ordering.Order:cancel', 'admission', 'open'],
+            ['Dispatch.Shipment:dispatch', 'Ordering.Order:cancel', 'outcome', 'open'],
+            ['Ordering.Order:cancel', 'Dispatch.Shipment:dispatch', 'admission', 'open'],
+            ['Ordering.Order:cancel', 'Dispatch.Shipment:dispatch', 'outcome', 'open'],
+        ]);
         const sheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
         await expectReportSchema(sheet);
-        expect(sheet.items).toEqual([{ topic: question.topic, questions: Object.values(question.ask) }]);
+        expect(sheet.items).toMatchObject([{ topic: question.topic, paths: ['Also reached directly via “dispatch”'] }]);
+        expect(sheet.items[0].questions).toHaveLength(2);
+        expect(sheet.items[0].questions[0]).toContain('Should “cancel” still be allowed then?');
         expect((await run('-r', root, 'check')).out).toEqual(['2 file(s) checked: 0 error(s), 0 warning(s).']);
 
         await writeFile(shipment, SHIPMENT.replace('Requested -> Cancelled', 'Requested | Dispatched -> Cancelled'));
         const clean = await run(...args, '--json', '--fail-on-topics');
         expect(clean.code).toBe(0);
-        expect(JSON.parse(clean.out[0]!)).toEqual({ questions: [], totals: { topics: 0, scenarios: 0 } });
+        expect(JSON.parse(clean.out[0]!)).toEqual({ questions: [], findingGroups: [], totals: { topics: 0, scenarios: 0, items: 0 } });
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -176,13 +204,8 @@ test('dt questions uses the declared business labels alongside the model names',
         expect(listing).toContain('“Send parcel” / “Revoke order”');
         expect(listing).toContain('“Cancel the parcel after order cancellation” [Dispatch.CancelShipmentOnOrderCancelled]  dispatch.dt:12');
         expect(listing).toContain('“Send parcel” [Dispatch.Shipment.dispatch] moves “Parcel” from “Awaiting dispatch” to “With carrier”');
-        expect(listing).toContain(
-            '“Purchase order” [Ordering.Order] via “Cancel order” [cancel] emits “Order cancelled” when Placed -> Cancelled or “Revoke order” [revoke]',
-        );
-        expect(listed.out[1]).toContain('Should “Cancel order” still be allowed then?');
-        expect(listed.out[1]).toEndWith(
-            'the follow-up step “Cancel shipment” for “Cancel order” cannot run if “Send parcel” has already been done. What should happen instead?',
-        );
+        expect(listing).toContain('“Cancel order” [Ordering.Order.cancel] or “Revoke order” [Ordering.Order.revoke]');
+        expect(listing).toContain('Should “Cancel order” still be allowed then?');
         expect(listing).toContain('also in topic Dispatch.Shipment.dispatch~Ordering.Order.revoke');
         expect(listing).toContain('also in topic Dispatch.Shipment.dispatch~Ordering.Order.cancel');
         expect(listed.out.at(-1)).toStartWith('2 topics, 1 scenario');
@@ -223,9 +246,7 @@ test('dt questions reports kinds and competing-command policies without an emitt
         const args = ['-r', root, 'questions'];
         const listed = await run(...args);
         expect(listed.err).toEqual([]);
-        expect(listed.out.join('\n')).toContain(
-            '“pick” [Jobs.Job.pick; run by Jobs.PickJob] moves “Job” from “Queued” to “Picked” [kind Local: Queued -> Picked]',
-        );
+        expect(listed.out.join('\n')).toContain('“pick” [Jobs.Job.pick; run by Jobs.PickJob] moves “Job” from “Queued” to “Picked” [Queued -> Picked]');
         expect(listed.out.join('\n')).toContain('No modeled emitter.');
         expect(listed.out.join('\n')).toContain('Should “Timeout” still be allowed then?');
         const output = JSON.parse((await run(...args, '--json')).out[0]!);
@@ -247,9 +268,9 @@ test('dt questions reports kinds and competing-command policies without an emitt
         await writeFile(file, commonPick);
         const multipleKinds = await run(...args);
         expect(multipleKinds.err).toEqual([]);
-        expect(multipleKinds.out.join('\n')).toContain('[kind Local: Queued -> Picked]');
-        expect(multipleKinds.out.join('\n')).toContain('[kind Remote: Queued -> Started]');
-        expect(multipleKinds.out.join('\n')).toContain('[kind Remote: Picked -> Started]');
+        expect(multipleKinds.out.join('\n')).toContain('[Queued -> Picked]');
+        expect(multipleKinds.out.join('\n')).toContain('[Queued -> Started]');
+        expect(multipleKinds.out.join('\n')).toContain('[Picked -> Started]');
         const multipleKindsJson = JSON.parse((await run(...args, '--json')).out[0]!);
         await expectReportSchema(multipleKindsJson);
         expect(multipleKindsJson.questions.find(({ policy }: { policy: string }) => policy === 'Jobs.AbortJob').pairs).toEqual([
@@ -310,14 +331,19 @@ test('dt questions --base reports new, gone and touched scenarios from working t
         const base = [...args, '--base', 'HEAD'];
         const unchanged = await run(...base, '--json', '--fail-on-topics');
         expect(unchanged.code).toBe(0);
-        expect(JSON.parse(unchanged.out[0]!)).toEqual({
+        expect(JSON.parse(unchanged.out[0]!)).toMatchObject({
             base: 'HEAD',
             questions: [],
             gone: [],
-            totals: { topics: 0, scenarios: 0 },
+            totals: { topics: 0, scenarios: 0, items: 0 },
             topicChanges: [],
         });
-        expect((await run(...base, '--ask')).out).toEqual(['No topics to review.']);
+        for (const flags of [[], ['--ask']]) {
+            const text = (await run(...base, ...flags)).out;
+            const start = text.indexOf('## Persistent open items');
+            expect(start).toBeGreaterThanOrEqual(0);
+            expect(text.slice(start + 1).filter((line) => line.startsWith('- '))).toEqual(['- Dispatch.Shipment.dispatch~Ordering.Order.cancel · 4 items']);
+        }
         expect((await run(...args, '--fail-on-topics')).code).toBe(1);
 
         await writeFile(
@@ -340,7 +366,10 @@ test('dt questions --base reports new, gone and touched scenarios from working t
             ]),
         );
         expect(diff.gone).toEqual([{ question: expect.objectContaining({ policy: 'Dispatch.Gone' }), reason: 'model-changed' }]);
-        expect(diff.totals).toEqual({ topics: 1, scenarios: 3 });
+        expect(diff.totals).toEqual({ topics: 1, scenarios: 3, items: 4 });
+        expect(diff.affectedItemIds).toHaveLength(4);
+        expect(diff.removedItems).toEqual([]);
+        expect(diff.findingGroups[0].evidence).toHaveLength(3);
         const text = (await run(...base)).out.join('\n');
         expect(text).toContain('[touched: policy Dispatch.Touched changed] “Changed label” [Dispatch.Touched]');
         expect(text).toContain('Gone (model changed): Dispatch.Gone');
@@ -361,9 +390,9 @@ test('dt questions --base separates introduced and existing topics in both langu
         const args = ['-r', root, 'questions', '--base', 'HEAD'];
         const introduced = 'Dispatch.Shipment.reroute~Ordering.Order.cancel';
         const existing = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
-        for (const [lang, newHeading, existingHeading, intro] of [
-            ['en', 'Introduced by this change', 'Existing topics this change affects', 'Ask every item below, including existing topics'],
-            ['ja', '今回の変更で新たに生じたトピック', '今回の変更が影響する既存のトピック', '既存のトピックも含め、以下のすべての項目を質問してください'],
+        for (const [lang, newHeading, existingHeading] of [
+            ['en', 'Introduced by this change', 'Existing topics this change affects'],
+            ['ja', '今回の変更で新たに生じたトピック', '今回の変更が影響する既存のトピック'],
         ]) {
             for (const mode of [[], ['--ask']]) {
                 const { code, out, err } = await run(...args, ...mode, '--lang', lang, '--fail-on-topics');
@@ -375,11 +404,6 @@ test('dt questions --base separates introduced and existing topics in both langu
                 expect(before).not.toContain(existing);
                 expect(after).toContain(existing);
                 expect(after).not.toContain(introduced);
-                if (mode.length) {
-                    expect(out[0]).toContain(intro);
-                    expect(before).toContain('1. ');
-                    expect(after).toContain('2. ');
-                }
             }
         }
         const sheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
@@ -435,6 +459,11 @@ test('dt questions --base touches scenarios for emitter, competing and target de
         const removed = await run(...args);
         expect(removed.code).toBe(0);
         expect(removed.out.some((line) => line.startsWith('Gone (model changed): Dispatch.CancelShipmentOnOrderCancelled'))).toBe(true);
+        const diff = JSON.parse((await run(...args, '--json')).out[0]!);
+        await expectReportSchema(diff);
+        expect(diff.removedItems).toHaveLength(4);
+        expect(diff.removedFindings).toHaveLength(1);
+        expect(diff.removedItems[0].evidence[0].findingId).toBe(diff.removedFindings[0].id);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -458,7 +487,7 @@ test('dt questions --base compares whole target and emitter aggregates and ignor
         const unrelated = await run(...args, '--json');
         expect(unrelated.code).toBe(0);
         expect(unrelated.err).toEqual([]);
-        expect(JSON.parse(unrelated.out[0]!)).toMatchObject({ questions: [], totals: { topics: 0, scenarios: 0 } });
+        expect(JSON.parse(unrelated.out[0]!)).toMatchObject({ questions: [], totals: { topics: 0, scenarios: 0, items: 0 } });
 
         await writeFile(shipment, dispatch.replace('command request(id: ShipmentId)', 'command request(id: ShipmentId) "Request shipment"'));
         const targetOnly = await run(...args);
@@ -512,12 +541,12 @@ test('dt questions --base orders strong before weak', async () => {
         const sheet = await run(...args, '--ask', '--fail-on-topics');
         expect(sheet.code).toBe(1);
         expect(sheet.err).toEqual([]);
-        const [strongSection, weakSection] = sheet.out.join('\n').split('2. ');
+        const [strongSection, weakSection] = sheet.out.join('\n').split(`(ref: ${weak})`);
         expect(strongSection).toContain('## Existing topics this change affects\n\n');
         expect(strongSection).toContain(`(ref: ${strong})`);
         expect(strongSection).toContain('“注文を取り消す” changed.');
         expect(strongSection).not.toContain('affected: strong');
-        expect(weakSection).toContain(`(ref: ${weak})`);
+
         expect(weakSection).toContain('This change touched “注文”.');
         const japanese = (await run(...args, '--ask', '--lang', 'ja')).out.join('\n');
         expect(japanese).toContain('「注文を取り消す」が変わりました。');
@@ -583,7 +612,7 @@ test('dt questions --base matches workspace-relative sources in a repository sub
         const unchanged = await run(...args);
         expect(unchanged.code).toBe(0);
         expect(unchanged.err).toEqual([]);
-        expect(JSON.parse(unchanged.out[0]!)).toMatchObject({ questions: [], gone: [], totals: { topics: 0, scenarios: 0 } });
+        expect(JSON.parse(unchanged.out[0]!)).toMatchObject({ questions: [], gone: [], totals: { topics: 0, scenarios: 0, items: 0 } });
 
         await writeFile(join(workspace, 'ordering.dt'), ORDER.replace('command cancel()', 'command cancel() "Cancel order"'));
         const edited = await run(...args);
@@ -626,11 +655,13 @@ test('shop report and ask sheet group opposite findings', async () => {
         const sheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
         await expectReportSchema(sheet);
         expect(sheet.items).toHaveLength(1);
-        expect(sheet.items[0].questions[0]).toContain('The follow-up step “Mark order shipped” for “Dispatch shipment” has yet to finish.');
+        expect(sheet.items[0].questions).toHaveLength(2);
+        expect(sheet.items[0].questions.join(' ')).toContain('The follow-up step “Mark order shipped” for “Dispatch shipment” has yet to finish.');
         const ja = await run(...args, '--ask', '--lang', 'ja');
         expect(ja.code).toBe(0);
         expect(ja.out.join('\n')).toMatchSnapshot('Japanese ask sheet');
-        expect(JSON.parse((await run(...args, '--lang', 'ja', '--json')).out[0]!).questions[0].ask.eventFirst).toContain('後続処理');
+        const jaSheet = JSON.parse((await run(...args, '--ask', '--lang', 'ja', '--json')).out[0]!);
+        expect(jaSheet.items[0].questions.join(' ')).toContain('後続処理');
         expect((await run(...args, '--lang', 'fr')).code).toBe(2);
 
         const withExtraStep = order
@@ -643,10 +674,9 @@ test('shop report and ask sheet group opposite findings', async () => {
         await writeFile(join(root, 'dispatch.dt'), withExtraCancellation);
         const merged = await run(...args, '--ask', '--lang', 'ja');
         expect(merged.err).toEqual([]);
-        expect(merged.out.join('\n')).toMatchSnapshot('Japanese ask sheet with two follow-up lists');
+        expect(merged.out.join('\n')).toMatchSnapshot('Japanese ask sheet with several findings');
         const mergedSheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
-        const [first] = mergedSheet.items[0].questions;
-        expect(first.match(/If so/g)).toHaveLength(1);
+        expect(mergedSheet.items[0].questions).toHaveLength(2);
         await writeFile(join(root, 'dispatch.dt'), dispatch);
 
         const upstream = order
@@ -664,9 +694,7 @@ test('shop report and ask sheet group opposite findings', async () => {
         expect(related).toContain('related: Dispatch.Shipment.dispatch~Ordering.Order.cancel');
         expect(related).toContain('related: Dispatch.Shipment.dispatch~Ordering.Order.refuseCredit');
         const relatedSheet = await run(...args, '--ask', '--lang', 'ja');
-        expect(relatedSheet.out).toContain('   - 関連: 1');
-        expect(relatedSheet.out).toContain('   - 関連: 2');
-        expect(relatedSheet.out.filter((line) => line.includes('関連:')).every((line) => /^\s*- 関連: \d+$/.test(line))).toBe(true);
+        expect(relatedSheet.out.some((line) => line.includes('関連'))).toBe(true);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -694,7 +722,7 @@ test('dt questions --base reports traced policy edits and maps old topic IDs whe
         await writeFile(shipment, dispatch.replace('DispatchWhenReady when', 'DispatchWhenReady "Dispatch when ready" when'));
         const touched = JSON.parse((await run(...args, '--json')).out[0]!);
         expect(touched.questions[0].touchedBy).toEqual([{ kind: 'policy', name: 'Dispatch.DispatchWhenReady' }]);
-        expect((await run(...args, '--ask')).out.join('\n')).toContain('“dispatch” can also be called directly, not only after “release”.');
+        expect((await run(...args, '--ask')).out.join('\n')).toContain('Also reached directly via “dispatch”');
 
         await writeFile(shipment, dispatch.replace('\n}', '\n  policy DispatchWhenCancelled when Ordering.OrderCancelled -> Shipment.dispatch\n}'));
         const rekeyed = JSON.parse((await run(...args, '--json')).out[0]!);
@@ -727,8 +755,201 @@ test('dt questions describes a shared initiator and emitter as two calls to the 
             SHIPMENT.replace('command dispatch() Requested -> Dispatched', 'command dispatch() Requested -> Dispatched emits Ordering.OrderCancelled'),
         );
         const ask = (await run('-r', root, 'questions', '--ask')).out.join('\n');
-        expect(ask).toContain('Suppose two “dispatch” actions happen at once.');
-        expect(ask).toContain('Should both be allowed?');
+        expect(ask.match(/Should both be allowed\?/g)).toHaveLength(2);
+        const report = JSON.parse((await run('-r', root, 'questions', '--json')).out[0]!);
+        const items = report.findingGroups.filter(({ first, second }: { first: string; second: string }) => first === second);
+        expect(items).toHaveLength(2);
+        expect(items[0].evidence.map(({ order }: { order: string }) => order)).toEqual(['pathFirst', 'emitterFirst']);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+const ROUTED_ORDER = ORDER.replace(
+    'event OrderCancelled { orderId: OrderId }',
+    `event OrderCancelled { references orderId: OrderId -> Order from emitter }
+  event Submitted { references orderId: OrderId -> Order from emitter }
+  event Ready { references orderId: OrderId -> Order from emitter }`,
+)
+    .replace(
+        '    command cancel()',
+        '    command submit() Placed -> Placed emits Submitted\n    command approve() Placed -> Placed emits Ready\n    command cancel()',
+    )
+    .replace('\n}', '\n  policy ApproveWhenSubmitted when Submitted -> Order.approve\n}');
+
+const ROUTED_SHIPMENT = SHIPMENT.replace('    id: ShipmentId', '    id: ShipmentId\n    references order: Ordering.OrderId -> Ordering.Order unique')
+    .replace('request(id: ShipmentId)', 'request(id: ShipmentId, order: Ordering.OrderId)')
+    .replace('changes id = id', 'changes id = id, order = order')
+    .replace('\n}', '\n  policy DispatchWhenReady when Ordering.Ready -> Shipment.dispatch\n}');
+
+test('the two-hop route has its own finding items and direct calls to the middle and final commands', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-two-hop-'));
+    try {
+        await writeFile(join(root, 'ordering.dt'), ROUTED_ORDER);
+        await writeFile(join(root, 'dispatch.dt'), ROUTED_SHIPMENT);
+        const args = ['-r', root, 'questions'];
+        const json = await run(...args, '--json');
+        expect(json.err).toEqual([]);
+        const report = JSON.parse(json.out[0]!);
+        await expectReportSchema(report);
+        const finding = report.questions.find(({ policy }: { policy: string }) => policy === 'Dispatch.CancelShipmentOnOrderCancelled').findings[0];
+        expect(
+            finding.paths.map(({ kind, initiator, edges }: (typeof finding.paths)[number]) => [
+                kind,
+                initiator.id,
+                edges.map(({ policy }: { policy: string }) => policy),
+            ]),
+        ).toEqual([
+            ['from', 'Ordering.Order:submit', ['Ordering.ApproveWhenSubmitted', 'Dispatch.DispatchWhenReady']],
+            ['direct', 'Ordering.Order:approve', ['Dispatch.DispatchWhenReady']],
+            ['direct', 'Dispatch.Shipment:dispatch', []],
+        ]);
+        expect(finding.paths[0].edges.map(({ binding }: { binding: object }) => binding)).toMatchObject([
+            { status: 'automatic', route: { targetField: 'id', eventField: 'orderId', fromEmitter: true, emitterField: 'id', unique: true } },
+            { status: 'automatic', route: { targetField: 'order', eventField: 'orderId', fromEmitter: true, emitterField: 'id', unique: true } },
+        ]);
+        expect(finding.paths[0].targetRelation).toEqual({ kind: 'sameInstance', root: 'Ordering.Order', emitterField: 'id', initiatorField: 'id' });
+        const rows = report.findingGroups.filter(({ evidence }: { evidence: { findingId: string }[] }) =>
+            evidence.some(({ findingId }) => findingId === finding.id),
+        );
+        expect(new Set(rows.map(({ id }: { id: string }) => id)).size).toBe(12);
+        expect(rows.every(({ status }: { status: string }) => status === 'open')).toBe(true);
+        const text = (await run(...args, '--ask')).out.join('\n');
+        expect(text).toContain('From “submit” → “approve” → “dispatch”');
+        expect(text).toContain('Also reached directly via “approve” → “dispatch”');
+        expect(text).toContain('Also reached directly via “dispatch”');
+        await writeFile(join(root, 'ordering.dt'), `\n${ROUTED_ORDER}`);
+        const moved = JSON.parse((await run(...args, '--json')).out[0]!);
+        expect(moved.questions.find(({ policy }: { policy: string }) => policy === 'Dispatch.CancelShipmentOnOrderCancelled').findings).toEqual([finding]);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test.each(['replacement', 'non-unique'])('keeps the selected route equality for %s', async (mode) => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-route-equality-'));
+    try {
+        const replacement = mode === 'replacement';
+        const order = replacement
+            ? ROUTED_ORDER.replace(
+                  'event OrderCancelled { references orderId: OrderId -> Order from emitter }',
+                  'event OrderReplaced { references orderId: OrderId -> Order from emitter references replacementFor: OrderId -> Order }',
+              ).replace('emits OrderCancelled', 'emits OrderReplaced')
+            : ROUTED_ORDER;
+        const shipment = replacement
+            ? ROUTED_SHIPMENT.replace(
+                  'when Ordering.OrderCancelled -> Shipment.cancel',
+                  'when Ordering.OrderReplaced -> Shipment.cancel by order = replacementFor',
+              )
+            : ROUTED_SHIPMENT.replace('Order unique', 'Order')
+                  .replace('-> Shipment.cancel', '-> Shipment.cancel by order all')
+                  .replace('-> Shipment.dispatch', '-> Shipment.dispatch by order all');
+        await writeFile(join(root, 'ordering.dt'), order);
+        await writeFile(join(root, 'dispatch.dt'), shipment);
+        const args = ['-r', root, 'questions'];
+        const json = await run(...args, '--json');
+        expect(json.err).toEqual([]);
+        const report = JSON.parse(json.out[0]!);
+        const finding = report.questions.find(({ policy }: { policy: string }) => policy === 'Dispatch.CancelShipmentOnOrderCancelled').findings[0];
+        if (replacement) {
+            expect(finding.edge.binding).toEqual({
+                status: 'explicit',
+                route: { aggregate: 'Ordering.Order', fromEmitter: false, eventField: 'replacementFor', targetField: 'order', unique: true },
+            });
+            expect(finding.paths.every(({ targetRelation }: { targetRelation: { kind: string } }) => targetRelation.kind === 'unknown')).toBe(true);
+        } else {
+            expect(finding.edge.binding).toMatchObject({ status: 'fanOut', route: { unique: false } });
+            expect(finding.paths[0].targetRelation).toEqual({ kind: 'possiblyDifferent', root: 'Ordering.Order', emitterField: 'id', initiatorField: 'id' });
+        }
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('base compares resolved bindings when an event gains a role without changing the policies', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-binding-base-'));
+    try {
+        const ordering = join(root, 'ordering.dt');
+        await writeFile(ordering, ROUTED_ORDER.replace('references orderId: OrderId -> Order from emitter', 'orderId: OrderId'));
+        await writeFile(
+            join(root, 'dispatch.dt'),
+            ROUTED_SHIPMENT.replace('\n}', '\n  policy Pinned when Ordering.OrderCancelled -> Shipment.cancel by application\n}'),
+        );
+        commitBaseline(root);
+        const before = JSON.parse((await run('-r', root, 'questions', '--json')).out[0]!);
+        await writeFile(ordering, ROUTED_ORDER);
+        const args = ['-r', root, 'questions', '--base', 'HEAD'];
+        const report = JSON.parse((await run(...args, '--json')).out[0]!);
+        await expectReportSchema(report);
+        expect(report.bindingChanges).toMatchObject([
+            {
+                id: 'Dispatch.CancelShipmentOnOrderCancelled',
+                before: { binding: { status: 'application' }, routes: [] },
+                after: { binding: { status: 'automatic', route: { eventField: 'orderId', fromEmitter: true } } },
+            },
+            {
+                id: 'Dispatch.Pinned',
+                before: { binding: { status: 'application' }, routes: [] },
+                after: { binding: { status: 'application' }, routes: [{ eventField: 'orderId' }] },
+            },
+            { id: 'Ordering.OrderCancelled.orderId', after: { kind: 'role', fromEmitter: true } },
+        ]);
+        expect(report.affectedItemIds.length).toBeGreaterThan(0);
+        expect(report.removedItems).toEqual([]);
+        const ids = ({ findingGroups }: { findingGroups: { id: string }[] }) => findingGroups.map(({ id }) => id).sort();
+        expect(ids(JSON.parse((await run('-r', root, 'questions', '--json')).out[0]!))).toEqual(ids(before));
+        const findPolicy = ({ questions }: { questions: { policy: string; findings: { id: string }[] }[] }) =>
+            questions.find(({ policy }) => policy === 'Dispatch.CancelShipmentOnOrderCancelled')!.findings.map(({ id }) => id);
+        expect(findPolicy(report)).toEqual(findPolicy(before));
+        const sheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
+        await expectReportSchema(sheet);
+        expect(sheet.bindingChanges).toEqual(report.bindingChanges);
+        expect((await run(...args, '--ask')).out.join('\n')).toContain('Binding changes');
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('X4 ordering graph groups open items and keeps outcome and kind evidence in JSON', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-questions-x4-'));
+    try {
+        const model = await readFile(join(import.meta.dir, 'fixtures/questions-x4/model.dt'), 'utf8');
+        await writeFile(join(root, 'model.dt'), model);
+        expect((await run('-r', root, 'check')).out).toEqual(['1 file(s) checked: 0 error(s), 0 warning(s).']);
+        const result = await run('-r', root, 'questions', '--json');
+        expect(result.err).toEqual([]);
+        const report = JSON.parse(result.out[0]!);
+        await expectReportSchema(report);
+        expect(report.totals).toEqual({ topics: 6, scenarios: 13, items: 60 });
+        expect(report.findingGroups.some(({ evidence }: { evidence: object[] }) => evidence.length > 1)).toBe(true);
+        type Finding = { id: string; edge: { emissions: object[] }; paths: { id: string }[] };
+        const findings = report.questions.flatMap(({ findings }: { findings: Finding[] }) => findings) as Finding[];
+        expect(findings.some(({ edge }) => edge.emissions.length > 1)).toBe(true);
+        const evidence = new Set(findings.flatMap(({ id, paths }) => paths.map((path) => `${id}/${path.id}`)));
+        const ids = new Set();
+        const keys = new Set();
+        type Item = {
+            id: string;
+            topic: string;
+            first: string;
+            second: string;
+            question: string;
+            evidence: { findingId: string; pathId: string }[];
+        };
+        for (const item of report.findingGroups as Item[]) {
+            ids.add(item.id);
+            keys.add(JSON.stringify([item.topic, item.first, item.second, item.question]));
+            for (const { findingId, pathId } of item.evidence) expect(evidence.has(`${findingId}/${pathId}`)).toBe(true);
+        }
+        expect(ids.size).toBe(report.totals.items);
+        expect(keys.size).toBe(report.totals.items);
+        for (const language of ['en', 'ja']) {
+            const raw = await run('-r', root, 'questions', '--ask', '--lang', language, '--json');
+            const sheet = JSON.parse(raw.out[0]!);
+            await expectReportSchema(sheet);
+            expect(sheet.items).toHaveLength(6);
+            expect(sheet.items.every(({ questions }: { questions: string[] }) => questions.length === 2)).toBe(true);
+        }
     } finally {
         await rm(root, { recursive: true, force: true });
     }

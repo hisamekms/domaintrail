@@ -1,4 +1,6 @@
-import { elementOf, outcomePatternText, policyQuestions, type DomainModel, type PolicyQuestion } from '@domaintrail/modeling';
+import { elementOf, policyQuestions, type DomainModel, type PolicyQuestion } from '@domaintrail/modeling';
+import { modelFindingGroups, topicFindings, type FindingGroup } from './question-items.js';
+import { bindingChangesText, compareBindings } from './question-bindings.js';
 import { compareQuestions, questionKey, type ReportQuestion, type TouchReason } from './question-baseline.js';
 
 type QuestionModel = Parameters<typeof compareQuestions>[0];
@@ -106,30 +108,8 @@ function describeOrder(
     };
 }
 
-function emitterWording(model: DomainModel, { emittedBy, event }: PolicyQuestion, eventLabel: string, lang: Lang) {
-    const groups = new Map<string, { label: string; details: string[] }>();
-    for (const { aggregate, command } of emittedBy) {
-        const source = elementOf(model, aggregate);
-        if (source?.kind !== 'aggregate') continue;
-        const emitting = source.commands.find(({ name }) => name === command);
-        if (!emitting) continue;
-        const name = wording(emitting, command, lang);
-        const outcomes = [
-            ...emitting.outcomes,
-            ...source.kinds.flatMap(({ cases }) => cases.filter((entry) => entry.command === command).flatMap((entry) => entry.outcomes)),
-        ];
-        const direct = emitting.emits.filter((emit) => emit.event === event);
-        const patterns = [
-            ...direct.flatMap(({ when }) => (when ? [when] : [])),
-            ...outcomes.flatMap(({ from, to, emits }) => emits.filter((emit) => emit.event === event).map(({ when }) => when ?? { from, to: [to] })),
-        ];
-        const conditions = [...new Set(patterns.map(outcomePatternText))].join(' or ');
-        const suffix = direct.some(({ when }) => !when) || !conditions ? '' : ` emits ${eventLabel} when ${conditions}`;
-        const group = groups.get(aggregate) ?? { label: wording(source, aggregate, lang), details: [] };
-        group.details.push(`${name} [${command}]${suffix}`);
-        groups.set(aggregate, group);
-    }
-    return [...groups].map(([id, group]) => `${group.label} [${id}] via ${group.details.join(' or ')}`).join(' or ');
+function emitterWording(model: DomainModel, { emittedBy }: PolicyQuestion, lang: Lang) {
+    return emittedBy.map((emitter) => `${commandWording(model, emitter, lang)} [${commandName(emitter)}]`).join(' or ');
 }
 
 function describeScenario(
@@ -149,38 +129,36 @@ function describeScenario(
     const competing = commandWording(model, { aggregate, command: after }, lang);
     const delivered = commandWording(model, finding, lang);
     const state = (name: string) => wording(target?.kind === 'aggregate' ? target.states.find((s) => s.name === name) : undefined, name, lang);
-    const transitions = pairs.map(({ from, to, kind }) => `from ${state(from)} to ${state(to)} [${kind ? `kind ${kind}: ` : ''}${from} -> ${to}]`);
+    const transitions = [...new Set(pairs.map(({ from, to }) => `from ${state(from)} to ${state(to)} [${from} -> ${to}]`))];
     const eventLabel = wording(elementOf(model, event), event, lang);
-    const emitters = emitterWording(model, question, eventLabel, lang);
+    const emitters = emitterWording(model, question, lang);
     const issuers = runByPolicies.length ? `; run by ${runByPolicies.join(', ')}` : '';
     const delivery = `${delivered} [${aggregate}.${command}]`;
     const emitting = topic.emitter && { aggregate: topic.emitter.aggregate, command: topic.emitter.command };
     const initiators = { competing: initiator, ...(emitting && { emitting }) };
-    const competingFirst = describeOrder(model, question, initiators, 'competingFirst', lang);
     const emitterName = emitting ? commandName(emitting) : event;
-    const names = emitterName < commandName(initiator) ? [competingFirst.second, competingFirst.first] : [competingFirst.first, competingFirst.second];
+    const source = emitting ? commandWording(model, emitting, lang) : eventLabel;
+    const initiating = commandWording(model, initiator, lang);
+    const names = emitterName < commandName(initiator) ? [source, initiating] : [initiating, source];
     return {
         ...finding,
+        findings: topicFindings(finding, topic),
         topic: { id: topic.id, label: names.join(' / '), ...(related?.length && { related }), ...review },
         ...(alsoIn.length && { alsoIn }),
         initiators,
         policyLabel: label(elementOf(model, policy), policy),
         scenario:
-            `${competing} [${aggregate}.${after}${issuers}] moves ${wording(target, aggregate, lang)} ${transitions.join(' or ')} before ${eventLabel} [${event}] is emitted, or between the event and the delivery of ${delivery}, which can then no longer run. ` +
+            `${competing} [${aggregate}.${after}${issuers}] moves ${wording(target, aggregate, lang)} ${transitions.join(' or ')} before ${eventLabel} [${event}] is emitted, or between the event and the delivery of ${delivery}, which can then no longer run on that instance. ` +
             `${emitters ? `Emitters: ${emitters}.` : 'No modeled emitter.'}`,
-        ask: {
-            competingFirst: businessQuestion(competingFirst, lang),
-            eventFirst: businessQuestion(describeOrder(model, question, initiators, 'eventFirst', lang), lang),
-        },
     };
 }
 
-type Finding = ReturnType<typeof describeScenario>;
+type Scenario = ReturnType<typeof describeScenario>;
 
-const topicOrder = ({ scope, affected }: Finding['topic']) => (scope !== 'existing' ? 0 : affected?.tier === 'weak' ? 2 : 1);
+const topicOrder = ({ scope, affected }: Scenario['topic']) => (scope !== 'existing' ? 0 : affected?.tier === 'weak' ? 2 : 1);
 
-function groupTopics(findings: Finding[]) {
-    const topics = new Map<string, Finding[]>();
+function groupTopics(findings: Scenario[]) {
+    const topics = new Map<string, Scenario[]>();
     for (const finding of findings) {
         const members = topics.get(finding.topic.id) ?? [];
         members.push(finding);
@@ -243,11 +221,12 @@ export function questionReport(current: QuestionModel, options: QuestionOptions,
         const declared = [...(comparison?.touches.get(id)?.values() ?? [])];
         const commandAggregates = new Set(declared.filter(({ commands }) => commands?.length).map(({ name }) => name));
         const reasons = declared.filter(({ kind, name, commands }) => kind === 'policy' || commands || !commandAggregates.has(name));
-        const tier = renamedFrom || reasons.some(({ kind, commands }) => kind === 'policy' || commands?.length) ? 'strong' : 'weak';
+        const attributesChanged = comparison?.attributeAffectedTopics.has(id);
+        const tier = renamedFrom || attributesChanged || reasons.some(({ kind, commands }) => kind === 'policy' || commands?.length) ? 'strong' : 'weak';
         reviews.set(id, {
             scope: renamedFrom || comparison?.previousTopicIds.has(id) ? 'existing' : 'introduced',
             ...(renamedFrom && { renamedFrom }),
-            ...((renamedFrom || reasons.length) && { affected: { tier, reasons } }),
+            ...((renamedFrom || attributesChanged || reasons.length) && { affected: { tier, reasons } }),
         });
     }
     const selected = comparison?.topicIds;
@@ -264,9 +243,13 @@ export function questionReport(current: QuestionModel, options: QuestionOptions,
             }),
     );
     const topics = groupTopics(questions);
+    const allGroups = [...(comparison?.currentItems ?? modelFindingGroups(all)).values()];
+    const groups = allGroups.filter(({ topic }) => !selected || selected.has(topic));
+    const persistent = allGroups.filter(({ id }) => comparison && !comparison.affectedItems.has(id));
     return {
         questions: topics.flatMap(({ findings }) => findings),
-        totals: { topics: topics.length, scenarios: inScope.length },
+        findingGroups: groups,
+        totals: { topics: topics.length, scenarios: inScope.length, items: groups.length },
         ...(baseline &&
             comparison &&
             options.base !== undefined && {
@@ -275,11 +258,25 @@ export function questionReport(current: QuestionModel, options: QuestionOptions,
                     question.topics.map((topic) => ({ question: describeScenario(baseline.model, question, topic, lang), reason })),
                 ),
                 topicChanges: comparison.topicChanges,
+                bindingChanges: compareBindings(baseline.model, current.model),
+                affectedItemIds: [...comparison.affectedItems].sort(),
+                removedItems: comparison.removedItems,
+                removedFindings: referencedFindings(comparison.previous, comparison.removedItems),
+                persistent,
+                persistentFindings: referencedFindings(
+                    all,
+                    persistent.filter(({ topic }) => !comparison.topicIds.has(topic)),
+                ),
             }),
     };
 }
 
-function topicQuestions(model: DomainModel, findings: Finding[], lang: Lang): string[] {
+function referencedFindings(questions: PolicyQuestion[], items: FindingGroup[]) {
+    const ids = new Set(items.flatMap(({ evidence }) => evidence.map(({ findingId }) => findingId)));
+    return questions.flatMap(({ findings }) => findings.filter(({ id }) => ids.has(id)));
+}
+
+function topicQuestions(model: DomainModel, findings: Scenario[], lang: Lang): string[] {
     const byOrder = new Map<string, BusinessOrder>();
     for (const finding of findings) {
         const { competing, emitting } = finding.initiators;
@@ -307,27 +304,31 @@ function topicQuestions(model: DomainModel, findings: Finding[], lang: Lang): st
     return [...byOrder].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, order]) => businessQuestion(order, lang));
 }
 
-function directCalls(model: DomainModel, findings: Finding[], lang: Lang): string[] {
-    return [
-        ...new Set(
-            findings.flatMap(({ aggregate, after, initiators }) => {
-                const competing = { aggregate, command: after };
-                if (commandName(competing) === commandName(initiators.competing)) return [];
-                const direct = commandWording(model, competing, lang);
-                const initiator = commandWording(model, initiators.competing, lang);
-                return [
-                    lang === 'ja'
-                        ? `${direct}は、${initiator}の後続処理としても、単独でも実行できます。`
-                        : `${direct} can also be called directly, not only after ${initiator}.`,
-                ];
-            }),
-        ),
-    ].sort();
+function pathNotes(model: DomainModel, scenarios: Scenario[], lang: Lang): string[] {
+    const paths = new Map<string, string>();
+    for (const { findings } of scenarios) {
+        for (const { paths: findingPaths } of findings) {
+            for (const { id, kind, initiator, edges } of findingPaths) {
+                const action = commandWording(model, initiator, lang);
+                const note =
+                    kind === 'from'
+                        ? lang === 'ja'
+                            ? `${action}から`
+                            : `From ${action}`
+                        : lang === 'ja'
+                          ? `${action}を直接実行`
+                          : `Also reached directly via ${action}`;
+                const suffix = edges.map(({ target }) => commandWording(model, target, lang));
+                paths.set(id, [note, ...suffix].join(' → '));
+            }
+        }
+    }
+    return [...paths.values()];
 }
 
 const noTopics = (lang: Lang) => (lang === 'ja' ? '確認が必要なトピックはありません。' : 'No topics to review.');
 
-function scopedSections<T extends { topic: Finding['topic'] }>(items: T[], render: (item: T) => string[], lang: Lang): string[] {
+function scopedSections<T extends { topic: Scenario['topic'] }>(items: T[], render: (item: T) => string[], lang: Lang): string[] {
     if (!items.length) return [noTopics(lang), ''];
     const headings = {
         introduced: lang === 'ja' ? '今回の変更で新たに生じたトピック' : 'Introduced by this change',
@@ -339,12 +340,15 @@ function scopedSections<T extends { topic: Finding['topic'] }>(items: T[], rende
     });
 }
 
-export function questionSheet(model: DomainModel, { questions }: ReturnType<typeof questionReport>, lang: Lang = 'en') {
-    const items = groupTopics(questions).map(({ topic, findings }) => {
-        const direct = directCalls(model, findings, lang);
-        return { topic, questions: topicQuestions(model, findings, lang), ...(direct.length && { direct }) };
-    });
-    return { items };
+export function questionSheet(model: DomainModel, report: ReturnType<typeof questionReport>, lang: Lang = 'en') {
+    return {
+        items: groupTopics(report.questions).map(({ topic, findings }) => ({
+            topic,
+            questions: topicQuestions(model, findings, lang),
+            paths: pathNotes(model, findings, lang),
+        })),
+        ...(report.base !== undefined && { base: report.base, bindingChanges: report.bindingChanges, persistent: itemCounts(report.persistent) }),
+    };
 }
 
 function markdownQuestion(question: string, indent: string, marker: string): string[] {
@@ -352,7 +356,7 @@ function markdownQuestion(question: string, indent: string, marker: string): str
     return [indent + marker + first, ...rest.map((line) => `${indent}${' '.repeat(marker.length)}${line}`)];
 }
 
-const topicReference = ({ label, id }: Finding['topic']) => `${label} (ref: ${id})`;
+const topicReference = ({ label, id }: Scenario['topic']) => `${label} (ref: ${id})`;
 
 function reasonText({ kind, name, commands }: TouchReason, lang: Lang): string {
     const qualified = commands?.map((command) => `${name}.${command}`).join(', ');
@@ -361,23 +365,23 @@ function reasonText({ kind, name, commands }: TouchReason, lang: Lang): string {
     return kind === 'policy' ? `policy ${name} changed` : `another part of aggregate ${name} changed`;
 }
 
-function affectedText({ affected, renamedFrom }: Finding['topic'], lang: Lang): string | undefined {
+function affectedText({ affected, renamedFrom }: Scenario['topic'], lang: Lang): string | undefined {
     if (!affected) return undefined;
     const renames = renamedFrom?.join(', ');
     const reasons = affected.reasons.map((reason) => reasonText(reason, lang));
     if (renames) reasons.unshift(lang === 'ja' ? `既存（${renames} から改名）` : `existing (renamed from ${renames})`);
     const tier = lang === 'ja' ? (affected.tier === 'strong' ? '強' : '弱') : affected.tier;
-    return `${lang === 'ja' ? '影響' : 'affected'}: ${tier} — ${[...new Set(reasons)].join(lang === 'ja' ? '、' : ', ')}`;
+    return `${lang === 'ja' ? '影響' : 'affected'}: ${tier}${reasons.length ? ` — ${[...new Set(reasons)].join(lang === 'ja' ? '、' : ', ')}` : ''}`;
 }
 
-function sheetChanges(model: DomainModel, topic: Finding['topic'], lang: Lang): string[] {
+function sheetChanges(model: DomainModel, topic: Scenario['topic'], lang: Lang): string[] {
     if (!topic.affected) return [];
     const changes = topic.affected.reasons.flatMap(({ kind, name, commands }) => {
         if (commands) return commands.map((command) => commandWording(model, { aggregate: name, command }, lang)).map(changed);
         const subject = wording(elementOf(model, name), localName(name), lang);
         return [kind === 'policy' ? changed(subject) : lang === 'ja' ? `今回の変更は${subject}に関係します。` : `This change touched ${subject}.`];
     });
-    if (!changes.length) changes.push(lang === 'ja' ? 'このトピックで扱う操作が変わりました。' : 'The actions in this topic changed.');
+    if (!changes.length) changes.push(lang === 'ja' ? 'このトピックの検出内容が変わりました。' : 'The findings for this topic changed.');
     return [...new Set(changes)];
 
     function changed(subject: string): string {
@@ -385,47 +389,52 @@ function sheetChanges(model: DomainModel, topic: Finding['topic'], lang: Lang): 
     }
 }
 
-export function sheetText(model: DomainModel, { items }: ReturnType<typeof questionSheet>, { base, lang = 'en' }: QuestionOptions): string[] {
-    if (!items.length) {
-        return [noTopics(lang)];
-    }
+function itemCounts(items: FindingGroup[] = []) {
+    const counts = new Map<string, number>();
+    for (const { topic } of items) counts.set(topic, (counts.get(topic) ?? 0) + 1);
+    return [...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([topic, count]) => ({ topic, count }));
+}
+
+function countSection(heading: string, counts: ReturnType<typeof itemCounts>, lang: Lang): string[] {
+    if (!counts.length) return [];
+    return ['', `## ${heading}`, ...counts.map(({ topic, count }) => `- ${topic} · ${count}${lang === 'ja' ? '件' : count === 1 ? ' item' : ' items'}`)];
+}
+
+function persistentText(counts: ReturnType<typeof itemCounts> = [], lang: Lang) {
+    return countSection(lang === 'ja' ? '引き続き未回答の項目' : 'Persistent open items', counts, lang);
+}
+
+export function sheetText(
+    model: DomainModel,
+    { items, persistent, bindingChanges }: ReturnType<typeof questionSheet>,
+    { base, lang = 'en' }: QuestionOptions,
+): string[] {
     const numbers = new Map(items.map(({ topic }, index) => [topic.id, index + 1]));
-    const render = ({ topic, questions, direct }: (typeof items)[number]) => {
+    const render = ({ topic, questions, paths }: (typeof items)[number]) => {
         const number = `${numbers.get(topic.id)}. `;
         const indent = ' '.repeat(number.length);
         return [
             number + topicReference(topic),
             ...sheetChanges(model, topic, lang).map((change) => `${indent}- ${change}`),
             ...questions.flatMap((question) => markdownQuestion(question, indent, '- ')),
-            ...(direct?.length ? [`${indent}- ${direct.join(lang === 'ja' ? '' : ' ')}`] : []),
+            ...paths.map((path) => `${indent}- ${path}`),
             ...(topic.related ?? []).flatMap((id) => {
                 const related = numbers.get(id);
-                return related === undefined ? [] : [`${indent}- ${lang === 'ja' ? '関連' : 'related'}: ${related}`];
+                return related === undefined ? [] : [`${indent}- ${lang === 'ja' ? '関連' : 'Related topic'} ${related}`];
             }),
         ];
     };
-    const lines =
-        base === undefined
-            ? items.flatMap((item) => [...render(item), ''])
-            : [
-                  lang === 'ja'
-                      ? '既存のトピックも含め、以下のすべての項目を質問してください。今回の変更で、既存のトピックでも起こることが変わり得ます。'
-                      : 'Ask every item below, including existing topics, because this change can alter how they play out.',
-                  '',
-                  ...scopedSections(items, render, lang),
-              ];
-    if (lines.at(-1) === '') {
-        lines.pop();
-    }
-    return lines;
+    const lines = base === undefined ? (items.length ? items.flatMap((item) => [...render(item), '']) : [noTopics(lang)]) : scopedSections(items, render, lang);
+    if (lines.at(-1) === '') lines.pop();
+    return [...lines, ...bindingChangesText(bindingChanges), ...persistentText(persistent, lang)];
 }
 
-function goneText({ question }: { question: Finding }): string {
+function goneText({ question }: { question: Scenario }): string {
     const { policy, event, aggregate, command, after, file, line } = question;
     return `Gone (model changed): ${policy} (when ${event} -> ${aggregate}.${command}, after ${after})  ${file}:${line}`;
 }
 
-function findingText(question: Finding, lang: Lang): string[] {
+function findingText(question: Scenario, lang: Lang): string[] {
     const { policy, policyLabel, scenario, after, change, touchedBy, file, line } = question;
     const touchReasons = touchedBy?.map(({ kind, name, commands }) => {
         const detail = commands ? ` (${commands.length === 1 ? 'command' : 'commands'} ${commands.join(', ')})` : '';
@@ -442,7 +451,7 @@ function findingText(question: Finding, lang: Lang): string[] {
 
 export function questionText(
     model: DomainModel,
-    { questions, totals, base, gone, topicChanges }: ReturnType<typeof questionReport>,
+    { questions, totals, base, gone, topicChanges, bindingChanges, removedItems, persistent }: ReturnType<typeof questionReport>,
     options: QuestionOptions,
 ): string[] {
     const lines: string[] = [];
@@ -454,9 +463,9 @@ export function questionText(
         return [
             `${topic.label} [${topic.id}]`,
             ...(affected ? [`  ${affected}`] : []),
-            ...topicQuestions(model, findings, lang).flatMap((question, index) => markdownQuestion(question, '  ', `${index + 1}. `)),
-            ...directCalls(model, findings, lang).map((note) => `  ${note}`),
             ...(topic.related ?? []).map((id) => `  related: ${id}`),
+            ...topicQuestions(model, findings, lang).flatMap((question, index) => markdownQuestion(question, '  ', `${index + 1}. `)),
+            ...pathNotes(model, findings, lang).map((note) => `  ${note}`),
             '  findings:',
             ...findings.flatMap((finding) => findingText(finding, lang)),
         ];
@@ -464,9 +473,12 @@ export function questionText(
     lines.push(...(base === undefined ? topics.flatMap(render) : scopedSections(topics, render, lang)));
     for (const { from, to } of topicChanges ?? []) lines.push(`Topic ID changed: ${from} → ${to}`);
     for (const item of gone ?? []) lines.push(goneText(item));
+    lines.push(...bindingChangesText(bindingChanges));
+    lines.push(...countSection(lang === 'ja' ? '解消された項目' : 'Removed open items', itemCounts(removedItems), lang));
+    lines.push(...persistentText(itemCounts(persistent), lang));
     lines.push(
         `${totals.topics} ${totals.topics === 1 ? 'topic' : 'topics'}, ` +
-            `${totals.scenarios} ${totals.scenarios === 1 ? 'scenario' : 'scenarios'}. State-transition conflicts only. See \`dt guide questions\`.`,
+            `${totals.scenarios} ${totals.scenarios === 1 ? 'scenario' : 'scenarios'}, ${totals.items} open items. State-transition conflicts only. See \`dt guide questions\`.`,
     );
     return lines;
 }

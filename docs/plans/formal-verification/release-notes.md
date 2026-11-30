@@ -170,11 +170,13 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Added
 
-- `dt questions` detects policy state-transition conflicts and groups them by the emitting command and the competing
-  command’s traced initiator. It asks about both orders and links related topics. Use `--ask` for the question sheet,
-  `--lang ja` for Japanese, and `--json` for structured output. With `--base`, the report and sheet show introduced
-  and affected existing topics, with strong and weak reasons for changes. `--fail-on-topics` exits 1 when any topic
-  is in scope. See `dt guide questions`.
+- `dt questions --ask` gives the requester one block per topic with questions for both orders and one line
+  per traced or direct path. Use `--lang ja` for Japanese prompts. With `--base`, introduced and affected
+  topics have full blocks and persistent items have one count per topic. The JSON report groups open items
+  by topic, command order and question, with evidence for emitter outcomes, competing transitions, kinds,
+  and bindings. Structural IDs stay stable when bindings change. The change loop asks the requester about
+  both orders for each introduced or affected topic.
+  `--fail-on-topics` exits 1 when a current topic is in scope. See `dt guide questions`.
 
 - Opt-in generated domain purity lint (ADR 0047): set `generate.ts.domain`, run `dt generate ts`, then extend
   `<generate.ts.out>/oxlint.domain.json` from the project's oxlint config. It checks the selected files for effectful

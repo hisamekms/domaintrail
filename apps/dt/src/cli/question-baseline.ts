@@ -11,6 +11,7 @@ import {
 } from '@domaintrail/modeling';
 import { createGitRevisions, UnknownRevisionError } from '@domaintrail/visualization';
 import { CstUtils, isLeafCstNode } from 'langium';
+import { modelFindingGroups, pathItems, topicFindings } from './question-items.js';
 import type { ResolvedConfig } from '../config/config.js';
 
 export class QuestionBaselineError extends Error {}
@@ -108,6 +109,11 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
     const topicChanges = new Map<string, { from: string; to: string }>();
     const changed = new Map<string, ReportQuestion>();
     const gone: GoneQuestion[] = [];
+    const affectedItems = new Set<string>();
+    const attributeAffectedTopics = new Set<string>();
+    const currentItems = modelFindingGroups(questions);
+    const previousItems = modelFindingGroups(previous);
+    const removedItems = [...previousItems.values()].filter(({ id }) => !currentItems.has(id));
 
     for (const key of new Set([...currentByKey.keys(), ...previousByKey.keys()])) {
         const before = previousByKey.get(key);
@@ -135,7 +141,14 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
         }
 
         const policyReasons: TouchReason[] = [];
-        for (const name of new Set([policy, ...question.initiatorPolicies, ...(before?.initiatorPolicies ?? [])])) {
+        for (const name of new Set([
+            policy,
+            ...question.initiatorPolicies,
+            ...(before?.initiatorPolicies ?? []),
+            ...[before, now].flatMap(
+                (version) => version?.findings.flatMap(({ paths }) => paths.flatMap(({ edges }) => edges.map(({ policy }) => policy))) ?? [],
+            ),
+        ])) {
             if (declarationChanged(name)) policyReasons.push({ kind: 'policy', name });
         }
 
@@ -157,7 +170,11 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
             { aggregate, command },
             { aggregate, command: after },
         ]);
-        const initiators = aggregateReasons('initiator', [question.initiator, ...(before ? [before.initiator] : [])]);
+        const initiators = aggregateReasons(
+            'initiator',
+            [before, now].flatMap((version) => version?.findings.flatMap(({ paths }) => paths.map(({ initiator }) => initiator)) ?? []),
+        );
+        let itemSetChanged = false;
         const allReasons = new Map<string, TouchReason>();
         for (const topic of [...newTopics, ...removed]) {
             const relatedEmitters = [topic, ...oldTopics.filter(({ id }) => id === topic.id), ...(oldTopicsByNewId.get(topic.id) ?? [])].flatMap(
@@ -176,7 +193,50 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
                     commands?.some((command) => ![...targets, ...emitters].some((r) => r.name === name && r.commands?.includes(command))),
                 ),
             ];
-            if (reasons.length || !oldIds.has(topic.id) || !newIds.has(topic.id)) {
+            const oldTopic = oldTopics.find(({ id }) => id === topic.id);
+            const oldFindings = before && oldTopic ? topicFindings(before, oldTopic) : [];
+            const newFindings = now && newIds.has(topic.id) ? topicFindings(now, topic) : [];
+            const oldPaths = new Map(oldFindings.flatMap((finding) => finding.paths.map((path) => [`${finding.id}/${path.id}`, { finding, path }] as const)));
+            let evidenceChanged = false;
+            for (const finding of newFindings) {
+                for (const path of finding.paths) {
+                    const key = `${finding.id}/${path.id}` as const;
+                    const prior = oldPaths.get(key);
+                    oldPaths.delete(key);
+                    const attributes = (finding: (typeof newFindings)[number], path: (typeof finding.paths)[number]) => [
+                        finding.edge.binding,
+                        finding.edge.emissions,
+                        finding.transitions,
+                        path.kind,
+                        path.targetRelation,
+                        path.edges.map(({ binding, emissions }) => [binding, emissions]),
+                    ];
+                    const changed = !prior || JSON.stringify(attributes(finding, path)) !== JSON.stringify(attributes(prior.finding, prior.path));
+                    if (changed) evidenceChanged = true;
+                    if (changed && prior) attributeAffectedTopics.add(topic.id);
+                    const pathCommands = [
+                        finding.edge.emitter,
+                        finding.edge.target,
+                        finding.competing,
+                        path.initiator,
+                        ...path.edges.flatMap(({ emitter, target }) => [emitter, target]),
+                    ];
+                    const pathPolicies = [policy, ...path.edges.map(({ policy }) => policy)];
+                    const touched = reasons.some(({ kind, name, commands }) =>
+                        kind === 'policy'
+                            ? pathPolicies.includes(name)
+                            : pathCommands.some((ref) => ref?.aggregate === name && (!commands || commands.includes(ref.command))),
+                    );
+                    if (changed || touched) for (const { id } of pathItems(topic.id, finding, path)) affectedItems.add(id);
+                }
+            }
+            for (const { finding, path } of oldPaths.values()) {
+                evidenceChanged = true;
+                for (const { id } of pathItems(topic.id, finding, path)) if (currentItems.has(id)) affectedItems.add(id);
+            }
+
+            if (evidenceChanged) itemSetChanged = true;
+            if (evidenceChanged || reasons.length || !oldIds.has(topic.id) || !newIds.has(topic.id)) {
                 topicIds.add(topic.id);
                 const topicReasons = touches.get(topic.id) ?? new Map<string, TouchReason>();
                 for (const reason of reasons) {
@@ -187,12 +247,23 @@ export function compareQuestions(current: QuestionModel, baseline: QuestionModel
                 touches.set(topic.id, topicReasons);
             }
         }
-
         if (!now) gone.push({ question, reason: 'model-changed' });
         else if (!before) changed.set(key, { ...now, change: 'new' });
-        else if (allReasons.size || removed.length || added.length) {
+        else if (itemSetChanged || allReasons.size || removed.length || added.length) {
             changed.set(key, { ...now, change: 'touched', ...(allReasons.size && { touchedBy: [...allReasons.values()] }) });
         }
     }
-    return { changed, gone, topicIds, previousTopicIds, touches, topicChanges: [...topicChanges.values()] };
+    return {
+        changed,
+        gone,
+        topicIds,
+        previousTopicIds,
+        touches,
+        affectedItems,
+        removedItems,
+        currentItems,
+        previous,
+        attributeAffectedTopics,
+        topicChanges: [...topicChanges.values()],
+    };
 }
