@@ -295,6 +295,7 @@ export function emitRule(env: CheckEnv, element: Rule, items: Items = []) {
         adapter,
     };
     const name = ruleDescriptorName(element);
+    const descriptorDoc = env.jsdoc([`Binding and scenario metadata for rule ${element.id}.`], element.location);
     return {
         lines: [
             ...env.jsdoc([`Rule ${element.id} (stated, not tested): ${rule.reading}.`], element.location),
@@ -302,9 +303,11 @@ export function emitRule(env: CheckEnv, element: Rule, items: Items = []) {
             ...stepChecks,
             `    return ${property};`,
             '}',
+            ...descriptorDoc,
             `export const ${name} = { ...$ruleDescriptors.${name}, holds: ${predicate} } as const;`,
         ],
         data: [
+            ...descriptorDoc,
             `export const ${name} = {`,
             ...Object.entries(descriptor).map(([key, value]) => `    ${key}: ${JSON.stringify(value)},`),
             '    "items": [',

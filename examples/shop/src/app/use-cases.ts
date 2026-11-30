@@ -18,6 +18,23 @@ export interface Deps {
     readonly invoices: InvoiceRepository;
     readonly events: InMemoryEventStore;
     readonly providers: Providers;
+    readonly observe?: (event: CommandObservation) => Promise<void>;
+}
+
+interface CommandTarget {
+    readonly command: string;
+    readonly aggregate: string;
+    readonly family: Sales.OrderId;
+    readonly id: string;
+}
+
+export type CommandObservation = CommandTarget & { readonly attempt: string } & (
+        | { readonly at: 'commit'; readonly before: unknown; readonly outcome: string }
+        | { readonly at: 'refusedAttempt'; readonly error: unknown }
+    );
+
+export interface RuleRefusal {
+    readonly type: 'CancelOrPay';
 }
 
 export interface NotFound {
@@ -43,7 +60,7 @@ export interface NotADecimal {
 }
 
 /** Errors of the application, as opposed to those the domain decides. */
-export type AppError = NotFound | NotAllowed | VersionConflict;
+export type AppError = NotFound | NotAllowed | VersionConflict | RuleRefusal;
 
 /** An order item as it comes in from outside: plain values, not yet domain primitives. */
 export interface ItemInput {
@@ -54,9 +71,23 @@ export interface ItemInput {
 
 export type UseCases = ReturnType<typeof useCases>;
 
-export function useCases({ customers, orders, invoices, events, providers }: Deps) {
+export function useCases({ customers, orders, invoices, events, providers, observe }: Deps) {
     const request = (): Cause => ({ correlationId: providers.newId('request') });
     const { makeAvailableEmail } = verifications(customers);
+    const familyWrites = new Map<Sales.OrderId, Promise<void>>();
+
+    async function withFamilyWrite<T>(family: Sales.OrderId, write: () => Promise<T>): Promise<T> {
+        const previous = familyWrites.get(family);
+        const { promise, resolve } = Promise.withResolvers<void>();
+        familyWrites.set(family, promise);
+        await previous;
+        try {
+            return await write();
+        } finally {
+            resolve();
+            if (familyWrites.get(family) === promise) familyWrites.delete(family);
+        }
+    }
 
     async function load<Id extends string, A extends { readonly id: Id }>(
         repo: Repository<Id, A>,
@@ -74,16 +105,85 @@ export function useCases({ customers, orders, invoices, events, providers }: Dep
         expected: number | undefined,
         emitted: readonly DomainEvent[],
         cause: Cause,
-    ): Promise<Result<T, VersionConflict>> {
-        const saved = await repo.save(aggregate, expected, providers.now());
+        observation?: CommandTarget & { readonly before: unknown; readonly outcome: string },
+        guard?: { readonly family: Sales.OrderId; readonly blocked: () => Promise<boolean> },
+    ): Promise<Result<T, VersionConflict | RuleRefusal>> {
+        const persist = async () => {
+            // The prepared decision can be stale. Re-read the cross-aggregate guard under the family lock.
+            if (guard && observation && (await guard.blocked())) return refuse<RuleRefusal>(observation, cause, { type: 'CancelOrPay' });
+            const saved = await repo.save(aggregate, expected, providers.now());
+            if (!saved.ok) return observation ? refuse(observation, cause, saved.error) : saved;
+            if (observation) await observe?.({ ...observation, at: 'commit', attempt: cause.causationId ?? cause.correlationId });
+            return saved;
+        };
+        const saved = guard ? await withFamilyWrite(guard.family, persist) : await persist();
         if (!saved.ok) return saved;
+        // Policies run after the family write is released and can start their own writes.
         await events.record(emitted, cause);
         return ok(aggregate);
     }
 
+    async function refuse<E>(target: CommandTarget, cause: Cause, error: E) {
+        await observe?.({ ...target, at: 'refusedAttempt', attempt: cause.causationId ?? cause.correlationId, error });
+        return err(error);
+    }
+
     const notAllowed = (command: string, state: string) => err<NotAllowed>({ type: 'NotAllowed', command, state });
 
+    async function prepareCancelOrder(
+        id: Sales.OrderId,
+        reason: Sales.CancelReason,
+        cause = request(),
+    ): Promise<() => Promise<Result<Sales.CancelledOrder, Sales.NoteRequired | AppError>>> {
+        const loaded = await load(orders, 'Order', id);
+        if (!loaded.ok) return async () => loaded;
+        const order = loaded.value.aggregate;
+        const target = { command: 'Sales.Order:cancel', aggregate: 'Sales.Order', family: id, id };
+        if (!Sales.canCancelOrder(order)) return () => refuse(target, cause, notAllowed('cancel', order.state).error);
+        const blocked = async () => (await invoices.find((invoice) => invoice.order === id && invoice.state === 'Paid')) !== undefined;
+        if (await blocked()) return () => refuse<RuleRefusal>(target, cause, { type: 'CancelOrPay' });
+        const r = orderCommands.cancel(order, { reason });
+        if (!r.ok) return () => refuse(target, cause, r.error);
+        const { aggregate, events: emitted } = outcome(r.value);
+        return () =>
+            commit(
+                orders,
+                aggregate,
+                loaded.value.meta.version,
+                eventList(emitted),
+                cause,
+                { ...target, before: order, outcome: 'Cancelled' },
+                { family: target.family, blocked },
+            );
+    }
+
+    async function preparePayInvoice(id: Billing.InvoiceId, cause = request()): Promise<() => Promise<Result<Billing.PaidInvoice, AppError>>> {
+        const loaded = await load(invoices, 'Invoice', id);
+        if (!loaded.ok) return async () => loaded;
+        const invoice = loaded.value.aggregate;
+        const target = { command: 'Billing.Invoice:pay', aggregate: 'Billing.Invoice', family: invoice.order, id };
+        if (!Billing.canPayInvoice(invoice)) return () => refuse(target, cause, notAllowed('pay', invoice.state).error);
+        const blocked = async () => (await orders.load(invoice.order))?.aggregate.state === 'Cancelled';
+        if (await blocked()) return () => refuse<RuleRefusal>(target, cause, { type: 'CancelOrPay' });
+        const r = invoiceCommands.pay(invoice, { paidAt: providers.now() });
+        if (!r.ok) return () => refuse(target, cause, r.error);
+        const { aggregate, events: emitted } = outcome(r.value);
+        return () =>
+            commit(
+                invoices,
+                aggregate,
+                loaded.value.meta.version,
+                eventList(emitted),
+                cause,
+                { ...target, before: invoice, outcome: 'Paid' },
+                { family: target.family, blocked },
+            );
+    }
+
     return {
+        prepareCancelOrder,
+        preparePayInvoice,
+
         async registerCustomer(
             name: string,
             email: string,
@@ -181,19 +281,8 @@ export function useCases({ customers, orders, invoices, events, providers }: Dep
             return commit(orders, aggregate, loaded.value.meta.version, eventList(emitted), cause);
         },
 
-        async cancelOrder(
-            id: Sales.OrderId,
-            reason: Sales.CancelReason,
-            cause = request(),
-        ): Promise<Result<Sales.CancelledOrder, Sales.NoteRequired | AppError>> {
-            const loaded = await load(orders, 'Order', id);
-            if (!loaded.ok) return loaded;
-            const order = loaded.value.aggregate;
-            if (!Sales.canCancelOrder(order)) return notAllowed('cancel', order.state);
-            const r = orderCommands.cancel(order, { reason });
-            if (!r.ok) return r;
-            const { aggregate, events: emitted } = outcome(r.value);
-            return commit(orders, aggregate, loaded.value.meta.version, eventList(emitted), cause);
+        async cancelOrder(id: Sales.OrderId, reason: Sales.CancelReason, cause = request()) {
+            return (await prepareCancelOrder(id, reason, cause))();
         },
 
         async changeNote(id: Sales.OrderId, note: string | undefined, cause = request()): Promise<Result<Sales.DraftOrder | Sales.ConfirmedOrder, AppError>> {
@@ -216,18 +305,30 @@ export function useCases({ customers, orders, invoices, events, providers }: Dep
             const r = invoiceCommands.issue(input);
             if (!r.ok) return r;
             const { aggregate, events: emitted } = outcome(r.value);
-            return commit(invoices, aggregate, undefined, eventList(emitted), cause);
+            return commit(invoices, aggregate, undefined, eventList(emitted), cause, {
+                command: 'Billing.Invoice:issue',
+                aggregate: 'Billing.Invoice',
+                family: input.order,
+                id: input.id,
+                before: undefined,
+                outcome: 'Open',
+            });
         },
 
-        async payInvoice(id: Billing.InvoiceId, cause = request()): Promise<Result<Billing.PaidInvoice, AppError>> {
+        async payInvoice(id: Billing.InvoiceId, cause = request()) {
+            return (await preparePayInvoice(id, cause))();
+        },
+
+        async voidInvoice(id: Billing.InvoiceId, cause = request()): Promise<Result<Billing.VoidedInvoice, AppError>> {
             const loaded = await load(invoices, 'Invoice', id);
             if (!loaded.ok) return loaded;
             const invoice = loaded.value.aggregate;
-            if (!Billing.canPayInvoice(invoice)) return notAllowed('pay', invoice.state);
-            const r = invoiceCommands.pay(invoice, { paidAt: providers.now() });
-            if (!r.ok) return r;
+            const target = { command: 'Billing.Invoice:void', aggregate: 'Billing.Invoice', family: invoice.order, id };
+            if (!Billing.canVoidInvoice(invoice)) return refuse(target, cause, notAllowed('void', invoice.state).error);
+            const r = invoiceCommands.void(invoice);
+            if (!r.ok) return refuse(target, cause, r.error);
             const { aggregate, events: emitted } = outcome(r.value);
-            return commit(invoices, aggregate, loaded.value.meta.version, eventList(emitted), cause);
+            return commit(invoices, aggregate, loaded.value.meta.version, eventList(emitted), cause, { ...target, before: invoice, outcome: 'Voided' });
         },
     };
 }

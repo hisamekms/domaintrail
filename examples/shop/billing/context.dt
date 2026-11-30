@@ -7,4 +7,11 @@ context Billing "請求" {
 
   /// 確定した注文は、その合計で請求する。
   policy BillConfirmedOrder "確定した注文に請求する" when Sales.OrderConfirmed -> Invoice.issue by order
+
+  policy VoidCancelledInvoice when Sales.OrderCancelled -> Invoice.void by order
+
+  rule CancelOrPay "取消済みの注文に支払いを記録できない" {
+    for o: Sales.Order, i: Invoice? by order
+    never (o is Cancelled && i is Paid)
+  }
 }

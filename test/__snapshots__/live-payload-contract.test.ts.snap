@@ -8,7 +8,7 @@ exports[`the Live View payload of examples/shop with its stormings 1`] = `
     "nodes": 5,
     "sha": "e071f5575a6c3fc9",
   },
-  "all": "a59132e4b714f918",
+  "all": "13bb44c51db57209",
   "base": null,
   "baseline": {
     "kind": "previous",
@@ -17,13 +17,13 @@ exports[`the Live View payload of examples/shop with its stormings 1`] = `
     "edges": 1,
     "id": "context-map",
     "nodes": 2,
-    "sha": "607154add467681a",
+    "sha": "7a3286972f809930",
   },
   "contextMapAll": {
     "edges": 3,
     "id": "context-map-all",
     "nodes": 3,
-    "sha": "c0b367b3a1df957a",
+    "sha": "976d0279bc8c3dd8",
   },
   "diagnostics": [],
   "diff": {
@@ -46,7 +46,7 @@ exports[`the Live View payload of examples/shop with its stormings 1`] = `
     "Sales",
   ],
   "layoutEngine": "elk",
-  "model": "fff989b463edb5e4",
+  "model": "7faf86373c9a87ac",
   "modelVersion": 1,
   "overview": {
     "edges": 5,
@@ -54,27 +54,27 @@ exports[`the Live View payload of examples/shop with its stormings 1`] = `
     "nodes": 11,
     "sha": "ea7fa79a0f268706",
   },
-  "sources": "9182d3bdb02e12bc",
+  "sources": "c709971428807d2e",
   "stale": false,
   "states": {
     "Billing.Invoice": {
       "both": {
-        "edges": 2,
+        "edges": 3,
         "id": "states:Billing.Invoice",
-        "nodes": 3,
-        "sha": "6f656c1315d01aa2",
+        "nodes": 4,
+        "sha": "d737bcc5a84ca650",
       },
       "command": {
-        "edges": 2,
+        "edges": 3,
         "id": "states:Billing.Invoice:command",
-        "nodes": 3,
-        "sha": "62089cc056597889",
+        "nodes": 4,
+        "sha": "2c92ada163a2552e",
       },
       "event": {
-        "edges": 2,
+        "edges": 3,
         "id": "states:Billing.Invoice:event",
-        "nodes": 3,
-        "sha": "c521d0b860552076",
+        "nodes": 4,
+        "sha": "cba632969e635cc6",
       },
     },
     "Sales.Customer": {
@@ -217,7 +217,7 @@ exports[`the Live View payload of examples/shop with its stormings 1`] = `
     "edges": 5,
     "id": "structure",
     "nodes": 11,
-    "sha": "05cb5c562bee7e4c",
+    "sha": "15bd485377eb6ed1",
   },
 }
 `;
@@ -230,7 +230,7 @@ exports[`the Live View payload of examples/shop without stormings 1`] = `
     "nodes": 5,
     "sha": "e071f5575a6c3fc9",
   },
-  "all": "a40c24b6dc0d007b",
+  "all": "5ecd6a17ff6cd60f",
   "base": null,
   "baseline": {
     "kind": "previous",
@@ -239,13 +239,13 @@ exports[`the Live View payload of examples/shop without stormings 1`] = `
     "edges": 1,
     "id": "context-map",
     "nodes": 2,
-    "sha": "607154add467681a",
+    "sha": "7a3286972f809930",
   },
   "contextMapAll": {
     "edges": 3,
     "id": "context-map-all",
     "nodes": 3,
-    "sha": "c0b367b3a1df957a",
+    "sha": "976d0279bc8c3dd8",
   },
   "diagnostics": [],
   "diff": {
@@ -266,7 +266,7 @@ exports[`the Live View payload of examples/shop without stormings 1`] = `
     "Sales",
   ],
   "layoutEngine": "elk",
-  "model": "fff989b463edb5e4",
+  "model": "7faf86373c9a87ac",
   "modelVersion": 1,
   "overview": {
     "edges": 5,
@@ -274,27 +274,27 @@ exports[`the Live View payload of examples/shop without stormings 1`] = `
     "nodes": 11,
     "sha": "ea7fa79a0f268706",
   },
-  "sources": "3db886d36f954c45",
+  "sources": "68f98dcce2b4e3a3",
   "stale": false,
   "states": {
     "Billing.Invoice": {
       "both": {
-        "edges": 2,
+        "edges": 3,
         "id": "states:Billing.Invoice",
-        "nodes": 3,
-        "sha": "6f656c1315d01aa2",
+        "nodes": 4,
+        "sha": "d737bcc5a84ca650",
       },
       "command": {
-        "edges": 2,
+        "edges": 3,
         "id": "states:Billing.Invoice:command",
-        "nodes": 3,
-        "sha": "62089cc056597889",
+        "nodes": 4,
+        "sha": "2c92ada163a2552e",
       },
       "event": {
-        "edges": 2,
+        "edges": 3,
         "id": "states:Billing.Invoice:event",
-        "nodes": 3,
-        "sha": "c521d0b860552076",
+        "nodes": 4,
+        "sha": "cba632969e635cc6",
       },
     },
     "Sales.Customer": {
@@ -344,7 +344,7 @@ exports[`the Live View payload of examples/shop without stormings 1`] = `
     "edges": 5,
     "id": "structure",
     "nodes": 11,
-    "sha": "05cb5c562bee7e4c",
+    "sha": "15bd485377eb6ed1",
   },
 }
 `;
@@ -357,7 +357,7 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
     "nodes": 5,
     "sha": "e071f5575a6c3fc9",
   },
-  "all": "8c11625ea1e63fd2",
+  "all": "14558e4c0f38af99",
   "base": {
     "aggregates": {
       "edges": 2,
@@ -369,27 +369,27 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
       "edges": 1,
       "id": "context-map",
       "nodes": 2,
-      "sha": "607154add467681a",
+      "sha": "7a3286972f809930",
     },
     "contextMapAll": {
       "edges": 3,
       "id": "context-map-all",
       "nodes": 3,
-      "sha": "c0b367b3a1df957a",
+      "sha": "976d0279bc8c3dd8",
     },
-    "model": "fff989b463edb5e4",
+    "model": "7faf86373c9a87ac",
     "overview": {
       "edges": 5,
       "id": "structure-overview",
       "nodes": 11,
       "sha": "ea7fa79a0f268706",
     },
-    "states": "22dd175e17e8d6e6",
+    "states": "d1630d2ba47c0eba",
     "structure": {
       "edges": 5,
       "id": "structure",
       "nodes": 11,
-      "sha": "05cb5c562bee7e4c",
+      "sha": "15bd485377eb6ed1",
     },
   },
   "baseline": {
@@ -399,13 +399,13 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
     "edges": 1,
     "id": "context-map",
     "nodes": 2,
-    "sha": "607154add467681a",
+    "sha": "7a3286972f809930",
   },
   "contextMapAll": {
     "edges": 3,
     "id": "context-map-all",
     "nodes": 3,
-    "sha": "c0b367b3a1df957a",
+    "sha": "976d0279bc8c3dd8",
   },
   "diagnostics": [],
   "diff": {
@@ -430,7 +430,7 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
     "Sales",
   ],
   "layoutEngine": "elk",
-  "model": "d0c45a0cec62db84",
+  "model": "5936092b54564f89",
   "modelVersion": 2,
   "overview": {
     "edges": 5,
@@ -438,27 +438,27 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
     "nodes": 11,
     "sha": "ea7fa79a0f268706",
   },
-  "sources": "5042c032a7f6646a",
+  "sources": "a64e386dccbe5b3b",
   "stale": false,
   "states": {
     "Billing.Invoice": {
       "both": {
-        "edges": 2,
+        "edges": 3,
         "id": "states:Billing.Invoice",
-        "nodes": 3,
-        "sha": "6f656c1315d01aa2",
+        "nodes": 4,
+        "sha": "d737bcc5a84ca650",
       },
       "command": {
-        "edges": 2,
+        "edges": 3,
         "id": "states:Billing.Invoice:command",
-        "nodes": 3,
-        "sha": "62089cc056597889",
+        "nodes": 4,
+        "sha": "2c92ada163a2552e",
       },
       "event": {
-        "edges": 2,
+        "edges": 3,
         "id": "states:Billing.Invoice:event",
-        "nodes": 3,
-        "sha": "c521d0b860552076",
+        "nodes": 4,
+        "sha": "cba632969e635cc6",
       },
     },
     "Sales.Customer": {
@@ -601,7 +601,7 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
     "edges": 5,
     "id": "structure",
     "nodes": 11,
-    "sha": "805903cd58d2178f",
+    "sha": "dd5d2843b9e74def",
   },
 }
 `;

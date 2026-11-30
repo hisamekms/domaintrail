@@ -1,7 +1,7 @@
 // The contract tests generated from the model, registered with bun:test: every context, every aggregate's commands,
 // every domain primitive's constructor and Billing's policies (required in domaintrail.jsonc). Run `dt generate ts`
 // first (the config's `generate.ts.tests` writes them), then `bun test` in this directory.
-import { parseDecimal, timestampOf, type Sales as SalesTypes } from '../generated/domain/index.js';
+import { parseDecimal, timestampOf, type Billing as BillingTypes, type Sales as SalesTypes } from '../generated/domain/index.js';
 import { Billing, Common, Sales, register } from '../generated/domain/tests/index.js';
 import { billingPolicies } from './app/policies.js';
 import { customerCommands } from './domain/customer-commands.js';
@@ -39,7 +39,10 @@ const confirmed = (id: SalesTypes.OrderId): SalesTypes.ConfirmedOrder => ({
 });
 let invoices = 0;
 const invoiceId = (): string => `00000000-0000-4000-8000-${String(++invoices).padStart(12, '0')}`;
-const policies = billingPolicies({ loadOrder: async (id) => confirmed(id), newInvoiceId: () => ok(makeInvoiceId(invoiceId())) });
+const correlations: BillingTypes.BillingCorrelations = {
+    invoicesByOrder: async (id) => [ok(makeInvoiceId(id))],
+};
+const policies = billingPolicies({ correlations, loadOrder: async (id) => confirmed(id), newInvoiceId: () => ok(makeInvoiceId(invoiceId())) });
 
-register(Billing.contract({ make: { InvoiceId: makeInvoiceId }, Invoice: invoiceCommands, policies }));
+register(Billing.contract({ make: { InvoiceId: makeInvoiceId }, Invoice: invoiceCommands, policies, correlations }));
 register(Common.contract({ make: { EmailAddress: makeEmailAddress, Amount: makeAmount } }));

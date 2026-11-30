@@ -585,8 +585,13 @@ export function verifications(customers: CustomerRepository): Verifications {
 
 ```ts
 // examples/shop/src/app/policies.ts
-export function billingPolicies({ loadOrder, newInvoiceId }: PolicyDeps): Billing.BillingPolicyHandlers {
+export function billingPolicies({ loadOrder, newInvoiceId, correlations }: PolicyDeps): Billing.BillingPolicyHandlers {
     return {
+        VoidCancelledInvoice: async (event) => {
+            const [invoice] = await correlations.invoicesByOrder(event.orderId);
+            if (!invoice) throw new Error(`no invoice for ${event.orderId}`);
+            return { invoice };
+        },
         // a confirmed order is billed for its total
         BillConfirmedOrder: async (event) => {
             const order = await loadOrder(event.orderId);

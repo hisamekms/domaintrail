@@ -130,7 +130,18 @@ describe('policies', () => {
         if (!draft.ok) throw new Error(draft.error.type);
         expect(await shop.app.cancelOrder(draft.value.id, 'Requested')).toMatchObject({ ok: true });
         expect(shop.policies.refundRequests).toEqual([
-            { order: order.id, invoice: { id: expect.any(String), state: 'Open' }, requestedAt: expect.any(String) },
+            { order: order.id, invoice: { id: expect.any(String), state: 'Voided' }, requestedAt: expect.any(String) },
         ]);
+    });
+
+    test('concurrent cancellation and payment cannot both commit for the same order', async () => {
+        const { shop, order } = await confirmedOrder();
+        const invoice = await shop.invoices.find((i) => i.order === order.id);
+        if (!invoice) throw new Error('Expected an open invoice');
+        const results = await Promise.all([shop.app.cancelOrder(order.id, 'Requested'), shop.app.payInvoice(invoice.aggregate.id)]);
+        expect(results.filter(({ ok }) => ok)).toHaveLength(1);
+        const storedOrder = await shop.orders.load(order.id);
+        const storedInvoice = await shop.invoices.load(invoice.aggregate.id);
+        expect([storedOrder?.aggregate.state, storedInvoice?.aggregate.state]).toEqual(results[0].ok ? ['Cancelled', 'Voided'] : ['Confirmed', 'Paid']);
     });
 });

@@ -260,7 +260,15 @@ describe('dt generate ts', () => {
         dirs.push(dir);
         const r = await run('-r', dir, 'generate', 'ts', '--out', 'gen');
         expect(r.code).toBe(0);
-        expect((await readdir(path.join(dir, 'gen'))).sort()).toEqual(['Billing.ts', 'Common.ts', 'Sales.ts', '_runtime.ts', 'index.ts', 'tests']);
+        expect((await readdir(path.join(dir, 'gen'))).sort()).toEqual([
+            'Billing.rules.ts',
+            'Billing.ts',
+            'Common.ts',
+            'Sales.ts',
+            '_runtime.ts',
+            'index.ts',
+            'tests',
+        ]);
         expect(await readFile(path.join(dir, 'gen', 'Billing.ts'), 'utf8')).toContain("import type * as Sales from './Sales.js';");
     });
 

@@ -11,7 +11,7 @@
       "domain": "src/domain/**/*.ts",
       // Billing's policies must be implemented (Billing.BillingPolicyHandlers), and the contract tests run them;
       // the other contexts keep the default, "optional"
-      "contexts": { "Billing": { "policies": "required" } },
+      "contexts": { "Billing": { "policies": "required", "rules": "tests" } },
       "tests": { "runner": "bun" },
     },
   },

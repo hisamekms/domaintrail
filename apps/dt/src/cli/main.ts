@@ -1896,7 +1896,7 @@ function tsOutputs(cfg: ResolvedConfig, model: DomainModel, out = cfg.tsOut) {
         contextNames(model).map((c) => [c, relative(c in cfg.tsContexts ? path.resolve(cfg.root, cfg.tsContexts[c]) : defaultOut)]),
     );
     const testsOut = cfg.tsTests && path.resolve(cfg.root, cfg.tsTests.out ?? path.join(out, 'tests'));
-    const tests = cfg.tsTests && testsOut ? { ...cfg.tsTests, dir: relative(testsOut) } : undefined;
+    const tests = cfg.tsTests && testsOut ? { ...cfg.tsTests, dir: relative(testsOut), ruleContexts: cfg.tsRuleTests } : undefined;
     return { defaultOut, dirs, testsOut, tests };
 }
 

@@ -416,7 +416,12 @@ context Shop { id CustomerId: UUID aggregate Customer { id: CustomerId balance: 
         ]);
         expect(lifecycle('Sales.Customer')).toEqual([{ kind: '*', initialStates: [], validStates: [], onCases: [] }]);
         expect(lifecycle('Billing.Invoice')).toEqual([
-            { kind: '*', initialStates: ['Billing.Invoice#Open'], validStates: ['Billing.Invoice#Open', 'Billing.Invoice#Paid'], onCases: [] },
+            {
+                kind: '*',
+                initialStates: ['Billing.Invoice#Open'],
+                validStates: ['Billing.Invoice#Open', 'Billing.Invoice#Voided', 'Billing.Invoice#Paid'],
+                onCases: [],
+            },
         ]);
     });
 
@@ -644,6 +649,7 @@ context Shop { id CustomerId: UUID aggregate Customer { id: CustomerId balance: 
             'Billing.Invoice': {
                 'Billing.Invoice:issue': [{ from: [], to: 'Billing.Invoice#Open', changes: ['id', 'order', 'billedAmount'] }],
                 'Billing.Invoice:pay': [{ from: ['Billing.Invoice#Open'], to: 'Billing.Invoice#Paid', changes: ['paidAt'] }],
+                'Billing.Invoice:void': [{ from: ['Billing.Invoice#Open'], to: 'Billing.Invoice#Voided', changes: [] }],
             },
             'Sales.Customer': {
                 'Sales.Customer:register': [{ from: [], to: undefined, changes: ['id', 'name', 'email'] }],

@@ -6,6 +6,8 @@ import { Billing, ok } from '../../generated/domain/index.js';
 export const invoiceCommands: Billing.InvoiceCommands = {
     issue: Billing.decideIssueInvoice(({ id, order, billedAmount }) => ok({ Open: { set: { id, order, billedAmount }, events: {} } })),
 
+    void: Billing.decideVoidInvoice({ Open: () => ok({ Voided: { set: {}, events: {} } }) }),
+
     pay: Billing.decidePayInvoice({
         Open: (invoice, { paidAt }) =>
             ok({

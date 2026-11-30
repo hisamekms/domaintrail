@@ -73,6 +73,8 @@ The generated predicate runs on one binding. Descriptors carry positive controls
 evidence. Each evidence ID identifies a finding, path, order and question. The group ID joins that evidence to the
 corresponding question report item.
 
-The application controls observation and enforcement. The unit-4 adapter will observe commits and refusals
-independently of the command result, track causal work by family, and exercise serial and overlapping cases.
+The application controls observation and enforcement. Opt-in generated scenarios use an application adapter to
+observe commits and refusals independently of the command result, track causal work by family, and exercise
+serial and overlapping schedules. Overlapping schedules require a read/commit split or an explicit opt-out
+with a reason.
 Phase 7 proposes a composed verification scope and order-specific witnesses. [Phase 7 mapping](../plans/formal-verification/mapping.md#phase-7-correlation-and-cross-aggregate-rules-proposal)
