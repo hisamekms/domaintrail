@@ -1868,7 +1868,11 @@ DomainTrail checks declarations and generates readings.
 
 For a policy `P when E -> Y.T`, `dt questions` detects when a competing command `K` can move an instance
 of `Y` out of a state where `T` can run. The report groups these conflicts into topics. `--ask` gives the
-requester one block per topic with business questions for both command orders and any missing facts.
+requester a numbered list with up to one business question per order in each topic. Each question
+uses the topic's initiating and emitting commands. When no command emits the event, the sheet uses
+the event. A separate line lists any alternative steps covered when run directly, and follow-up steps
+appear once per topic. The sheet skips answered decisions and briefly states what is already decided
+when an order still has an open decision.
 
 [Rule levels](#configuration) control which topics appear. A topic is hidden when both its target and emitter
 contexts are `off`. When the event has no modeled emitter, its context takes the emitter's place. The `questions`,
@@ -1882,7 +1886,8 @@ Tracing stops when a command has zero or multiple triggering policies, when a tr
 modeled emitting commands, or before revisiting a command. Related topics link conflicts across these boundaries.
 For `B -> P1 -> M -> P2 -> K`, the paths are from `B`, directly via `M` with `P2 -> K`, and directly via `K`.
 
-Run `npx dt questions --base <base> --ask` and ask the requester each open item using its printed questions.
+Run `npx dt questions --base <base> --ask` and ask the requester about every numbered topic, including
+existing affected topics.
 **Admission** asks whether the second action may succeed after the first. **Outcome** asks what should hold if both
 succeed. Record each answer as behaviour when one aggregate can express it, or as a [cross-aggregate rule](#cross-aggregate-rules).
 Use `never` for coexistence, step `never` (`becomes` or `changes`) for a refused transition, and `settled` for the
@@ -1905,9 +1910,11 @@ matching finding appear with their declaration changes. Both `--json` and `--ask
 comparison in `review` and `bindingChanges`.
 
 Introduced topics precede affected topics. Changes to scenario commands, policies or resolved bindings are
-strong touches. Changes elsewhere in a target or emitting aggregate are weak touches. The ask sheet prompts
-for open decisions in introduced or affected findings. Its persistent section distinguishes decisions the
-requester can make from questions that need a missing business fact. The report links topic IDs that changed.
+strong touches. Changes elsewhere in a target or emitting aggregate are weak touches. The ask sheet tags
+topics as new or existing and affected. When the change touches an open decision in a topic, the sheet covers
+the topic's open decisions across its paths. The developer section at the end of the sheet lists each
+distinct missing correlation or role and counts the persistent open items outside the change.
+The report gives the full details and links topic IDs that changed.
 `--fail-on-topics` ignores hidden topics and exits 1 when a visible topic in scope has an open item. The command otherwise exits 0 on success and
 2 for errors such as invalid syntax or an unknown base revision.
 
@@ -1954,8 +1961,11 @@ matching finding. With `--base`, `findingGroups` contains affected items with th
 `review.topics` links item evidence to `review.evaluations`. Route changes link finding and path IDs to the
 before and after entries in `review.routes`, whose edge IDs resolve in `review.edges`. Rule IDs resolve in
 `review.rules` or `review.ruleChanges`. The report also includes `affectedItemIds`, `removedItems`,
-`bindingChanges`, `persistent`, `gone`, and `topicChanges`. `--ask --json` includes the requester questions
-and persistent business wording. See `schema/questions.schema.json` in the package.
+`bindingChanges`, `persistent`, `gone`, and `topicChanges`. `--ask --json` gives each requester question
+as an object with its rendered `text` and covered `itemIds`. The topic's `followUps` supplies the shared context,
+`directSteps` lists alternatives covered when run directly, and `developer` gives the sheet's
+missing facts and persistent count. The `paths`, `details` and `persistent` fields provide further
+detail. See `schema/questions.schema.json` in the package.
 
 <!-- topic: modeling-practice -->
 ### Modeling with DomainTrail

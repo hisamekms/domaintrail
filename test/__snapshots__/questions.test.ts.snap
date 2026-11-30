@@ -17,61 +17,55 @@ exports[`shop report and ask sheet group opposite findings: shop report 1`] = `
 `;
 
 exports[`shop report and ask sheet group opposite findings: ask sheet 1`] = `
-"“Dispatch shipment” / “Cancel order”
-  - Suppose “Dispatch shipment” has already been done. The follow-up step “Mark order shipped” for “Dispatch shipment” has yet to finish. Should “Cancel order” still be allowed then? If so, the follow-up step “Cancel shipment” for “Cancel order” cannot run if “Dispatch shipment” has already been done. What should the final outcome be?
-  - Suppose “Cancel order” has already been done. The follow-up step “Cancel shipment” for “Cancel order” has yet to finish. Should “Dispatch shipment” still be allowed then? If so, the follow-up step “Mark order shipped” for “Dispatch shipment” cannot run if “Cancel order” has already been done. What should the final outcome be?
-  - The model cannot tell which “Shipment” the event “Order cancelled” concerns.
-  - The model cannot tell which “Order” the event “Shipment dispatched” concerns."
+"Ask every topic below.
+
+1. “Dispatch shipment” / “Cancel order”
+   Follow-up steps that may still be pending · “Cancel shipment”, “Mark order shipped”
+   - After “Dispatch shipment”, may “Cancel order” still go ahead, and what should happen if both succeed?
+   - After “Cancel order”, may “Dispatch shipment” still go ahead, and what should happen if both succeed?
+
+## For the developer (not for the requester)
+
+- The model cannot tell which “Shipment” the event “Order cancelled” concerns.
+- The model cannot tell which “Order” the event “Shipment dispatched” concerns."
 `;
 
 exports[`shop report and ask sheet group opposite findings: Japanese ask sheet 1`] = `
-"「Dispatch shipment」 / 「Cancel order」
-  - 「Dispatch shipment」を済ませたとします。「Dispatch shipment」の後続処理「Mark order shipped」はまだ終わっていません。その時点で「Cancel order」を行ってもよいですか？よい場合、「Cancel order」の後続処理「Cancel shipment」は、「Dispatch shipment」が先に済んでいると実行できません。最終的にどうなっていればよいですか？
-  - 「Cancel order」を済ませたとします。「Cancel order」の後続処理「Cancel shipment」はまだ終わっていません。その時点で「Dispatch shipment」を行ってもよいですか？よい場合、「Dispatch shipment」の後続処理「Mark order shipped」は、「Cancel order」が先に済んでいると実行できません。最終的にどうなっていればよいですか？
-  - 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。
-  - 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。"
+"すべてのトピックを確認してください。
+
+1. 「Dispatch shipment」 / 「Cancel order」
+   まだ完了していない可能性がある後続処理 · 「Cancel shipment」、「Mark order shipped」
+   - 「Dispatch shipment」の後に「Cancel order」を行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   - 「Cancel order」の後に「Dispatch shipment」を行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+
+## 開発者向け（依頼者への質問ではありません）
+
+- 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。
+- 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。"
 `;
 
 exports[`shop report and ask sheet group opposite findings: Japanese ask sheet with several findings 1`] = `
-"「Dispatch shipment」 / 「Dispatch shipment」
-  - 「Dispatch shipment」が同時に2回行われるとします。
-    両方とも受け付けてよいですか？よい場合、「Dispatch shipment」の後続処理のうち次のものは実行できないことがあります。代わりにどうすべきですか？
-    - 「Mark order shipped」
-    - 「Record dispatch」
-  - 「Dispatch shipment」が同時に2回行われるとします。
-    「Dispatch shipment」の後続処理のうち次のものはまだ終わっていません。
-    - 「Mark order shipped」
-    - 「Record dispatch」
-    両方とも受け付けてよいですか？よい場合、最終的にどうなっていればよいですか？
-  - 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。
+"すべてのトピックを確認してください。
 
-「Dispatch shipment」 / 「Cancel order」
-  - 「Dispatch shipment」を済ませたとします。
-    「Dispatch shipment」の後続処理のうち次のものはまだ終わっていません。
-    - 「Mark order shipped」
-    - 「Record dispatch」
-    その時点で「Cancel order」を行ってもよいですか？よい場合、「Cancel order」の後続処理のうち次のものは実行できないことがあります。最終的にどうなっていればよいですか？
-    - 「Cancel shipment」
-    - 「Void request」
-  - 「Cancel order」を済ませたとします。
-    「Cancel order」の後続処理のうち次のものはまだ終わっていません。
-    - 「Cancel shipment」
-    - 「Void request」
-    その時点で「Dispatch shipment」を行ってもよいですか？よい場合、「Dispatch shipment」の後続処理のうち次のものは実行できないことがあります。最終的にどうなっていればよいですか？
-    - 「Mark order shipped」
-    - 「Record dispatch」
-  - 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。
-  - 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。
+1. 「Dispatch shipment」 / 「Dispatch shipment」
+   まだ完了していない可能性がある後続処理 · 「Mark order shipped」、「Record dispatch」
+   「Mark order shipped」または「Record dispatch」を直接実行する場合も同様です。
+   - 「Dispatch shipment」を2回行い、最初の操作が2回目の後続処理に影響する場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   - 「Dispatch shipment」を最初の後続処理が終わる前にもう一度行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
 
-「Cancel order」 / 「Cancel order」
-  - 「Cancel order」が同時に2回行われるとします。
-    両方とも受け付けてよいですか？よい場合、「Cancel order」の後続処理のうち次のものは実行できないことがあります。代わりにどうすべきですか？
-    - 「Cancel shipment」
-    - 「Void request」
-  - 「Cancel order」が同時に2回行われるとします。
-    「Cancel order」の後続処理のうち次のものはまだ終わっていません。
-    - 「Cancel shipment」
-    - 「Void request」
-    両方とも受け付けてよいですか？よい場合、最終的にどうなっていればよいですか？
-  - 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。"
+2. 「Dispatch shipment」 / 「Cancel order」
+   まだ完了していない可能性がある後続処理 · 「Cancel shipment」、「Mark order shipped」、「Record dispatch」、「Void request」
+   - 「Dispatch shipment」の後に「Cancel order」を行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   - 「Cancel order」の後に「Dispatch shipment」を行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+
+3. 「Cancel order」 / 「Cancel order」
+   まだ完了していない可能性がある後続処理 · 「Cancel shipment」、「Void request」
+   「Cancel shipment」または「Void request」を直接実行する場合も同様です。
+   - 「Cancel order」を2回行い、最初の操作が2回目の後続処理に影響する場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   - 「Cancel order」を最初の後続処理が終わる前にもう一度行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+
+## 開発者向け（依頼者への質問ではありません）
+
+- 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。
+- 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。"
 `;

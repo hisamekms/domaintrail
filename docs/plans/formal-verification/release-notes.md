@@ -12,7 +12,7 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 - `dt questions --base <ref>` reviews the resolved Git base and working models. The report and JSON group binding
   and decision changes by topic and use IDs to refer to shared evidence. Coverage includes unchanged rules that
   gain or lose answers, matching rules with zero static credit, and edited rules without a matching finding.
-  The requester sheet gives questions in business terms and identifies missing facts, including for persistent items.
+  The report and JSON identify missing facts, including for persistent items.
 
 - Declare a cross-aggregate `rule` over instances that share a root. `never` can forbid coexistence, entry into
   a state, or a field value changing. `settled` states what must hold when pending work for that family is done.
@@ -208,13 +208,12 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Added
 
-- `dt questions --ask` gives the requester one block per topic with questions for both orders and one line
-  per traced or direct path. Use `--lang ja` for Japanese prompts. With `--base`, introduced and affected
-  topics have full blocks and persistent items have one count per topic. The JSON report groups open items
-  by topic, command order and question, with evidence for emitter outcomes, competing transitions, kinds,
-  and bindings. Structural IDs stay stable when bindings change. The change loop asks the requester about
-  both orders for each introduced or affected topic.
-  `--fail-on-topics` exits 1 when a current topic is in scope. See `dt guide questions`.
+- `dt questions --ask` asks up to two business questions per topic using its initiating and emitting commands.
+  Follow-up steps and alternate direct steps appear separately, and partially answered orders summarize the
+  decisions already made. With `--base`, new and existing affected topics share one numbered list.
+  The developer section lists distinct missing facts and counts persistent open items outside the change.
+  `--ask --json` includes each question's text and covered item IDs. Use `--lang ja` for Japanese prompts.
+  `--fail-on-topics` exits 1 when a visible topic in scope has an open item. See `dt guide questions`.
 
 - Opt-in generated domain purity lint (ADR 0047): set `generate.ts.domain`, run `dt generate ts`, then extend
   `<generate.ts.out>/oxlint.domain.json` from the project's oxlint config. It checks the selected files for effectful
