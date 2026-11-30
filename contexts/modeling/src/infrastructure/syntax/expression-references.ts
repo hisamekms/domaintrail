@@ -1,6 +1,6 @@
 import { AstUtils, GrammarUtils, type AstNode, type LangiumDocument } from 'langium';
 import { RuleSink } from '../../domain/diagnostics.js';
-import { checkInvariants, type ExpressionFactsSink } from '../../domain/rules/expressions.js';
+import { checkInvariants, checkRuleExpression, type ExpressionFactsSink } from '../../domain/rules/expressions.js';
 import type { Declared, Site } from '../../domain/source-model.js';
 import { buildSourceModel } from './build-source.js';
 import { isMatchCase, isMemberAccess, isModel, isNameRef, isWhenCase } from './generated/ast.js';
@@ -36,7 +36,9 @@ export function expressionReferences(documents: readonly LangiumDocument[], name
         if (expression.k === 'name' || expression.k === 'member') record(expression.at);
     };
     const source = buildSourceModel(new ModelIndex(models), uriAsFile);
-    checkInvariants(source, new RuleSink(), sink);
+    const rules = new RuleSink();
+    checkInvariants(source, rules, sink);
+    for (const rule of source.elements) if (rule.kind === 'rule') checkRuleExpression(rule, source, rules, sink);
 
     const uses = [];
     for (const model of models) {

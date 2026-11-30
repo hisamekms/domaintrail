@@ -504,6 +504,9 @@ export class ExprCompiler {
         /** The body of an arrow function, which needs no parentheses. */
         const body = (b: Binding): string => b.inner ?? b.js;
         switch (e.k) {
+            case 'ruleState':
+            case 'ruleChange':
+                throw new Error('Rule atoms do not compile as aggregate expressions.');
             case 'bool':
                 return { js: String(e.value) };
             case 'int':

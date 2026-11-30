@@ -99,6 +99,7 @@ const formatOption = () => new Option('--format <format>', 'output format').choi
 /** What `--format json` prints: one JSON document on stdout (see schema/diagnostics.schema.json). */
 interface JsonReport {
     diagnostics?: JsonDiagnostic[];
+    rules?: { id: string; label?: string; reading: string }[];
     summary?: { files: number; errors: number; warnings: number; infos?: number };
     /** Output directories written by `generate ts`, relative to the working directory. */
     written?: string[];
@@ -169,7 +170,14 @@ async function runCheck(
     io: CliIO,
     deps: CliDeps,
     report?: JsonReport,
-    options: { forGeneration?: boolean; target?: 'ts'; advice?: { storming?: string; timeline?: string }; scope?: 'dtes'; noKnowledge?: boolean } = {},
+    options: {
+        forGeneration?: boolean;
+        target?: 'ts';
+        advice?: { storming?: string; timeline?: string };
+        scope?: 'dtes';
+        noKnowledge?: boolean;
+        explain?: boolean;
+    } = {},
 ): Promise<Analysis> {
     const root = config.root;
     const sources = await deps.loadWorkspace(root, config.sources, config.respectGitignore);
@@ -210,7 +218,12 @@ async function runCheck(
     const warnings = analysis.diagnostics.filter((d) => d.severity === 'warning').length;
     const infos = analysis.diagnostics.filter((d) => d.severity === 'info').length;
     const noFiles = options.scope === 'dtes' ? `No .dtes files found under ${root} (sources: ${config.sources.join(', ')}).` : noSourcesMessage(config);
+    const readings =
+        options.explain && options.scope !== 'dtes'
+            ? (analysis.model?.elements.flatMap((el) => (el.kind === 'rule' ? [{ id: el.id, label: el.label, reading: el.rule.reading }] : [])) ?? [])
+            : undefined;
     if (report) {
+        if (readings) report.rules = readings;
         report.diagnostics = analysis.diagnostics.map(jsonDiagnostic);
         report.summary = { files: analysis.files.length, errors, warnings, ...(infos > 0 && { infos }) };
         if (analysis.files.length === 0) report.error = noFiles;
@@ -219,6 +232,10 @@ async function runCheck(
     }
     for (const d of analysis.diagnostics) {
         for (const line of formatDiagnostic(d).split('\n')) (d.severity === 'error' ? io.err : io.out)(line);
+    }
+    for (const rule of readings ?? []) {
+        io.out(`rule ${rule.id}${rule.label ? ` ${JSON.stringify(rule.label)}` : ''}`);
+        io.out(`  Reading: ${rule.reading}`);
     }
     // the gaps an open hotspot keeps open (ADR 0032): not errors, but not to be forgotten
     const gaps = analysis.stormings.stormings.flatMap((s) => openGaps(s).map((g) => `${s.id}/${g.elementId}`));
@@ -358,6 +375,7 @@ Examples:
   dt -c config/domaintrail.jsonc check`,
         )
         .addOption(formatOption())
+        .option('--explain', 'show the generated reading of each cross-aggregate rule')
         .addOption(new Option('--storming-level <level>', 'include explicit storming-level exploration advice').choices(['design-level']))
         .option('--storming <id>', 'limit Design Level advice to one storming ID')
         .option('--timeline <id>', 'limit Design Level advice to one timeline ID (use with --storming)')
@@ -365,6 +383,7 @@ Examples:
             async (opts: {
                 format: Format;
                 forGeneration?: boolean;
+                explain?: boolean;
                 knowledge?: boolean;
                 scope: 'all' | 'dtes';
                 stormingLevel?: 'design-level';
@@ -381,6 +400,7 @@ Examples:
                 if (candidateMessage) io.err(`Warning: ${candidateMessage}`);
                 const a = await runCheck(cfg, io, deps, report, {
                     forGeneration: opts.forGeneration,
+                    explain: opts.explain,
                     noKnowledge: opts.knowledge === false,
                     scope: opts.scope === 'dtes' ? 'dtes' : undefined,
                     advice: opts.stormingLevel ? { storming: opts.storming, timeline: opts.timeline } : undefined,
@@ -1506,7 +1526,7 @@ Examples:
                     : undefined;
             let ts;
             let tsOmittedReason: string | undefined;
-            if (target) {
+            if (target && !(target.kind === 'element' && target.el.kind === 'rule')) {
                 if (errors) tsOmittedReason = 'not shown while the model has errors (dt check)';
                 else if (targetCapabilityDiagnostics(model, 'ts').some((d) => d.severity === 'error'))
                     tsOmittedReason = 'not shown while the TypeScript target has errors (dt generate ts)';

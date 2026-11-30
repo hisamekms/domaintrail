@@ -1,0 +1,17 @@
+context Billing "与信・請求" {
+  /// D1.
+  rule NoPaymentOnWaivedInvoice "請求免除を受け付けた注文の請求書は、支払えない" {
+    for o: Ordering.PurchaseOrder, i: Invoice by order
+    never (o.invoiceWaived && i becomes Paid)
+  }
+  /// D2 の結果の部分。
+  rule WaivedInvoiceIsNotCharged "請求免除した注文の請求書は、無効か返金済みで終わる" {
+    for o: Ordering.PurchaseOrder, i: Invoice by order
+    settled (!(o.invoiceWaived) || i is Voided | Refunded)
+  }
+  /// D4.
+  rule WaiverNeedsInvoice "請求免除は、請求書がある注文だけ" {
+    for o: Ordering.PurchaseOrder, i: Invoice? by order
+    never (o.invoiceWaived && i == null)
+  }
+}

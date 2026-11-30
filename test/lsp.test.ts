@@ -799,3 +799,42 @@ describe('dt lsp with .dtes files', () => {
         expect(names(symbols)).toEqual([['Checkout', ['OrderPlaced', 'Order', 'Customer', 'Place', 'Lost', 'Main']]]);
     });
 });
+
+test('rules appear in the outline and link their states and correlation references', async () => {
+    const billing = `context Billing {
+  id OrderId: UUID
+  id InvoiceId: UUID
+  aggregate Order { id: OrderId waived: Bool }
+  aggregate Invoice {
+    id: InvoiceId
+    references order: OrderId -> Order unique
+    state Issued
+    state Paid
+    initial Issued
+    command pay() Issued -> Paid
+  }
+  rule NoPayment "Waived orders cannot be paid" {
+    for o: Order, i: Invoice? by order
+    never (o.waived && i becomes Paid)
+  }
+}
+`;
+    const client = await start({ 'billing.dt': billing });
+    expect(await client.until('billing.dt', () => true)).toEqual([]);
+    type Symbol = { name: string; children?: Symbol[] };
+    const symbols = await client.connection.sendRequest<Symbol[]>('textDocument/documentSymbol', { textDocument: { uri: client.uri('billing.dt') } });
+    expect(symbols[0]?.children?.find((symbol) => symbol.name === 'NoPayment')?.children?.map((p) => p.name)).toEqual(['o', 'i']);
+    const hover = await client.request<{ contents: { value: string } }>('textDocument/hover', 'billing.dt', at(billing, 'rule NoPayment', 5));
+    expect(hover.contents.value).toContain('never (o.waived && i becomes Paid)');
+    type Link = { targetSelectionRange: { start: { line: number } } };
+    const definition = (needle: string, offset: number) => client.request<Link[]>('textDocument/definition', 'billing.dt', at(billing, needle, offset));
+    expect((await definition('by order', 3))[0]?.targetSelectionRange.start.line).toBe(at(billing, 'references order').line);
+    expect((await definition('becomes Paid', 8))[0]?.targetSelectionRange.start.line).toBe(at(billing, 'state Paid').line);
+
+    type Edit = { changes: Record<string, { range: { start: { line: number } }; newText: string }[]> };
+    const edit = await client.request<Edit>('textDocument/rename', 'billing.dt', at(billing, 'for o', 4), { newName: 'root' });
+    expect(edit.changes[client.uri('billing.dt')].map((e) => e.range.start.line).sort((a, b) => a - b)).toEqual([
+        at(billing, 'for o').line,
+        at(billing, 'never (o.waived').line,
+    ]);
+});

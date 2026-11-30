@@ -8,8 +8,9 @@ context Modeling {
 
   /// How one bounded context depends on another: by an identifier of the other context (`references`, or a field
   /// typed with its ID), by any other type of it (value object, union, enum, domain primitive, event, field set), or by
-  /// an event of it that a policy reacts to (`policy … when Other.Event -> …`).
-  enum DependencyKind { id type event }
+  /// an event of it that a policy reacts to (`policy … when Other.Event -> …`), or an aggregate that participates
+  /// in a cross-context rule (`rule … { for …: Other.Aggregate … }`).
+  enum DependencyKind { id type event rule }
 
   /// One use of an element of another context.
   value Dependency {
@@ -18,7 +19,7 @@ context Modeling {
     /// Context that declares it.
     to: ContextName
     kind: DependencyKind
-    /// Element that holds the use (aggregate, entity, value object, union, event, error, policy).
+    /// Element that holds the use (aggregate, entity, value object, union, event, error, policy, rule).
     source: ElementId
     /// Where in the source: `field`, `State.field`, `VARIANT.field`, `command(param)`, `by`, `with`, `command ⇒ Event`,
     /// `of`, `for`, `⇒ Error` of a verified type, and `when Event` of a policy.
@@ -54,7 +55,7 @@ context Modeling {
   /// M021 (the fields a command `changes`), M022 (event and error fields named after their source), M023 (policies),
   /// M024 (verified types), M025 (a context's description written once), M026 (a union without fields is an enum),
   /// M027 (an ID kept as a primitive), M028–M029 (lifecycles and their decision rules), M030 (the kinds of an aggregate)
-  /// and M031 (their idioms), M032 (functions), M038–M040 (correlation), L001–L003 (Japanese names).
+  /// and M031 (their idioms), M032 (functions), M038–M040 (correlation), M041–M044 (cross-aggregate rules), L001–L003 (Japanese names).
   /// M011 (the generated TypeScript names) is reported by the generator's check, which the project analysis runs.
   enum ModelingRuleId {
     SYNTAX
@@ -93,6 +94,10 @@ context Modeling {
     M038
     M039
     M040
+    M041
+    M042
+    M043
+    M044
     L001
     L002
     L003

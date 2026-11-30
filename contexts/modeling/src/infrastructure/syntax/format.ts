@@ -59,6 +59,7 @@ function inlineSep(a: Token, b: Token): 'none' | 'space' {
     const conditional = ast.isConditionalExpr(a.leaf.astNode) || ast.isConditionalExpr(b.leaf.astNode);
     if (conditional && ['?', ':'].includes(a.text)) return 'space';
     if (conditional && ['?', ':'].includes(b.text)) return 'space';
+    if (b.text === ';' && ast.isRuleDecl(b.leaf.astNode)) return 'none';
     if (b.text === '[' && ast.isListLiteral(b.leaf.astNode) && !['(', '['].includes(a.text)) return 'space'; // `= [a]`, `&& [x]`
     if ([')', ',', ']', '?', '.', '..', ':', '::', '['].includes(b.text)) return 'none';
     if (['(', '[', '.', '..', '::'].includes(a.text)) return 'none';
@@ -277,6 +278,16 @@ class Layout {
         else if (ast.isInvariant(node) || ast.isFunctionDecl(node)) this.expressionBody(node, indent);
         else if (ast.isCommand(node)) this.command(node, indent);
         else if (ast.isPolicy(node)) this.policy(node, indent);
+        else if (ast.isRuleDecl(node)) {
+            this.block(node, [], indent);
+            this.set(this.keywords(node, 'for')[0], 'line', inner);
+            this.set(this.keywords(node, node.form)[0], 'line', inner);
+            for (const participant of node.participants.slice(1)) {
+                const first = this.first(participant);
+                if (!this.fits(inner, this.keywords(node, 'for')[0], this.last(participant))) this.set(first, 'line', inner + INDENT);
+            }
+            this.set(this.keywords(node, '}').at(-1)!, 'line', indent);
+        }
     }
 
     /** A policy stays on one line if it fits and has no comments; else `when …` goes on a line of its own, one level deeper. */

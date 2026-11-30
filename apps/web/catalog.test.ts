@@ -17,7 +17,7 @@ describe('catalog', () => {
     test('has a section per kind of element, with every element in exactly one', async () => {
         const model = await shopModel();
         const sections = catalogSections(model);
-        expect(sections.map((s) => s.key)).toEqual(['aggregates', 'entities', 'values', 'primitives', 'fieldSets', 'events', 'errors', 'policies']);
+        expect(sections.map((s) => s.key)).toEqual(['aggregates', 'entities', 'values', 'primitives', 'fieldSets', 'events', 'errors', 'policies', 'rules']);
         const ids = sections.flatMap((s) => s.groups.flatMap((g) => g.items.map((e) => e.id)));
         expect(ids.sort()).toEqual(model.elements.map((e) => e.id).sort());
         expect(model.elements.every((e) => inCatalog(e.kind))).toBe(true);

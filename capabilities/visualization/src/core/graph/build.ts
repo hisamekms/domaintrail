@@ -424,6 +424,7 @@ const STUB_STEREOTYPES: Record<ElementModel['kind'], Texts> = {
     error: stereotype('エラー', 'error'),
     fieldSet: stereotype('項目セット', 'field set'),
     policy: stereotype('ポリシー', 'policy'),
+    rule: stereotype('ルール', 'rule'),
 };
 
 /**

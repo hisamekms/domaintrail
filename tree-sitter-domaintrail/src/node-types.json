@@ -153,6 +153,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -277,6 +285,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -365,6 +381,14 @@
           "named": true
         },
         {
+          "type": "rule_change_atom",
+          "named": true
+        },
+        {
+          "type": "rule_state_atom",
+          "named": true
+        },
+        {
           "type": "string",
           "named": true
         }
@@ -443,6 +467,14 @@
           },
           {
             "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
             "named": true
           },
           {
@@ -627,6 +659,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -693,6 +733,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -756,6 +804,14 @@
           },
           {
             "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
             "named": true
           },
           {
@@ -833,6 +889,10 @@
         },
         {
           "type": "primitive_declaration",
+          "named": true
+        },
+        {
+          "type": "rule_declaration",
           "named": true
         },
         {
@@ -967,6 +1027,14 @@
           },
           {
             "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
             "named": true
           },
           {
@@ -1467,6 +1535,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -1684,6 +1760,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -1846,6 +1930,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -1925,6 +2017,14 @@
         },
         {
           "type": "range_expression",
+          "named": true
+        },
+        {
+          "type": "rule_change_atom",
+          "named": true
+        },
+        {
+          "type": "rule_state_atom",
           "named": true
         },
         {
@@ -2013,6 +2113,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -2092,6 +2200,14 @@
           },
           {
             "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
             "named": true
           },
           {
@@ -2214,6 +2330,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -2290,6 +2414,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -2363,6 +2495,14 @@
           },
           {
             "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
             "named": true
           },
           {
@@ -2464,6 +2604,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -2557,6 +2705,14 @@
           },
           {
             "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
             "named": true
           },
           {
@@ -2843,6 +2999,14 @@
           "named": true
         },
         {
+          "type": "rule_change_atom",
+          "named": true
+        },
+        {
+          "type": "rule_state_atom",
+          "named": true
+        },
+        {
           "type": "string",
           "named": true
         }
@@ -3006,6 +3170,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -3164,6 +3336,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -3230,6 +3410,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -3293,6 +3481,14 @@
           },
           {
             "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
             "named": true
           },
           {
@@ -3432,6 +3628,14 @@
             "named": true
           },
           {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -3477,6 +3681,232 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "rule_change_atom",
+    "named": true,
+    "fields": {
+      "field": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "participant": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "rule_declaration",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "list",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "method_call",
+            "named": true
+          },
+          {
+            "type": "not_expression",
+            "named": true
+          },
+          {
+            "type": "null",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "form": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "never",
+            "named": false
+          },
+          {
+            "type": "settled",
+            "named": false
+          }
+        ]
+      },
+      "label": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "rule_participant",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "rule_participant",
+    "named": true,
+    "fields": {
+      "aggregate": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qualified_name",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "reference": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "rule_state_atom",
+    "named": true,
+    "fields": {
+      "operator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "becomes",
+            "named": false
+          },
+          {
+            "type": "is",
+            "named": false
+          }
+        ]
+      },
+      "participant": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "selector": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -3572,6 +4002,14 @@
         },
         {
           "type": "range_expression",
+          "named": true
+        },
+        {
+          "type": "rule_change_atom",
+          "named": true
+        },
+        {
+          "type": "rule_state_atom",
           "named": true
         },
         {
@@ -3971,6 +4409,10 @@
     "named": false
   },
   {
+    "type": ";",
+    "named": false
+  },
+  {
     "type": "<",
     "named": false
   },
@@ -4080,6 +4522,10 @@
   },
   {
     "type": "application",
+    "named": false
+  },
+  {
+    "type": "becomes",
     "named": false
   },
   {
@@ -4197,6 +4643,10 @@
     "named": false
   },
   {
+    "type": "is",
+    "named": false
+  },
+  {
     "type": "kind",
     "named": false
   },
@@ -4207,6 +4657,10 @@
   },
   {
     "type": "match",
+    "named": false
+  },
+  {
+    "type": "never",
     "named": false
   },
   {
@@ -4254,7 +4708,15 @@
     "named": false
   },
   {
+    "type": "rule",
+    "named": false
+  },
+  {
     "type": "select",
+    "named": false
+  },
+  {
+    "type": "settled",
     "named": false
   },
   {

@@ -1748,6 +1748,78 @@ export function billingPolicies({ loadOrder, newInvoiceId }: PolicyDeps): Billin
 }
 ```
 
+<!-- topic: cross-aggregate-rules -->
+### Cross-aggregate rules
+
+A `rule` states a business condition over instances that share one root ID. Give it a label and declare it in
+a context that owns at least one participant. Put the root first. Every other participant names its single-valued
+reference to that root with `by`. A rule applies to every matching binding. A participant written `Invoice? by order`
+requires a `unique` reference. If there is no match, the participant is absent and can be tested with `i == null`.
+
+```dt
+// rules/order-and-invoice.dt
+context RuleExample {
+  id OrderId: UUID
+  id InvoiceId: UUID
+  aggregate Order "Order" {
+    id: OrderId
+    state Open "open"
+    state Cancelled "cancelled"
+    initial Open
+    command cancel()
+      Open -> Cancelled
+      emits OrderCancelled
+  }
+  event OrderCancelled {
+    references orderId: OrderId -> Order from emitter
+  }
+  aggregate Invoice "Invoice" {
+    id: InvoiceId
+    references order: OrderId -> Order unique
+    state Issued "issued"
+    state Paid "paid"
+    state Voided "voided"
+    initial Issued
+    command pay() Issued -> Paid
+    command void() Issued -> Voided
+  }
+  policy VoidOnCancellation when OrderCancelled -> Invoice.void
+  rule NoPaymentAfterCancellation "Payment cannot be recorded for a cancelled order" {
+    for o: Order, i: Invoice by order
+    never (o is Cancelled && i becomes Paid)
+  }
+  rule CancelledOrdersSettleVoided "A cancelled order settles with a voided invoice" {
+    for o: Order, i: Invoice by order
+    settled (!(o is Cancelled) || i is Voided)
+  }
+}
+```
+
+- `never P` forbids a condition at initialization, when a binding comes into existence, and after each participant commit.
+  Use `p is State1 | State2` to test states, or use a list of kinds. An absent participant fails an `is` test.
+- A `never` rule can have one step atom, on its own or joined to its guard with `&&`. `p becomes S` means entering
+  `S` from outside it on the same instance, including creation directly into `S`. `p.f changes` means the value differs
+  before and after the commit under DSL value equality. A list rebuilt with equal elements in the same order has the
+  same value. The guard reads the binding before the commit. For creation, the binding uses the new instance's join
+  key and treats that participant as absent before creation. A field-change atom does not apply to creation.
+- `settled P` requires `P` when the root's family has no pending or in-flight work. Work for other roots is separate.
+  If a policy path leaves the family and can return, the binding has unsupported scope while that work is elsewhere.
+
+Bodies are Bool expressions over participants and their fields. Use `is` to narrow to a state or kind before
+reading its fields. A rule can call functions from its context or a shared context, and can use the invariant
+expression operators, including `&&`, `||`, and `!`. Names such as `this`, `before`, `after`, and `emitted` are
+outside the rule's scope. Join references must stay stable on non-create commits.
+
+M041 checks the binding and M042 checks the expression and join stability. M043 evaluates the whole rule across
+up to 4096 combinations of participant states or kinds. Step rules use declared before/after transitions and
+creations for the changing participant. Data terms stay unknown. A field-change atom is false when no
+non-create command declares a change to that field. A constant body or an unused participant is an error.
+A root used solely for joining is allowed. M044 warns about unsupported settled scope or when a binding is
+always settled and the same condition can be written as `never (!(P))`.
+
+Compare the label with the generated reading in `dt show NoPaymentAfterCancellation` or `dt check --explain`.
+DomainTrail checks declarations and generates readings. Runtime enforcement is future work.
+
 <!-- topic: questions -->
 ### Policy ordering questions
 
@@ -4261,6 +4333,10 @@ storming](#diagnostics-of-a-storming).
 | M038 | `unique` requires a single-valued reference to an aggregate, with optional references allowed. It warns when the reference cannot be a route because it is outside the common fields of an aggregate |
 | M039 | an event role holds one ID of the named aggregate. Each emitter supplies its own ID or the selected single-valued reference. A non-create outcome cannot write that reference while emitting the role. Create commands may assign it while emitting the role |
 | M040 | select a valid policy route, disambiguate multiple routes or roles, use `all` through a non-unique reference on a non-create command, and assign a bound factory reference from a parameter on every creation outcome. Using `all` through a unique reference warns because at most one instance can match. Unpinned application-selected policies get editor hints and guidance in `dt show <policy>` |
+| M041 | give a cross-aggregate rule a label, at least two distinct participants, an owning context and a required root. Join other participants through a single-valued reference to the root. Optional participants require a unique reference |
+| M042 | use a well-typed Bool rule expression and visible participants, fields and functions. Use at most one step atom, as a top-level conjunct of `never`. Keep join references stable on non-create commits |
+| M043 | give the rule a nonconstant condition that reads every participant, except a root used only for joining. The check leaves data terms unknown and evaluates up to 4096 bindings or step pairs |
+| M044 | warning for `settled` when a binding is always settled or a path can leave the family and return |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |

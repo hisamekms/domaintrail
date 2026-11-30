@@ -324,6 +324,7 @@ const KEYWORDS: Record<ElementKind, string> = {
     error: 'error',
     fieldSet: 'fields',
     policy: 'policy',
+    rule: 'rule',
 };
 
 const KIND_ORDER: ElementKind[] = [
@@ -339,6 +340,7 @@ const KIND_ORDER: ElementKind[] = [
     'event',
     'error',
     'policy',
+    'rule',
 ];
 
 /** A qualified name as written from `ctx`: without the context when it is `ctx`. */
@@ -587,6 +589,19 @@ function policyText(model: DomainModel, el: PolicyElement, bindingHint?: string)
 
 function elementText(model: DomainModel, el: ElementModel, bindingHint?: string): string[] {
     if (el.kind === 'policy') return policyText(model, el, bindingHint);
+    if (el.kind === 'rule') {
+        const { participants, form, source, reading } = el.rule;
+        const bindings = participants.map(
+            (p) => `${p.name}: ${nameFrom(el.context, p.aggregate)}${p.optional ? '?' : ''}${p.reference ? ` by ${p.reference}` : ''}`,
+        );
+        return [
+            ...docLines(el.doc, ''),
+            `rule ${el.id}${quoted(el.label)}${at(el.location)}`,
+            `  Reading: ${reading}`,
+            `  for ${bindings.join(', ')}`,
+            `  ${form} ${source}`,
+        ];
+    }
     const ctx = el.context;
     const head = [
         el.kind === 'event' && el.persistent ? 'persistent ' : '',

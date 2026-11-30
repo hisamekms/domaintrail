@@ -115,6 +115,9 @@ const OPS = {
 
 function toExprModel(e: Expr): ExprModel {
     switch (e.k) {
+        case 'ruleState':
+        case 'ruleChange':
+            throw new Error('This fixture only converts aggregate expressions.');
         case 'bool':
         case 'string':
             return { k: e.k, value: e.value } as ExprModel;

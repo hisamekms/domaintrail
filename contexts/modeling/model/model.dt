@@ -37,7 +37,7 @@ context Modeling {
   }
 
   /// The kind of an element.
-  enum ElementKind { id primitive verified enum valueObject union entity aggregate event error fieldSet policy }
+  enum ElementKind { id primitive verified enum valueObject union entity aggregate event error fieldSet policy rule }
 
   /// The primitive types of the language.
   /// The built-in types. Date, Time, YearMonth and DateTime are values on a calendar or clock without a time zone;
@@ -186,6 +186,33 @@ context Modeling {
       location: Location
       policy: PolicyModel
     }
+    rule {
+      id: ElementId
+      context: ContextName
+      name: String
+      label: String?
+      doc: String?
+      location: Location
+      rule: RuleModel
+    }
+  }
+
+  enum RuleForm { never settled }
+
+  value RuleParticipantModel {
+    name: String
+    aggregate: QualifiedName
+    reference: String?
+    optional: Bool
+    unique: Bool
+  }
+
+  value RuleModel {
+    form: RuleForm
+    participants: RuleParticipantModel[0..*]
+    body: ExprModel
+    source: String
+    reading: String
   }
 
   /// A value of an enum, with its Japanese name.

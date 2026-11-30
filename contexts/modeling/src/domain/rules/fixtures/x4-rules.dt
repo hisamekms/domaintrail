@@ -1,0 +1,49 @@
+context Dispatch "出荷" {
+  /// D1 + D2.
+  rule CancelOrDispatch "取り消した注文は出荷しない。出荷した注文は取り消せない" {
+    for o: Ordering.PurchaseOrder, s: Shipment by order
+    never (o is Cancelled && s is Dispatched)
+  }
+  /// D1（明細）: 出荷後は明細を取り消せない。
+  rule NoLineChangeAfterDispatch "出荷した注文の明細は変えられない" {
+    for o: Ordering.PurchaseOrder, s: Shipment by order
+    never (s is Dispatched && o.lines changes)
+  }
+  /// D3: 出荷するのは、その時点で注文に残っている明細の全部で、数量は有償と無償の合計。
+  rule ShippedLinesMatchOrder "出荷した明細は、注文に残っている明細と数量に一致する" {
+    for o: Ordering.PurchaseOrder, s: Shipment by order
+    never (s is Dispatched && (
+      s.lines.some(l => !o.lines.some(x => x.sku == l.sku && x.quantity + x.freeQuantity == l.quantity))
+      || o.lines.some(x => !s.lines.some(l => l.sku == x.sku))
+      || !s.lines.unique(l => l.sku)))
+  }
+  rule CancelledOrderHasNoLiveShipment "取り消した注文の出荷指示は、取消済みで終わる" {
+    for o: Ordering.PurchaseOrder, s: Shipment by order
+    settled (!(o is Cancelled) || s is Cancelled)
+  }
+  rule FailedAllocationNeverShips "引当できなかった注文は出荷されない" {
+    for o: Ordering.PurchaseOrder, a: Stock.Allocation by order, s: Shipment by order
+    never (a is Failed && s is Dispatched)
+  }
+}
+context Stock "在庫" {
+  /// 直接呼ばれた場合も含めて言う。
+  rule CancelledOrderNeverConsumes "取り消した注文の引当は出庫にならない" {
+    for o: Ordering.PurchaseOrder, a: Allocation by order
+    never (o is Cancelled && a is Consumed)
+  }
+  rule DispatchedNeverReleased "出荷した注文の引当は解除されない" {
+    for o: Ordering.PurchaseOrder, s: Dispatch.Shipment by order, a: Allocation by order
+    never (s is Dispatched && a is Released)
+  }
+  rule CancelledOrderHoldsNoStock "取り消した注文の引当は、解除済みか引当不可で終わる" {
+    for o: Ordering.PurchaseOrder, a: Allocation by order
+    settled (!(o is Cancelled) || a is Released | Failed)
+  }
+}
+context Billing "与信・請求" {
+  rule CancelledOrderIsNotCharged "取り消した注文の請求書は、無効か返金済みで終わる" {
+    for o: Ordering.PurchaseOrder, i: Invoice by order
+    settled (!(o is Cancelled) || i is Voided | Refunded)
+  }
+}

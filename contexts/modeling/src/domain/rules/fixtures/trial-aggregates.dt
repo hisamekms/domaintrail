@@ -1,0 +1,77 @@
+// Minimal lifecycles and bindings for the twelve rules in design revision 3, section 3.4.
+context Ordering "受注" {
+  id OrderId: UUID
+  value Line {
+    sku: String
+    quantity: Int
+    freeQuantity: Int
+  }
+  aggregate PurchaseOrder "注文" {
+    id: OrderId
+    lines: Line[0..*] "明細"
+    invoiceWaived: Bool "請求免除済み"
+    state Placed "確定済み"
+    state Cancelled "取消済み"
+    initial Placed
+    command cancel() Placed -> Cancelled emits OrderCancelled
+    command cancelLine() Placed -> Placed changes lines
+  }
+  event OrderCancelled {
+    references orderId: OrderId -> PurchaseOrder from emitter
+  }
+}
+
+context Dispatch "出荷" {
+  id ShipmentId: UUID
+  value ShipmentLine {
+    sku: String
+    quantity: Int
+  }
+  aggregate Shipment "出荷指示" {
+    id: ShipmentId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder unique
+    lines: ShipmentLine[0..*]
+    state Requested "出荷待ち"
+    state Dispatched "出荷済み"
+    state Cancelled "取消済み"
+    initial Requested
+    command dispatch() Requested -> Dispatched
+    command cancel() Requested -> Cancelled
+  }
+  policy CancelShipment when Ordering.OrderCancelled -> Shipment.cancel
+}
+
+context Stock "在庫" {
+  id AllocationId: UUID
+  aggregate Allocation "引当" {
+    id: AllocationId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder unique
+    state Held "引当中"
+    state Failed "引当不可"
+    state Consumed "出庫済み"
+    state Released "解除済み"
+    initial Held
+    command fail() Held -> Failed
+    command consume() Held -> Consumed
+    command release() Held -> Released
+  }
+  policy ReleaseStock when Ordering.OrderCancelled -> Allocation.release
+}
+
+context Billing "与信・請求" {
+  id InvoiceId: UUID
+  aggregate Invoice "請求書" {
+    id: InvoiceId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder unique
+    state Issued "発行済み"
+    state Voided "無効"
+    state Paid "支払済み"
+    state Refunded "返金済み"
+    initial Issued
+    create command issue(id: InvoiceId, order: Ordering.OrderId) -> Issued changes id = id, order = order
+    command pay() Issued -> Paid
+    command void() Issued -> Voided
+    command refund() Paid -> Refunded
+  }
+  policy VoidInvoice when Ordering.OrderCancelled -> Invoice.void
+}

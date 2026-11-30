@@ -306,7 +306,21 @@ export interface PolicyDecl extends ElementBase {
     binding?: { application: boolean; targetField?: Ref<FieldDecl>; eventField?: Ref<FieldDecl>; all: boolean; at: Site };
 }
 
+export interface RuleParticipantDecl extends Declared {
+    aggregate: Ref<AggregateDecl>;
+    join?: Ref<FieldDecl>;
+    optional: boolean;
+}
+
+export interface RuleDecl extends ElementBase {
+    kind: 'rule';
+    form: 'never' | 'settled';
+    participants: RuleParticipantDecl[];
+    body: Expr;
+}
+
 export type ElementDecl =
+    | RuleDecl
     | IdDecl
     | PrimitiveDecl
     | VerifiedDecl
@@ -380,6 +394,8 @@ export type Expr = ExprBase &
         | { k: 'decimal'; value: string; negative: boolean }
         | { k: 'string'; value: string }
         | { k: 'name'; name: string }
+        | { k: 'ruleState'; participant: string; operator: 'is' | 'becomes'; selectors: string[] }
+        | { k: 'ruleChange'; participant: string; field: string }
         /** `optional`: `receiver?.member`. */
         | { k: 'member'; receiver: Expr; member: string; memberAt: Site; optional?: boolean }
         | { k: 'not'; operand: Expr }

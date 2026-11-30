@@ -110,7 +110,7 @@ export function tabsFor(r: Resolved): InspectorTab[] {
             return ['structure', 'states', 'behavior', 'source'];
         case 'element':
             if (r.el.kind === 'aggregate') return ['structure', 'states', 'behavior', 'events', 'references', 'source'];
-            return r.el.kind === 'policy' ? ['structure', 'source'] : ['structure', 'references', 'source'];
+            return r.el.kind === 'policy' || r.el.kind === 'rule' ? ['structure', 'source'] : ['structure', 'references', 'source'];
     }
 }
 
@@ -439,6 +439,8 @@ function Body(props: InspectorProps & { r: Resolved; tab: InspectorTab }) {
         );
     }
 
+    if (el.kind === 'rule') return <p>{el.rule.reading}</p>;
+
     // structure
     return (
         <>
@@ -586,7 +588,7 @@ function Dependencies({
                 <details key={other(g)} className="deps">
                     <summary>
                         <a onClick={() => onSelect(other(g))}>{names.id(other(g))}</a>
-                        <span className="muted small"> {dependencyCounts(g.ids, g.types, g.events)[lang][names.mode]}</span>
+                        <span className="muted small"> {dependencyCounts(g.ids, g.types, g.events, g.uses)[lang][names.mode]}</span>
                     </summary>
                     {g.uses.map((u, i) => (
                         <div key={i} className="sub small">
@@ -594,7 +596,7 @@ function Dependencies({
                             <span className="muted">.{u.path} → </span>
                             <a onClick={() => onSelect(u.target)}>{names.id(u.target)}</a>
                             <span className={`dep-kind dep-${u.kind}`}>
-                                {u.kind === 'id' ? 'ID' : u.kind === 'event' ? tx.eventDependency : tx.typeDependency}
+                                {u.kind === 'id' ? 'ID' : u.kind === 'event' ? tx.eventDependency : u.kind === 'rule' ? tx.ruleDependency : tx.typeDependency}
                             </span>
                         </div>
                     ))}
