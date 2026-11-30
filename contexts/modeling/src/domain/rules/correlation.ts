@@ -82,11 +82,15 @@ function effects(aggregate: AggregateDecl, command: CommandDecl) {
     ];
 }
 
-function checkRoles(model: SourceModel, rules: RuleSink): Set<FieldDecl> {
-    const emissions = new Map<
-        EventDecl,
-        { aggregate: AggregateDecl; command: CommandDecl; changes: ReturnType<typeof effects>[number]['changes']; emit: EmitDecl }[]
-    >();
+interface Emission {
+    aggregate: AggregateDecl;
+    command: CommandDecl;
+    changes: ReturnType<typeof effects>[number]['changes'];
+    emit: EmitDecl;
+}
+
+function collectEmissions(model: SourceModel): Map<EventDecl, Emission[]> {
+    const emissions = new Map<EventDecl, Emission[]>();
     for (const aggregate of model.elements) {
         if (aggregate.kind !== 'aggregate') continue;
         for (const command of commandsOf(aggregate))
@@ -101,7 +105,18 @@ function checkRoles(model: SourceModel, rules: RuleSink): Set<FieldDecl> {
                     emissions.set(event, entries);
                 }
     }
+    return emissions;
+}
 
+function emitterReferences(aggregate: AggregateDecl, target: AggregateDecl): Side[] {
+    return referenceSides(aggregate).filter((side) => side.aggregate === target);
+}
+
+function writesReference({ command, changes }: Emission, reference: string): boolean {
+    return !command.factory && changes.some((change) => change.name === reference);
+}
+
+function checkRoles(model: SourceModel, emissions: ReadonlyMap<EventDecl, readonly Emission[]>, rules: RuleSink): Set<FieldDecl> {
     const valid = new Set<FieldDecl>();
     for (const event of model.elements) {
         if (event.kind !== 'event') continue;
@@ -125,9 +140,9 @@ function checkRoles(model: SourceModel, rules: RuleSink): Set<FieldDecl> {
             let satisfiable = true;
             const reported = new Set<AggregateDecl>();
             for (const emission of emissions.get(event) ?? []) {
-                const { aggregate, command, changes, emit } = emission;
+                const { aggregate, command, emit } = emission;
                 if (aggregate === target && !role.reference) continue;
-                const candidates = referenceSides(aggregate).filter((side) => side.aggregate === target);
+                const candidates = emitterReferences(aggregate, target);
                 const selected = role.reference
                     ? candidates.find((side) => side.name === role.reference?.text)
                     : candidates.length === 1
@@ -143,7 +158,7 @@ function checkRoles(model: SourceModel, rules: RuleSink): Set<FieldDecl> {
                         role.at,
                         candidates.length ? `select a reference explicitly: ${candidates.map((side) => `from emitter.${side.name}`).join(', ')}` : undefined,
                     );
-                } else if (!command.factory && changes.some((change) => change.name === selected.name)) {
+                } else if (writesReference(emission, selected.name)) {
                     satisfiable = false;
                     rules.error(
                         'M039',
@@ -159,6 +174,21 @@ function checkRoles(model: SourceModel, rules: RuleSink): Set<FieldDecl> {
     return valid;
 }
 
+function emitterAdvice(target: AggregateDecl, emissions: readonly Emission[]): string[] {
+    const first = emissions[0];
+    if (!first) return [];
+    const prefix = `For a role targeting ${qualifiedName(target.id)}, add`;
+    const sharedReferences = emitterReferences(first.aggregate, target)
+        .filter(({ name }) =>
+            emissions.every((emission) => emitterReferences(emission.aggregate, target).some((ref) => ref.name === name) && !writesReference(emission, name)),
+        )
+        .map(({ name }) => `\`from emitter.${name}\``);
+    return [
+        ...(emissions.every(({ aggregate }) => aggregate === target) ? [`${prefix} \`from emitter\` only if the field holds the emitter's own ID.`] : []),
+        ...(sharedReferences.length ? [`${prefix} ${sharedReferences.join(' or ')} only if the field holds the corresponding reference's ID.`] : []),
+    ];
+}
+
 function route(side: Side, field: FieldDecl): Route {
     return {
         targetField: side.name,
@@ -168,7 +198,13 @@ function route(side: Side, field: FieldDecl): Route {
     };
 }
 
-function resolve(policy: PolicyDecl, validRoles: ReadonlySet<FieldDecl>, rules: RuleSink, hints: RuleSink): Binding {
+function resolve(
+    policy: PolicyDecl,
+    validRoles: ReadonlySet<FieldDecl>,
+    emissions: ReadonlyMap<EventDecl, readonly Emission[]>,
+    rules: RuleSink,
+    hints: RuleSink,
+): Binding {
     const selection = policy.binding;
     if (selection?.application) return { status: 'application' };
     const { target: aggregate } = policy.aggregate;
@@ -197,33 +233,34 @@ function resolve(policy: PolicyDecl, validRoles: ReadonlySet<FieldDecl>, rules: 
             return validRoles.has(candidate.field) ? { status: 'automatic', route: route(candidate.side, candidate.field) } : { status: 'invalid' };
         }
         const fields = [...includedFields(event).map(({ field }) => field), ...event.members];
-        const compatible = sides.flatMap((side) => {
+        const compatible: { route: string; action: string }[] = [];
+        const roleTargets = new Set<AggregateDecl>();
+        for (const side of sides) {
             const type = idType(side.aggregate);
-            return type
-                ? fields
-                      .filter((f) => !f.role && single(f.multiplicity) && f.type?.decl?.target === type)
-                      .map((field) => ({
-                          route: `'${spell(side, field)}' (field has no role)`,
-                          action: `declare \`references ${field.name}: ${qualifiedName(type.id)} -> ${qualifiedName(side.aggregate.id)} from emitter\` on event ${qualifiedName(event.id)}`,
-                      }))
-                : [];
-        });
+            if (!type) continue;
+            for (const field of fields.filter((f) => !f.role && single(f.multiplicity) && f.type?.decl?.target === type)) {
+                roleTargets.add(side.aggregate);
+                compatible.push({
+                    route: `'${spell(side, field)}' (field has no role)`,
+                    action: `Declare \`references ${field.name}: ${qualifiedName(type.id)} -> ${qualifiedName(side.aggregate.id)}\` on event ${qualifiedName(event.id)}.`,
+                });
+            }
+        }
         if (candidate && validRoles.has(candidate.field)) {
             const { side, field } = candidate;
             const all = !side.toOne && !command.factory;
             compatible.push({
                 route: `'${spell(side, field)}' (declared route${all ? ' needs `all`' : ''})`,
-                action: `write \`by ${spell(side, field)}${all ? ' all' : ''}\``,
+                action: `Write \`by ${spell(side, field)}${all ? ' all' : ''}\` to select that route.`,
             });
         }
-        const routesText = compatible.length ? `Compatible routes: ${compatible.map((c) => c.route).join(', ')}. ` : '';
-        hints.report(
-            'info',
-            'M040',
-            `Policy '${policy.name}' has an application-selected target.`,
-            policy.nameAt,
-            `${routesText}${[...new Set(compatible.map((c) => c.action)), 'write `by application`'].join(', or ')}.`,
-        );
+        const advice = [
+            ...(compatible.length ? [`Compatible routes: ${compatible.map((c) => c.route).join(', ')}.`] : []),
+            ...new Set(compatible.map((c) => c.action)),
+            ...[...roleTargets].flatMap((target) => emitterAdvice(target, emissions.get(event) ?? [])),
+            'Write `by application` to keep the target application-selected.',
+        ];
+        hints.report('info', 'M040', `Policy '${policy.name}' has an application-selected target.`, policy.nameAt, advice.join(' '));
         return { status: 'application' };
     }
 
@@ -276,11 +313,12 @@ function resolve(policy: PolicyDecl, validRoles: ReadonlySet<FieldDecl>, rules: 
 
 /** Correlation rules run once on the linked declarations. The typed model carries their results by policy ID. */
 export function resolveBindings(model: SourceModel, rules: RuleSink, hints: RuleSink): Map<string, { binding: Binding; selection?: Selection }> {
-    const roles = checkRoles(model, rules);
+    const emissions = collectEmissions(model);
+    const roles = checkRoles(model, emissions, rules);
     const results = new Map<string, { binding: Binding; selection?: Selection }>();
     for (const policy of model.elements) {
         if (policy.kind !== 'policy') continue;
-        const binding = resolve(policy, roles, rules, hints);
+        const binding = resolve(policy, roles, emissions, rules, hints);
         const selection = policy.binding;
         if (!results.has(policy.id)) {
             results.set(policy.id, {

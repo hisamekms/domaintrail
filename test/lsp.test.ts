@@ -549,6 +549,40 @@ describe('dt lsp', () => {
         expect(edit.changes[client.uri('sales.dt')]).toHaveLength(2);
     });
 
+    test('policy hints give the default declaration for replacement IDs and unrelated emitters', async () => {
+        const sales = `context Sales {
+  id OrderId: UUID
+  id OtherId: UUID
+  id ShipmentId: UUID
+  aggregate Order { id: OrderId command replace() emits OrderReplaced }
+  aggregate Other { id: OtherId command report() emits Noted }
+  aggregate Shipment { id: ShipmentId references order: OrderId -> Order command cancel() }
+  event OrderReplaced {
+    references orderId: OrderId -> Order from emitter
+    replacementFor: OrderId
+  }
+  event Noted { otherId: OtherId order: OrderId }
+  policy CancelReplaced when OrderReplaced -> Shipment.cancel
+  policy CancelNoted when Noted -> Shipment.cancel
+}`;
+        const client = await start({ 'sales.dt': sales });
+        const diagnostics = await client.until('sales.dt', () => true);
+        expect(diagnostics).toEqual([
+            expect.objectContaining({
+                code: 'M040',
+                severity: 4,
+                message:
+                    "Policy 'CancelReplaced' has an application-selected target.\nhint: Compatible routes: 'order = replacementFor' (field has no role), 'order = orderId' (declared route needs `all`). Declare `references replacementFor: Sales.OrderId -> Sales.Order` on event Sales.OrderReplaced. Write `by order = orderId all` to select that route. For a role targeting Sales.Order, add `from emitter` only if the field holds the emitter's own ID. Write `by application` to keep the target application-selected.",
+            }),
+            expect.objectContaining({
+                code: 'M040',
+                severity: 4,
+                message:
+                    "Policy 'CancelNoted' has an application-selected target.\nhint: Compatible routes: 'order = order' (field has no role). Declare `references order: Sales.OrderId -> Sales.Order` on event Sales.Noted. Write `by application` to keep the target application-selected.",
+            }),
+        ]);
+    });
+
     test('policies: hover, outline, and renaming the event or the command updates them', async () => {
         const billing = BILLING.replace('    state Open\n', '    state Open\n    create command issue(id: InvoiceId) -> Open changes id = id, order\n').replace(
             '  id InvoiceId: UUID\n',
@@ -560,7 +594,7 @@ describe('dt lsp', () => {
                 code: 'M040',
                 severity: 4,
                 message: expect.stringContaining(
-                    'declare `references orderId: Sales.OrderId -> Sales.Order from emitter` on event Sales.OrderPlaced, or write `by application`',
+                    "Declare `references orderId: Sales.OrderId -> Sales.Order` on event Sales.OrderPlaced. For a role targeting Sales.Order, add `from emitter` only if the field holds the emitter's own ID. Write `by application` to keep the target application-selected.",
                 ),
             }),
         ]);

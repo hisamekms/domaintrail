@@ -145,12 +145,12 @@ describe('dt show', () => {
         expect(JSON.parse(json.out.join('\n')).diagnostics).toEqual([]);
         const result = await run('-r', root, 'show', 'Ship');
         expect(result.out).toContain(
-            "  Compatible routes: 'order = orderId' (field has no role). declare `references orderId: Sales.OrderId -> Sales.Order from emitter` on event Sales.Requested, or write `by application`.",
+            "  Compatible routes: 'order = orderId' (field has no role). Declare `references orderId: Sales.OrderId -> Sales.Order` on event Sales.Requested. For a role targeting Sales.Order, add `from emitter` only if the field holds the emitter's own ID. Write `by application` to keep the target application-selected.",
         );
         await writeFile(path.join(root, 'sales.dt'), source.replace('orderId: OrderId', 'references orderId: OrderId -> Order from emitter'));
         const declared = await run('-r', root, 'show', 'Ship');
         expect(declared.out).toContain(
-            "  Compatible routes: 'order = orderId' (declared route needs `all`). write `by order = orderId all`, or write `by application`.",
+            "  Compatible routes: 'order = orderId' (declared route needs `all`). Write `by order = orderId all` to select that route. Write `by application` to keep the target application-selected.",
         );
     });
 

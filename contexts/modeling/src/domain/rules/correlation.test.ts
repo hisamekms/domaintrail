@@ -84,6 +84,8 @@ describe('static policy correlation', () => {
         expect(result.binding).toEqual({ status: 'application' });
         expect(result.diagnostics).toEqual([]);
         expect(result.policyBindingHints[0]?.hint).toContain("'order = orderId' (declared route needs `all`)");
+        expect(result.policyBindingHints[0]?.hint).toContain('Declare `references replacementFor: Sales.OrderId -> Sales.Order` on event Sales.Replaced.');
+        expect(result.policyBindingHints[0]?.hint).toContain("add `from emitter` only if the field holds the emitter's own ID.");
         const missingAll = await inspect(ORDER_ROLE, policy('by order', MANY));
         expect(codes(missingAll)).toEqual([['M040', 'error']]);
         expect(missingAll.diagnostics[0]?.message).toContain('can match several instances');
@@ -222,6 +224,31 @@ const EMITTER = `context Sales {
 `;
 
 describe('event roles', () => {
+    test('policy guidance offers only references shared by every emitter and unchanged on emitting updates', async () => {
+        const source = EMITTER.replace('references orderId: OrderId -> Order from emitter', 'orderId: OrderId').replace(
+            '  event Replaced {',
+            `  id CarrierId: UUID
+  aggregate Carrier {
+    id: CarrierId
+    references order: OrderId -> Order
+    command report() emits Replaced
+  }
+  event Replaced {`,
+        );
+        const hint = async (sales: string) => (await inspect(sales, MANY)).policyBindingHints[0]?.hint;
+        const shared = await hint(source);
+        expect(shared).toContain('Declare `references orderId: Sales.OrderId -> Sales.Order` on event Sales.Replaced.');
+        expect(shared).toContain("add `from emitter.order` only if the field holds the corresponding reference's ID.");
+        expect(shared).not.toContain('`from emitter`');
+        expect(shared).not.toContain('from emitter.other');
+        const writes = source.replace('Ready -> Ready', 'Ready -> Ready changes order = order');
+        expect(await hint(writes)).not.toContain('from emitter');
+        const unrelated = source.replace('    references order: OrderId -> Order\n    command report', '    command report');
+        expect(await hint(unrelated)).toBe(
+            "Compatible routes: 'order = orderId' (field has no role). Declare `references orderId: Sales.OrderId -> Sales.Order` on event Sales.Replaced. Write `by application` to keep the target application-selected.",
+        );
+    });
+
     test('M039 requires a matching, single-valued ID', async () => {
         for (const incorrect of ['Int -> Order', 'ParcelId -> Order', 'OrderId[0..*] -> Order', 'OrderId -> Unknown']) {
             expect(codes(await inspect(EMITTER.replace('orderId: OrderId -> Order', `orderId: ${incorrect}`), ''))).toEqual([['M039', 'error']]);
