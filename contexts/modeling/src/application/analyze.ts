@@ -1,4 +1,5 @@
 import { buildModel } from '../infrastructure/syntax/build.js';
+import { resolveBindings } from '../domain/rules/correlation.js';
 import { checkCompleteness } from '../domain/rules/completeness.js';
 import { buildSourceModel } from '../infrastructure/syntax/build-source.js';
 import type { FileResolver } from '../infrastructure/syntax/site.js';
@@ -36,6 +37,8 @@ export interface DomainAnalysis {
     index: ModelIndex;
     /** The diagnostics of the `.dt` sources, sorted: syntax, linking and Modeling's rules. */
     diagnostics: Diagnostic[];
+    /** Advisory policy routing guidance for the editor and policy details. */
+    policyBindingHints: Diagnostic[];
     /** True when every `.dt` file parsed without lexer/parser errors. */
     syntaxOk: boolean;
     /** Typed Model; present whenever the `.dt` sources parse (semantic errors are tolerated). */
@@ -62,8 +65,8 @@ export async function analyzeDomain(sources: readonly SourceFile[]): Promise<Dom
     // diagnostics keep it where `compareDiagnostics` sees no difference).
     const sourceModel = syntaxOk ? buildSourceModel(index, resolveFile) : undefined;
     const expressionFacts = new Map<Expr, ExpressionFact>();
+    const rules = new RuleSink(diagnostics);
     if (sourceModel) {
-        const rules = new RuleSink(diagnostics);
         checkNames(sourceModel, rules);
         checkShared(sourceModel, rules);
         checkDescriptions(sourceModel, rules);
@@ -100,13 +103,15 @@ export async function analyzeDomain(sources: readonly SourceFile[]): Promise<Dom
         checkLabels(sourceModel, rules);
     }
 
-    const model = syntaxOk ? buildModel(index, resolveFile) : undefined;
+    const hints = new RuleSink();
+    const model = sourceModel && buildModel(index, resolveFile, sourceModel, resolveBindings(sourceModel, rules, hints));
     diagnostics.sort(compareDiagnostics);
     return {
         files: sources.map((s) => s.path),
         documents,
         index,
         diagnostics: dedupeDiagnostics(diagnostics),
+        policyBindingHints: dedupeDiagnostics(hints.items.sort(compareDiagnostics)),
         syntaxOk,
         model,
         sourceModel,

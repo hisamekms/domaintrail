@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { AstUtils, isReference, type AstNode, type CstNode, type Reference } from 'langium';
+import { AstUtils, isMultiReference, isReference, type AstNode, type CstNode, type Reference } from 'langium';
 import { analyzeDomain, type DomainAnalysis } from '../../application/analyze.js';
 import { check, exampleSources } from '../../test-helpers.js';
 import type { ExprModel } from '../../domain/model.js';
@@ -11,6 +11,7 @@ import {
     type Expr,
     type FieldDecl,
     type PolicyDecl,
+    type MultiRef,
     type Ref,
     type Site,
     type SourceModel,
@@ -86,7 +87,8 @@ function collect<T>(model: SourceModel, pick: (value: object) => value is T & ob
     visit(model, '');
     return out;
 }
-const isRef = (v: object): v is Ref<unknown> => 'text' in v && 'at' in v && !('k' in v);
+const isRef = (v: object): v is Ref<unknown> => 'text' in v && 'at' in v && !('k' in v) && !('targets' in v);
+const isMultiRef = (v: object): v is MultiRef<{ at: Site }> => 'text' in v && 'at' in v && 'targets' in v;
 
 /** The AST nodes of the documents, in order. */
 const nodesOf = (a: DomainAnalysis): AstNode[] => a.documents.flatMap((d) => [...AstUtils.streamAllContents(d.parseResult.value)]);
@@ -199,6 +201,21 @@ describe('the model as written', () => {
 
     test('has every reference as written, at its name, resolved to the declaration it names', async () => {
         for (const [, a] of await sources()) {
+            const multiRefs = collect(a.sourceModel!, isMultiRef);
+            const multiByRange = new Map(multiRefs.map((r) => [siteRange(r.at), r]));
+            const astMulti = nodesOf(a).flatMap((n) =>
+                Object.values(n)
+                    .filter(isMultiReference)
+                    .map((r) => ({ r, file: fileOf(a, n) })),
+            );
+            expect(astMulti.length).toBe(multiRefs.length);
+            for (const { r, file } of astMulti) {
+                const ref = multiByRange.get(rangeKey(file, rangeOf(r.$refNode)));
+                expect(ref?.text).toBe(r.$refText);
+                expect(ref?.targets.map((target) => siteRange(target.at))).toEqual(
+                    r.items.map(({ ref: node }) => rangeKey(fileOf(a, node), rangeOf(node.$cstNode))),
+                );
+            }
             const refs = collect(a.sourceModel!, isRef);
             const byRange = new Map(refs.map((r) => [siteRange(r.at), r]));
             const astRefs = nodesOf(a).flatMap((n) =>

@@ -208,9 +208,11 @@ class Layout {
         for (let i = from; i <= to; i++) {
             if (this.drop.has(i)) continue;
             const t = this.tokens[i];
-            if (prev && inlineSep(prev, t) === 'space') w += 1;
-            w += displayWidth(this.replace.get(i) ?? t.text);
-            prev = t;
+            const text = this.replace.get(i) ?? t.text;
+            const token = text === t.text ? t : { ...t, text };
+            if (prev && inlineSep(prev, token) === 'space') w += 1;
+            w += displayWidth(text);
+            prev = token;
         }
         return w;
     }
@@ -281,7 +283,9 @@ class Layout {
     private policy(node: ast.Policy, indent: number): void {
         if (this.fits(indent, this.first(node), this.last(node))) return;
         const when = this.keywords(node, 'when')[0];
-        if (when !== undefined) this.set(when, 'line', indent + INDENT);
+        if (when === undefined) return;
+        this.set(when, 'line', indent + INDENT);
+        if (node.binding && !this.fits(indent + INDENT, when, this.last(node))) this.set(this.first(node.binding), 'line', indent + INDENT);
     }
 
     private enumeration(node: ast.EnumDecl, indent: number): void {
@@ -444,7 +448,7 @@ class Layout {
             }
             started = true;
             broken = afterOwnLine = false;
-            prev = t;
+            prev = text === t.text ? t : { ...t, text };
         });
         return started ? `${out}\n` : '';
     }

@@ -1,8 +1,9 @@
 // Reactions across contexts: when an event of one context is published, a use case of another runs. The model states
-// the rule as a policy of the reacting context — `policy BillConfirmedOrder when Sales.OrderConfirmed -> Invoice.issue`
-// in billing/context.dt — and the generated `Billing.BillConfirmedOrderPolicy` is its handler: from the event to the
-// input of `Invoice.issue`. The rule only says that the command runs eventually; here the in-process bus runs it right
-// after the event, and a batch or a queue would satisfy it as well. Billing's policies are `required` in
+// the rule in billing/context.dt as `policy BillConfirmedOrder when Sales.OrderConfirmed -> Invoice.issue by order`.
+// The generated `Billing.BillConfirmedOrderPolicy` gives the handler type from the event to the command input.
+// The binding declares that the new invoice's order comes from the event. This handler passes the order ID
+// explicitly. The in-process bus runs the command right
+// after the event. A batch or queue could deliver it too. Billing's policies are `required` in
 // domaintrail.jsonc, so `Billing.BillingPolicyHandlers` must list every one, and the contract tests run them.
 // The new request carries the event's correlation ID and names the event as its cause.
 import type { Billing, Sales, Timestamp } from '../../generated/domain/index.js';

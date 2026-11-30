@@ -9,6 +9,14 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Changed
 
+- Declare static correlation with `references order: OrderId -> Order unique` and an event role such as
+  `references orderId: OrderId -> Order from emitter`. A policy can bind automatically through one declared
+  to-one route, select a route with `by order = orderId`, declare fan-out with `by order all`, or pin
+  application selection with `by application`. A factory binding requires a parameter assignment to the reference
+  in each creation outcome. `dt check` reports M038–M040, and `dt show` and the Live View model expose the
+  resolved binding. For an unpinned policy with an application-selected target, `dt show` and the editor give
+  routing guidance. Correlation is a static contract in this release.
+
 - M029 prints one named-outcome body per command with a choice of target states and lists any required
   `initial` declarations for aggregates without kinds. Fill in each `select { … }` with the condition for its
   outcome. When the command can keep its state, the hint also shows the self-transitions. M030 prints the same

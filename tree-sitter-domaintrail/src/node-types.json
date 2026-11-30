@@ -1194,6 +1194,80 @@
     }
   },
   {
+    "type": "event_role_field",
+    "named": true,
+    "fields": {
+      "emitter_reference": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "label": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "multiplicity": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "multiplicity",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "target": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qualified_name",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "primitive_type",
+            "named": true
+          },
+          {
+            "type": "qualified_name",
+            "named": true
+          },
+          {
+            "type": "scale",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "external_check",
     "named": true,
     "fields": {
@@ -1271,6 +1345,10 @@
       "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "event_role_field",
+          "named": true
+        },
         {
           "type": "field",
           "named": true
@@ -2772,6 +2850,32 @@
     }
   },
   {
+    "type": "policy_binding",
+    "named": true,
+    "fields": {
+      "event_field": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "target": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "policy_declaration",
     "named": true,
     "fields": {
@@ -2825,6 +2929,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "policy_binding",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -3961,6 +4075,14 @@
     "named": false
   },
   {
+    "type": "all",
+    "named": false
+  },
+  {
+    "type": "application",
+    "named": false
+  },
+  {
     "type": "block_comment",
     "named": true,
     "extra": true
@@ -4003,6 +4125,10 @@
     "named": false
   },
   {
+    "type": "emitter",
+    "named": false
+  },
+  {
     "type": "ensures",
     "named": false
   },
@@ -4036,6 +4162,10 @@
   },
   {
     "type": "for",
+    "named": false
+  },
+  {
+    "type": "from",
     "named": false
   },
   {
@@ -4149,6 +4279,10 @@
   },
   {
     "type": "union",
+    "named": false
+  },
+  {
+    "type": "unique",
     "named": false
   },
   {

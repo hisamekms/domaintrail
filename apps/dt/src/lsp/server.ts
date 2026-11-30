@@ -64,7 +64,18 @@ import {
     type WorkspaceEdit,
     type WorkspaceFolder,
 } from 'vscode-languageserver/node';
-import { ast, docComment, DomainGeneratedModule, DomainModule, elementIdOf, formatDomain, LabelResolver, ModelIndex } from '@domaintrail/modeling';
+import {
+    ast,
+    docComment,
+    DomainGeneratedModule,
+    DomainModule,
+    elementIdOf,
+    expressionDeclarationKey,
+    expressionReferences,
+    formatDomain,
+    LabelResolver,
+    ModelIndex,
+} from '@domaintrail/modeling';
 import { docComment as stormingDocComment, EventStormingGeneratedModule, EventStormingModule, formatStorming, stormingAst } from '@domaintrail/storming';
 import { analyze, DEFAULT_SOURCES } from '@domaintrail/analysis';
 import { type Diagnostic } from '@domaintrail/kernel';
@@ -318,7 +329,7 @@ class DiagnosticsPublisher {
         const analysis = await analyze(sources);
         // every source gets a (possibly empty) list, so that a client sees each file checked
         const byUri = new Map<string, LspDiagnostic[]>([...uriOf.values()].map((uri) => [uri, []]));
-        for (const d of analysis.diagnostics) {
+        for (const d of [...analysis.diagnostics, ...analysis.policyBindingHints]) {
             const uri = uriOf.get(d.file) ?? URI.file(path.resolve(this.workspace.config.root, d.file)).toString();
             byUri.set(uri, [...(byUri.get(uri) ?? []), toLspDiagnostic(d)]);
         }
@@ -340,7 +351,14 @@ export function toLspDiagnostic(d: Diagnostic): LspDiagnostic {
             start: { line: d.start.line - 1, character: d.start.column - 1 },
             end: { line: d.end.line - 1, character: d.end.column - 1 },
         },
-        severity: d.severity === 'error' ? DiagnosticSeverity.Error : d.severity === 'warning' ? DiagnosticSeverity.Warning : DiagnosticSeverity.Information,
+        severity:
+            d.severity === 'error'
+                ? DiagnosticSeverity.Error
+                : d.severity === 'warning'
+                  ? DiagnosticSeverity.Warning
+                  : d.code === 'M040'
+                    ? DiagnosticSeverity.Hint
+                    : DiagnosticSeverity.Information,
         code: d.code,
         source: 'dt',
         message: d.hint ? `${d.message}\nhint: ${d.hint}` : d.message,
@@ -369,6 +387,7 @@ function kindOf(node: AstNode): string | undefined {
     if (ast.isPolicy(node)) return 'policy';
     if (ast.isField(node)) return 'field';
     if (ast.isOwnsField(node)) return 'owns';
+    if (ast.isEventRoleField(node)) return 'event role';
     if (ast.isReferenceField(node)) return 'references';
     if (ast.isParameter(node)) return 'parameter';
     if (ast.isInvariant(node)) return 'invariant';
@@ -405,9 +424,12 @@ class DomainHoverProvider extends AstNodeHoverProvider {
         if (ast.isContext(node)) {
             label = labels.contextLabel(name);
             doc = labels.contextDoc(name);
-        } else if (ast.isField(node) || ast.isOwnsField(node) || ast.isReferenceField(node) || ast.isParameter(node)) {
-            const target = ast.isReferenceField(node) ? ` -> ${cstText(node.target?.$refNode?.astNode) || node.target?.$refText}` : '';
-            title = `${kind} \`${name}: ${cstText(node.type)}${cstText(node.multiplicity)}${target}\``;
+        } else if (ast.isField(node) || ast.isOwnsField(node) || ast.isReferenceField(node) || ast.isEventRoleField(node) || ast.isParameter(node)) {
+            const target = ast.isReferenceField(node) || ast.isEventRoleField(node) ? ` -> ${node.target?.$refText}` : '';
+            const unique = ast.isReferenceField(node) && node.unique ? ' unique' : '';
+            const emitter =
+                ast.isEventRoleField(node) && node.fromEmitter ? ` from emitter${node.emitterReference ? `.${node.emitterReference.$refText}` : ''}` : '';
+            title = `${kind} \`${name}: ${cstText(node.type)}${cstText(node.multiplicity)}${target}${unique}${emitter}\``;
             label = labels.fieldLabel(node)?.label;
             doc = labels.fieldDoc(node);
         }
@@ -427,7 +449,9 @@ class DomainHoverProvider extends AstNodeHoverProvider {
         }
         if (ast.isRequirement(node)) lines.push(`\`\`\`dt\n${node.expr ? `{ ${cstText(node.expr)} } ` : ''}else ${node.error?.$refText ?? ''}\n\`\`\``);
         if (ast.isPolicy(node)) {
-            lines.push(`\`\`\`dt\nwhen ${node.event.$refText} -> ${node.aggregate.$refText}.${node.command.$refText}\n\`\`\``);
+            lines.push(
+                `\`\`\`dt\nwhen ${node.event.$refText} -> ${node.aggregate.$refText}.${node.command.$refText}${node.binding ? ` ${cstText(node.binding)}` : ''}\n\`\`\``,
+            );
             lines.push('After the event, the command is run — eventually, by any mechanism.');
         }
         const policies = ast.isCommand(node) || ast.isEventDecl(node) ? this.policiesOf(node) : [];
@@ -496,10 +520,8 @@ class DomainNodeKindProvider extends DefaultNodeKindProvider {
 const IDENTIFIER = /^[_a-zA-Z][\w_]*$/;
 
 /**
- * Renames context elements, states and commands: the declaration and every reference, in any file (a command is
- * referenced by policies, `-> Invoice.issue`). A qualified reference (`Sales.Order`) keeps its context. Other names
- * (contexts, fields, parameters) are also used in places that are not references (qualified names, expressions,
- * terms), so they are not renamed.
+ * Renames linked declarations, including common aggregate references and event roles used in correlation.
+ * A qualified reference (`Sales.Order`) keeps its context.
  */
 class DomainRenameProvider extends DefaultRenameProvider {
     constructor(private readonly services: LangiumServices) {
@@ -507,26 +529,102 @@ class DomainRenameProvider extends DefaultRenameProvider {
     }
 
     override async rename(document: LangiumDocument, params: RenameParams): Promise<WorkspaceEdit | undefined> {
-        const target = this.target(document, params.position);
-        if (!target || !IDENTIFIER.test(params.newName)) return undefined;
-        const changes: Record<string, { range: Range; newText: string }[]> = {};
-        for (const ref of this.references.findReferences(target, { includeDeclaration: true })) {
-            const source = this.services.shared.workspace.LangiumDocuments.getDocument(ref.sourceUri);
-            if (!source) continue;
-            const uri = ref.sourceUri.toString();
-            (changes[uri] ??= []).push({ range: lastSegment(source, ref.segment.range), newText: params.newName });
+        if (!IDENTIFIER.test(params.newName)) return undefined;
+        const rename = this.renameSites(document, params.position);
+        if (!rename) return undefined;
+        if (rename.targets.some(ast.isReferenceField) && ['application', 'id'].includes(params.newName)) return undefined;
+        const changes: Record<string, TextEdit[]> = {};
+        const seen = new Set<string>();
+        for (const { source, range } of rename.sites) {
+            const uri = source.uri.toString();
+            const key = `${uri}:${range.start.line}:${range.start.character}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            (changes[uri] ??= []).push({ range, newText: params.newName });
         }
         return { changes };
     }
 
     override prepareRename(document: LangiumDocument, params: TextDocumentPositionParams): Range | undefined {
-        const leaf = this.leafAt(document, params.position);
-        if (!leaf || !this.target(document, params.position)) return undefined;
-        // on a qualified reference, the name after the context
+        return this.renameSites(document, params.position)?.range;
+    }
+
+    private renameSites(document: LangiumDocument, position: Position) {
+        const leaf = this.leafAt(document, position);
+        if (!leaf) return undefined;
+        const documents = this.services.shared.workspace.LangiumDocuments;
+        const fieldOf = (node: AstNode): node is ast.ReferenceField | ast.EventRoleField =>
+            ast.isEventRoleField(node) || (ast.isReferenceField(node) && ast.isAggregate(node.$container));
+        let targets = new Set(this.targets(document, position));
+        let expressionUses: ReturnType<typeof expressionReferences> | undefined;
+        const domainDocuments = documents.all.filter((doc) => ast.isModel(doc.parseResult.value)).toArray();
+        const syntaxOk = domainDocuments.every((doc) => !doc.parseResult.lexerErrors.length && !doc.parseResult.parserErrors.length);
+        const fieldUses = (names: ReadonlySet<string>) => expressionReferences(domainDocuments, names);
+        if (
+            !targets.size &&
+            (ast.isNameRef(leaf.astNode) || ast.isMemberAccess(leaf.astNode) || ast.isMatchCase(leaf.astNode) || ast.isWhenCase(leaf.astNode))
+        ) {
+            if (!syntaxOk) return undefined;
+            expressionUses = fieldUses(new Set([leaf.text]));
+            const use = expressionUses.find((use) => use.document === document && use.token.offset === leaf.offset);
+            if (use?.declarations?.size === 1) {
+                const key = [...use.declarations][0];
+                targets = new Set(
+                    documents.all
+                        .flatMap((doc) => AstUtils.streamAllContents(doc.parseResult.value))
+                        .filter((node) => fieldOf(node) && expressionDeclarationKey(node) === key),
+                );
+            }
+        }
+        if (!targets.size) return undefined;
         const ref = AstUtils.streamReferences(leaf.astNode)
             .map((r) => r.reference.$refNode)
             .find((n) => !!n && n.offset <= leaf.offset && leaf.end <= n.end);
-        return lastSegment(document, (ref ?? leaf).range);
+        const range = lastSegment(document, (ref ?? leaf).range);
+        const sites: { source: LangiumDocument; range: Range }[] = [];
+        for (const target of targets) {
+            for (const reference of this.references.findReferences(target, { includeDeclaration: true })) {
+                const source = documents.getDocument(reference.sourceUri);
+                if (!source) return undefined;
+                const referenceLeaf = this.leafAt(source, reference.segment.range.start);
+                // An emitter reference can denote the same named field on several emitting aggregates.
+                if (referenceLeaf && ast.isEventRoleField(referenceLeaf.astNode)) {
+                    for (const sibling of this.targets(source, reference.segment.range.start)) targets.add(sibling);
+                }
+                sites.push({ source, range: lastSegment(source, reference.segment.range) });
+            }
+        }
+        const fields = [...targets].filter(fieldOf);
+        if (fields.length) {
+            const names = new Set(fields.map((field) => field.name));
+            if (!syntaxOk) return undefined;
+            for (const doc of domainDocuments) {
+                for (const node of AstUtils.streamAllContents(doc.parseResult.value)) {
+                    if (ast.isPolicyBinding(node) && [node.targetField, node.eventField].some((r) => r && names.has(r.$refText) && !r.ref)) return undefined;
+                    if (ast.isEventRoleField(node) && node.emitterReference && names.has(node.emitterReference.$refText) && !node.emitterReference.items.length)
+                        return undefined;
+                }
+            }
+            const keys = new Set(fields.map(expressionDeclarationKey));
+            for (const use of expressionUses ?? fieldUses(names)) {
+                if (!use.declarations || use.declarations.has(undefined)) return undefined;
+                const matches = [...use.declarations].filter((key) => key !== undefined && keys.has(key));
+                if (matches.length && matches.length !== use.declarations.size) {
+                    return undefined;
+                }
+                if (matches.length) sites.push({ source: use.document, range: use.token.range });
+            }
+            for (const field of fields.filter(ast.isReferenceField)) {
+                for (const change of AstUtils.streamAllContents(field.$container).filter(ast.isChange)) {
+                    if (change.field?.split('.')[0] !== field.name) continue;
+                    const node = GrammarUtils.findNodeForProperty(change.$cstNode, 'field');
+                    const name = node && CstUtils.flattenCst(node).find((token) => !token.hidden);
+                    if (!name) return undefined;
+                    sites.push({ source: AstUtils.getDocument(field), range: name.range });
+                }
+            }
+        }
+        return { range, sites, targets: [...targets] };
     }
 
     private leafAt(document: LangiumDocument, position: Position) {
@@ -534,10 +632,20 @@ class DomainRenameProvider extends DefaultRenameProvider {
         return CstUtils.findDeclarationNodeAtOffset(root, document.textDocument.offsetAt(position), this.grammarConfig.nameRegexp);
     }
 
-    private target(document: LangiumDocument, position: Position): AstNode | undefined {
+    private targets(document: LangiumDocument, position: Position): AstNode[] {
         const leaf = this.leafAt(document, position);
-        const [target] = leaf ? this.references.findDeclarations(leaf) : [];
-        return target && (ast.isState(target) || ast.isCommand(target) || ast.isContext(target.$container)) ? target : undefined;
+        return leaf
+            ? this.references
+                  .findDeclarations(leaf)
+                  .filter(
+                      (target) =>
+                          ast.isState(target) ||
+                          ast.isCommand(target) ||
+                          ast.isContext(target.$container) ||
+                          ast.isEventRoleField(target) ||
+                          (ast.isReferenceField(target) && ast.isAggregate(target.$container)),
+                  )
+            : [];
     }
 }
 

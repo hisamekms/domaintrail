@@ -6,5 +6,5 @@ context Billing "請求" {
   }
 
   /// 確定した注文は、その合計で請求する。
-  policy BillConfirmedOrder "確定した注文に請求する" when Sales.OrderConfirmed -> Invoice.issue
+  policy BillConfirmedOrder "確定した注文に請求する" when Sales.OrderConfirmed -> Invoice.issue by order
 }

@@ -54,8 +54,8 @@ describe('dt show', () => {
         expect(r.out).toContain('    errors DuplicateSku, CurrencyMismatch');
         expect(r.out.slice(r.out.indexOf('used by'), tsIndex(r.out) - 1)).toEqual([
             'used by',
-            '  referenced by: Billing.Invoice.order',
-            '  ID used by: Billing.Invoice.issue(order), Sales.Order.place(id), Sales.OrderPlaced.orderId, Sales.OrderConfirmed.orderId, Sales.OrderCancelled.orderId, Sales.RefundRequested.orderId, Sales.NoteChanged.orderId',
+            '  referenced by: Billing.Invoice.order, Billing.InvoicePaid.order, Sales.OrderPlaced.orderId, Sales.OrderConfirmed.orderId, Sales.OrderCancelled.orderId, Sales.RefundRequested.orderId, Sales.NoteChanged.orderId',
+            '  ID used by: Billing.Invoice.issue(order), Sales.Order.place(id)',
         ]);
     });
 
@@ -94,7 +94,7 @@ describe('dt show', () => {
             '    Draft -> Confirmed: emits OrderConfirmed',
             '      sets confirmedAt; carries id, items, customer, note',
             '  events',
-            '    OrderConfirmed "注文確定" { orderId: OrderId "注文ID" (from term), confirmedAt: Timestamp "確定日時" (from term) }  // sales/order.dt:89',
+            '    OrderConfirmed "注文確定" { references orderId: OrderId -> Order from emitter "注文ID" (from term), confirmedAt: Timestamp "確定日時" (from term) }  // sales/order.dt:89',
             '  errors',
             '    EmptyOrder "明細なし"  // sales/order.dt:110',
         ]);
@@ -118,13 +118,49 @@ describe('dt show', () => {
         ]);
     });
 
+    test('a factory policy shows the declared route and its selected event field', async () => {
+        const result = await shop('BillConfirmedOrder');
+        expect(result.code).toBe(0);
+        expect(result.out).toContain('  binding factory: target.order = event.orderId (from emitter)');
+    });
+
+    test('application-selected policies show route guidance while dt check stays quiet', async () => {
+        const source = `context Sales {
+          id OrderId: UUID
+          id ShipmentId: UUID
+          aggregate Order { id: OrderId command request() emits Requested }
+          event Requested { orderId: OrderId }
+          aggregate Shipment {
+            id: ShipmentId
+            references order: OrderId -> Order
+            command dispatch()
+          }
+          policy Ship when Requested -> Shipment.dispatch
+        }`;
+        const root = await workspace({ 'sales.dt': source });
+        const plain = await run('-r', root, 'check');
+        expect(plain.code).toBe(0);
+        expect([...plain.out, ...plain.err].join('\n')).not.toContain('M040');
+        const json = await run('-r', root, 'check', '--format', 'json');
+        expect(JSON.parse(json.out.join('\n')).diagnostics).toEqual([]);
+        const result = await run('-r', root, 'show', 'Ship');
+        expect(result.out).toContain(
+            "  Compatible routes: 'order = orderId' (field has no role). declare `references orderId: Sales.OrderId -> Sales.Order from emitter` on event Sales.Requested, or write `by application`.",
+        );
+        await writeFile(path.join(root, 'sales.dt'), source.replace('orderId: OrderId', 'references orderId: OrderId -> Order from emitter'));
+        const declared = await run('-r', root, 'show', 'Ship');
+        expect(declared.out).toContain(
+            "  Compatible routes: 'order = orderId' (declared route needs `all`). write `by order = orderId all`, or write `by application`.",
+        );
+    });
+
     test('a context: its elements, one line each', async () => {
         const r = await shop('Billing');
         expect(r.out.slice(0, tsIndex(r.out) - 1)).toEqual([
             'context Billing "請求"',
             '  /// 注文への請求と支払いを扱う。',
             '  terms paidAt "支払日時", invoiceId "請求書ID"',
-            '  policy BillConfirmedOrder "確定した注文に請求する" when Sales.OrderConfirmed -> Invoice.issue  // billing/context.dt:9',
+            '  policy BillConfirmedOrder "確定した注文に請求する" when Sales.OrderConfirmed -> Invoice.issue by order  // billing/context.dt:9',
             '  id InvoiceId "請求書ID": UUID  // billing/invoice.dt:2',
             '  aggregate Invoice "請求書" (states Open, Paid)  // billing/invoice.dt:4',
             '  persistent event InvoicePaid "支払完了"  // billing/invoice.dt:25',
@@ -259,8 +295,16 @@ describe('dt show --format json', () => {
             takenOnBy: [],
             ownedBy: [],
             typeOf: [],
-            referencedBy: ['Billing.Invoice.order'],
-            idUsedBy: expect.arrayContaining(['Billing.Invoice.issue(order)', 'Sales.OrderPlaced.orderId']),
+            referencedBy: [
+                'Billing.Invoice.order',
+                'Billing.InvoicePaid.order',
+                'Sales.OrderPlaced.orderId',
+                'Sales.OrderConfirmed.orderId',
+                'Sales.OrderCancelled.orderId',
+                'Sales.RefundRequested.orderId',
+                'Sales.NoteChanged.orderId',
+            ],
+            idUsedBy: ['Billing.Invoice.issue(order)', 'Sales.Order.place(id)'],
             emittedBy: [],
             returnedBy: [],
             verifiedAs: [],

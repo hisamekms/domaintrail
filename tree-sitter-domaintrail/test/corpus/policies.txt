@@ -69,3 +69,100 @@ context Lending {
                 (integer)))
             (qualified_name
               (identifier))))))))
+
+================================================================================
+Unique references, event roles and policy target selection
+================================================================================
+
+context Dispatch {
+  aggregate Shipment {
+    references order: Sales.OrderId? -> Sales.Order unique
+    unique: Bool
+  }
+  event Replaced {
+    references previous: Sales.OrderId -> Sales.Order from emitter.order
+    references replacementFor: Sales.OrderId -> Sales.Order
+    from: String
+  }
+  policy Replace when Replaced -> Shipment.replace by order = replacementFor
+  policy Cancel when Sales.Cancelled -> Shipment.cancel by order all
+  policy Record when Replaced -> Shipment.record by id
+  policy Inspect when Replaced -> Shipment.inspect by application
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (context
+    (identifier)
+    (aggregate_declaration
+      (identifier)
+      (aggregate_body
+        (reference_field
+          (identifier)
+          (qualified_name
+            (identifier)
+            (identifier))
+          (multiplicity)
+          (qualified_name
+            (identifier)
+            (identifier)))
+        (field
+          (identifier)
+          (primitive_type))))
+    (event_declaration
+      (identifier)
+      (field_block
+        (event_role_field
+          (identifier)
+          (qualified_name
+            (identifier)
+            (identifier))
+          (qualified_name
+            (identifier)
+            (identifier))
+          (identifier))
+        (event_role_field
+          (identifier)
+          (qualified_name
+            (identifier)
+            (identifier))
+          (qualified_name
+            (identifier)
+            (identifier)))
+        (field
+          (identifier)
+          (primitive_type))))
+    (policy_declaration
+      (identifier)
+      (qualified_name
+        (identifier))
+      (identifier)
+      (identifier)
+      (policy_binding
+        (identifier)
+        (identifier)))
+    (policy_declaration
+      (identifier)
+      (qualified_name
+        (identifier)
+        (identifier))
+      (identifier)
+      (identifier)
+      (policy_binding
+        (identifier)))
+    (policy_declaration
+      (identifier)
+      (qualified_name
+        (identifier))
+      (identifier)
+      (identifier)
+      (policy_binding
+        (identifier)))
+    (policy_declaration
+      (identifier)
+      (qualified_name
+        (identifier))
+      (identifier)
+      (identifier)
+      (policy_binding))))

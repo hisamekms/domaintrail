@@ -4,6 +4,8 @@ import {
     commonFields,
     fieldsOf,
     identityField,
+    kindFields,
+    kindsOf,
     includedFields,
     lookupVisible,
     statesOf,
@@ -68,6 +70,22 @@ export function checkStructure(model: SourceModel, rules: RuleSink): void {
     const entities = of('entity');
     const owners: Owner[] = [...aggregates, ...entities, ...of('valueObject'), ...of('union')];
 
+    for (const el of [...owners, ...of('fieldSet')]) {
+        const fields = el.kind === 'fieldSet' ? fieldsOf(el.members) : allFields(el);
+        const common = new Set(el.kind === 'aggregate' ? commonFields(el) : []);
+        for (const f of [...fields, ...(el.kind === 'aggregate' ? kindsOf(el).flatMap(kindFields) : [])]) {
+            if (!f.uniqueAt) continue;
+            if (!common.has(f)) {
+                rules.warning(
+                    'M038',
+                    `'unique' on reference '${f.name}' cannot affect correlation. Only common aggregate references can be policy routes.`,
+                    f.uniqueAt,
+                );
+            } else if (['many', 'nonEmpty'].includes(cardinality(f.multiplicity))) {
+                rules.error('M038', `Reference '${f.name}' is a list; 'unique' requires a single-valued aggregate reference.`, f.uniqueAt);
+            }
+        }
+    }
     for (const el of owners) {
         for (const f of allFields(el)) checkFieldKind(el, f, rules);
     }

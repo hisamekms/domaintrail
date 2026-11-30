@@ -2,7 +2,7 @@
 // trees and its references resolved to the declarations they name. A site is the range of a node or of one of its
 // properties (`siteOf`), where Modeling's rules report.
 import { methodForm, nullComparison, patternSource } from './methods.js';
-import { AstUtils, type AstNode, type Reference } from 'langium';
+import { AstUtils, type AstNode, type MultiReference, type Reference } from 'langium';
 import {
     isAggregate,
     isInitial,
@@ -22,6 +22,7 @@ import {
     isEnumDecl,
     isErrorDecl,
     isEventDecl,
+    isEventRoleField,
     isExistsExpr,
     isFieldSet,
     isIdType,
@@ -54,6 +55,7 @@ import {
     type Emit,
     type Expression,
     type Field,
+    type EventRoleField,
     type Invariant,
     type Initial,
     type Multiplicity,
@@ -79,6 +81,7 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
     const decls = new Map<AstNode, unknown>();
     /** References to resolve once every declaration is built. */
     const pending: [src.Ref<unknown>, AstNode | undefined][] = [];
+    const pendingMulti: [src.MultiRef<unknown>, readonly AstNode[]][] = [];
 
     const site = (node: AstNode, property?: string, i?: number): src.Site => siteOf(node, fileOf, property, i);
     const ref = <T>(container: AstNode, property: string, r: Reference, i?: number): src.Ref<T> => {
@@ -87,6 +90,11 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
         return out;
     };
     const refs = <T>(container: AstNode, property: string, rs: readonly Reference[]): src.Ref<T>[] => rs.map((r, i) => ref<T>(container, property, r, i));
+    const multiRef = <T>(container: AstNode, property: string, r: MultiReference): src.MultiRef<T> => {
+        const out: src.MultiRef<T> = { text: r.$refText, at: site(container, property), targets: [] };
+        pendingMulti.push([out, r.items.map((item) => item.ref)]);
+        return out;
+    };
     /** Name, label, description and their sites. */
     const declared = (node: AstNode & { name: string; label?: string }): src.Declared => ({
         name: node.name,
@@ -202,10 +210,18 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
                 subjectAt: site(e, 'subject'),
                 // the trial's M2 and M3 spellings (trial-arm.ts) build the same cases as A0's
                 cases: [
-                    ...e.cases.map((c) => ({ variant: c.variant, bindings: [...c.bindings], body: expr(c.body), at: site(c), variantAt: site(c, 'variant') })),
+                    ...e.cases.map((c) => ({
+                        variant: c.variant,
+                        bindings: [...c.bindings],
+                        bindingsAt: c.bindings.map((_, i) => site(c, 'bindings', i)),
+                        body: expr(c.body),
+                        at: site(c),
+                        variantAt: site(c, 'variant'),
+                    })),
                     ...e.whenCases.map((c) => ({
                         variant: c.variant,
                         bindings: [...c.bindings],
+                        bindingsAt: c.bindings.map((_, i) => site(c, 'bindings', i)),
                         body: expr(c.body),
                         at: site(c),
                         variantAt: site(c, 'variant'),
@@ -284,15 +300,27 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
         throw new Error(`unknown expression ${(e as AstNode).$type}`);
     };
 
-    const field = (f: FieldLike): src.FieldDecl => ({
-        ...declared(f),
-        kind: isOwnsField(f) ? 'owns' : isReferenceField(f) ? 'references' : 'field',
-        ...withType(f),
-        ...(isReferenceField(f) && f.target && { aggregate: ref<src.AggregateDecl>(f, 'target', f.target) }),
-        typeAt: site(f, 'type'),
-        readonly: 'readonly' in f && f.readonly === true,
-    });
-    const withType = (f: FieldLike | Parameter): { type?: src.TypeRef; multiplicity?: src.Multiplicity } => {
+    const field = (f: FieldLike | EventRoleField): src.FieldDecl => {
+        const out: src.FieldDecl = {
+            ...declared(f),
+            kind: isOwnsField(f) ? 'owns' : isReferenceField(f) || isEventRoleField(f) ? 'references' : 'field',
+            ...withType(f),
+            ...((isReferenceField(f) || isEventRoleField(f)) && f.target && { aggregate: ref<src.AggregateDecl>(f, 'target', f.target) }),
+            ...(isReferenceField(f) && f.unique && { uniqueAt: site(f, 'unique') }),
+            ...(isEventRoleField(f) && {
+                role: {
+                    fromEmitter: f.fromEmitter,
+                    reference: f.emitterReference && multiRef<src.FieldDecl>(f, 'emitterReference', f.emitterReference),
+                    at: site(f, f.emitterReference ? 'emitterReference' : 'fromEmitter'),
+                },
+            }),
+            typeAt: site(f, 'type'),
+            readonly: 'readonly' in f && f.readonly === true,
+        };
+        decls.set(f, out);
+        return out;
+    };
+    const withType = (f: FieldLike | EventRoleField | Parameter): { type?: src.TypeRef; multiplicity?: src.Multiplicity } => {
         const type = typeRef(f.type);
         return { ...(type && { type }), ...(f.multiplicity && { multiplicity: multiplicity(f.multiplicity) }) };
     };
@@ -473,8 +501,17 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
                 event: ref<src.EventDecl>(el, 'event', el.event),
                 aggregate: ref<src.AggregateDecl>(el, 'aggregate', el.aggregate),
                 command: ref<src.CommandDecl>(el, 'command', el.command),
+                ...(el.binding && {
+                    binding: {
+                        application: el.binding.application,
+                        targetField: el.binding.targetField && ref<src.FieldDecl>(el.binding, 'targetField', el.binding.targetField),
+                        eventField: el.binding.eventField && ref<src.FieldDecl>(el.binding, 'eventField', el.binding.eventField),
+                        all: el.binding.all,
+                        at: site(el.binding),
+                    },
+                }),
             };
-        if (isEventDecl(el)) return { ...base, kind: 'event', ...fieldSets(), persistent: el.persistent, members: el.members.map((f: Field) => field(f)) };
+        if (isEventDecl(el)) return { ...base, kind: 'event', ...fieldSets(), persistent: el.persistent, members: el.members.map(field) };
         if (isErrorDecl(el)) return { ...base, kind: 'error', ...fieldSets(), members: el.members.map((f: Field) => field(f)) };
         if (isEntity(el)) return { ...base, kind: 'entity', ...fieldSets(), members: el.members.map(dataMember) };
         if (isValueObject(el)) return { ...base, kind: 'valueObject', ...fieldSets(), members: el.members.map(dataMember) };
@@ -524,6 +561,9 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
     for (const [r, target] of pending) {
         const decl = target && decls.get(target);
         if (decl) r.target = decl;
+    }
+    for (const [r, targets] of pendingMulti) {
+        r.targets = targets.flatMap((node) => decls.get(node) ?? []);
     }
     const byName = new Map<string, src.ElementDecl[]>();
     for (const el of elements) byName.set(el.id, [...(byName.get(el.id) ?? []), el]);

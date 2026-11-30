@@ -373,8 +373,10 @@ function verifiedText(el: ElementModel): string {
 function fieldText(f: FieldModel, ctx: string): string {
     const prefix = f.kind === 'owns' || f.kind === 'references' ? `${f.kind} ` : '';
     const target = f.kind === 'references' && f.target ? ` -> ${nameFrom(ctx, f.target)}` : '';
+    const role = f.eventRole?.fromEmitter ? ` from emitter${f.eventRole.emitterReference ? `.${f.eventRole.emitterReference}` : ''}` : '';
+    const unique = f.unique ? ' unique' : '';
     const source = f.label && f.labelSource && f.labelSource !== 'inline' ? ` (from ${f.labelSource})` : '';
-    return `${prefix}${f.name}: ${typeText(f, ctx)}${f.multiplicity}${target}${quoted(f.label)}${source}`;
+    return `${prefix}${f.name}: ${typeText(f, ctx)}${f.multiplicity}${target}${unique}${role}${quoted(f.label)}${source}`;
 }
 
 function fieldLines(fields: readonly FieldModel[], ctx: string, indent: string): string[] {
@@ -431,8 +433,11 @@ function contextText(model: DomainModel, ctx: string): string[] {
 }
 
 /** `when Sales.OrderConfirmed -> Invoice.issue`, the event as written from the policy's context. */
-const reactionText = (p: PolicyElement): string =>
-    `when ${nameFrom(p.context, p.policy.event)} -> ${nameFrom(p.context, p.policy.aggregate)}.${p.policy.command}`;
+function reactionText(p: PolicyElement): string {
+    const { event, aggregate, command, selection } = p.policy;
+    const clause = selection ? ` by ${selection.targetField}${selection.eventField ? ` = ${selection.eventField}` : ''}${selection.all ? ' all' : ''}` : '';
+    return `when ${nameFrom(p.context, event)} -> ${nameFrom(p.context, aggregate)}.${command}${clause}`;
+}
 
 /** `place(id: OrderId, customer: CustomerId)` with the parameters' labels. */
 const signature = (c: CommandModel, ctx: string): string => `${c.name}${parameters(c.params, ctx)}`;
@@ -545,10 +550,17 @@ function usedByLines(model: DomainModel, el: ElementModel): string[] {
  * A policy: its reaction, the event with its payload, and the command it runs, with what the application gives it (the
  * generated `…Input`: the parameters, and for a command that is not a factory the aggregate's ID).
  */
-function policyText(model: DomainModel, el: PolicyElement): string[] {
+function policyText(model: DomainModel, el: PolicyElement, bindingHint?: string): string[] {
     const p = el.policy;
     const ctx = el.context;
     const lines = [...docLines(el.doc, ''), `policy ${el.id}${quoted(el.label)} ${reactionText(el)}${at(el.location)}`];
+    const { status, route } = p.binding;
+    lines.push(
+        route
+            ? `  binding ${status === 'fanOut' ? 'fan-out' : status}: target.${route.targetField} = event.${route.eventField}${route.fromEmitter ? ' (from emitter)' : ''}`
+            : `  binding ${status === 'application' ? 'application-selected' : status}`,
+    );
+    if (bindingHint) lines.push(`  ${bindingHint}`);
     const event = elementOf(model, p.event);
     const fields =
         event &&
@@ -573,8 +585,8 @@ function policyText(model: DomainModel, el: PolicyElement): string[] {
     return lines;
 }
 
-function elementText(model: DomainModel, el: ElementModel): string[] {
-    if (el.kind === 'policy') return policyText(model, el);
+function elementText(model: DomainModel, el: ElementModel, bindingHint?: string): string[] {
+    if (el.kind === 'policy') return policyText(model, el, bindingHint);
     const ctx = el.context;
     const head = [
         el.kind === 'event' && el.persistent ? 'persistent ' : '',
@@ -628,7 +640,7 @@ function stateText(agg: AggregateModel, s: StateModel): string[] {
 }
 
 /** The text of `dt show`: compact, close to the DSL, with names, labels, field sets and outcomes resolved. */
-export function showText(model: DomainModel, target: ShowTarget | undefined): string[] {
+export function showText(model: DomainModel, target: ShowTarget | undefined, bindingHint?: string): string[] {
     if (!target) return overviewText(model);
     switch (target.kind) {
         case 'context':
@@ -636,7 +648,7 @@ export function showText(model: DomainModel, target: ShowTarget | undefined): st
         case 'function':
             return [...docLines(target.fn.doc, ''), functionLine(target.fn, target.context, `${target.context}.${target.fn.name}`)];
         case 'element':
-            return elementText(model, target.el);
+            return elementText(model, target.el, bindingHint);
         case 'state':
             return stateText(target.agg, target.state);
         case 'command': {

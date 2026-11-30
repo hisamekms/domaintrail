@@ -77,6 +77,10 @@ export {
     type OutcomeModel,
     type PolicyElement,
     type PolicyModel,
+    type PolicyBindingModel,
+    type PolicyBindingStatus,
+    type PolicyRouteModel,
+    type EventRoleModel,
     type PrimitiveName,
     type QualifiedName,
     type Quantifier,
@@ -152,6 +156,7 @@ export type {
     PolicyDecl,
     PrimitiveDecl,
     Ref,
+    MultiRef,
     RequirementDecl,
     Site,
     SourceModel,
@@ -199,3 +204,4 @@ export { ModelIndex } from './infrastructure/syntax/model-index.js';
 export { elementIdOf } from './infrastructure/syntax/element-id.js';
 
 export { policyQuestions, type PolicyQuestion } from './domain/rules/policy-questions.js';
+export { expressionDeclarationKey, expressionReferences } from './infrastructure/syntax/expression-references.js';

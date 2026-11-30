@@ -83,26 +83,26 @@ context Sales {
   }
 
   persistent event OrderPlaced "注文受付" {
-    orderId: OrderId
+    references orderId: OrderId -> Order from emitter
   }
 
   persistent event OrderConfirmed "注文確定" {
-    orderId: OrderId
+    references orderId: OrderId -> Order from emitter
     confirmedAt: Timestamp
   }
 
   event OrderCancelled "注文取消" {
-    orderId: OrderId
+    references orderId: OrderId -> Order from emitter
     reason: CancelReason
   }
 
   /// 確定済みの注文の取消により、支払いの払い戻しが必要になった。
   event RefundRequested "返金依頼" {
-    orderId: OrderId
+    references orderId: OrderId -> Order from emitter
   }
 
   event NoteChanged "備考変更" {
-    orderId: OrderId
+    references orderId: OrderId -> Order from emitter
     note: String?
   }
 

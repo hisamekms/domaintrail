@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { Language, Parser, Query, type Node } from 'web-tree-sitter';
+import { analyzeDomain, formatDomain } from '@domaintrail/modeling';
 import { loadWorkspace } from '@domaintrail/workspace';
 import { GRAMMAR_DIR, STAMP, hashes } from '../scripts/tree-sitter.js';
 import { EXAMPLES } from './helpers.js';
@@ -78,6 +79,34 @@ describe('tree-sitter grammar', () => {
         ).toEqual([]);
     });
 
+    test.each(['from', 'emitter', 'application'])('parses %s as an identifier in both grammars', async (name) => {
+        const source = `context ${name} {
+          id RecordId: UUID
+          aggregate ${name} {
+            id: RecordId
+            state ${name}
+            initial ${name}
+            command stay() ${name} -> ${name} emits Saved
+          }
+          event Saved { references ${name}: RecordId -> ${name} from emitter }
+          policy Again when Saved -> ${name}.stay by application
+        }
+        context Values {
+          primitive ${name}: Int { invariant ${name} { value > 0 } }
+          value Wrapped { entry: Values.${name} }
+        }
+        context Functions {
+          function ${name}(n: Int): Int { n }
+          function use(n: Int): Int { ${name}(n) }
+        }`;
+        for (const text of [source, formatDomain(source)]) {
+            expect(problems(text)).toEqual([]);
+            const analysis = await analyzeDomain([{ path: 'names.dt', text }]);
+            expect(analysis.syntaxOk).toBe(true);
+            expect(analysis.diagnostics).toEqual([]);
+        }
+    });
+
     test('parses kinds, named outcomes, readonly fields and external checks', () => {
         const source = `context Delivery {
           error Unavailable
@@ -105,8 +134,10 @@ describe('tree-sitter grammar', () => {
         const langium = await readFile(path.join(ROOT, 'contexts', 'modeling', 'src', 'infrastructure', 'syntax', 'domain.langium'), 'utf8');
         const grammar = await readFile(path.join(GRAMMAR_DIR, 'grammar.js'), 'utf8');
         const quoted = (s: string) => [...s.matchAll(/'([^']+)'/g)].map((m) => m[1]).sort();
-        const featureNames = quoted(/FeatureName returns string:([^;]*);/.exec(langium)![1]);
-        expect(quoted(/FEATURE_KEYWORDS = \[([^\]]*)\]/.exec(grammar)![1])).toEqual(featureNames);
+        const contextualNames = quoted(/Identifier returns string:([^;]*);/.exec(langium)![1]);
+        const bindingNames = quoted(/BindingName returns string:([^;]*);/.exec(langium)![1]);
+        expect(quoted(/CONTEXTUAL_KEYWORDS = \[([^\]]*)\]/.exec(grammar)![1])).toEqual(contextualNames);
+        expect(quoted(/BINDING_KEYWORDS = \[([^\]]*)\]/.exec(grammar)![1])).toEqual(bindingNames);
         expect(quoted(/VALUE_KEYWORDS = \[([^\]]*)\]/.exec(grammar)![1])).toEqual(quoted(/ValueName returns string:([^;]*);/.exec(langium)![1]));
         expect(quoted(/primitive_type: \(_\) => choice\(([^)]*)\)/.exec(grammar)![1])).toEqual(
             quoted(/PrimitiveType returns string:([^;]*);/.exec(langium)![1]),
@@ -119,6 +150,30 @@ describe('tree-sitter grammar', () => {
             ...['highlights', 'brackets', 'indents', 'outline'].map((q) => path.join(ZED_LANGUAGE, `${q}.scm`)),
         ];
         for (const file of files) new Query(language, await readFile(file, 'utf8')).delete();
+    });
+
+    test('highlights correlation keywords and the names they select', async () => {
+        const source = `context Sales {
+          aggregate Shipment { references order: OrderId -> Order unique }
+          event Replaced { references previous: OrderId -> Order from emitter.order }
+          policy React when Replaced -> Shipment.cancel by order = previous all
+          policy Review when Replaced -> Shipment.review by application
+        }`;
+        const tree = parser.parse(source)!;
+        const query = new Query(language, await readFile(path.join(GRAMMAR_DIR, 'queries', 'highlights.scm'), 'utf8'));
+        try {
+            const names = (capture: string) =>
+                query
+                    .captures(tree.rootNode)
+                    .filter(({ name }) => name === capture)
+                    .map(({ node }) => node.text);
+            expect(names('keyword')).toEqual(expect.arrayContaining(['unique', 'from', 'emitter', 'by', 'all', 'application']));
+            expect(names('property')).toEqual(['order', 'previous', 'order', 'order', 'previous']);
+            expect(names('operator')).toContain('=');
+        } finally {
+            query.delete();
+            tree.delete();
+        }
     });
 
     test("the Zed extension highlights like the grammar, with Zed's capture for context names", async () => {

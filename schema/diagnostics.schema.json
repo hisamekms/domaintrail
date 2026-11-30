@@ -64,7 +64,7 @@
         "endColumn": { "description": "1-based, exclusive.", "type": "integer", "minimum": 1 },
         "severity": { "enum": ["error", "warning", "info"] },
         "code": {
-          "description": "Rule ID (see the Rules section of `dt guide`; S for .dtes files, J for domaintrail.journey.json), or SYNTAX for lexer / parser errors.",
+          "description": "Rule ID (see the Rules section of `dt guide`; S for .dtes files, J for domaintrail.journey.json), or SYNTAX for lexer / parser errors. Correlation uses M038 (reference uniqueness), M039 (event roles), and M040 (policy bindings, including info hints).",
           "type": "string",
           "pattern": "^(SYNTAX|[MLSJ]\\d{3})$"
         },
