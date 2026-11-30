@@ -10,6 +10,7 @@ import { Knowledge } from '@domaintrail/knowledge';
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import {
+    checkRuleContexts,
     checkTsContexts,
     CONFIG_FILE_FORMAT,
     CONFIG_KEYS,
@@ -24,6 +25,7 @@ import {
     type ResolvedCollabConfig,
     type ResolvedConfig,
     type ResolvedKnowledgeConfig,
+    ruleLevel,
     withLanguage,
 } from './config.js';
 import { DOMAIN_LANGUAGE } from '@domaintrail/modeling';
@@ -100,6 +102,7 @@ describe('config file', () => {
             tsContexts: {},
             tsModules: {},
             tsPolicies: { project: 'optional', contexts: {} },
+            rules: { default: 'questions', contexts: {} },
             open: { port: 4321, host: '127.0.0.1' },
             collab: COLLAB_DEFAULTS,
             agent: AGENT_DEFAULTS,
@@ -146,6 +149,7 @@ describe('config file', () => {
             tsContexts: { C: 'shared/gen' },
             tsModules: {},
             tsPolicies: { project: 'optional', contexts: {} },
+            rules: { default: 'questions', contexts: {} },
             open: { port: 8080, host: '127.0.0.1' },
             collab: {
                 ...COLLAB_DEFAULTS,
@@ -464,6 +468,55 @@ describe('schema/domaintrail.schema.json', () => {
                     .sort(([a], [b]) => a.localeCompare(b)),
             );
         expect(sorted(CONFIG_KEYS)).toEqual(sorted(schemaKeys(schema)));
+    });
+
+    test('uses the same rule levels for defaults and context overrides', () => {
+        const schema = JSON.parse(readFileSync(path.join(import.meta.dir, '../../../../schema/domaintrail.schema.json'), 'utf8'));
+        const levels = ['off', 'questions', 'tests', 'verify'] as const;
+        expect(schema.definitions.ruleLevel.enum).toEqual(levels);
+        expect(schema.properties.rules.properties.default).toEqual({ allOf: [{ $ref: '#/definitions/ruleLevel' }], default: 'questions' });
+        expect(schema.properties.rules.properties.contexts.additionalProperties).toEqual({ $ref: '#/definitions/ruleLevel' });
+        for (const level of levels) {
+            expect(resolveConfig(JSON.stringify({ rules: { default: level, contexts: { Sales: level } } }), FILE).rules).toEqual({
+                default: level,
+                contexts: { Sales: level },
+            });
+        }
+    });
+});
+
+describe('rule levels', () => {
+    test('unknown rule contexts name the project config and list the model contexts', () => {
+        const localFile = path.join(ROOT, 'domaintrail.local.json');
+        const local = { text: '{ "rules": { "contexts": { "Missing": "off" } } }', file: localFile };
+        const config = resolveConfigWithLocal({ text: '{}', file: FILE }, local);
+        expect(() => checkRuleContexts(config, ['Sales', 'Billing'])).toThrow(
+            `${FILE}: 'rules.contexts' names unknown contexts: Missing (contexts: Sales, Billing).`,
+        );
+        expect(() => checkRuleContexts(resolveConfigWithLocal(undefined, local), [])).toThrow(
+            `${localFile}: 'rules.contexts' names unknown contexts: Missing (contexts: none).`,
+        );
+    });
+
+    test('context overrides take precedence over the merged default', () => {
+        const config = resolveConfigWithLocal(
+            { text: '{ "rules": { "default": "off", "contexts": { "Sales": "tests", "Billing": "verify" } } }', file: FILE },
+            { text: '{ "rules": { "default": "questions", "contexts": { "Sales": "off" } } }', file: path.join(ROOT, 'domaintrail.local.json') },
+        );
+        expect(ruleLevel(config.rules, 'Sales')).toBe('off');
+        expect(ruleLevel(config.rules, 'Billing')).toBe('verify');
+        expect(ruleLevel(config.rules, 'Dispatch')).toBe('questions');
+        expect(ruleLevel(config.rules, 'constructor')).toBe('questions');
+    });
+
+    test.each([
+        ['null', "'rules' must be an object"],
+        ['{"level":"off"}', "unknown key 'rules.level'"],
+        ['{"default":"on"}', "'rules.default' must be one of off, questions, tests, verify"],
+        ['{"contexts":[]}', "'rules.contexts' must be an object keyed by context name"],
+        ['{"contexts":{"Sales":true}}', "'rules.contexts.Sales' must be one of off, questions, tests, verify"],
+    ])('rejects malformed rules settings %s', (rules, error) => {
+        expect(message(`{"rules":${rules}}`)).toBe(`${FILE}: ${error}`);
     });
 });
 

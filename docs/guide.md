@@ -112,6 +112,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   entity comparisons → `id` forms), then records that version.
 - `dt check` — check model, stormings, journey and file knowledge (`--format json` for JSON). `--no-knowledge` skips knowledge;
   `--scope dtes` reports only stormings, reads `.dt` for refs, skips journey/knowledge and fails if `.dt` cannot parse. Combining flags adds nothing.
+- `dt verify` — run static checks and report verification status for rules in contexts at the `verify` level.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
 - `dt questions` — policy ordering topics and findings. Use `--ask` for a question sheet, `--lang ja` for Japanese,
   `--base <ref>` to review introduced and affected topics, and `--json` for structured output.
@@ -1869,6 +1870,11 @@ For a policy `P when E -> Y.T`, `dt questions` detects when a competing command 
 of `Y` out of a state where `T` can run. The report groups these conflicts into topics. `--ask` gives the
 requester one block per topic with business questions for both command orders and any missing facts.
 
+[Rule levels](#configuration) control which topics appear. A topic is hidden when both its target and emitter
+contexts are `off`. When the event has no modeled emitter, its context takes the emitter's place. The `questions`,
+`tests` and `verify` levels all allow topics to appear. When topics are hidden, the command prints a note on stderr,
+and `--json` and `--ask --json` include their count and IDs in `omittedTopics`.
+
 A topic pairs the event's emitting command with the traced initiator of the competing command. The topic ID
 joins their qualified names in lexical order with `~`, as in
 `Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel`. An external event uses its qualified name.
@@ -1885,7 +1891,9 @@ Leave an answer the DSL cannot express, such as “it may succeed”, open and r
 Implement and test each rule. Before finishing, run `npx dt questions --base <base>` and report the open items
 and the rules and bindings you changed. Use `--lang ja` for Japanese questions or `--lang en` for English, the default.
 
-`--base <ref>` resolves the working model and the model at the Git revision on each run. The report and
+`--base <ref>` resolves the working model and the model at the Git revision on each run. Each uses the `rules`
+settings from its own revision, and the command prints a note on stderr when those settings differ. Newly enabled
+topics appear as introduced and newly hidden topics as removed. The report and
 JSON show rule additions, removals and edits with their labels and generated readings. They also show changes
 to reference cardinality, event roles, policy bindings, available routes and the equalities each path establishes.
 Adding a role can make a policy bind automatically even when its declaration is untouched.
@@ -1900,7 +1908,7 @@ Introduced topics precede affected topics. Changes to scenario commands, policie
 strong touches. Changes elsewhere in a target or emitting aggregate are weak touches. The ask sheet prompts
 for open decisions in introduced or affected findings. Its persistent section distinguishes decisions the
 requester can make from questions that need a missing business fact. The report links topic IDs that changed.
-`--fail-on-topics` exits 1 when a topic in scope has an open item. The command otherwise exits 0 on success and
+`--fail-on-topics` ignores hidden topics and exits 1 when a visible topic in scope has an open item. The command otherwise exits 0 on success and
 2 for errors such as invalid syntax or an unknown base revision.
 
 The report recomputes answers from the model on each run. A path must prove the relevant instances share a
@@ -2811,7 +2819,9 @@ can exercise application code through adapters.
 
 #### Rule scenario tests
 
-In a project with `generate.ts.tests`, opt a context in with `generate.ts.contexts.<Context>.rules: "tests"`.
+Opt a context in with `rules.contexts.<Context>: "tests"` or `"verify"` in `domaintrail.jsonc` (see
+[Configuration](#configuration)). `generate.ts.tests` controls the test output and runner. If you omit it,
+`dt generate ts` uses the default test settings.
 Its generated test module exports `ScenarioAdapter` and `scenarios(adapter)`. Register this suite with the same
 runner as `contract(impl)`. The `policies` setting continues to govern whether the contract suite takes policy
 handlers. A scenario expects delivery of applicable required policies. A missing optional policy is reported
@@ -4750,6 +4760,8 @@ generation refused) is an `error` message in the document, e.g. `{ "error": "Roo
 | 1 | the model or a storming has errors, no `.dt` or `.dtes` file was found, generation was refused, `show` did not find the name (or it is ambiguous), `guide` got an unknown topic, `export svg` has no such diagram, or the root / a file could not be read |
 | 2 | invalid configuration (`domaintrail.jsonc` / `--config`, including a context name in `generate.ts.contexts` or a type in `generate.ts.tests.types` that the model does not have), an implicit `generate` root with config only below it, an unknown `generate` target, or `export svg` options that do not go together |
 
+See the rule levels in [Configuration](#configuration) for the exit codes of `dt verify`.
+
 <!-- topic: config -->
 ## Configuration
 
@@ -4797,6 +4809,8 @@ without your seeing it.
   "sources": ["domain/**/*.dt", "domain/**/*.dtes", "!domain/drafts/**"], // default: ["**/*.dt", "**/*.dtes"]
   // skip what .gitignore ignores when finding sources
   "respectGitignore": true,                                 // default: true
+  // a context's level overrides the project default
+  "rules": { "default": "questions", "contexts": { "Billing": "tests" } },
   // print a hint on generate when no lint rule against casts to domain types is found (dt guide lint)
   "lintHint": true,                                         // default: true
   "generate": {
@@ -4805,9 +4819,9 @@ without your seeing it.
       // policies: "optional" (a handler type each) or "required" (also <Context>PolicyHandlers, which the contract tests take)
       "policies": "optional",                               // default: "optional"
       // per context: a directory of its own instead of "out" (with "module": the name its package exports it by),
-      // its own "policies", or "rules": "tests" to opt into rule scenarios
-      "contexts": { "Common": { "out": "packages/shared/src/generated" }, "Billing": { "policies": "required", "rules": "tests" } },
-      // generated tests, written only with this key (optional); they import domaintrail/testing and need fast-check
+      // or its own "policies"
+      "contexts": { "Common": { "out": "packages/shared/src/generated" }, "Billing": { "policies": "required" } },
+      // optional settings for generated tests; the tests import domaintrail/testing and need fast-check
       "tests": {
         "out": "src/domain/generated/tests", // default: <out>/tests
         "runner": "vitest",                 // bun, vitest, jest, node
@@ -4829,6 +4843,26 @@ without your seeing it.
   // collab, agent and classifier: see dt guide session-config
 }
 ```
+
+**Rule levels.** `rules.contexts` overrides `rules.default` by context name. The default is `questions`.
+
+| Level | What it enables |
+| --- | --- |
+| `off` | Suppresses question topics where all target and emitter contexts are `off`. Rules still parse and `dt check` still validates them. |
+| `questions` | Reports ordering findings in `dt questions`. |
+| `tests` | Also generates the context's rule scenario suite with `dt generate ts`. If `generate.ts.tests` is omitted, generating scenarios also emits the contract test modules in the default test directory. |
+| `verify` | Also selects the context's rules for `dt verify`. Cross-aggregate TLA+ verification is planned for Phase 7. |
+
+A topic spanning `off` and an enabled level stays visible. For a topic without a modeled emitter, the event's
+context takes the emitter's place. `dt questions` prints a single note on stderr when it omits topics, including
+with `--ask`, `--json`, and `--base`. With `--base`, the baseline reads `rules` from the config and any local override
+tracked at the Git revision. The omission count includes distinct topics hidden in either revision.
+`--fail-on-topics` counts only visible findings.
+`dt questions`, `dt generate ts`, and `dt verify` check the override names against the current model.
+
+`dt verify` runs static checks first. It prints `not yet supported` for each rule in a `verify` context and exits 1
+when any such rule is found. It exits 0 if the static checks pass and no rules are selected. Static content errors
+or missing sources also exit 1. Syntax, configuration, I/O and usage errors exit 3.
 
 **Knowledge: `knowledge`.** Where the knowledge taken from the sessions is kept, which project it belongs to, and when it
 is extracted from the talk ([Knowledge from the sessions](#knowledge-from-the-sessions)). Every key is optional; with `cloudflare`, `project` and `url` are required.

@@ -1,20 +1,52 @@
+import { realpath } from 'node:fs/promises';
+import * as path from 'node:path';
 import type { SourceFile } from '@domaintrail/kernel';
 import { analyzeDomain, commandId, written, type DomainAnalysis, type DomainModel, type PolicyQuestion, type Site } from '@domaintrail/modeling';
-import { createGitRevisions, UnknownRevisionError } from '@domaintrail/visualization';
+import { createGitRevisions, filesAt, gitRoot, UnknownRevisionError } from '@domaintrail/visualization';
+import { findConfigFiles } from '@domaintrail/workspace';
 import { CstUtils, isLeafCstNode } from 'langium';
 import { evidenceKey, pathItems, topicFindings, type FindingGroup } from './question-items.js';
-import type { ResolvedConfig } from '../config/config.js';
+import { CONFIG_FILE_FORMAT, resolveRuleFiles, type ResolvedConfig } from '../config/config.js';
 
 export class QuestionBaselineError extends Error {}
 
 export const isModelSource = ({ path }: SourceFile): boolean => path.endsWith('.dt');
 
-export async function questionBaseline(cfg: ResolvedConfig, ref: string) {
+async function rulesAt(root: string, commit: string, start: string, explicit?: string) {
+    const repo = await gitRoot(root);
+    const insideRepo = (file: string) => {
+        const relative = path.relative(repo, file);
+        return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+    };
+    const { files, localFiles } = CONFIG_FILE_FORMAT;
+    const candidates: string[] = [];
+    if (explicit) {
+        explicit = path.join(await realpath(path.dirname(explicit)), path.basename(explicit));
+        if (insideRepo(explicit)) candidates.push(explicit, ...localFiles(explicit));
+    } else {
+        start = await realpath(start);
+        for (let dir = start; insideRepo(dir); dir = path.dirname(dir)) {
+            for (const name of files) {
+                const file = path.join(dir, name);
+                candidates.push(file, ...localFiles(file));
+            }
+            if (dir === repo) break;
+        }
+    }
+    const blobs = await filesAt(repo, commit, [...new Set(candidates.map((file) => path.relative(repo, file)))]);
+    const configs = new Map(blobs.map(({ path: file, text }) => [path.join(repo, file), { file: path.join(repo, file), text }]));
+    const { file, local } = explicit
+        ? { file: explicit, local: localFiles(explicit).find((file) => configs.has(file)) }
+        : findConfigFiles({ start }, CONFIG_FILE_FORMAT, (file) => configs.has(file));
+    return resolveRuleFiles(file ? configs.get(file) : undefined, local ? configs.get(local) : undefined);
+}
+
+export async function questionBaseline(cfg: ResolvedConfig, ref: string, start: string, explicit?: string) {
     const git = createGitRevisions(cfg.root);
     if (!(await git.gitDirs())) throw new QuestionBaselineError(`--base requires a Git repository (workspace: ${cfg.root}).`);
-    const sources = await git
+    const [sources, rules] = await git
         .resolveCommit(ref)
-        .then(({ hash }) => git.sourcesAt(hash, cfg.sources))
+        .then(({ hash }) => Promise.all([git.sourcesAt(hash, cfg.sources), rulesAt(cfg.root, hash, start, explicit)]))
         .catch((error: unknown) => {
             if (error instanceof UnknownRevisionError) throw new QuestionBaselineError(`Unknown Git revision '${ref}'.`);
             const message = error instanceof Error ? error.message : String(error);
@@ -24,7 +56,7 @@ export async function questionBaseline(cfg: ResolvedConfig, ref: string) {
     if (!analysis.model || analysis.diagnostics.some(({ code }) => code === 'SYNTAX')) {
         throw new QuestionBaselineError(`The model at '${ref}' has syntax errors and cannot be compared.`);
     }
-    return { ...analysis, model: analysis.model };
+    return { ...analysis, model: analysis.model, rules };
 }
 
 type QuestionModel = Pick<DomainAnalysis, 'documents' | 'resolveFile' | 'sourceModel'> & { model: DomainModel };
@@ -79,11 +111,6 @@ export interface TouchReason {
     commands?: string[];
 }
 export type ReportQuestion = PolicyQuestion & { change?: 'new' | 'touched'; touchedBy?: TouchReason[] };
-export interface GoneQuestion {
-    question: PolicyQuestion;
-    reason: 'model-changed';
-}
-
 export function compareQuestions(
     current: QuestionModel,
     baseline: QuestionModel,
@@ -91,6 +118,8 @@ export function compareQuestions(
     previous: PolicyQuestion[],
     currentItems: ReadonlyMap<string, FindingGroup>,
     previousItems: ReadonlyMap<string, FindingGroup>,
+    currentOmitted: ReadonlySet<string>,
+    previousOmitted: ReadonlySet<string>,
 ) {
     const previousTopicIds = new Set(previous.flatMap(({ topics }) => topics.map(({ id }) => id)));
     const currentTopicIds = new Set(questions.flatMap(({ topics }) => topics.map(({ id }) => id)));
@@ -105,7 +134,7 @@ export function compareQuestions(
     const topicIds = new Set<string>();
     const topicChanges = new Map<string, { from: string; to: string }>();
     const changed = new Map<string, ReportQuestion>();
-    const gone: GoneQuestion[] = [];
+    const gone: PolicyQuestion[] = [];
     const affectedItems = new Set<string>();
     const affectedEvidence = new Map<string, Set<string>>();
     const attributeAffectedTopics = new Set<string>();
@@ -125,9 +154,9 @@ export function compareQuestions(
         const oldTopicsByNewId = new Map<string, Topic[]>();
         if (now) {
             for (const from of removed) {
-                if (currentTopicIds.has(from.id)) continue;
+                if (currentTopicIds.has(from.id) || currentOmitted.has(from.id)) continue;
                 for (const to of added.length ? added : newTopics) {
-                    if (from.id === to.id) continue;
+                    if (from.id === to.id || previousOmitted.has(to.id)) continue;
                     topicChanges.set(JSON.stringify([from.id, to.id]), { from: from.id, to: to.id });
                     const sources = oldTopicsByNewId.get(to.id) ?? [];
                     sources.push(from);
@@ -250,7 +279,7 @@ export function compareQuestions(
                 touches.set(topic.id, topicReasons);
             }
         }
-        if (!now) gone.push({ question, reason: 'model-changed' });
+        if (!now) gone.push(question);
         else if (!before) changed.set(key, { ...now, change: 'new' });
         else if (itemSetChanged || allReasons.size || removed.length || added.length) {
             changed.set(key, { ...now, change: 'touched', ...(allReasons.size && { touchedBy: [...allReasons.values()] }) });

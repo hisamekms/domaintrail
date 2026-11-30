@@ -34,6 +34,64 @@ async function run(...args: string[]) {
 }
 
 describe('CLI with a config', () => {
+    test('rule levels select scenario generation and verification independently per context', async () => {
+        const fixtures = new URL('../contexts/modeling/src/domain/rules/fixtures/', import.meta.url);
+        const rules = await readFile(new URL('x4-rules.dt', fixtures), 'utf8');
+        const dir = await project({
+            'aggregates.dt': await readFile(new URL('trial-aggregates.dt', fixtures), 'utf8'),
+            'rules.dt': rules,
+        });
+        const config = path.join(dir, 'domaintrail.jsonc');
+        const generated = path.join(dir, 'generated/domain');
+        const tests = path.join(generated, 'tests');
+        const generate = () => run('-r', dir, 'generate', 'ts');
+        const verify = () => run('-r', dir, 'verify');
+        const scenarios = (context: string) => readFile(path.join(tests, `${context}.ts`), 'utf8');
+
+        const checked = await run('-r', dir, 'check', '--explain');
+        expect(checked.code).toBe(0);
+        expect(checked.out.some((line) => line.startsWith('rule Dispatch.CancelOrDispatch'))).toBe(true);
+        expect((await generate()).code).toBe(0);
+        expect(await readdir(generated)).not.toContain('tests');
+        expect(await verify()).toMatchObject({ code: 0, out: expect.arrayContaining(['No rules selected for verification.']) });
+
+        await writeFile(config, JSON.stringify({ rules: { default: 'tests', contexts: { Dispatch: 'verify', Stock: 'off', Ordering: 'questions' } } }));
+        expect((await generate()).code).toBe(0);
+        expect(await scenarios('Billing')).toContain('export function scenarios(');
+        expect(await scenarios('Dispatch')).toContain('export function scenarios(');
+        expect(await scenarios('Stock')).not.toContain('export function scenarios(');
+        expect(await readdir(generated)).toContain('Stock.rules.ts');
+        expect(await run('-r', dir, 'check', '--explain')).toEqual(checked);
+
+        const result = await verify();
+        expect(result.code).toBe(1);
+        expect(result.out.filter((line) => line.endsWith('not yet supported'))).toEqual([
+            'Dispatch.CancelOrDispatch: not yet supported',
+            'Dispatch.NoLineChangeAfterDispatch: not yet supported',
+            'Dispatch.ShippedLinesMatchOrder: not yet supported',
+            'Dispatch.CancelledOrderHasNoLiveShipment: not yet supported',
+            'Dispatch.FailedAllocationNeverShips: not yet supported',
+        ]);
+
+        await writeFile(config, JSON.stringify({ rules: { contexts: { Billing: 'tests' } }, generate: { ts: { tests: { runner: 'bun' } } } }));
+        expect((await generate()).code).toBe(0);
+        expect(await scenarios('Dispatch')).not.toContain('export function scenarios(');
+        expect(await scenarios('Billing')).toContain('export function scenarios(');
+        expect(await readdir(tests)).toContain('_register.ts');
+
+        await writeFile(config, JSON.stringify({ rules: { default: 'off' } }));
+        expect(await run('-r', dir, 'check', '--explain')).toEqual(checked);
+        expect((await generate()).code).toBe(0);
+        expect(await readdir(generated)).not.toContain('tests');
+        expect((await verify()).code).toBe(0);
+
+        await writeFile(path.join(dir, 'rules.dt'), rules.replace('Ordering.PurchaseOrder', 'Ordering.Missing'));
+        expect((await run('-r', dir, 'check')).code).toBe(1);
+        expect((await verify()).code).toBe(1);
+        await writeFile(config, JSON.stringify({ rules: { default: 'invalid' } }));
+        expect((await verify()).code).toBe(3);
+    });
+
     test('generate compares domain exports even when the contract directory has a custom name', async () => {
         const dir = await project({
             'domaintrail.json': '{ "generate": { "ts": { "out": "gen", "tests": { "out": "contract" } } } }',

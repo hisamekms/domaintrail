@@ -13,7 +13,7 @@ export const GENERATION_CONFIG_KEYS: Readonly<Record<string, readonly string[]>>
     '': ['lintHint', 'generate'],
     generate: ['ts'],
     'generate.ts': ['out', 'policies', 'contexts', 'tests', 'domain'],
-    'generate.ts.contexts.*': ['out', 'policies', 'module', 'rules'],
+    'generate.ts.contexts.*': ['out', 'policies', 'module'],
     'generate.ts.tests': ['out', 'runner', 'maxRecursionDepth', 'types'],
     'generate.ts.tests.types.*': ['maxRecursionDepth'],
 };
@@ -29,9 +29,9 @@ export interface GenerationConfigFile {
             policies?: PolicyMode;
             /**
              * Per context: its own output directory, the module through which the package of that directory exports
-             * the context's generated code (ADR 0028), how its policies are generated (overrides `policies`), and whether it emits rule scenarios.
+             * the context's generated code (ADR 0028), and how its policies are generated (overrides `policies`).
              */
-            contexts?: Record<string, { out?: string; module?: string; policies?: PolicyMode; rules?: 'tests' }>;
+            contexts?: Record<string, { out?: string; module?: string; policies?: PolicyMode }>;
             tests?: TestsConfig;
             /** Opt-in domain layer glob(s), matched relative to the oxlint config that extends the generated config. */
             domain?: string | string[];
@@ -73,8 +73,6 @@ export interface ResolvedGenerationConfig {
      * recursive types (absent: the default), overall and per type.
      */
     tsTests?: TestsConfig;
-    /** Contexts opting into generated rule scenario tests. */
-    tsRuleTests?: readonly string[];
     /** Domain-layer globs; the purity lint config is emitted only for a non-empty list. */
     tsDomain?: string[];
 }
@@ -133,14 +131,13 @@ export function validateGenerationConfig(config: Record<string, unknown>, fail: 
         for (const [ctx, c] of Object.entries(contexts)) {
             const key = `generate.ts.contexts.${ctx}`;
             if (!isObject(c)) return fail(`'${key}' must be an object`);
+            if (Object.hasOwn(c, 'rules')) fail(`unknown key '${key}.rules'; move it to 'rules.contexts.${ctx}'`);
             for (const k of Object.keys(c)) if (!GENERATION_CONFIG_KEYS['generate.ts.contexts.*'].includes(k)) fail(`unknown key '${key}.${k}'`);
             if (c.module !== undefined) {
                 if (typeof c.module !== 'string' || c.module.trim() === '') fail(`'${key}.module' must be a module specifier (a non-empty string)`);
                 if (c.out === undefined) fail(`'${key}.module' needs '${key}.out': the module is that of the package the context is written into`);
             }
-            if (c.out === undefined && c.policies === undefined && c.rules === undefined) fail(`'${key}' needs 'out', 'policies', or 'rules'`);
-            if (c.rules !== undefined && c.rules !== 'tests') fail(`'${key}.rules' must be 'tests'`);
-            if (c.rules === 'tests' && tests === undefined) fail(`'${key}.rules' needs 'generate.ts.tests'`);
+            if (c.out === undefined && c.policies === undefined) fail(`'${key}' needs 'out' or 'policies'`);
             checkOut(c.out, `${key}.out`, fail);
             checkPolicies(c.policies, `${key}.policies`, fail);
         }
@@ -150,9 +147,7 @@ export function validateGenerationConfig(config: Record<string, unknown>, fail: 
 /** The sections with their defaults (validated). */
 export function resolveGenerationConfig(config: GenerationConfigFile = {}): ResolvedGenerationConfig {
     const contexts = Object.entries(config.generate?.ts?.contexts ?? {});
-    const tsRuleTests = contexts.filter(([, c]) => c.rules === 'tests').map(([ctx]) => ctx);
     return {
-        ...(tsRuleTests.length && { tsRuleTests }),
         lintHint: config.lintHint ?? true,
         tsOut: config.generate?.ts?.out ?? DEFAULT_TS_OUT,
         ...(config.generate?.ts?.domain !== undefined && {
@@ -203,13 +198,8 @@ export function policyModes(config: Pick<ResolvedGenerationConfig, 'tsPolicies'>
  * Why `generate.ts.contexts` is wrong once the model's contexts are known (`dt generate` asks after checking): it names a
  * context the model does not have. `undefined` when it names none.
  */
-export function unknownTsContexts(
-    config: Pick<ResolvedGenerationConfig, 'tsContexts' | 'tsPolicies' | 'tsRuleTests'>,
-    contexts: readonly string[],
-): string | undefined {
-    const unknown = [...new Set([...Object.keys(config.tsContexts), ...Object.keys(config.tsPolicies.contexts), ...(config.tsRuleTests ?? [])])].filter(
-        (c) => !contexts.includes(c),
-    );
+export function unknownTsContexts(config: Pick<ResolvedGenerationConfig, 'tsContexts' | 'tsPolicies'>, contexts: readonly string[]): string | undefined {
+    const unknown = [...new Set([...Object.keys(config.tsContexts), ...Object.keys(config.tsPolicies.contexts)])].filter((c) => !contexts.includes(c));
     if (unknown.length === 0) return undefined;
     return `'generate.ts.contexts' names ${unknown.map((c) => `'${c}'`).join(', ')}, which ${unknown.length > 1 ? 'are not contexts' : 'is not a context'} of the model (contexts: ${contexts.join(', ') || 'none'}).`;
 }

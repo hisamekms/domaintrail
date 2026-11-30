@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { Command, InvalidArgumentError, Option } from 'commander';
 import {
     analyzeDomain,
@@ -31,7 +32,7 @@ import { type Analysis, analyze, sourceMatcher } from '@domaintrail/analysis';
 import { compareDiagnostics, formatDiagnostic, jsonDiagnostic, type JsonDiagnostic } from '@domaintrail/kernel';
 import { JOURNEY_FILE, journeyDiagnostics, journeyNames } from '@domaintrail/collaboration';
 import { KNOWLEDGE_DIR, knowledgeDiagnostics, readKnowledgeFiles } from '@domaintrail/knowledge';
-import { checkTestsTypes, checkTsContexts, ConfigError, type ResolvedConfig, withLanguage } from '../config/config.js';
+import { checkRuleContexts, checkTestsTypes, checkTsContexts, ConfigError, type ResolvedConfig, ruleLevel, withLanguage } from '../config/config.js';
 import { guideOverview, guideTopic, parseGuide, practiceOf } from './guide.js';
 import {
     AGENT_ROLES,
@@ -410,6 +411,38 @@ Examples:
         );
 
     program
+        .command('verify')
+        .description('Check the model and report rules selected for formal verification.')
+        .exitOverride((error) => {
+            if (error.exitCode !== 0) error.exitCode = 3;
+            throw error;
+        })
+        .addHelpText(
+            'after',
+            '\nRules in contexts at the verify level are not yet supported.\nExit codes: 0 when checks pass and no rules are selected, 1 for static errors, missing sources or unsupported rules, 3 for syntax, configuration, I/O or usage errors.',
+        )
+        .action(async () => {
+            try {
+                const cfg = await config();
+                const analysis = await runCheck(cfg, io, deps);
+                if (!analysis.ok || analysis.files.length === 0) {
+                    exitCode = analysis.diagnostics.some(({ code }) => code === 'SYNTAX') ? 3 : 1;
+                    return;
+                }
+                if (analysis.model) checkRuleContexts(cfg, contextNames(analysis.model));
+                const selected = analysis.model?.elements.filter(({ kind, context }) => kind === 'rule' && ruleLevel(cfg.rules, context) === 'verify') ?? [];
+                for (const { id } of selected) io.out(`${id}: not yet supported`);
+                if (selected.length) exitCode = 1;
+                else io.out('No rules selected for verification.');
+            } catch (error) {
+                if (error instanceof ConfigError || error instanceof CliError || (error instanceof Error && errorCode(error))) {
+                    throw new CliError(error.message, 3);
+                }
+                throw error;
+            }
+        });
+
+    program
         .command('generate')
         .description('Generate code from a valid model.')
         .argument('<target>', 'generation target (ts)')
@@ -426,7 +459,8 @@ directories in the config, it must stay inside the root (exit 2 otherwise) and n
 A context with generate.ts.contexts.<Context>.module is imported from that module by the code of other directories,
 and its contract tests are written into <its out>/tests.
 With generate.ts.tests in the config, also writes the contract tests (fast-check arbitraries and a suite per
-context, by default into <out>/tests); see \`dt guide tests\`.
+context, by default into <out>/tests). The tests and verify rule levels enable test generation for rule scenarios
+even when generate.ts.tests is omitted. See \`dt guide tests\`.
 With --format json, prints one JSON document like \`check\`, with the directories written ("written") or why
 nothing was written ("error").
 Type-check your own code against the output with \`tsc --noEmit\`. Without a lint rule against casts to domain types
@@ -474,16 +508,17 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
                 fail('Generation skipped because the model has errors.', 1);
                 return;
             }
-            if (hasExternalObligations(a.model) && !cfg.tsTests) {
+            checkTsContexts(cfg, contextNames(a.model));
+            checkRuleContexts(cfg, contextNames(a.model));
+            const { defaultOut, testsOut, dirs, tests } = tsOutputs(cfg, a.model, opts.out);
+            if (hasExternalObligations(a.model) && !tests) {
                 fail('Generation skipped: external checks require generate.ts.tests so contract tests are emitted.', 1);
                 return;
             }
-            checkTsContexts(cfg, contextNames(a.model));
             checkTestsTypes(
                 cfg,
                 a.model.elements.map((e) => e.id),
             );
-            const { defaultOut, testsOut, dirs, tests } = tsOutputs(cfg, a.model, opts.out);
             // No output directory may leave the project through a symlink, --out included.
             for (const dir of new Set([defaultOut, ...Object.values(cfg.tsContexts).map((d) => path.resolve(cfg.root, d)), ...(testsOut ? [testsOut] : [])])) {
                 const linked = await deps.generatedOutput.symlinkOnPath(cfg.root, dir);
@@ -1439,17 +1474,18 @@ Examples:
         .option('--json', 'print one JSON document')
         .addHelpText(
             'after',
-            '\nFindings are grouped by topic. See `dt guide questions` for how to review topics.\nExit codes: 0 on success, 1 for open topics in scope with --fail-on-topics, 2 for errors.',
+            '\nFindings are grouped by topic. Topics with only off-level target and emitter contexts are omitted. See `dt guide questions`.\nExit codes: 0 on success, 1 for open topics in scope with --fail-on-topics, 2 for errors.',
         )
         .action(async (options: QuestionOptions) => {
             try {
                 const cfg = await config();
-                const baseline = options.base === undefined ? undefined : await questionBaseline(cfg, options.base);
+                const baseline = options.base === undefined ? undefined : await questionBaseline(cfg, options.base, program.opts().root, program.opts().config);
                 const { analysis, model, errors } = await analyzeModel(cfg, baseline !== undefined);
                 if (analysis.diagnostics.some(({ code }) => code === 'SYNTAX')) {
                     throw new CliError('The model has syntax errors; run `dt check` and fix them first.');
                 }
-                const report = questionReport({ ...analysis, model }, options, baseline);
+                checkRuleContexts(cfg, contextNames(model));
+                const report = questionReport({ ...analysis, model }, options, baseline, cfg.rules);
                 if (options.ask) {
                     const sheet = questionSheet(model, report, options.lang);
                     if (options.json) io.out(JSON.stringify(sheet, null, 2));
@@ -1458,6 +1494,13 @@ Examples:
                     io.out(JSON.stringify(report, null, 2));
                 } else {
                     for (const line of questionText(model, report, options)) io.out(line);
+                }
+                if (baseline && !isDeepStrictEqual(baseline.rules, cfg.rules)) {
+                    io.err(`note: rules configuration at '${options.base}' differs from the working tree.`);
+                }
+                if (report.omittedTopics) {
+                    const { count } = report.omittedTopics;
+                    io.err(`note: omitted ${count} ${count === 1 ? 'topic' : 'topics'} at rule level off.`);
                 }
                 if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
                 if (options.failOnTopics) {
@@ -1895,8 +1938,15 @@ function tsOutputs(cfg: ResolvedConfig, model: DomainModel, out = cfg.tsOut) {
     const dirs = Object.fromEntries(
         contextNames(model).map((c) => [c, relative(c in cfg.tsContexts ? path.resolve(cfg.root, cfg.tsContexts[c]) : defaultOut)]),
     );
-    const testsOut = cfg.tsTests && path.resolve(cfg.root, cfg.tsTests.out ?? path.join(out, 'tests'));
-    const tests = cfg.tsTests && testsOut ? { ...cfg.tsTests, dir: relative(testsOut), ruleContexts: cfg.tsRuleTests } : undefined;
+    const ruleContexts = new Set<string>();
+    for (const element of model.elements) {
+        if (element.kind !== 'rule') continue;
+        const level = ruleLevel(cfg.rules, element.context);
+        if (level === 'tests' || level === 'verify') ruleContexts.add(element.context);
+    }
+    const testConfig = cfg.tsTests ?? (ruleContexts.size ? {} : undefined);
+    const testsOut = testConfig && path.resolve(cfg.root, testConfig.out ?? path.join(out, 'tests'));
+    const tests = testsOut ? { ...testConfig, dir: relative(testsOut), ruleContexts: [...ruleContexts] } : undefined;
     return { defaultOut, dirs, testsOut, tests };
 }
 

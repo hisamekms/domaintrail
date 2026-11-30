@@ -53,6 +53,14 @@ import {
     validateCollab,
 } from './collab.js';
 
+const RULE_LEVELS = ['off', 'questions', 'tests', 'verify'] as const;
+type RuleLevel = (typeof RULE_LEVELS)[number];
+
+interface RulesConfig {
+    default?: RuleLevel;
+    contexts?: Record<string, RuleLevel>;
+}
+
 /** Config file names, in order of preference within one directory. */
 export const CONFIG_FILES = ['domaintrail.jsonc', 'domaintrail.json'] as const;
 
@@ -73,7 +81,7 @@ export function localConfigFiles(file: string): string[] {
 
 /** The keys of domaintrail.jsonc, by where they sit (`''`: the top level; `*`: any key), from every section's owner. */
 export const CONFIG_KEYS: Readonly<Record<string, readonly string[]>> = mergeKeys([
-    { '': ['$schema', 'language'] },
+    { '': ['$schema', 'language', 'rules'], rules: ['default', 'contexts'] },
     SOURCES_CONFIG_KEYS,
     GENERATION_CONFIG_KEYS,
     SERVER_CONFIG_KEYS,
@@ -92,6 +100,7 @@ export interface DomainTrailConfigFile extends SourcesConfigFile, GenerationConf
     $schema?: string;
     /** The DomainTrail language version of the model, which `dt migrate domain` records (absent: 0, the oldest). */
     language?: number;
+    rules?: RulesConfig;
     /** Collaboration sessions (`dt collab`, ADR 0026, ADR 0030). */
     collab?: CollabSectionFile;
     /** The agent (`dt agent`, or in process): its API's port and its roles. */
@@ -116,6 +125,7 @@ export interface ResolvedConfig extends ResolvedSourcesConfig, ResolvedGeneratio
     localFile?: string;
     /** The DomainTrail language version the workspace records (`DOMAIN_LANGUAGE`); absent: none, the oldest. */
     language?: number;
+    rules: Required<RulesConfig>;
     open: { port: number; host: string };
     collab: ResolvedCollabConfig;
     agent: ResolvedAgentSection;
@@ -229,6 +239,7 @@ function resolved(config: DomainTrailConfigFile, dir?: string, root: string | un
     return {
         ...resolveSourcesConfig(config),
         ...resolveGenerationConfig(config),
+        rules: resolveRules(config.rules),
         open: resolveOpenConfig(config),
         collab: resolveCollab(config.collab),
         agent: resolveAgent(config.agent, dir),
@@ -237,6 +248,30 @@ function resolved(config: DomainTrailConfigFile, dir?: string, root: string | un
         knowledge: resolveKnowledgeConfig(config.knowledge, path.basename(root ?? '')),
         ...(config.language !== undefined && { language: config.language }),
     };
+}
+
+function resolveRules(rules?: RulesConfig): ResolvedConfig['rules'] {
+    return { default: rules?.default ?? 'questions', contexts: rules?.contexts ?? {} };
+}
+
+/** Reads only the rules section of historical configuration, with the same local merge as the CLI. */
+export function resolveRuleFiles(project?: { text: string; file: string }, local?: { text: string; file: string }): ResolvedConfig['rules'] {
+    const read = ({ text, file }: { text: string; file: string }) => {
+        const fail = (msg: string): never => {
+            throw new ConfigError(`${file}: ${msg}`);
+        };
+        const config = parseJsonc(text, file);
+        if (!isObject(config)) return fail('expected an object');
+        const { rules } = config;
+        validateRulesConfig(rules, fail);
+        return rules;
+    };
+    const base = project && read(project);
+    const rules = local ? mergeConfig(base, read(local) ?? {}) : base;
+    validateRulesConfig(rules, (msg) => {
+        throw new ConfigError(`${local?.file ?? project?.file}: ${msg}`);
+    });
+    return resolveRules(rules);
 }
 
 /** The file to read and how: what the composition gives the workspace's `loadConfig`. */
@@ -256,6 +291,20 @@ export const CONFIG_FILE_FORMAT = {
 export function checkTsContexts(config: ResolvedConfig, contexts: readonly string[]): void {
     const wrong = unknownTsContexts(config, contexts);
     if (wrong !== undefined) throw new ConfigError(`${config.file ?? config.localFile ?? 'config'}: ${wrong}`);
+}
+
+export function ruleLevel(rules: ResolvedConfig['rules'], context: string): RuleLevel {
+    return Object.hasOwn(rules.contexts, context) ? rules.contexts[context] : rules.default;
+}
+
+/** The rule-using commands can check context names once the current model is known. */
+export function checkRuleContexts(config: ResolvedConfig, contexts: readonly string[]): void {
+    const unknown = Object.keys(config.rules.contexts).filter((context) => !contexts.includes(context));
+    if (unknown.length) {
+        throw new ConfigError(
+            `${config.file ?? config.localFile ?? 'config'}: 'rules.contexts' names unknown contexts: ${unknown.join(', ')} (contexts: ${contexts.join(', ') || 'none'}).`,
+        );
+    }
 }
 
 /** Throws a ConfigError when `generate.ts.tests.types` names a type the model does not have (known after checking). */
@@ -346,6 +395,7 @@ function validate(raw: unknown, fail: (msg: string) => never): DomainTrailConfig
     if (typeof raw.language === 'number' && raw.language > DOMAIN_LANGUAGE)
         fail(`'language' is ${raw.language}, newer than this dt's language (${DOMAIN_LANGUAGE}): update dt`);
     validateSourcesConfig(raw, fail);
+    validateRulesConfig(raw.rules, fail);
     validateGenerationConfig(raw, fail);
     validateOpenConfig(raw, fail);
     if (raw.collab !== undefined) validateCollab(raw.collab, CONFIG_KEYS, fail);
@@ -355,6 +405,19 @@ function validate(raw: unknown, fail: (msg: string) => never): DomainTrailConfig
     validateKnowledgeConfig(raw.knowledge, fail);
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- every key was checked above
     return raw as DomainTrailConfigFile;
+}
+
+function validateRulesConfig(rules: unknown, fail: (msg: string) => never): asserts rules is RulesConfig | undefined {
+    if (rules === undefined) return;
+    if (!isObject(rules)) return fail("'rules' must be an object");
+    for (const key of Object.keys(rules)) if (!CONFIG_KEYS.rules.includes(key)) fail(`unknown key 'rules.${key}'`);
+    const check = (level: unknown, at: string): void => {
+        if (!(RULE_LEVELS as readonly unknown[]).includes(level)) fail(`'${at}' must be one of ${RULE_LEVELS.join(', ')}`);
+    };
+    if (rules.default !== undefined) check(rules.default, 'rules.default');
+    if (rules.contexts === undefined) return;
+    if (!isObject(rules.contexts)) return fail("'rules.contexts' must be an object keyed by context name");
+    for (const [context, level] of Object.entries(rules.contexts)) check(level, `rules.contexts.${context}`);
 }
 
 /**

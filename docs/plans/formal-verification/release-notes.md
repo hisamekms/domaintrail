@@ -25,8 +25,13 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   as stated, not tested. The guide and the change loop in
   `dt guide` and `dt init` explain how to record and implement agreed answers and report items still open.
 
-- With `generate.ts.tests` configured, opt a context into generated rule scenario tests with
-  `generate.ts.contexts.<Context>.rules: "tests"`. Register its `scenarios(adapter)` suite to witness rule commits,
+- Configure rule levels with `rules.default` and `rules.contexts.<Context>`. `questions` is the default. `off`
+  suppresses topics whose target and emitter contexts are all off while keeping static rule checks. `tests`
+  adds generated rule scenarios. `verify` also selects the context's rules for `dt verify`, which reports
+  them as `not yet supported` and exits 1 until Phase 7. Move any `generate.ts.contexts.<Context>.rules: "tests"`
+  setting to `rules.contexts.<Context>: "tests"`. Keep `generate.ts.tests` for test output and runner settings.
+
+- Register the generated `scenarios(adapter)` suite to witness rule commits,
   refused attempts, family quiescence, seeded unrelated-family controls and unchanged snapshots after duplicate
   delivery. Passing serial cases covers the tested orderings and delivery schedules. Stale reads require the
   separately reported overlapping schedule. Missing read/commit support or matched scenarios fails the suite
