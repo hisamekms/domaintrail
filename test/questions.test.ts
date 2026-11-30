@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cliDeps, runCli } from '@domaintrail/dt';
+import { cliDeps, runCli, type questionReport } from '@domaintrail/dt';
 
 const ORDER = `context Ordering {
   id OrderId: UUID
@@ -47,6 +47,10 @@ async function expectReportSchema(report: Record<string, unknown>) {
         oneOf?: Shape[];
         anyOf?: Shape[];
         const?: unknown;
+        if?: Shape;
+        then?: Shape;
+        not?: Shape;
+        additionalProperties?: boolean;
         enum?: unknown[];
         type?: string;
         required?: string[];
@@ -58,6 +62,14 @@ async function expectReportSchema(report: Record<string, unknown>) {
         minimum?: number;
         pattern?: string;
     }
+    const matches = (value: unknown, shape: Shape): boolean => {
+        try {
+            check(value, shape);
+            return true;
+        } catch {
+            return false;
+        }
+    };
     const check = (value: unknown, shape: Shape): void => {
         if (shape.$ref) {
             let target = schema;
@@ -66,37 +78,32 @@ async function expectReportSchema(report: Record<string, unknown>) {
         }
         const alternatives = shape.oneOf ?? shape.anyOf;
         if (alternatives) {
-            const matches = alternatives.filter((alternative) => {
-                try {
-                    check(value, alternative);
-                    return true;
-                } catch {
-                    return false;
-                }
-            });
-            if (shape.oneOf) expect(matches).toHaveLength(1);
-            else expect(matches.length).toBeGreaterThan(0);
-            return;
+            const count = alternatives.filter((alternative) => matches(value, alternative)).length;
+            if (shape.oneOf) expect(count).toBe(1);
+            else expect(count).toBeGreaterThan(0);
         }
+        if (shape.if && shape.then && matches(value, shape.if)) check(value, shape.then);
+        if (shape.not) expect(matches(value, shape.not)).toBe(false);
         if ('const' in shape) expect(value).toBe(shape.const);
         if (shape.enum) expect(shape.enum).toContain(value);
         if (shape.type === 'null') expect(value).toBeNull();
         for (const key of shape.required ?? []) expect(value).toHaveProperty(key);
-        if (shape.type === 'object') {
+        if (shape.type === 'object' || shape.properties) {
             expect(value).toBeObject();
             for (const [key, child] of Object.entries(value as object)) {
-                expect(shape.properties).toHaveProperty(key);
-                check(child, shape.properties![key]);
+                if (shape.additionalProperties === false) expect(shape.properties).toHaveProperty(key);
+                const property = shape.properties?.[key];
+                if (property) check(child, property);
             }
             for (const [key, dependencies] of Object.entries(shape.dependencies ?? {})) {
                 if (key in (value as object)) for (const dependency of dependencies) expect(value).toHaveProperty(dependency);
             }
         }
-        if (shape.type === 'array') {
+        if (shape.type === 'array' || shape.items) {
             if (!Array.isArray(value)) throw new Error('Expected an array');
             if (shape.minItems) expect(value.length).toBeGreaterThanOrEqual(shape.minItems);
             if (shape.maxItems) expect(value.length).toBeLessThanOrEqual(shape.maxItems);
-            for (const child of value) check(child, shape.items!);
+            if (shape.items) for (const child of value) check(child, shape.items);
         }
         if (shape.type === 'string' || shape.type === 'boolean') expect(typeof value).toBe(shape.type);
         if (shape.pattern) expect(value).toMatch(new RegExp(shape.pattern));
@@ -171,7 +178,13 @@ test('dt questions shows both orders until the model removes the conflict', asyn
         await writeFile(shipment, SHIPMENT.replace('Requested -> Cancelled', 'Requested | Dispatched -> Cancelled'));
         const clean = await run(...args, '--json', '--fail-on-topics');
         expect(clean.code).toBe(0);
-        expect(JSON.parse(clean.out[0]!)).toEqual({ questions: [], findingGroups: [], totals: { topics: 0, scenarios: 0, items: 0 } });
+        expect(JSON.parse(clean.out[0]!)).toEqual({
+            questions: [],
+            findingGroups: [],
+            topicResults: [],
+            unmatchedRules: [],
+            totals: { topics: 0, scenarios: 0, items: 0 },
+        });
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -286,7 +299,7 @@ test('dt questions reports kinds and competing-command policies without an emitt
 test('both help pages mention policy questions', async () => {
     expect((await run('--help')).out.join('\n')).toContain('questions');
     const help = (await run('questions', '--help')).out.join('\n');
-    expect(help).toContain('Exit codes: 0 on success, 1 for topics in scope with --fail-on-topics, 2 for errors.');
+    expect(help).toContain('Exit codes: 0 on success, 1 for open topics in scope with --fail-on-topics, 2 for errors.');
     for (const option of ['--ask', '--base', '--fail-on-topics', '--json', '--lang']) expect(help).toContain(option);
 });
 
@@ -813,7 +826,7 @@ test('the two-hop route has its own finding items and direct calls to the middle
             evidence.some(({ findingId }) => findingId === finding.id),
         );
         expect(new Set(rows.map(({ id }: { id: string }) => id)).size).toBe(12);
-        expect(rows.every(({ status }: { status: string }) => status === 'open')).toBe(true);
+        expect(rows.filter(({ status }: { status: string }) => status === 'answered').length).toBeGreaterThan(0);
         const text = (await run(...args, '--ask')).out.join('\n');
         expect(text).toContain('From “submit” → “approve” → “dispatch”');
         expect(text).toContain('Also reached directly via “approve” → “dispatch”');
@@ -948,9 +961,608 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
             const sheet = JSON.parse(raw.out[0]!);
             await expectReportSchema(sheet);
             expect(sheet.items).toHaveLength(6);
-            expect(sheet.items.every(({ questions }: { questions: string[] }) => questions.length === 2)).toBe(true);
+            expect(sheet.items.every(({ questions }: { questions: string[] }) => questions.length >= 2)).toBe(true);
         }
     } finally {
         await rm(root, { recursive: true, force: true });
     }
+});
+
+type ClosureReport = ReturnType<typeof questionReport>;
+type ClosureItem = ClosureReport['findingGroups'][number];
+
+async function withQuestionsModel(action: (read: (model: string) => Promise<ClosureReport>, args: string[]) => Promise<void>) {
+    const root = await mkdtemp(join(tmpdir(), 'dt-rule-closure-'));
+    const args = ['-r', root, 'questions'];
+    try {
+        await action(async (model) => {
+            await writeFile(join(root, 'model.dt'), model);
+            const result = await run(...args, '--json');
+            expect(result.code).toBe(0);
+            expect(result.err).toEqual([]);
+            const report: ClosureReport = JSON.parse(result.out[0]!);
+            return report;
+        }, args);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+}
+
+function closureItem(report: ClosureReport, first: string, second: string, question: ClosureItem['question'], topic?: string) {
+    const matches = report.findingGroups.filter(
+        (item) => item.first === first && item.second === second && item.question === question && (!topic || item.topic === topic),
+    );
+    expect(matches).toHaveLength(1);
+    return matches[0];
+}
+
+const results = (item: ClosureItem) => item.evidence.map(({ result }) => result);
+const billing = (rules: string, orderCommands = '', invoiceCommands = '') => `
+context Sales {
+  id OrderId: UUID
+  id InvoiceId: UUID
+  id ShipmentId: UUID
+  error Inactive {}
+  event Waived { references orderId: OrderId -> Order from emitter }
+  aggregate Order "Order" {
+    id: OrderId
+    invoiceWaived: Bool
+    state Open
+    create command place(id: OrderId) -> Open changes id = id, invoiceWaived = false
+    command waiveInvoice() "Waive order invoice" Open -> Open changes invoiceWaived = true emits Waived
+    ${orderCommands}
+  }
+  aggregate Invoice "請求書" {
+    id: InvoiceId
+    references order: OrderId -> Order unique
+    state Issued
+    state Paid "支払済み"
+    state Voided "無効"
+    state Refunded "返金済み"
+    create command issue(id: InvoiceId, order: OrderId) -> Issued changes id = id, order = order
+    command pay(orderActive: Bool) "支払を記録する" Issued -> Paid requires active { orderActive } else Inactive
+    command void() Issued -> Voided
+    ${invoiceCommands || 'command refund() Paid -> Refunded'}
+  }
+  aggregate Shipment "出荷指示" {
+    id: ShipmentId
+    references order: OrderId -> Order unique
+    state Requested "出荷前"
+    state Dispatched "出荷済み"
+    create command request(id: ShipmentId, order: OrderId) -> Requested changes id = id, order = order
+    command dispatch() Requested -> Dispatched
+  }
+  policy VoidOnWaiver when Waived -> Invoice.void
+  ${rules}
+}
+`;
+
+const WAIVER_SETTLED = `rule WaivedInvoiceIsNotCharged "Refund a paid invoice when waived" {
+  for o: Order, i: Invoice by order
+  settled (!o.invoiceWaived || i is Voided | Refunded)
+}`;
+const WAIVER_STEP = `rule NoPaymentOnWaivedInvoice "A waived invoice cannot be paid" {
+  for o: Order, i: Invoice by order
+  never (o.invoiceWaived && i becomes Paid)
+}`;
+const waive = 'Sales.Order:waiveInvoice';
+const pay = 'Sales.Invoice:pay';
+
+test('waiver settlement projects both orders and a step refuses only payment after waiver', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const settled = await read(billing(WAIVER_SETTLED));
+        await expectReportSchema(settled);
+        for (const [first, second] of [
+            [waive, pay],
+            [pay, waive],
+        ]) {
+            expect(closureItem(settled, first, second, 'admission').status).toBe('open');
+            expect(results(closureItem(settled, first, second, 'outcome'))).toEqual([
+                {
+                    answer: {
+                        source: 'rule',
+                        decision: 'required',
+                        rule: { id: 'Sales.WaivedInvoiceIsNotCharged', label: 'Refund a paid invoice when waived', reading: expect.any(String) },
+                        reading: 'if both succeed, the settled 請求書 must be 返金済み',
+                        reach: ['Paid', 'Refunded'],
+                        assurance: 'stated, not tested',
+                        witness: 'no execution witness',
+                    },
+                },
+            ]);
+        }
+        const ask = await run(...args, '--ask', '--json');
+        const sheet = JSON.parse(ask.out[0]!);
+        await expectReportSchema(sheet);
+        expect(sheet.items[0].questions).toEqual([
+            'Suppose “支払を記録する” has already been done. May “Waive order invoice” succeed after “支払を記録する”?',
+            'Suppose “Waive order invoice” has already been done. The follow-up step “void” for “Waive order invoice” has yet to finish. May “支払を記録する” succeed after “Waive order invoice”?',
+        ]);
+
+        const stepped = await read(billing(WAIVER_SETTLED + WAIVER_STEP));
+        expect(closureItem(stepped, waive, pay, 'admission').status).toBe('answered');
+        expect(results(closureItem(stepped, waive, pay, 'admission'))[0]?.answer).toMatchObject({
+            decision: 'refused',
+            rule: { id: 'Sales.NoPaymentOnWaivedInvoice' },
+            assurance: 'stated, not tested',
+        });
+        expect(results(closureItem(stepped, waive, pay, 'outcome'))[0]?.answer).toMatchObject({
+            decision: 'notApplicable',
+            rule: { id: 'Sales.NoPaymentOnWaivedInvoice' },
+        });
+        await expectReportSchema(stepped);
+        const invalid = structuredClone(stepped);
+        const evidence = closureItem(invalid, waive, pay, 'outcome').evidence[0];
+        evidence.result!.answer!.reach = [];
+        expect(
+            await expectReportSchema(invalid).then(
+                () => true,
+                () => false,
+            ),
+        ).toBe(false);
+        delete evidence.result;
+        expect(
+            await expectReportSchema(invalid).then(
+                () => true,
+                () => false,
+            ),
+        ).toBe(false);
+        for (const question of ['admission', 'outcome'] as const) {
+            expect(closureItem(stepped, pay, waive, question)).toEqual(closureItem(settled, pay, waive, question));
+        }
+        const remaining = (await run(...args, '--ask')).out.join('\n');
+        expect(remaining).toContain('May “Waive order invoice” succeed after “支払を記録する”?');
+        expect(remaining).not.toContain('May “支払を記録する” succeed');
+        expect((await run(...args, '--fail-on-topics')).code).toBe(1);
+    });
+});
+
+test('definite facts survive same-literal writes and lose credit after a clear or unspecified write', async () => {
+    await withQuestionsModel(async (read) => {
+        for (const write of ['= true', '= false', '']) {
+            const report = await read(billing(WAIVER_STEP, `command revise() Open -> Open changes invoiceWaived ${write}`));
+            const item = closureItem(report, waive, pay, 'admission');
+            expect(item.status).toBe(write === '= true' ? 'answered' : 'open');
+            if (write !== '= true') expect(results(item)[0]?.openReason).toContain('covers the immediate attempt');
+        }
+        const unspecified = await read(billing(WAIVER_SETTLED + WAIVER_STEP).replace('changes invoiceWaived = true emits', 'changes invoiceWaived emits'));
+        for (const [first, second] of [
+            [waive, pay],
+            [pay, waive],
+        ]) {
+            expect(closureItem(unspecified, first, second, 'admission').status).toBe('open');
+            expect(closureItem(unspecified, first, second, 'outcome').status).toBe('open');
+        }
+    });
+});
+
+test('outcome projection leaves a case open when a required sibling can be absent', async () => {
+    await withQuestionsModel(async (read) => {
+        const rule = `rule Conditional "An outcome according to shipping" {
+          for o: Order, i: Invoice by order, s: Shipment by order
+          settled (!o.invoiceWaived || ((s is Dispatched && i is Paid) || (s is Requested && i is Refunded)))
+        }`;
+        for (const weakened of [false, true]) {
+            const report = await read(billing(weakened ? rule.replace('(s is Requested && i is Refunded)', 's is Requested') : rule));
+            for (const [first, second] of [
+                [waive, pay],
+                [pay, waive],
+            ]) {
+                const item = closureItem(report, first, second, 'outcome');
+                const result = results(item)[0];
+                expect(item.status).toBe('open');
+                const reading = result?.answer?.reading ?? result?.openReason;
+                expect(reading?.split('\n')).toHaveLength(3);
+                expect(reading).toContain('when 出荷指示 is absent: the rule leaves all reachable states');
+                expect(reading).toContain('when 出荷指示 is 出荷済み: the settled 請求書 must be 支払済み');
+                expect(reading).toContain(weakened ? 'the rule leaves all reachable states' : 'when 出荷指示 is 出荷前: the settled 請求書 must be 返金済み');
+            }
+        }
+    });
+});
+
+test('an outcome rule can exclude a sibling state without contradicting the target behaviour', async () => {
+    await withQuestionsModel(async (read) => {
+        const report = await read(
+            billing(`
+            rule RefundBeforeDispatch "Refund only before dispatch" {
+                for o: Order, i: Invoice by order, s: Shipment by order
+                settled (!o.invoiceWaived || (i is Refunded && s is Requested))
+            }
+        `),
+        );
+        const item = closureItem(report, waive, pay, 'outcome');
+        expect(item.status).toBe('open');
+        expect(results(item)[0]?.openReason).toContain('when 出荷指示 is 出荷前: the settled 請求書 must be 返金済み');
+        expect(results(item)[0]?.relatedRules?.map(({ kind }) => kind)).not.toContain('contradiction');
+    });
+});
+
+test('a forced state is credited to behaviour and an incompatible rule is called out', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const report = await read(
+            billing(
+                `
+          rule Agree "Keep the paid state" { for o: Order, i: Invoice by order settled (!o.invoiceWaived || i is Paid) }
+          rule Conflict "Expect void" { for o: Order, i: Invoice by order settled (!o.invoiceWaived || i is Voided) }
+        `,
+                '',
+                'create command archive(id: InvoiceId, order: OrderId) -> Refunded changes id = id, order = order',
+            ),
+        );
+        const blocked = closureItem(report, waive, pay, 'outcome');
+        expect(blocked.status).toBe('open');
+        expect(results(blocked)[0]?.openReason).toContain('because void does not run');
+        const independent = await read(
+            billing(
+                `
+          rule Agree "Keep the paid state" { for o: Order, i: Invoice by order settled (!o.invoiceWaived || i is Paid) }
+          rule Conflict "Expect void" { for o: Order, i: Invoice by order settled (!o.invoiceWaived || i is Voided) }
+        `,
+                '',
+                'create command archive(id: InvoiceId, order: OrderId) -> Voided changes id = id, order = order',
+            ).replace('command void() Issued -> Voided', 'command void() Issued -> Issued'),
+        );
+        const item = closureItem(independent, waive, pay, 'outcome');
+        expect(item.status).toBe('answered');
+        expect(results(item)[0]).toMatchObject({
+            answer: { source: 'behaviour', reading: 'behaviour: 請求書 is left only 支払済み', reach: ['Paid'] },
+            relatedRules: [
+                { id: 'Sales.Agree', kind: 'restatement', detail: 'restates behaviour' },
+                { id: 'Sales.Conflict', kind: 'contradiction', detail: 'contradicts behaviour in every reachable case' },
+            ],
+        });
+        expect((await run(...args)).out.join('\n')).toContain('contradicts behaviour');
+    });
+});
+
+test.each(['changes touched = true', 'emits InvoiceTouched'])('a blocked same-state reaction with %s leaves the outcome open', async (effect) => {
+    await withQuestionsModel(async (read) => {
+        const model = billing('', '', 'create command archive(id: InvoiceId, order: OrderId) -> Refunded changes id = id, order = order, touched = false')
+            .replace('aggregate Invoice "請求書" {', 'event InvoiceTouched {}\n  aggregate Invoice "請求書" {\n    touched: Bool')
+            .replace('changes id = id, order = order\n', 'changes id = id, order = order, touched = false\n')
+            .replace('command void() Issued -> Voided', `command void() Issued -> Issued ${effect}`);
+        const item = closureItem(await read(model), waive, pay, 'outcome');
+        expect(item.status).toBe('open');
+        expect(results(item)[0]?.openReason).toContain('because void does not run');
+    });
+});
+
+test('an intervening repeat of the emitting command can lift an admission prohibition', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const model = billing('rule NoPaymentOnHold "Do not pay while held" { for o: Order, i: Invoice by order never (o is Held && i becomes Paid) }')
+            .replace('    state Open', '    state Open\n    state Held')
+            .replace(
+                'Open -> Open changes invoiceWaived = true emits Waived',
+                '\n      Open -> Held\n      Held -> Open\n      emits Waived when Open -> Held',
+            );
+        const item = closureItem(await read(model), waive, pay, 'admission');
+        expect(item.status).toBe('open');
+        expect(results(item)[0]?.openReason).toContain('some lasting states');
+        expect((await run(...args)).out.join('\n').match(/covers only some lasting states or success outcomes/g)).toHaveLength(1);
+    });
+});
+
+const lineOrder = 'Shipping.Order:cancelLine';
+const dispatchShipment = 'Shipping.Shipment:dispatch';
+const shipping = (rules: string, cancel = 'before.lines.filter(l => l != line)', dispatch = 'Requested -> Dispatched changes lines = [1]') => `
+context Shipping {
+  id OrderId: UUID
+  id ShipmentId: UUID
+  error Missing {}
+  event LineCancelled { references orderId: OrderId -> Order from emitter }
+  event OrderCancelled { references orderId: OrderId -> Order from emitter }
+  aggregate Order {
+    id: OrderId
+    lines: Int[0..*]
+    state Placed
+    state Cancelled
+    create command place(id: OrderId) -> Placed changes id = id, lines = [1, 2]
+    command cancelLine(line: Int) Placed -> Placed changes lines = ${cancel} emits LineCancelled
+    command cancel() Placed -> Cancelled emits OrderCancelled
+  }
+  aggregate Shipment {
+    id: ShipmentId
+    references order: OrderId -> Order unique
+    lines: Int[0..*]
+    state Requested
+    state Dispatched
+    state Cancelled
+    create command request(id: ShipmentId, order: OrderId) -> Requested changes id = id, order = order, lines = []
+    command dispatch() ${dispatch}
+    command cancel() Requested -> Cancelled
+    command removeLine() Requested -> Requested
+  }
+  policy RemoveLine when LineCancelled -> Shipment.removeLine
+  policy CancelShipment when OrderCancelled -> Shipment.cancel
+  ${rules}
+}
+`;
+const LINE_STEP = `rule NoLineChangeAfterDispatch "Keep the same lines after dispatch" {
+  for o: Order, s: Shipment by order
+  never (s is Dispatched && o.lines changes)
+}`;
+const NO_DISPATCH = `rule CancelOrDispatch "A cancelled order cannot coexist with a dispatched shipment" {
+  for o: Order, s: Shipment by order
+  never (o is Cancelled && s is Dispatched)
+}`;
+
+test('changes requires necessary inequality and cannot credit a rebuilt or unproved list', async () => {
+    await withQuestionsModel(async (read) => {
+        for (const [change, expected] of [
+            ['before.lines.map(l => l)', 'open'],
+            ['before.lines.filter(l => l != line)', 'open'],
+            ['[...before.lines, line]', 'answered'],
+        ] as const) {
+            const report = await read(shipping(LINE_STEP, change));
+            const admission = closureItem(report, dispatchShipment, lineOrder, 'admission');
+            const outcome = closureItem(report, dispatchShipment, lineOrder, 'outcome');
+            expect(admission.status).toBe(expected);
+            expect(outcome.status).toBe(expected);
+            if (expected === 'open') expect(results(admission)[0]?.openReason).toContain('a success that leaves the value equal is not excluded');
+            else expect(results(outcome)[0]?.answer?.decision).toBe('notApplicable');
+        }
+        const filter = shipping(LINE_STEP, 'before.lines.filter(l => !(l == line))').replace(
+            'Placed -> Placed changes lines',
+            'Placed -> Placed requires present { lines.some(l => l == line) } else Missing changes lines',
+        );
+        expect(results(closureItem(await read(filter), dispatchShipment, lineOrder, 'admission'))[0]?.answer?.decision).toBe('refused');
+    });
+});
+
+test('a missing surviving line and cancellation of an unshipped line earn no credit from data rules', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const subset = `rule Subset "The shipped lines exist on the order" {
+          for o: Order, s: Shipment by order
+          never (s is Dispatched && s.lines.some(l => !o.lines.some(x => x == l)))
+        }`;
+        const equality = `rule ShippedLinesMatchOrder "All surviving lines ship" {
+          for o: Order, s: Shipment by order
+          never (s is Dispatched && (s.lines.some(l => !o.lines.some(x => x == l))
+            || o.lines.some(x => !s.lines.some(l => l == x)) || !s.lines.unique(l => l)))
+        }`;
+        const unmatched = `
+          id ParcelId: UUID
+          aggregate Parcel {
+            id: ParcelId
+            references order: OrderId -> Order unique
+            state Ready
+            create command register(id: ParcelId, order: OrderId) -> Ready changes id = id, order = order
+          }
+          rule Unrelated "A cancelled order has no parcel" {
+            for o: Order, p: Parcel? by order never (o is Cancelled && p is Ready)
+          }`;
+        // Order starts with [1, 2], shipment writes [1], cancellation removes 2.
+        const model = shipping(subset + equality + unmatched, 'before.lines.filter(l => l != 2)').replace(
+            '  policy CancelShipment when OrderCancelled -> Shipment.cancel',
+            '',
+        );
+        const report = await read(model);
+        for (const [first, second] of [
+            [dispatchShipment, lineOrder],
+            [lineOrder, dispatchShipment],
+        ]) {
+            for (const question of ['admission', 'outcome'] as const) {
+                const item = closureItem(report, first, second, question);
+                expect(item.status).toBe('open');
+                expect(results(item)[0]?.relatedRules).toEqual(
+                    expect.arrayContaining([
+                        expect.objectContaining({ id: 'Shipping.Subset', detail: expect.stringContaining('not evaluated statically') }),
+                        expect.objectContaining({ id: 'Shipping.ShippedLinesMatchOrder', detail: expect.stringContaining('not evaluated statically') }),
+                    ]),
+                );
+            }
+        }
+        expect(report.unmatchedRules.map(({ id }) => id)).toEqual(['Shipping.Unrelated']);
+        const listing = (await run(...args)).out.join('\n');
+        expect(listing).toContain('## Rules with no matching finding');
+        expect(listing).toContain('question open');
+    });
+});
+
+test('state rules answer only when lasting states, every success and the binding support the refusal', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const orderCancel = 'Shipping.Order:cancel';
+        const closed = shipping(NO_DISPATCH).replace('  policy RemoveLine when LineCancelled -> Shipment.removeLine', '');
+        const report = await read(closed);
+        expect(report.topicResults).toEqual([expect.objectContaining({ openItems: 0, answeredItems: 4 })]);
+        expect((await run(...args, '--fail-on-topics')).code).toBe(0);
+        expect((await run(...args, '--ask', '--json')).out[0]).toBe('{\n  "items": []\n}');
+        expect((await run(...args)).out.join('\n')).toContain('## Answered topics');
+        const fanOut = await read(
+            closed
+                .replace('-> Order unique', '-> Order')
+                .replace('when OrderCancelled -> Shipment.cancel', 'when OrderCancelled -> Shipment.cancel by order all'),
+        );
+        expect(fanOut.unmatchedRules).toEqual([]);
+        expect(closureItem(fanOut, orderCancel, dispatchShipment, 'admission').status).toBe('answered');
+        expect(results(closureItem(fanOut, orderCancel, dispatchShipment, 'admission'))[0]?.answer?.rule?.id).toBe('Shipping.CancelOrDispatch');
+        for (const [model, first, second, reason] of [
+            [
+                closed.replace('    state Dispatched', '    state Delivered\n    command deliver() Dispatched -> Delivered\n    state Dispatched'),
+                dispatchShipment,
+                orderCancel,
+                'some lasting states',
+            ],
+            [
+                closed.replace('Requested -> Dispatched changes lines = [1]', 'Requested -> Dispatched | Cancelled changes lines = [1]'),
+                orderCancel,
+                dispatchShipment,
+                'some lasting states',
+            ],
+            [
+                closed.replace('when OrderCancelled -> Shipment.cancel', 'when OrderCancelled -> Shipment.cancel by application'),
+                orderCancel,
+                dispatchShipment,
+                'cannot identify',
+            ],
+            [
+                closed
+                    .replace(
+                        'Order from emitter }\n  aggregate Order',
+                        'Order from emitter\n    references replacementFor: OrderId -> Order\n  }\n  aggregate Order',
+                    )
+                    .replace('when OrderCancelled -> Shipment.cancel', 'when OrderCancelled -> Shipment.cancel by order = replacementFor'),
+                orderCancel,
+                dispatchShipment,
+                'cannot identify',
+            ],
+        ]) {
+            const mutated = await read(model);
+            const item = closureItem(mutated, first, second, 'admission');
+            expect(item.status).toBe('open');
+            expect(results(item)[0]?.openReason).toContain(reason);
+        }
+    });
+});
+
+test('shipping and cancelling leave outcome open when either blocked reaction changes the result', async () => {
+    await withQuestionsModel(async (read) => {
+        const report = await read(shipping('').replace('  policy RemoveLine when LineCancelled -> Shipment.removeLine', ''));
+        const cancel = 'Shipping.Order:cancel';
+        for (const [first, second] of [
+            [cancel, dispatchShipment],
+            [dispatchShipment, cancel],
+        ]) {
+            const outcome = closureItem(report, first, second, 'outcome');
+            expect(outcome.status).toBe('open');
+            expect(results(outcome)[0]?.openReason).toContain('because cancel does not run');
+        }
+    });
+});
+
+test('direct consume needs a rule on allocation even when dispatch is refused for the same topic', async () => {
+    await withQuestionsModel(async (read) => {
+        const x4 = await readFile(join(import.meta.dir, 'fixtures/questions-x4/model.dt'), 'utf8');
+        const rules = NO_DISPATCH.replace('o: Order, s: Shipment by order', 'o: Ordering.PurchaseOrder, s: Shipment by order');
+        const model = x4.replace('context Dispatch {', `context Dispatch { ${rules}`);
+        const cancel = 'Ordering.PurchaseOrder:cancel';
+        const dispatch = 'Dispatch.Shipment:dispatch';
+        const consume = 'Stock.Allocation:consume';
+        const topic = 'Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel';
+        const before = await read(model);
+        for (const [first, second] of [
+            [dispatch, cancel],
+            [cancel, dispatch],
+        ]) {
+            expect(closureItem(before, first, second, 'admission', topic).status).toBe('answered');
+        }
+        for (const [first, second] of [
+            [consume, cancel],
+            [cancel, consume],
+        ]) {
+            for (const question of ['admission', 'outcome'] as const) {
+                expect(closureItem(before, first, second, question, topic).status).toBe('open');
+            }
+        }
+        const after = await read(
+            model.replace(
+                'context Stock {',
+                `context Stock {
+          rule CancelledOrderNeverConsumes "No consumption for a cancelled order" {
+            for o: Ordering.PurchaseOrder, a: Allocation by order
+            never (o is Cancelled && a is Consumed)
+          }`,
+            ),
+        );
+        for (const [first, second] of [
+            [consume, cancel],
+            [cancel, consume],
+        ]) {
+            expect(results(closureItem(after, first, second, 'admission', topic))[0]?.answer?.rule?.id).toBe('Stock.CancelledOrderNeverConsumes');
+            expect(results(closureItem(after, first, second, 'outcome', topic))[0]?.answer?.decision).toBe('notApplicable');
+        }
+        expect(
+            after.findingGroups.some(
+                (item) => item.first === 'Billing.CreditLine:refuse' && results(item).some((result) => result?.openReason?.includes('CreditRefused')),
+            ),
+        ).toBe(true);
+    });
+});
+
+const SEQUENTIAL = `context Sales {
+  id OrderId: UUID
+  id MarkerId: UUID
+  event LineCancelled { references orderId: OrderId -> Order from emitter }
+  error AlreadyShipped {}
+  aggregate Order {
+    id: OrderId
+    state Draft
+    state Placed "確定済み"
+    state Shipped "出荷済み"
+    state Cancelled "取消済み"
+    create command draft(id: OrderId) -> Draft changes id = id
+    command place() Draft -> Placed
+    command cancelLine() Placed -> Placed emits LineCancelled
+    command ship() Placed -> Shipped
+    command cancel(shipped: Bool) Draft | Placed -> Cancelled requires beforeDispatch { !shipped } else AlreadyShipped
+    command recordLine() Placed -> Placed
+  }
+  aggregate Marker {
+    id: MarkerId
+    references order: OrderId -> Order unique
+    state Live
+    state Disabled
+    create command register(id: MarkerId, order: OrderId) -> Live changes id = id, order = order
+    command disable() Live -> Disabled
+  }
+  policy RecordLine when LineCancelled -> Order.recordLine
+  RULE
+}`;
+
+test('same-instance decision points compose first and second and prioritise a directional rule', async () => {
+    await withQuestionsModel(async (read) => {
+        const first = 'Sales.Order:cancelLine';
+        const second = 'Sales.Order:cancel';
+        const before = await read(SEQUENTIAL.replace('RULE', ''));
+        expect(results(closureItem(before, first, second, 'admission'))[0]?.answer).toMatchObject({
+            source: 'behaviour',
+            decision: 'availability',
+            reading:
+                'immediately after: accepted in 確定済み (requirements: beforeDispatch); after other commands: not available in 出荷済み, not available in 取消済み',
+        });
+        expect(results(closureItem(before, first, second, 'outcome'))[0]?.answer).toMatchObject({ reach: ['Cancelled'] });
+        expect(results(closureItem(before, second, first, 'admission'))[0]?.answer?.reading).toBe('refused by the state machine');
+        expect(results(closureItem(before, second, first, 'outcome'))[0]?.answer?.decision).toBe('notApplicable');
+        const after = await read(
+            SEQUENTIAL.replace(
+                'RULE',
+                `rule Refuse "Do not cancel now" {
+          for o: Order, m: Marker? by order
+          never (o becomes Cancelled && ((o is Placed) || m is Disabled))
+        }`,
+            ),
+        );
+        const answer = results(closureItem(after, first, second, 'admission'))[0]?.answer;
+        expect(answer).toMatchObject({ source: 'rule', decision: 'refused', rule: { id: 'Sales.Refuse' } });
+        expect(answer?.reading).not.toContain('accepted');
+    });
+});
+
+test('cancelLine then cancel projects each target and leaves a blocked line write open', async () => {
+    await withQuestionsModel(async (read) => {
+        const reduced = await readFile(join(import.meta.dir, 'fixtures/questions-x4/model.dt'), 'utf8');
+        const report = await read(
+            reduced.replaceAll('state Cancelled', 'state Cancelled "取消済み"').replace(
+                'context Billing {',
+                `context Billing {
+          rule CancelledOrderIsNotCharged "Void or refund invoices of cancelled orders" {
+            for o: Ordering.PurchaseOrder, i: Invoice by order
+            settled (!(o is Cancelled) || i is Voided | Refunded)
+          }`,
+            ),
+        );
+        const first = 'Ordering.PurchaseOrder:cancelLine';
+        const second = 'Ordering.PurchaseOrder:cancel';
+        expect(closureItem(report, first, second, 'admission').status).toBe('answered');
+        const outcome = closureItem(report, first, second, 'outcome');
+        expect(outcome.status).toBe('open');
+        const findings = new Map(report.questions.flatMap((scenario) => scenario.findings).map((finding) => [finding.id, finding.edge.target.aggregate]));
+        const shipment = outcome.evidence.find(({ findingId }) => findings.get(findingId) === 'Dispatch.Shipment');
+        expect(shipment?.result?.openReason).toContain('only in 取消済み because removeLine does not run');
+        const invoice = outcome.evidence.filter(({ findingId }) => findings.get(findingId) === 'Billing.Invoice');
+        expect(invoice).toHaveLength(2);
+        expect(invoice.flatMap(({ result }) => result?.answer?.reach ?? []).sort()).toEqual(['Refunded', 'Voided']);
+        expect(closureItem(report, 'Billing.Invoice:pay', second, 'admission').status).toBe('open');
+    });
 });

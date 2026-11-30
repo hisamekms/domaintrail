@@ -1,9 +1,11 @@
-import { elementOf, policyQuestions, type DomainModel, type PolicyQuestion } from '@domaintrail/modeling';
+import { elementOf, policyQuestions, questionAnswers, type DomainModel, type PolicyQuestion } from '@domaintrail/modeling';
 import { modelFindingGroups, topicFindings, type FindingGroup } from './question-items.js';
 import { bindingChangesText, compareBindings } from './question-bindings.js';
 import { compareQuestions, questionKey, type ReportQuestion, type TouchReason } from './question-baseline.js';
 
-type QuestionModel = Parameters<typeof compareQuestions>[0];
+type QuestionModel = Parameters<typeof compareQuestions>[0] & {
+    diagnostics?: readonly { severity: string; elementId?: string }[];
+};
 export interface QuestionOptions {
     ask?: boolean;
     json?: boolean;
@@ -43,7 +45,7 @@ interface BusinessOrder {
     blocked: Map<string, Set<string>>;
 }
 
-function businessQuestion({ first, second, sameCommand, followUps, blocked }: BusinessOrder, lang: Lang): string {
+function businessQuestion({ first, second, sameCommand, followUps, blocked }: BusinessOrder, lang: Lang, admission = true, askOutcome = true): string {
     const pendingSteps = [...followUps].sort();
     const blockedSteps = [...blocked.keys()].sort();
     const blockers = [...(blocked.get(blockedSteps[0]) ?? [])].sort();
@@ -59,13 +61,17 @@ function businessQuestion({ first, second, sameCommand, followUps, blocked }: Bu
                 : blockedSteps.length
                   ? `${second}の後続処理のうち次のものは実行できないことがあります。`
                   : '';
-        const outcome = pending || failure ? `よい場合、${failure}${pending ? '最終的にどうなっていればよいですか？' : '代わりにどうすべきですか？'}` : '';
-        return [...(pendingList.length ? [opening, pending, ...pendingList] : [opening + pending]), question + outcome, ...blockedList].join(
-            pendingList.length || blockedList.length ? '\n' : '',
-        );
+        const outcome = askOutcome
+            ? `${admission ? 'よい場合、' : '両方が成功した場合、'}${failure}${failure && !pending ? '代わりにどうすべきですか？' : '最終的にどうなっていればよいですか？'}`
+            : '';
+        return [
+            ...(pendingList.length ? [opening, pending, ...pendingList] : [opening + pending]),
+            (admission ? question : '') + outcome,
+            ...(askOutcome ? blockedList : []),
+        ].join(pendingList.length || blockedList.length ? '\n' : '');
     }
     const opening = sameCommand ? `Suppose two ${first} actions happen at once.` : `Suppose ${first} has already been done.`;
-    const question = sameCommand ? 'Should both be allowed?' : `Should ${second} still be allowed then?`;
+    const question = sameCommand ? 'Should both be allowed?' : askOutcome ? `Should ${second} still be allowed then?` : `May ${second} succeed after ${first}?`;
     const pending = pendingSteps.length
         ? pendingList.length
             ? `These follow-up steps for ${first} have yet to finish:`
@@ -77,13 +83,17 @@ function businessQuestion({ first, second, sameCommand, followUps, blocked }: Bu
             : blockedSteps.length
               ? `these follow-up steps for ${second} may fail.`
               : '';
-    const outcome = failure
-        ? ` If so, ${failure} ${pending ? 'What should the final outcome be?' : 'What should happen instead?'}`
-        : pending
-          ? ' If so, what should the final outcome be?'
-          : '';
+    const outcome = !askOutcome
+        ? ''
+        : !admission
+          ? ` If both actions succeed, ${failure ? failure + ' ' : ''}what should the final outcome be?`
+          : failure
+            ? ` If so, ${failure} ${pending ? 'What should the final outcome be?' : 'What should happen instead?'}`
+            : pending
+              ? ' If so, what should the final outcome be?'
+              : '';
     const lead = pendingList.length ? [opening, pending, ...pendingList] : [pending ? `${opening} ${pending}` : opening];
-    return [...lead, question + outcome, ...blockedList].join(pendingList.length || blockedList.length ? '\n' : ' ');
+    return [...lead, (admission ? question : '') + outcome, ...(askOutcome ? blockedList : [])].join(pendingList.length || blockedList.length ? '\n' : ' ');
 }
 
 function describeOrder(
@@ -243,13 +253,22 @@ export function questionReport(current: QuestionModel, options: QuestionOptions,
             }),
     );
     const topics = groupTopics(questions);
-    const allGroups = [...(comparison?.currentItems ?? modelFindingGroups(all)).values()];
+    const invalid = new Set(current.diagnostics?.flatMap(({ severity, elementId }) => (severity === 'error' && elementId ? [elementId] : [])));
+    const coverage = questionAnswers(current.model, current.sourceModel, invalid);
+    const allGroups = [...modelFindingGroups(all, coverage).values()];
     const groups = allGroups.filter(({ topic }) => !selected || selected.has(topic));
-    const persistent = allGroups.filter(({ id }) => comparison && !comparison.affectedItems.has(id));
+    const persistent = allGroups.filter(({ id, status }) => comparison && status === 'open' && !comparison.affectedItems.has(id));
+    const topicResults = topics.map(({ topic, findings }) => {
+        const items = groups.filter((group) => group.topic === topic.id);
+        const openItems = items.filter(({ status }) => status === 'open').length;
+        return { topic: topic.id, label: topic.label, openItems, answeredItems: items.length - openItems, scenarios: findings.length };
+    });
     return {
         questions: topics.flatMap(({ findings }) => findings),
         findingGroups: groups,
         totals: { topics: topics.length, scenarios: inScope.length, items: groups.length },
+        topicResults,
+        unmatchedRules: coverage.unmatched(),
         ...(baseline &&
             comparison &&
             options.base !== undefined && {
@@ -276,32 +295,44 @@ function referencedFindings(questions: PolicyQuestion[], items: FindingGroup[]) 
     return questions.flatMap(({ findings }) => findings.filter(({ id }) => ids.has(id)));
 }
 
-function topicQuestions(model: DomainModel, findings: Scenario[], lang: Lang): string[] {
-    const byOrder = new Map<string, BusinessOrder>();
+function topicQuestions(model: DomainModel, findings: Scenario[], items: FindingGroup[], lang: Lang): string[] {
+    const byOrder = new Map<string, { wording: BusinessOrder; admission: boolean; outcome: boolean }>();
+    const allOpen = items.every(({ evidence }) => evidence.every(({ result }) => !result?.answer));
+    const open = items.filter(({ status }) => status === 'open');
     for (const finding of findings) {
-        const { competing, emitting } = finding.initiators;
-        const emitterName = emitting ? commandName(emitting) : finding.event;
-        const competingName = commandName(competing);
-        for (const order of orders) {
-            const first = order === 'competingFirst' ? competingName : emitterName;
-            const key = emitterName === competingName ? order : first;
-            const next = describeOrder(model, finding, finding.initiators, order, lang);
-            const existing = byOrder.get(key);
-            if (existing) {
-                for (const reaction of next.followUps) existing.followUps.add(reaction);
-                for (const [reaction, blockers] of next.blocked) {
-                    const merged = existing.blocked.get(reaction) ?? new Set<string>();
-                    for (const blocker of blockers) merged.add(blocker);
-                    existing.blocked.set(reaction, merged);
+        for (const evidence of finding.findings) {
+            for (const path of allOpen ? evidence.paths.slice(0, 1) : evidence.paths) {
+                for (const order of orders) {
+                    const pathFirst = order === 'competingFirst';
+                    const matching = open.filter((item) =>
+                        item.evidence.some(
+                            ({ findingId, pathId, order: direction, result }) =>
+                                findingId === evidence.id && pathId === path.id && direction === (pathFirst ? 'pathFirst' : 'emitterFirst') && !result?.answer,
+                        ),
+                    );
+                    if (!matching.length) continue;
+                    const { emitting } = finding.initiators;
+                    const emitterName = emitting ? commandName(emitting) : finding.event;
+                    const competingName = commandName(path.initiator);
+                    const first = pathFirst ? competingName : emitterName;
+                    const second = pathFirst ? emitterName : competingName;
+                    const key = JSON.stringify([first, second, ...(first === second ? [order] : [])]);
+                    const next = describeOrder(model, finding, { competing: path.initiator, emitting }, order, lang);
+                    const row = byOrder.get(key) ?? { wording: next, admission: false, outcome: false };
+                    row.admission ||= matching.some(({ question }) => question === 'admission');
+                    row.outcome ||= matching.some(({ question }) => question === 'outcome');
+                    for (const reaction of next.followUps) row.wording.followUps.add(reaction);
+                    for (const [reaction, blockers] of next.blocked) {
+                        const merged = row.wording.blocked.get(reaction) ?? new Set<string>();
+                        for (const blocker of blockers) merged.add(blocker);
+                        row.wording.blocked.set(reaction, merged);
+                    }
+                    byOrder.set(key, row);
                 }
-            } else {
-                byOrder.set(key, next);
             }
         }
     }
-    // Match the topic heading's qualified-name order. For a repeated command,
-    // ask about the competing action first.
-    return [...byOrder].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, order]) => businessQuestion(order, lang));
+    return [...byOrder].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, row]) => businessQuestion(row.wording, lang, row.admission, row.outcome));
 }
 
 function pathNotes(model: DomainModel, scenarios: Scenario[], lang: Lang): string[] {
@@ -342,13 +373,55 @@ function scopedSections<T extends { topic: Scenario['topic'] }>(items: T[], rend
 
 export function questionSheet(model: DomainModel, report: ReturnType<typeof questionReport>, lang: Lang = 'en') {
     return {
-        items: groupTopics(report.questions).map(({ topic, findings }) => ({
-            topic,
-            questions: topicQuestions(model, findings, lang),
-            paths: pathNotes(model, findings, lang),
-        })),
+        items: groupTopics(report.questions)
+            .filter(({ topic }) => report.topicResults.some((result) => result.topic === topic.id && result.openItems))
+            .map(({ topic, findings }) => {
+                const groups = report.findingGroups.filter((item) => item.topic === topic.id);
+                const details = missingBindings(model, findings, groups, lang).details;
+                return {
+                    topic,
+                    questions: topicQuestions(model, findings, groups, lang),
+                    paths: pathNotes(model, findings, lang),
+                    ...(details.length && { details }),
+                };
+            }),
         ...(report.base !== undefined && { base: report.base, bindingChanges: report.bindingChanges, persistent: itemCounts(report.persistent) }),
     };
+}
+
+function missingBindings(model: DomainModel, scenarios: Scenario[], groups: FindingGroup[], lang: Lang) {
+    const openPaths = new Set(
+        groups.flatMap(({ evidence }) => evidence.flatMap(({ findingId, pathId, result }) => (result?.answer ? [] : [`${findingId}/${pathId}`]))),
+    );
+    const bindingPaths = new Set<string>();
+    const details = new Set<string>();
+    for (const { findings } of scenarios) {
+        for (const { id, edge, paths } of findings) {
+            for (const path of paths) {
+                const relation = path.targetRelation;
+                const key = `${id}/${path.id}`;
+                if (relation.kind === 'sameInstance' || !openPaths.has(key)) continue;
+                bindingPaths.add(key);
+                const subject = wording(elementOf(model, edge.target.aggregate), localName(edge.target.aggregate), lang);
+                if (relation.kind === 'possiblyDifferent') {
+                    const root = wording(elementOf(model, relation.root), localName(relation.root), lang);
+                    details.add(
+                        lang === 'ja'
+                            ? `同じ${root}でも、後続処理は別々の${subject}に対して行われることがあります。`
+                            : `The follow-up actions can affect different ${subject} records for the same ${root}.`,
+                    );
+                    continue;
+                }
+                const event = wording(elementOf(model, edge.event), localName(edge.event), lang);
+                details.add(
+                    lang === 'ja'
+                        ? `${event}がどの${subject}に関する出来事か、現在のモデルでは特定できません。`
+                        : `The model cannot tell which ${subject} the event ${event} concerns.`,
+                );
+            }
+        }
+    }
+    return { bindingPaths, details: [...details] };
 }
 
 function markdownQuestion(question: string, indent: string, marker: string): string[] {
@@ -410,7 +483,7 @@ export function sheetText(
     { base, lang = 'en' }: QuestionOptions,
 ): string[] {
     const numbers = new Map(items.map(({ topic }, index) => [topic.id, index + 1]));
-    const render = ({ topic, questions, paths }: (typeof items)[number]) => {
+    const render = ({ topic, questions, paths, details }: (typeof items)[number]) => {
         const number = `${numbers.get(topic.id)}. `;
         const indent = ' '.repeat(number.length);
         return [
@@ -418,15 +491,27 @@ export function sheetText(
             ...sheetChanges(model, topic, lang).map((change) => `${indent}- ${change}`),
             ...questions.flatMap((question) => markdownQuestion(question, indent, '- ')),
             ...paths.map((path) => `${indent}- ${path}`),
+            ...(details ?? []).flatMap((detail) => markdownQuestion(detail, indent, '- ')),
             ...(topic.related ?? []).flatMap((id) => {
                 const related = numbers.get(id);
-                return related === undefined ? [] : [`${indent}- ${lang === 'ja' ? '関連' : 'Related topic'} ${related}`];
+                return related === undefined
+                    ? []
+                    : [
+                          `${indent}- ${lang === 'ja' ? '関連' : 'Related topic'} ${related}${lang === 'ja' ? '（同じ事例を扱うトピック）' : ' (covers the same scenario)'}`,
+                      ];
             }),
         ];
     };
     const lines = base === undefined ? (items.length ? items.flatMap((item) => [...render(item), '']) : [noTopics(lang)]) : scopedSections(items, render, lang);
     if (lines.at(-1) === '') lines.pop();
-    return [...lines, ...bindingChangesText(bindingChanges), ...persistentText(persistent, lang)];
+    const bindings = bindingChanges?.length
+        ? [
+              lang === 'ja'
+                  ? `どの対象に後続処理を行うかに関する設定が${bindingChanges.length}件変わりました。`
+                  : `Binding changes affected how follow-up actions find their targets (${bindingChanges.length} changes).`,
+          ]
+        : [];
+    return [...lines, ...bindings, ...persistentText(persistent, lang)];
 }
 
 function goneText({ question }: { question: Scenario }): string {
@@ -449,36 +534,102 @@ function findingText(question: Scenario, lang: Lang): string[] {
     ];
 }
 
+function evidenceText(groups: FindingGroup[], bindingPaths: ReadonlySet<string>): string[] {
+    return groups.flatMap(({ first, second, question, status, evidence }) => {
+        const entries = new Set<string>();
+        const rules = new Map<string, { heading: string; details: Set<string> }>();
+        for (const { result, findingId, pathId } of evidence) {
+            const answer = result?.answer;
+            if (answer) {
+                entries.add(
+                    `${answer.rule ? `${answer.rule.id} “${answer.rule.label}” — ` : ''}${answer.reading} (${answer.assurance}${answer.witness ? `, ${answer.witness}` : ''})`,
+                );
+            }
+            const related = result?.relatedRules ?? [];
+            if (result?.openReason && !bindingPaths.has(`${findingId}/${pathId}`)) {
+                const repeated = new Set(
+                    related.filter(({ kind }) => kind === 'partial').map(({ id, reading, detail }) => `${reading} (rule ${id}); ${detail}.`),
+                );
+                const reason = result.openReason
+                    .split('\n')
+                    .filter((line) => !repeated.has(line))
+                    .join('\n');
+                if (reason) entries.add(reason);
+            }
+            for (const { id, label, reading, detail } of related) {
+                const rule = rules.get(id) ?? { heading: `Related rule ${id} “${label}” — ${reading}`, details: new Set() };
+                rule.details.add(detail);
+                rules.set(id, rule);
+            }
+        }
+        for (const { heading, details } of rules.values()) {
+            entries.add(`${heading} (${[...details].join('. ')})${status === 'open' ? '; question open' : ''}`);
+        }
+        return entries.size
+            ? [`  ${first} → ${second} · ${question} · ${status}`, ...[...entries].flatMap((entry) => entry.split('\n').map((line) => `    ${line}`))]
+            : [];
+    });
+}
+
 export function questionText(
     model: DomainModel,
-    { questions, totals, base, gone, topicChanges, bindingChanges, removedItems, persistent }: ReturnType<typeof questionReport>,
+    {
+        questions,
+        totals,
+        topicResults,
+        findingGroups,
+        unmatchedRules,
+        base,
+        gone,
+        topicChanges,
+        bindingChanges,
+        removedItems,
+        persistent,
+    }: ReturnType<typeof questionReport>,
     options: QuestionOptions,
 ): string[] {
     const lines: string[] = [];
     if (base !== undefined) lines.push(`State-transition conflicts against base ${base}:`, '');
     const lang = options.lang ?? 'en';
-    const topics = groupTopics(questions);
+    const open = topicResults.filter(({ openItems }) => openItems);
+    const closed = topicResults.filter(({ openItems }) => !openItems);
+    const topics = groupTopics(questions).filter(({ topic }) => open.some((result) => result.topic === topic.id));
     const render = ({ topic, findings }: (typeof topics)[number]) => {
         const affected = affectedText(topic, lang);
+        const groups = findingGroups.filter((item) => item.topic === topic.id);
+        const { details, bindingPaths } = missingBindings(model, findings, groups, lang);
         return [
             `${topic.label} [${topic.id}]`,
             ...(affected ? [`  ${affected}`] : []),
             ...(topic.related ?? []).map((id) => `  related: ${id}`),
-            ...topicQuestions(model, findings, lang).flatMap((question, index) => markdownQuestion(question, '  ', `${index + 1}. `)),
+            ...topicQuestions(model, findings, groups, lang).flatMap((question, index) => markdownQuestion(question, '  ', `${index + 1}. `)),
             ...pathNotes(model, findings, lang).map((note) => `  ${note}`),
+            ...details.map((detail) => `  ${detail}`),
             '  findings:',
             ...findings.flatMap((finding) => findingText(finding, lang)),
+            ...evidenceText(groups, bindingPaths),
         ];
     };
     lines.push(...(base === undefined ? topics.flatMap(render) : scopedSections(topics, render, lang)));
+    if (!totals.topics && base === undefined) lines.push('No finding detected.');
+    if (closed.length) {
+        lines.push(
+            '',
+            '## Answered topics',
+            ...closed.map(({ topic, label, answeredItems }) => `- ${label} [${topic}] · ${answeredItems} answered items (stated, not tested)`),
+        );
+    }
+    if (unmatchedRules.length) {
+        lines.push('', '## Rules with no matching finding', ...unmatchedRules.map(({ id, label, reading }) => `- ${id} “${label}” — ${reading}`));
+    }
     for (const { from, to } of topicChanges ?? []) lines.push(`Topic ID changed: ${from} → ${to}`);
     for (const item of gone ?? []) lines.push(goneText(item));
     lines.push(...bindingChangesText(bindingChanges));
     lines.push(...countSection(lang === 'ja' ? '解消された項目' : 'Removed open items', itemCounts(removedItems), lang));
     lines.push(...persistentText(itemCounts(persistent), lang));
     lines.push(
-        `${totals.topics} ${totals.topics === 1 ? 'topic' : 'topics'}, ` +
-            `${totals.scenarios} ${totals.scenarios === 1 ? 'scenario' : 'scenarios'}, ${totals.items} open items. State-transition conflicts only. See \`dt guide questions\`.`,
+        `${open.length} ${open.length === 1 ? 'topic' : 'topics'}${closed.length ? ` open, ${closed.length} closed` : ''}, ` +
+            `${totals.scenarios} ${totals.scenarios === 1 ? 'scenario' : 'scenarios'}, ${open.reduce((sum, row) => sum + row.openItems, 0)} open items. State-transition conflicts only. See \`dt guide questions\`.`,
     );
     return lines;
 }
