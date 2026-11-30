@@ -33,6 +33,7 @@ import {
     contextNames,
     elementOf,
     elementsIn,
+    emitApplies,
     isTemporal,
     kindCase,
     kindOf,
@@ -1100,21 +1101,23 @@ function ensuresBranches(agg: AggregateModel, c: CommandModel): EnsuresBranch[] 
 }
 
 /** Whether `ensures` below emits a check for this command. Keep test generation tied to the emitter's branches. */
-export function hasEnsuresCheck(agg: AggregateModel, c: CommandModel): boolean {
-    return ensuresBranches(agg, c).some(({ outcome, from, to, kind }) => {
+export function hasEnsuresCheck(model: DomainModel, agg: AggregateModel, c: CommandModel): boolean {
+    return ensuresBranches(agg, c).some((branch) => {
+        const { outcome, from, to, kind } = branch;
         const { set, carried } = outcomeFields(agg, c, from, to, outcome, kind);
         return (
             outcome.assignments.some((a) => [...set, ...carried].some((f) => f.name === a.field)) ||
             carried.length > 0 ||
             set.some((f) => f.cardinality === 'optional' && !outcome.changes.includes(f.name)) ||
             !!outcome.ensures ||
-            kind !== undefined
+            kind !== undefined ||
+            emitterChecks(model, agg, branch).length > 0
         );
     });
 }
 
 /** The stable IDs the generated postcondition checker can emit for this command. */
-export function postconditionIds(agg: AggregateModel, c: CommandModel): string[] {
+export function postconditionIds(model: DomainModel, agg: AggregateModel, c: CommandModel): string[] {
     const ids = new Set<string>();
     for (const branch of ensuresBranches(agg, c)) {
         const { set, carried } = outcomeFields(agg, c, branch.from, branch.to, branch.outcome, branch.kind);
@@ -1128,12 +1131,13 @@ export function postconditionIds(agg: AggregateModel, c: CommandModel): string[]
         }
         if (branch.outcome.ensures) ids.add(ensuresId(branch.contractId));
         if (branch.kind !== undefined) ids.add(c.factory ? changeId(branch.contractId, KIND_TAG) : unchangedId(branch.outcomeId, KIND_TAG));
+        for (const check of emitterChecks(model, agg, branch)) ids.add(check.id);
     }
     return [...ids];
 }
 
 /** The postcondition IDs checked for one generated outcome branch, grouped by outcome and kind. */
-export function postconditionIdsByOutcome(agg: AggregateModel, c: CommandModel): Map<string, string[]> {
+export function postconditionIdsByOutcome(model: DomainModel, agg: AggregateModel, c: CommandModel): Map<string, string[]> {
     const ids = new Map<string, Set<string>>();
     const keyOf = (branch: EnsuresBranch): string => `${branch.kind ?? ''}\0${branch.outcome.name}\0${branch.to ?? ''}`;
     for (const branch of ensuresBranches(agg, c)) {
@@ -1150,9 +1154,39 @@ export function postconditionIdsByOutcome(agg: AggregateModel, c: CommandModel):
         }
         if (branch.outcome.ensures) outcomeIds.add(ensuresId(branch.contractId));
         if (branch.kind !== undefined) outcomeIds.add(c.factory ? changeId(branch.contractId, KIND_TAG) : unchangedId(branch.outcomeId, KIND_TAG));
+        for (const check of emitterChecks(model, agg, branch)) outcomeIds.add(check.id);
         ids.set(key, outcomeIds);
     }
     return new Map([...ids].map(([key, values]) => [key, [...values]]));
+}
+
+/** The emitter roles in the events this generated outcome can actually return. M039 resolves their source. */
+function emitterChecks(model: DomainModel, agg: AggregateModel, branch: EnsuresBranch) {
+    return branch.outcome.emits
+        .filter((emit) => emitApplies(emit, branch.from, branch.to))
+        .flatMap((emit) => {
+            const event = elementOf(model, emit.event);
+            if (event?.kind !== 'event') return [];
+            return event.fields.flatMap((field) => {
+                const role = field.eventRole;
+                if (!role?.fromEmitter) return [];
+                const source =
+                    role.emitterReference ??
+                    (field.target === String(agg.id)
+                        ? 'id'
+                        : agg.fields.find(
+                              (ref) =>
+                                  ref.kind === 'references' &&
+                                  ref.target === field.target &&
+                                  ref.type.kind === 'ref' &&
+                                  field.type.kind === 'ref' &&
+                                  ref.type.ref === field.type.ref &&
+                                  (ref.cardinality === 'one' || ref.cardinality === 'optional'),
+                          )?.name);
+                if (!source) throw new Error(`Unresolved emitter reference for ${event.id}.${field.name} on ${agg.id}`);
+                return [{ emit, field, source, id: `${branch.outcomeId}:emitter:${event.id}.${field.name}` }];
+            });
+        });
 }
 
 /**
@@ -1370,6 +1404,7 @@ export class CheckWriter {
         const names = args.map((a) => a.name);
         const ids = new Set<string>();
         const body: string[] = [];
+        let checksEmitter = false;
         for (const b of ensuresBranches(agg, c)) {
             const o = b.outcome;
             const after = `${value}.${b.key}.aggregate`;
@@ -1430,6 +1465,33 @@ export class CheckWriter {
                     }
                     entries.push(`if (${compiled}) ${violation(ensuresId(b.contractId), 'ensures', source)}`);
                 }
+            const payloads = new Map<string, string>();
+            for (const { emit, field, source, id } of emitterChecks(model, agg, b)) {
+                checksEmitter = true;
+                let payload = payloads.get(emit.event);
+                if (payload === undefined) {
+                    payload = `$payload${payloads.size + 1}`;
+                    payloads.set(emit.event, payload);
+                    const events = `${value}.${b.key}.events`;
+                    const key = quote(emit.event);
+                    const access = `${events}[${key}]`;
+                    entries.push(`const ${payload} = ${agg.kinds.length ? `${key} in ${events} ? ${access} : undefined` : access};`);
+                }
+                const expected = `${c.factory ? after : subject}.${source}`;
+                // Different kinds can share an outcome name while emitting different events or multiplicities.
+                const singleton = emit.upper === 1 && !agg.kinds.length;
+                const actual = `${singleton ? payload : '$event'}.${field.name}`;
+                const comparison = compiler.differs(fieldTy(model, field), actual, expected);
+                const mismatch = `${actual} === undefined || ${expected} === undefined || ${comparison}`;
+                const differs = singleton
+                    ? `${payload} !== undefined && (${mismatch})`
+                    : agg.kinds.length
+                      ? `eventList({ payload: ${payload} }).some(($event) => ${mismatch})`
+                      : `${payload}?.some(($event) => ${mismatch})`;
+                entries.push(
+                    `if (${differs}) ${violation(id, 'events', `emitted ${emit.event}.${field.name} must equal ${c.factory ? 'after' : 'before'}.${source}`, field.name)}`,
+                );
+            }
             // the outcome `value` holds, from this source state (and kind): narrowed for TypeScript without assertions
             const guards = [
                 `'${b.key}' in ${value}`,
@@ -1452,6 +1514,7 @@ export class CheckWriter {
             ...this.env.jsdoc(
                 [
                     `The first postcondition of ${agg.name}.${c.name} that its success value violates (its \`changes\`, the fields it leaves unchanged, then its \`ensures\`); \`undefined\` when all hold.`,
+                    ...(checksEmitter ? ['Also checks each emitted payload for roles declared with `from emitter`.'] : []),
                     `The generated bound command constructor runs this check automatically after the handler and choice check.`,
                 ],
                 c.location,

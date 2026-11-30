@@ -1671,7 +1671,8 @@ context Billing {
 An event declares its instance keys once. `references orderId: OrderId -> Order` says the field holds an order ID.
 Add `from emitter` if the field carries the emitting order's own ID or the emitter's one single-valued reference
 to that order. Use `from emitter.order` to name the reference explicitly. On creation this role reads the new
-record. On other commands it reads the pre-commit record. A non-create outcome that writes the referenced field
+record. On other commands it reads the pre-commit record. The generated decision checks each actual emitted payload
+against that record. A non-create outcome that writes the referenced field
 while emitting the event must omit `from emitter` on that role (M039).
 
 A route pairs an event role with the target's `id` or a common single-valued reference to the same aggregate.
@@ -1690,13 +1691,13 @@ a parameter, as in `changes order = order`. The binding supplies the new instanc
 up an existing instance. `by id` and `all` are invalid for creation (M040).
 
 `dt show <Policy>` displays the binding and the selected event field. A route through a role such as
-`replacementFor` can identify a different order from the one that emitted the event. These declarations are
-checked statically in this release. The application implements the correlation and enumerates all matches for fan-out.
+`replacementFor` can identify a different order from the one that emitted the event. The generated handler's
+JSDoc gives the resolved binding and the contract it follows.
 
 For each policy, `dt generate ts` writes the type of its **handler**, from the event to what the application needs to
 run the command, the command's **input**: its parameters by name, after the ID of the aggregate to run it on (named
-like the aggregate) unless it is a `create command`. An input is written once per command, also when several policies
-run it.
+like the aggregate) unless it is a `create command`. A `by ref all` handler returns `Promise<readonly Input[]>`
+with one input per matching target. An input type is written once per command, also when several policies run it.
 
 ```ts
 /**
@@ -1732,6 +1733,22 @@ whatever mechanism.
   of that context require them (`contract({ …, policies })`; a missing handler is a compile error). They feed each
   handler generated events and check that it resolves to an input the command accepts (see
   [Generated tests](#generated-tests)).
+
+When generating contract tests for required handlers that look up existing targets, pass the test lookups as `correlations` in
+`contract({ …, policies, correlations })`. The generated `<Context>Correlations` interface defines methods such as
+`shipmentsByOrder(key)`. Each method returns all matching IDs, including for `by id` and `unique` references.
+For a to-one route, make the test lookup return exactly one match for every key the test generates, such as
+`async (k) => [k]` for `by id`. The test fails on zero or multiple matches or when the handler returns a different ID.
+A fan-out test compares the returned target IDs against all matches, regardless of order, and requires exactly one
+input per target. Without required policy contract tests, the generated fan-out handler JSDoc says “Fan-out not verified.”
+
+At runtime, an empty lookup result means there is no target. A to-one handler that cannot compute a command input
+rejects its promise, and the application decides how to handle delivery. A fan-out handler returns an empty array
+when there are no matches.
+
+For a factory binding, the required policy test checks that the handler passes the event's selected field as
+every parameter that can supply the bound reference. The generated decision checks the stored reference against
+the parameter assigned in the selected creation outcome. The factory needs no correlation lookup.
 
 ```ts
 // examples/shop/src/app/policies.ts
@@ -2574,8 +2591,8 @@ With `generate.ts.tests` in the config, `dt generate ts` also writes **contract 
 | T3 | after a successful command, the aggregate holds the invariants of its state (the aggregate's and the state's) |
 | T4 | events whose bounds the types do not express (`X[2..5]`) are emitted that many times |
 | T5 | purity: the same input twice gives deep-equal results, and the input is not changed |
-| T6 | with `required` policies: for every event, the handler of a policy resolves to an input the command accepts — every argument present unless optional, of its type (the fields of value objects and entities in turn), holding the invariants of its type, a list within its multiplicity |
-| T7 | after every successful command, its generated postcondition check verifies each `changes x = …`, each field the outcome keeps unchanged, and each `ensures` clause |
+| T6 | with `required` policies: for every event, each handler input has the expected fields, types, invariants and multiplicities. Bound policies also check target IDs or factory parameters against the selected event role |
+| T7 | after every successful command, its generated postcondition check verifies each `changes x = …`, each field the outcome keeps unchanged, each `ensures` clause, and each emitted `from emitter` role |
 
 T7 calls the command's generated `check<Stem>Ensures` with the original aggregate and params and the success value. A
 violation reports the outcome, postcondition kind and field, source text, input, and returned value. Commands without a
@@ -4304,9 +4321,9 @@ storming](#diagnostics-of-a-storming).
 | M030 | the kinds of an aggregate (ADR 0037): a common command has its behaviour in itself or in an `on` case of every kind, never both; an `on` case names a common command that is not a factory; the create commands are the kinds', one per kind; no field is named `kind`; with states, commands name their outcomes; no field of an aggregate and no parameter of its commands is named `this` or `emitted` |
 | M031 | (warning) kinds that declare nothing (a readonly enum field); `on` cases of a common command that are alike in every kind (a common behaviour); a field every kind declares with the same type (a common field); a state no kind reaches; optional fields an aggregate without kinds requires only for some values of an enum field (the fields of kinds) |
 | M032 | a function's body has its declared type; a call names a function of its context or of a shared context, with arguments of the parameters' types (for an aggregate parameter, that aggregate itself: `this`, `before`, `after` or such a parameter); an aggregate parameter is one aggregate of the function's context, and no function returns an aggregate; no function calls itself, directly or through others |
-| M038 | `unique` requires a single-valued reference to an aggregate, with optional references allowed. It warns when the reference cannot be a route because it is outside the common fields of an aggregate |
-| M039 | an event role holds one ID of the named aggregate. Each emitter supplies its own ID or the selected single-valued reference. A non-create outcome cannot write that reference while emitting the role. Create commands may assign it while emitting the role |
-| M040 | select a valid policy route, disambiguate multiple routes or roles, use `all` through a non-unique reference on a non-create command, and assign a bound factory reference from a parameter on every creation outcome. Using `all` through a unique reference warns because at most one instance can match. Unpinned application-selected policies get editor hints and guidance in `dt show <policy>` |
+| M038 | `unique` requires a single-valued reference to an aggregate, with optional references allowed. It warns when the reference cannot be a route because it is outside the common fields of an aggregate. Required policy contract tests report multiple matches on a unique route |
+| M039 | an event role holds one ID of the named aggregate. Each emitter supplies its own ID or the selected single-valued reference. A non-create outcome cannot write that reference while emitting the role. Create commands may assign it while emitting the role. The generated decision checks the actual payload for `from emitter` |
+| M040 | select a valid policy route, disambiguate multiple routes or roles, use `all` through a non-unique reference on a non-create command, and assign a bound factory reference from a parameter on every creation outcome. Using `all` through a unique reference warns because at most one instance can match. Unpinned application-selected policies get editor hints and guidance in `dt show <policy>`. Required policy contract tests check the resolved binding |
 | M041 | give a cross-aggregate rule a label, at least two distinct participants, an owning context and a required root. Join other participants through a single-valued reference to the root. Optional participants require a unique reference |
 | M042 | use a well-typed Bool rule expression and visible participants, fields and functions. Use at most one step atom, as a top-level conjunct of `never`. Keep join references stable on non-create commits |
 | M043 | give the rule a nonconstant condition that reads every participant, except a root used only for joining. The check leaves data terms unknown and evaluates up to 4096 bindings or step pairs |

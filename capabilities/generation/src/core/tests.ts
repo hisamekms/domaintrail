@@ -27,6 +27,7 @@ import {
     validStatesFor,
 } from '@domaintrail/modeling';
 import { hasEnsuresCheck, postconditionIds, postconditionIdsByOutcome, type DomainPrimitive } from './checks.js';
+import { correlationLookups, factoryParameterNames, type CorrelationLookup } from './correlations.js';
 import {
     aggregateInvariants,
     checkName,
@@ -56,6 +57,7 @@ import {
     makeTypeName,
     pairTypeName,
     policyHandlersName,
+    correlationsName,
     stateTypeName,
 } from './naming.js';
 import { emittedModule, type ModuleChunk } from './export-metadata.js';
@@ -667,7 +669,7 @@ class TestsEmitter {
             `...testing.commandCases({`,
             `    name: '${agg.name}.${c.name}',`,
             `    run: impl.${agg.name}.${c.name},`,
-            ...(hasEnsuresCheck(agg, c) ? [`    ensures: ${this.ctx}.${ensuresName(t)},`] : []),
+            ...(hasEnsuresCheck(this.model, agg, c) ? [`    ensures: ${this.ctx}.${ensuresName(t)},`] : []),
             `    input: () => ${input},`,
             `    examples: options.examples?.${agg.name}?.commands?.${c.name} ?? [],`,
             `    factory: ${c.factory},`,
@@ -732,7 +734,7 @@ class TestsEmitter {
             `...testing.commandCases({`,
             `    name: '${agg.name}.${c.name}',`,
             `    run: impl.${agg.name}.${c.name},`,
-            ...(hasEnsuresCheck(agg, c) ? [`    ensures: ${this.ctx}.${ensuresName(t)},`] : []),
+            ...(hasEnsuresCheck(this.model, agg, c) ? [`    ensures: ${this.ctx}.${ensuresName(t)},`] : []),
             `    input: () => ${input},`,
             `    examples: options.examples?.${agg.name}?.commands?.${c.name} ?? [],`,
             `    factory: ${c.factory},`,
@@ -802,14 +804,26 @@ class TestsEmitter {
     }
 
     /** The case of a required policy: every event resolves to an input that the command accepts. */
-    private policyCase(p: PolicyElement): string {
-        const { event, aggregate, command } = p.policy;
+    private policyCase(p: PolicyElement, lookup: CorrelationLookup | undefined): string {
+        const { event, aggregate, command, binding } = p.policy;
         const target = elementOf(this.model, aggregate);
         const agg = target?.kind === 'aggregate' ? target : undefined;
         const c = agg?.commands.find((x) => x.name === command);
         const id = agg?.fields.find((f) => f.name === 'id');
         const fields = [...(agg && c && !c.factory && id ? [{ ...id, name: aggregateParamName(agg) }] : []), ...(c?.params ?? [])];
         const simple = (q: string): string => (q.startsWith(`${this.ctx}.`) ? q.slice(this.ctx.length + 1) : q);
+        const route = binding.route;
+        const identity = elementOf(this.model, lookup ? aggregate : (route?.aggregate ?? ''));
+        const identityType = identity?.kind === 'aggregate' && identity.fields.find((field) => field.name === 'id')?.type;
+        const idDecl = identityType && identityType.kind === 'ref' ? elementOf(this.model, identityType.ref) : undefined;
+        const valueKey = idDecl?.kind === 'id' && idDecl.base === 'Decimal' ? ', valueKey: decimalKey' : '';
+        const correlation =
+            route &&
+            (lookup
+                ? `{ kind: 'lookup', eventField: ${quote(route.eventField)}, targetId: ${quote(aggregateParamName(agg!))}, toOne: ${lookup.toOne}, fanOut: ${binding.status === 'fanOut'}, matches: (key) => impl.correlations.${lookup.name}(key)${valueKey} }`
+                : binding.status === 'factory'
+                  ? `{ kind: 'factory', eventField: ${quote(route.eventField)}, parameters: [${factoryParameterNames(binding).map(quote).join(', ')}]${valueKey} }`
+                  : undefined);
         return [
             `...testing.policyCases({`,
             `    name: '${p.name}',`,
@@ -817,6 +831,7 @@ class TestsEmitter {
             `    handler: impl.policies.${p.name},`,
             `    event: () => ${this.arb(event)},`,
             `    input: [${fields.map((f) => this.inputField(f)).join(', ')}],`,
+            ...(correlation ? [`    correlation: ${correlation},`] : []),
             `}, options),`,
         ].join('\n');
     }
@@ -878,8 +893,8 @@ class TestsEmitter {
             const sourceStates = [...new Set(commandOutcomes.flatMap((outcome) => outcome.from))];
             const requirementIds = requirements.map(({ requirement }) => `${agg.id}:${c.name}:requires:${requirement.name}`);
             const choiceIds = !c.legacy && uniqueOutcomes.length ? [c.name] : [];
-            const ensuresIds = postconditionIds(agg, c);
-            const outcomeEnsuresIds = postconditionIdsByOutcome(agg, c);
+            const ensuresIds = postconditionIds(this.model, agg, c);
+            const outcomeEnsuresIds = postconditionIdsByOutcome(this.model, agg, c);
             const metadata = `kind: '${c.factory ? 'create' : 'transition'}', sourceStates: [${sourceStates.map(quote).join(', ')}], outcomes: [${uniqueOutcomes
                 .map((outcome) => {
                     const from = [
@@ -948,6 +963,7 @@ class TestsEmitter {
         const primitives = this.els.filter((e) => e.kind === 'id' || e.kind === 'primitive');
         const aggregates = this.els.filter((e): e is AggregateModel => e.kind === 'aggregate' && e.commands.length > 0);
         const policies = this.policiesRequired ? this.els.filter((e): e is PolicyElement => e.kind === 'policy') : [];
+        const lookups = this.policiesRequired ? correlationLookups(this.model, ctx) : new Map<string, CorrelationLookup>();
         const indent = (text: string, pad: string): string =>
             text
                 .split('\n')
@@ -961,7 +977,9 @@ class TestsEmitter {
                 (agg) =>
                     `impl.${agg.name} && testing.suite('${agg.name}', [\n${agg.commands.map((c) => indent(this.commandCase(agg, c), '    ')).join('\n')}\n]),`,
             ),
-            ...(policies.length ? [`testing.suite('policies', [\n${policies.map((p) => indent(this.policyCase(p), '    ')).join('\n')}\n]),`] : []),
+            ...(policies.length
+                ? [`testing.suite('policies', [\n${policies.map((p) => indent(this.policyCase(p, lookups.get(p.id)), '    ')).join('\n')}\n]),`]
+                : []),
         ];
         // the contexts of the options: those whose tests are next to these, and those of another package that are used
         // (a package's tests import only the packages it depends on)
@@ -1073,6 +1091,7 @@ class TestsEmitter {
             ...(primitives.length ? [`    readonly make?: { ${primitives.map((p) => `readonly ${p.name}?: ${ctx}.${makeTypeName(p)}`).join('; ')} };`] : []),
             ...aggregates.map((agg) => `    readonly ${agg.name}?: ${ctx}.${commandsInterfaceName(agg)};`),
             ...(policies.length ? [`    readonly policies: ${ctx}.${policyHandlersName(ctx)};`] : []),
+            ...(lookups.size ? [`    readonly correlations: ${ctx}.${correlationsName(ctx)};`] : []),
             `}`,
             '',
             `/** The arbitraries of ${ctx}, with the overrides, declared checks and examples of the options. */`,
@@ -1122,13 +1141,15 @@ class TestsEmitter {
         const used = (prefix: string): boolean => text.includes(prefix);
         // other contexts whose checks the policy cases call
         const checked = contextNames(this.model).filter((c) => c !== ctx && this.checked.has(c));
+        const runtimeValues = [
+            ...(text.includes('eventCheck: eventContractViolations') ? ['eventContractViolations'] : []),
+            ...(text.includes('valueKey: decimalKey') ? ['decimalKey'] : []),
+        ];
         const imports = [
             this.header,
             `import * as fc from 'fast-check';`,
             ...(runtimeTypes.length ? [`import type { ${runtimeTypes.join(', ')} } from '${this.moduleOf(ctx).replace(/[^/]+\.js$/, '_runtime.js')}';`] : []),
-            ...(text.includes('eventCheck: eventContractViolations')
-                ? [`import { eventContractViolations } from '${this.moduleOf(ctx).replace(/[^/]+\.js$/, '_runtime.js')}';`]
-                : []),
+            ...(runtimeValues.length ? [`import { ${runtimeValues.join(', ')} } from '${this.moduleOf(ctx).replace(/[^/]+\.js$/, '_runtime.js')}';`] : []),
             `import * as testing from '${TESTING}';`,
             `import ${used(`${ctx}.check`) ? '' : 'type '}* as ${ctx} from '${this.moduleOf(ctx)}';`,
             ...checked.map((c) => `import ${used(`${c}.check`) ? '' : 'type '}* as ${c} from '${this.moduleOf(c)}';`),

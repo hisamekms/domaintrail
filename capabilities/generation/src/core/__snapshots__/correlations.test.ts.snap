@@ -1,0 +1,106 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`generated correlation contracts snapshots the generated handlers, lookup types and contract cases: handlers 1`] = `
+[
+  
+"/**
+ * Policy RecallShipments: when Sales.Replaced happens, Shipment.recall is run — eventually.
+ * Binding (fan-out): Shipment.order = Sales.Replaced.replacementFor.
+ * Return one command input per matching target. The application lookup enumerates every match.
+ * The handler computes what the command needs from the event; your application runs the command. Any mechanism satisfies the rule: the same use case, an event bus, a batch. Data from elsewhere comes in through the closures your code builds; a rejected promise means the input cannot be computed now.
+ * Required (\`generate.ts.policies\`): implement it in \`DispatchPolicyHandlers\`, which the contract tests take.
+ * @see dispatch.dt:71
+ */
+export type RecallShipmentsPolicy = (event: Sales.Replaced) => Promise<readonly RecallShipmentInput[]>;"
+,
+  
+"/**
+ * Policy VoidInvoice: when Sales.Replaced happens, Invoice.voidInvoice is run — eventually.
+ * Binding (explicit): Invoice.order = Sales.Replaced.orderId (from emitter).
+ * Return a command input whose target ID is among the application lookup’s matches. The lookup returns every match.
+ * The handler computes what the command needs from the event; your application runs the command. Any mechanism satisfies the rule: the same use case, an event bus, a batch. Data from elsewhere comes in through the closures your code builds; a rejected promise means the input cannot be computed now.
+ * Required (\`generate.ts.policies\`): implement it in \`DispatchPolicyHandlers\`, which the contract tests take.
+ * @see dispatch.dt:72
+ */
+export type VoidInvoicePolicy = (event: Sales.Replaced) => Promise<VoidInvoiceInvoiceInput>;"
+,
+  
+"/**
+ * Policy RequestShipment: when Sales.Replaced happens, Shipment.request is run — eventually.
+ * Binding (factory): Shipment.order = Sales.Replaced.orderId (from emitter).
+ * Pass the event field as \`order\`. The generated decision checks the reference on the created record against its assigned parameter.
+ * The handler computes what the command needs from the event; your application runs the command. Any mechanism satisfies the rule: the same use case, an event bus, a batch. Data from elsewhere comes in through the closures your code builds; a rejected promise means the input cannot be computed now.
+ * Required (\`generate.ts.policies\`): implement it in \`DispatchPolicyHandlers\`, which the contract tests take.
+ * @see dispatch.dt:73
+ */
+export type RequestShipmentPolicy = (event: Sales.Replaced) => Promise<RequestShipmentInput>;"
+,
+  
+"/**
+ * Policy RecallOne: when Routed happens, Shipment.recall is run — eventually.
+ * Binding (explicit): Shipment.id = Routed.shipmentId (from emitter).
+ * Return a command input whose target ID is among the application lookup’s matches. The lookup returns every match.
+ * The handler computes what the command needs from the event; your application runs the command. Any mechanism satisfies the rule: the same use case, an event bus, a batch. Data from elsewhere comes in through the closures your code builds; a rejected promise means the input cannot be computed now.
+ * Required (\`generate.ts.policies\`): implement it in \`DispatchPolicyHandlers\`, which the contract tests take.
+ * @see dispatch.dt:74
+ */
+export type RecallOnePolicy = (event: Routed) => Promise<RecallShipmentInput>;"
+,
+]
+`;
+
+exports[`generated correlation contracts snapshots the generated handlers, lookup types and contract cases: lookups 1`] = `
+"export interface DispatchCorrelations {
+    /** Match Shipment.order. */
+    readonly shipmentsByOrder: (key: Sales.Order['id']) => Promise<readonly Shipment['id'][]>;
+    /** Match Invoice.order (at most one match). */
+    readonly invoicesByOrder: (key: Sales.Order['id']) => Promise<readonly Invoice['id'][]>;
+    /** Match Shipment.id (at most one match). */
+    readonly shipmentsById: (key: Shipment['id']) => Promise<readonly Shipment['id'][]>;
+}"
+`;
+
+exports[`generated correlation contracts snapshots the generated handlers, lookup types and contract cases: policy cases 1`] = `
+[
+  
+"...testing.policyCases({
+                name: 'RecallShipments',
+                reaction: 'when Sales.Replaced -> Shipment.recall',
+                handler: impl.policies.RecallShipments,
+                event: () => SalesArbs().Replaced,
+                input: [{ name: 'shipment', optional: false, many: false, valid: (v) => testing.isBase(v, 'String') }],
+                correlation: { kind: 'lookup', eventField: 'replacementFor', targetId: 'shipment', toOne: false, fanOut: true, matches: (key) => impl.correlations.shipmentsByOrder(key) },
+            }, options),"
+,
+  
+"...testing.policyCases({
+                name: 'VoidInvoice',
+                reaction: 'when Sales.Replaced -> Invoice.voidInvoice',
+                handler: impl.policies.VoidInvoice,
+                event: () => SalesArbs().Replaced,
+                input: [{ name: 'invoice', optional: false, many: false, valid: (v) => testing.isBase(v, 'String') }],
+                correlation: { kind: 'lookup', eventField: 'orderId', targetId: 'invoice', toOne: true, fanOut: false, matches: (key) => impl.correlations.invoicesByOrder(key) },
+            }, options),"
+,
+  
+"...testing.policyCases({
+                name: 'RequestShipment',
+                reaction: 'when Sales.Replaced -> Shipment.request',
+                handler: impl.policies.RequestShipment,
+                event: () => SalesArbs().Replaced,
+                input: [{ name: 'id', optional: false, many: false, valid: (v) => testing.isBase(v, 'String') }, { name: 'order', optional: false, many: false, valid: (v) => testing.isBase(v, 'Decimal') }],
+                correlation: { kind: 'factory', eventField: 'orderId', parameters: ['order'], valueKey: decimalKey },
+            }, options),"
+,
+  
+"...testing.policyCases({
+                name: 'RecallOne',
+                reaction: 'when Routed -> Shipment.recall',
+                handler: impl.policies.RecallOne,
+                event: () => a.Routed,
+                input: [{ name: 'shipment', optional: false, many: false, valid: (v) => testing.isBase(v, 'String') }],
+                correlation: { kind: 'lookup', eventField: 'shipmentId', targetId: 'shipment', toOne: true, fanOut: false, matches: (key) => impl.correlations.shipmentsById(key) },
+            }, options),"
+,
+]
+`;

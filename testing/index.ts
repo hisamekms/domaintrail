@@ -1716,7 +1716,7 @@ export interface CommandSpec {
 export interface Postcondition {
     readonly id: string;
     readonly outcome: string;
-    readonly kind: 'changes' | 'unchanged' | 'ensures';
+    readonly kind: 'changes' | 'unchanged' | 'ensures' | 'events';
     readonly field?: string;
     readonly source: string;
 }
@@ -1945,6 +1945,17 @@ export interface PolicySpec {
     /** The events it reacts to; made when the case runs. */
     readonly event: () => fc.Arbitrary<unknown>;
     readonly input: readonly InputFieldSpec[];
+    readonly correlation?: { readonly valueKey?: (value: string) => string } & (
+        | { readonly kind: 'factory'; readonly eventField: string; readonly parameters: readonly string[] }
+        | {
+              readonly kind: 'lookup';
+              readonly eventField: string;
+              readonly targetId: string;
+              readonly toOne: boolean;
+              readonly fanOut: boolean;
+              readonly matches: (key: never) => Promise<readonly unknown[]>;
+          }
+    );
 }
 
 /** Runs the async `predicate` for generated inputs; throws with the (shrunk) counterexample. */
@@ -1982,16 +1993,33 @@ export const validFields = (v: unknown, fields: readonly InputFieldSpec[]): bool
     isObject(v) && invalidField(v as Record<string, unknown>, fields) === undefined;
 
 /**
- * A required policy: for every event, the handler resolves to an input that the command accepts, as far as it is
+ * A required policy: for every event, the handler resolves to inputs that the command accepts, as far as it is
  * checkable at run time: every property present unless optional, of its type (the fields of value objects and entities
  * in turn), holding the invariants of its type, and a collection within its multiplicity. The handler runs as your
- * code wired it, with whatever data it reads.
+ * code wired it, with whatever data it reads. A bound policy also checks the selected target IDs or factory parameters.
  */
 export function policyCases(s: PolicySpec, options: RunOptions): TestCase[] {
     const handler = s.handler as (event: unknown) => Promise<unknown>;
+    const binding = s.correlation;
+    const fanOut = binding?.kind === 'lookup' && binding.fanOut;
+    const valueKey = (value: unknown): unknown => (binding?.valueKey && typeof value === 'string' ? binding.valueKey(value) : value);
     const run = (): Promise<void> =>
         asyncProperty(s.event(), options, async (event) => {
             const call = `${s.name}(${show(event)})`;
+            const key = binding && (event as Record<string, unknown>)[binding.eventField];
+            let matches: readonly unknown[] = [];
+            if (binding?.kind === 'lookup') {
+                let found: readonly unknown[];
+                try {
+                    found = await binding.matches(key as never);
+                } catch (e) {
+                    throw new ContractError(`${call}: correlation lookup rejected with ${e instanceof Error ? e.message : show(e)}.`, { cause: e });
+                }
+                if (!Array.isArray(found)) fail(`${call}: expected the correlation lookup to return all matching IDs as an array.`);
+                if (binding.toOne && found.length > 1)
+                    fail(`${call}: to-one correlation lookup returned ${found.length} matches; expected at most one. Matches: ${show(found)}.`);
+                matches = [...found];
+            }
             let input: unknown;
             try {
                 input = await handler(structuredClone(event));
@@ -2000,9 +2028,31 @@ export function policyCases(s: PolicySpec, options: RunOptions): TestCase[] {
                     `${call} rejected with ${e instanceof Error ? e.message : show(e)}; the handler of a policy resolves every event to the input of its command.`,
                 );
             }
-            if (!isObject(input)) fail(`${call} resolved to ${show(input)}; expected the input of the command, an object.`);
-            const why = invalidField(input as Record<string, unknown>, s.input);
-            if (why) fail(`${call} resolved to an input that the command does not accept: ${why}. Input: ${show(input)}`);
+            if (fanOut && !Array.isArray(input)) fail(`${call} resolved to ${show(input)}; expected an array of command inputs.`);
+            const inputs: readonly unknown[] = fanOut ? (input as readonly unknown[]) : [input];
+            const records = Array.from(inputs, (item) => {
+                if (!isObject(item)) fail(`${call} resolved to ${show(item)}; expected the input of the command, an object.`);
+                const record = item as Record<string, unknown>;
+                const why = invalidField(record, s.input);
+                if (why) fail(`${call} resolved to an input that the command does not accept: ${why}. Input: ${show(item)}`);
+                return record;
+            });
+            if (binding?.kind === 'factory') {
+                for (const parameter of binding.parameters)
+                    if (valueKey(records[0]?.[parameter]) !== valueKey(key))
+                        fail(`${call}: factory parameter '${parameter}' must equal event field '${binding.eventField}' (${show(key)}).`);
+            } else if (binding?.kind === 'lookup') {
+                const targets = records.map((record) => record[binding.targetId]);
+                const expected = new Set(matches.map(valueKey));
+                const targetKeys = targets.map(valueKey);
+                if (binding.fanOut) {
+                    if (targetKeys.length !== expected.size || new Set(targetKeys).size !== targetKeys.length || targetKeys.some((id) => !expected.has(id)))
+                        fail(`${call}: expected one input per matching target. Matches: ${show(matches)}. Returned targets: ${show(targets)}.`);
+                } else if (!expected.has(targetKeys[0])) {
+                    fail(`${call}: target ${show(targets[0])} is not among the correlation lookup matches ${show(matches)}.`);
+                }
+            }
         });
-    return [{ name: `${s.name} (${s.reaction}) resolves every event to an input that the command accepts`, run }];
+    const expectation = fanOut ? 'one command input per matching target' : 'an input that the command accepts';
+    return [{ name: `${s.name} (${s.reaction}) resolves every event to ${expectation}`, run }];
 }

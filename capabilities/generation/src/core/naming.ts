@@ -200,6 +200,7 @@ export const policyTypeName = (policy: Named): string => `${policy.name}Policy`;
 export const inputTypeName = (agg: Named, cmd: Named): string => `${commandStem(agg, cmd)}Input`;
 /** The handlers of every policy of a context, e.g. `BillingPolicyHandlers`; implemented when policies are required. */
 export const policyHandlersName = (ctx: string): string => `${ctx}PolicyHandlers`;
+export const correlationsName = (ctx: string): string => `${ctx}Correlations`;
 /** Constructor contract of a domain primitive, e.g. `MakeQuantity`; the factory of a verified type, e.g. `MakeAvailableEmail`. */
 export const makeTypeName = (p: Named): string => `Make${p.name}`;
 /** Error returned when a value violates a domain primitive's invariants, e.g. `InvalidQuantity`. */
@@ -239,7 +240,7 @@ export interface GeneratedName {
 }
 
 /** All top-level TypeScript names emitted into the file of `ctx`, in declaration order. */
-export function generatedNames(model: SourceModel, ctx: string): GeneratedName[] {
+export function generatedNames(model: SourceModel, ctx: string, hasCorrelations = false): GeneratedName[] {
     const out: GeneratedName[] = [];
     const seen = new Set<string>();
     /** Commands run by a policy, whose input is generated once. */
@@ -392,6 +393,7 @@ export function generatedNames(model: SourceModel, ctx: string): GeneratedName[]
     if (aggregate) out.push({ name: AGGREGATE_TYPE, origin: 'the union of the aggregates', at: aggregate.nameAt });
     const policy = elements.find((el) => el.kind === 'policy');
     if (policy) out.push({ name: policyHandlersName(ctx), origin: 'the handlers of the policies', at: policy.nameAt });
+    if (policy && hasCorrelations) out.push({ name: correlationsName(ctx), origin: 'the correlation lookups of the policies', at: policy.nameAt });
     const firstCommand = elements.filter((el) => el.kind === 'aggregate').flatMap((agg) => written.commandsOf(agg))[0];
     if (firstCommand) out.push({ name: COMMAND_ERRORS_NAME, origin: 'the command error catalog', at: firstCommand.nameAt });
     return out;

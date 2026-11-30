@@ -181,7 +181,7 @@ async function runCheck(
 ): Promise<Analysis> {
     const root = config.root;
     const sources = await deps.loadWorkspace(root, config.sources, config.respectGitignore);
-    const analyzed = await analyze(sources);
+    const analyzed = await analyze(sources, config);
     const gateDiagnostics = [
         ...(options.forGeneration && analyzed.sourceModel ? generationGateDiagnostics(analyzed.sourceModel) : []),
         ...(options.target && analyzed.model ? targetCapabilityDiagnostics(analyzed.model, options.target) : []),
@@ -1714,7 +1714,7 @@ Examples:
     const analyzeModel = async (cfg: ResolvedConfig, allowEmpty = false) => {
         const sources = (await deps.loadWorkspace(cfg.root, cfg.sources, cfg.respectGitignore)).filter(isModelSource);
         if (!allowEmpty && sources.length === 0) throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`);
-        const analysis = await analyze(sources);
+        const analysis = await analyze(sources, cfg);
         if (!analysis.model) throw new CliError('The model has syntax errors; run `dt check` and fix them first.');
         return { analysis, model: analysis.model, errors: analysis.diagnostics.filter((d) => d.severity === 'error').length };
     };
