@@ -49,6 +49,7 @@ import {
     type DomainPrimitive,
 } from './checks.js';
 import { emittedModule, type GeneratedExport } from './export-metadata.js';
+import { correlationLookups, factoryParameterNames } from './correlations.js';
 import { generateTests, type TestsOptions } from './tests.js';
 import {
     AGGREGATE_TYPE,
@@ -77,6 +78,7 @@ import {
     choiceChecksTypeName,
     commandsInterfaceName,
     commonTypeName,
+    correlationsName,
     decisionTypeName,
     declaredRequiresName,
     requiresCheckName,
@@ -309,14 +311,14 @@ export type ChoiceVerifier = Verify;
  * A postcondition of a command that its success value violates (a generated \`check<Command>Ensures\` returns the first
  * one): \`id\` is the declaration's ID, \`outcome\` the key of the success value, \`kind\` which part of the contract it
  * is — \`changes\` (\`changes x = e\`), \`unchanged\` (a field the outcome does not list in \`changes\`: carried over as
- * it was, or absent when it is optional and new) or \`ensures\` (one conjunct of \`ensures { … }\`) — and \`source\` the
- * condition as written.
+ * it was, or absent when it is optional and new), \`ensures\` (one conjunct of \`ensures { … }\`) or \`events\`
+ * (an emitted payload's \`from emitter\` role). \`source\` describes the condition.
  */
 export interface Postcondition<Id extends string = string> {
     readonly id: Id;
     readonly outcome: string;
-    readonly kind: 'changes' | 'unchanged' | 'ensures';
-    /** The field of a \`changes\` or \`unchanged\` postcondition. */
+    readonly kind: 'changes' | 'unchanged' | 'ensures' | 'events';
+    /** The affected record or payload field, when the condition names one. */
     readonly field?: string;
     readonly source: string;
 }
@@ -829,7 +831,7 @@ export function generateTypeScript(
         for (const ctx of contexts) {
             files.push({
                 path: posix.join(dir, `${ctx}.ts`),
-                ...new ContextEmitter(model, ctx, (other) => moduleOf(dir, other), policies[ctx] ?? 'optional', ir).emit(),
+                ...new ContextEmitter(model, ctx, (other) => moduleOf(dir, other), policies[ctx] ?? 'optional', !!tests, ir).emit(),
             });
         }
         const index = [
@@ -985,6 +987,7 @@ class ContextEmitter {
         /** Import specifier of another context's module. */
         private readonly moduleOf: (ctx: string) => string,
         private readonly policies: PolicyMode,
+        private readonly generatesTests: boolean,
         private readonly ir: SemanticIR,
     ) {
         this.element = ctx;
@@ -1076,6 +1079,7 @@ class ContextEmitter {
         this.persistentEvents();
         this.unions();
         this.policyHandlers();
+        this.correlations();
         this.commandErrors();
         // names in doc comments (labels, descriptions) are not uses
         const code = this.out
@@ -1193,7 +1197,7 @@ class ContextEmitter {
      * written before the first policy that runs the command). The rule is "eventually": nothing here says how.
      */
     private policy(p: PolicyElement): void {
-        const { event, aggregate, command } = p.policy;
+        const { event, aggregate, command, binding } = p.policy;
         const agg = elementOf(this.model, aggregate);
         const c = agg?.kind === 'aggregate' ? agg.commands.find((x) => x.name === command) : undefined;
         if (agg?.kind !== 'aggregate' || !c) return; // the model has no errors when generated
@@ -1204,16 +1208,50 @@ class ContextEmitter {
             this.out.push('');
         }
         const target = `${agg.name}.${c.name}`;
+        const { route, status } = binding;
+        const fanOut = status === 'fanOut';
+        const bindingLines = route
+            ? [
+                  `Binding (${fanOut ? 'fan-out' : status}): ${agg.name}.${route.targetField} = ${this.ref(event)}.${route.eventField}${route.fromEmitter ? ' (from emitter)' : ''}.`,
+                  ...(status === 'factory'
+                      ? [
+                            `Pass the event field as ${factoryParameterNames(binding)
+                                .map((p) => `\`${p}\``)
+                                .join(' and ')}. The generated decision checks the reference on the created record against its assigned parameter.`,
+                        ]
+                      : [
+                            fanOut
+                                ? 'Return one command input per matching target. The application lookup enumerates every match.'
+                                : 'Return a command input whose target ID is among the application lookup’s matches. The lookup returns every match.',
+                        ]),
+                  ...(fanOut && (this.policies !== 'required' || !this.generatesTests) ? ['Fan-out not verified.'] : []),
+              ]
+            : ['Binding (application-selected): the application chooses the target.'];
         this.jsdoc([
             `Policy ${p.name}: when ${this.ref(event)} happens, ${target} is run — eventually.`,
             ...describedLines(p),
+            ...bindingLines,
             'The handler computes what the command needs from the event; your application runs the command. Any mechanism satisfies the rule: the same use case, an event bus, a batch. Data from elsewhere comes in through the closures your code builds; a rejected promise means the input cannot be computed now.',
             this.policies === 'required'
-                ? `Required (\`generate.ts.policies\`): implement it in \`${policyHandlersName(this.ctx)}\`, which the contract tests take.`
+                ? `Required (\`generate.ts.policies\`): implement it in \`${policyHandlersName(this.ctx)}\`${this.generatesTests ? ', which the contract tests take' : ''}.`
                 : `Optional (\`generate.ts.policies\`): nothing requires an implementation.`,
             seeLine(p.location),
         ]);
-        this.line(`export type ${policyTypeName(p)} = (event: ${this.ref(event)}) => Promise<${input}>;`);
+        this.line(`export type ${policyTypeName(p)} = (event: ${this.ref(event)}) => Promise<${fanOut ? `readonly ${input}[]` : input}>;`);
+    }
+
+    private correlations(): void {
+        if (this.policies !== 'required' || !this.generatesTests) return;
+        const lookups = new Set(correlationLookups(this.model, this.ctx).values());
+        if (!lookups.size) return;
+        this.jsdoc([`Application lookups for bound policies of ${this.ctx}. Return every matching ID, including for to-one routes.`]);
+        this.line(`export interface ${correlationsName(this.ctx)} {`);
+        for (const lookup of lookups) {
+            this.line(`    /** Match ${this.ref(lookup.aggregate)}.${lookup.field}${lookup.toOne ? ' (at most one match)' : ''}. */`);
+            this.line(`    readonly ${lookup.name}: (key: ${this.ref(lookup.keyAggregate)}['id']) => Promise<readonly ${this.ref(lookup.aggregate)}['id'][]>;`);
+        }
+        this.line('}');
+        this.out.push('');
     }
 
     /** What the application needs to run a command: its arguments by name, after the aggregate's ID unless a factory. */
@@ -1608,7 +1646,7 @@ class ContextEmitter {
                     success.push('} }');
                 });
             }
-            if (hasEnsuresCheck(agg, c)) {
+            if (hasEnsuresCheck(this.model, agg, c)) {
                 const args = [...(!c.factory ? ['t.before'] : []), ...(c.params.length ? ['t.params'] : []), 't.result.value'];
                 const outcomeContexts = c.legacy
                     ? outcomesOfCommand(c, true).map((o) => ({ o, kind: c.kind }))
@@ -2369,7 +2407,7 @@ class ContextEmitter {
         const externalChoices =
             hasChoices &&
             [...c.outcomes, ...agg.kinds.flatMap((k) => kindCase(agg, k.name, c.name)?.outcomes ?? [])].some((o) => o.select?.kind === 'external');
-        const ensureExists = hasEnsuresCheck(agg, c);
+        const ensureExists = hasEnsuresCheck(this.model, agg, c);
         const unbuildable = new Set<string>();
         const sameBaseType = (a: FieldModel, b: FieldModel): boolean =>
             a.target === b.target &&

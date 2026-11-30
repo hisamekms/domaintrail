@@ -173,14 +173,14 @@ export type ChoiceVerifier = Verify;
  * A postcondition of a command that its success value violates (a generated `check<Command>Ensures` returns the first
  * one): `id` is the declaration's ID, `outcome` the key of the success value, `kind` which part of the contract it
  * is — `changes` (`changes x = e`), `unchanged` (a field the outcome does not list in `changes`: carried over as
- * it was, or absent when it is optional and new) or `ensures` (one conjunct of `ensures { … }`) — and `source` the
- * condition as written.
+ * it was, or absent when it is optional and new), `ensures` (one conjunct of `ensures { … }`) or `events`
+ * (an emitted payload's `from emitter` role). `source` describes the condition.
  */
 export interface Postcondition<Id extends string = string> {
     readonly id: Id;
     readonly outcome: string;
-    readonly kind: 'changes' | 'unchanged' | 'ensures';
-    /** The field of a `changes` or `unchanged` postcondition. */
+    readonly kind: 'changes' | 'unchanged' | 'ensures' | 'events';
+    /** The affected record or payload field, when the condition names one. */
     readonly field?: string;
     readonly source: string;
 }

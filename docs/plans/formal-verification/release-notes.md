@@ -20,7 +20,14 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   application selection with `by application`. A factory binding requires a parameter assignment to the reference
   in each creation outcome. `dt check` reports M038–M040, and `dt show` and the Live View model expose the
   resolved binding. For an unpinned policy with an application-selected target, `dt show` and the editor give
-  routing guidance. Correlation is a static contract in this release.
+  routing guidance.
+- Generated TypeScript decisions check `from emitter` against each actual emitted payload, using the created
+  record for factories and the pre-commit record for other commands. Handler JSDoc describes the resolved binding.
+  `Postcondition.kind` gains `'events'` for emitted-payload violations.
+  A `by ref all` handler returns one input per matching target. Required policy contract tests take
+  `<Context>Correlations` lookups for existing targets, check to-one membership and fan-out completeness, and
+  report multiple matches on a to-one route. Factory tests check the handler's event-to-parameter mapping, and
+  the generated decision enforces the parameter assignment on the created record.
 
 - M029 prints one named-outcome body per command with a choice of target states and lists any required
   `initial` declarations for aggregates without kinds. Fill in each `select { … }` with the condition for its

@@ -49,14 +49,14 @@ exports[`the Live View server pushes the same payload shape as /api/state, with 
 
 exports[`dt generate ts writes the same files with the same contents for the example 1`] = `
 {
-  "Billing.ts": "643d4c201d07d47d33f58b28543bb36b3e863f0c209b02aa1204bc52751f8f8f",
+  "Billing.ts": "43420a0dfd3f5bbb12bcb545dce0bd87ff9613afcfac02318aa9876f6c55016f",
   "Common.ts": "26466b4ef46ac4843d3b7c639acb150f236c440ca59ae5682a7188ffe2d07cdf",
-  "Sales.ts": "11bf7bef1a072ae60c5d7f7f15c2dfe9e3206c1d731ec40f93857eebecf4db6c",
-  "_runtime.ts": "6709c870d4c9d73431c801518f0986da2eb089d859302532cf19be3e8d09adef",
+  "Sales.ts": "9804303b47872651297c55a059c2826af55426d86a898cd938ab250a13c4296e",
+  "_runtime.ts": "e69ee499b8e6a7a08687106e7139f4a5544fb376d3ebc0271904616efa447d48",
   "index.ts": "59210cb6ffdcfd65d3b49a042d24a98b429d5e30d788a3de386e18db65b4330e",
-  "tests/Billing.ts": "44ea89ca35cf93abf732d5c9d5c38680ded06cbea3b7898800d92a5431a89d19",
+  "tests/Billing.ts": "f2c8ff1a38318b30a5bda841f3cf657596e4650df2bc504d3d48d7bfb05b1fb8",
   "tests/Common.ts": "8691d4b52229a36b0f6d91290425c77257a9f4b0b42dc87b4d3ba4e67638bfe1",
-  "tests/Sales.ts": "180d142c2170fbdfb6ac6b235fc11e6cb6758af9a80829c88a08439a51278603",
+  "tests/Sales.ts": "f7dc87a278e74ee3a2e4cabcbac2cb7d8a58a252f52e0434e666f276919ad234",
   "tests/_register.ts": "a4759a058cdfd7a6f1acf7894c28e6aaf9531db54e4d08c3a9d12e19be14a377",
   "tests/index.ts": "1613702e388ac1b39f57bc7fa3163ac494d673b2ae4418274d1a1ca25303e005",
 }

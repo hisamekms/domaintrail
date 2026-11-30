@@ -5,7 +5,7 @@
 import { compareDiagnostics, dedupeDiagnostics, hasErrors, type Diagnostic, type SourceFile } from '@domaintrail/kernel';
 import { analyzeDomain, type DomainAnalysis, type DomainModel } from '@domaintrail/modeling';
 import { analyzeStormings, isStormingFile, type StormingAnalysis } from '@domaintrail/storming';
-import { checkGeneratedNames } from '@domaintrail/generation';
+import { checkGeneratedNames, type ResolvedGenerationConfig } from '@domaintrail/generation';
 
 /** The sources by language, each in the order given: the `.dt` sources (Modeling's) and the `.dtes` sources (Storming's). */
 function byLanguage(sources: readonly SourceFile[]): { domain: SourceFile[]; storming: SourceFile[] } {
@@ -42,11 +42,11 @@ export interface Analysis {
  * analyzed after the `.dt` ones, against their Typed Model; the generation's checks (M011) run when the `.dt` sources
  * parse.
  */
-export async function analyze(allSources: readonly SourceFile[]): Promise<Analysis> {
+export async function analyze(allSources: readonly SourceFile[], generation?: Pick<ResolvedGenerationConfig, 'tsPolicies' | 'tsTests'>): Promise<Analysis> {
     const sources = byLanguage(allSources);
     const domain = await analyzeDomain(sources.domain);
     const stormings = await analyzeStormings(sources.storming, domain.model);
-    const diagnostics = [...domain.diagnostics, ...checkGeneratedNames(domain), ...stormings.diagnostics];
+    const diagnostics = [...domain.diagnostics, ...checkGeneratedNames(domain, generation), ...stormings.diagnostics];
     diagnostics.sort(compareDiagnostics);
     return {
         files: allSources.map((s) => s.path),
