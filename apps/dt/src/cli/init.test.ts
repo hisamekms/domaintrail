@@ -50,9 +50,9 @@ describe('AI-first init', () => {
         const instructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
         expect(instructions).toContain('The `.dt` model is the source of truth');
         expect(instructions).toContain('`npx dt fmt`, then `npx dt check`');
-        expect(instructions).toContain('every topic on the sheet, including existing ones');
+        expect(instructions).toContain('each introduced and affected topic');
         expect(instructions).toContain('`npx dt questions --base <base> --ask`');
-        expect(instructions).toContain('using the printed questions');
+        expect(instructions).toContain('Use the printed questions for both orders');
         expect(instructions).toContain('Let the requester make the business decisions');
         expect(instructions).toContain('Model the agreed outcome as behaviour');
         expect(instructions).not.toContain('--fail-on-topics');
