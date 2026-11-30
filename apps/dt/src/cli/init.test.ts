@@ -50,6 +50,10 @@ describe('AI-first init', () => {
         const instructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
         expect(instructions).toContain('The `.dt` model is the source of truth');
         expect(instructions).toContain('`npx dt fmt`, then `npx dt check`');
+        expect(instructions).toContain('every topic on the sheet, including existing ones');
+        expect(instructions).toContain('`npx dt questions --base <base> --fail-on-open`');
+        expect(instructions).toContain('write the answer under `after K:` in the model, and add the decision trailer');
+        expect(instructions).toContain('add the missing trailer');
         expect(instructions).toContain('`npx dt generate ts`. It lists export changes after the first run.');
         expect(instructions).toContain('`npx dt guide <topic>`');
         expect(instructions).toContain('`npx dt guide` prints the change loop and topic names.');

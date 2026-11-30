@@ -160,4 +160,4 @@ export { type LayoutEngine, type LayoutOptions } from './application/layout-engi
 // ---- adapters, for the app that wires them ---------------------------------------------------------------------
 export { ElkLayoutEngine } from './adapters/elk.js';
 export { createFileLayoutStore } from './adapters/file-layout-store.js';
-export { commitMessagesSince, createGitRevisions } from './adapters/git.js';
+export { commitMessagesAt, commitMessagesSince, createGitRevisions } from './adapters/git.js';

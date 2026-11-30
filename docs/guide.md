@@ -110,7 +110,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   `--scope dtes` reports only stormings, reads `.dt` for refs, skips journey/knowledge and fails if `.dt` cannot parse. Combining flags adds nothing.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
 - `dt questions` — policy ordering topics and findings. Use `--ask` for the requester's questions and proposals,
-  `--lang ja` for Japanese, `--base <ref>` to review changes and decisions, and `--fail-on-open` to gate on open findings.
+  `--lang ja` for Japanese, `--base <ref>` to review changes and decisions, and `--fail-on-open` to gate on open topics and unrecorded answer changes in scope.
 - `dt show <name>` — one element, command or state resolved, with who uses it; read it instead of the `.dt` files.
 - `dt lsp` — language server over stdio: the diagnostics of `dt check`, definitions, references, hover, rename.
 - `dt knowledge` — list, show and manage items (`dt guide knowledge`); `dt mcp` — read-only knowledge over stdio (`dt guide mcp`).
@@ -1739,12 +1739,12 @@ and check it in `requires` (see `dt guide verified`).
 
 Use `dt questions --ask` to ask the requester once per topic, using the printed questions. The sheet uses model
 labels and includes the topic ID as a reference. Related items are linked by their sheet numbers when they appear
-in the same sheet. The sheet shows model answers as the developer’s proposals and ends with a short confirmation
-list for fully answered topics. Use `--lang ja` for Japanese questions and
+in the same sheet. The sheet shows model answers as the developer’s proposals. Without `--base`, it ends with a short
+confirmation list for fully answered topics. Use `--lang ja` for Japanese questions and
 sheet text, or `--lang en` for English (the default). Give commands, events and policies business labels.
 
-Record the person's decisions only in the commit message trailers. Keep the exact question text from the sheet
-and the reply verbatim. Use one group per decision and repeat the group for additional decisions. Put the
+Write the model resolution under the applicable `after K:`. In the commit message trailers, keep the exact
+question text from the sheet and the requester’s reply verbatim. Use one group per decision and repeat the group for additional decisions. Put the
 trailers in the final block of the commit message. Prefix every continuation line with one space, including
 blank lines in multiline replies. Sheet questions have no internal blank lines, so the indented question text
 works with Git's default cleanup. Use `--cleanup=verbatim` to preserve reply whitespace, including indented
@@ -1837,22 +1837,41 @@ and proposals that need a recorded decision, or `--all` for full details of answ
 topics and distinct scenarios.
 
 `--base <ref>` compares the current workspace, including uncommitted edits, with the tracked model at the
-starting revision. For example, use `git merge-base HEAD main` to find the starting revision. It lists topics
-with new or changed findings and lists findings that disappeared. Changes to the policy, target aggregate,
-emitters, traced initiator or policies on the traced path can mark a finding as touched. When a finding still
-exists under a different topic ID, the report links the old ID to the new one. It lists recorded decisions
-from `<ref>..HEAD` and marks missing current IDs as “unknown topic.” When a model answer was added or changed
-without a recorded decision for the topic, the report marks it “answered, no recorded decision” and both the
-report and `--base <ref> --ask` show the developer’s proposal for confirmation.
+starting revision. For example, use `git merge-base HEAD main` to find the starting revision. The report and sheet
+list introduced topics first, then existing topics with a strong touch, followed by topics with a weak touch.
+A change to the policy, a traced policy, a scenario command, or the topic ID is a strong touch. Scenario commands
+include the policy command, the competing command, the traced initiator, and the emitting command for that topic.
+A change elsewhere in a target or emitting aggregate is a weak touch. When a topic disappears and one of its
+findings survives under a different ID, the report links the old and new IDs and treats the topic as existing.
+The sheet describes the changes using business labels.
 
-The command exits 0 by default, 1 with `--fail-on-open` when findings in scope are open, and 2 on errors such
-as invalid model syntax or an unknown base revision. Open findings do not appear in `dt check`.
+Ask the requester every topic on the sheet. For an answered topic with a strong touch, a complete decision group
+in `<ref>..HEAD` for the current or a renamed-from ID satisfies the confirmation. If the topic still needs
+confirmation, the sheet shows the current model answer and quotes `Asked:` and `Answer:` from the newest
+complete decision at the base or in its history. When no earlier decision is available, it shows the topic's
+current questions. Weakly touched topics with unchanged answers appear only in the report.
+
+If a model answer was added or changed without a complete decision group for that topic in `<ref>..HEAD`, the
+report marks it “answered, no recorded decision” and the sheet includes the developer’s proposal for confirmation.
+A fully answered topic with only a weak touch appears under “Answers to record” in this case. The report also
+lists removed findings and decisions from `<ref>..HEAD` and marks missing current IDs as “unknown topic.”
+
+The command exits 0 by default and 2 on errors such as invalid model syntax or an unknown base revision.
+With `--base`, `--fail-on-open` exits 1 for open topics in scope, including weakly touched topics, or for model answers
+added or changed in scope without a complete decision group for the topic in `<ref>..HEAD`. Answered topics whose
+model answers stay the same pass the gate for both touch tiers. The gate prints the blocking IDs and statuses to stderr.
+For open topics, ask the requester, write the answer under `after K:` in the model, and add the decision trailer.
+For “answered, no recorded decision,” add the missing trailer. Without `--base`, `--fail-on-open` checks all open topics.
+Open findings do not appear in `dt check`.
 
 `--json` prints `questions` and `totals`. Each finding has a `topic` with `id` and `label`, `initiators` identifying
 the competing initiator and the emitting command when present, and `ask.competingFirst` and `ask.eventFirst`
-with the two questions for that finding. A finding appears once per topic it belongs to. With `--base`, JSON
-also gives `base`, `gone`, `decisions` and `topicChanges`. Use `--ask --json` for the sheet as structured
-`items` with `topic`, `questions` and `proposals`, and `confirm` when there is a final confirmation list. See `schema/questions.schema.json` in the package.
+with the two questions for that finding. A finding appears once per topic it belongs to. With `--base`, JSON also
+gives `base`, `gone`, `decisions`, and `topicChanges`. Current topics have `scope` (`introduced` or `existing`),
+`renamedFrom` for changed IDs, and `affected` for the touch tier and reasons. Use `--ask --json` for structured sheet
+`items` with `topic`, `questions`, `proposals`, and `confirmation` for items that ask whether an earlier answer still holds.
+Recorded decisions include `asked` and `answer`. A sheet `confirmation` contains those fields when an earlier decision is available.
+Without `--base`, `confirm` holds the final confirmation list when present. See `schema/questions.schema.json` in the package.
 
 <!-- topic: modeling-practice -->
 ### Modeling with DomainTrail

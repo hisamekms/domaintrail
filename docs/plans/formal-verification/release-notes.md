@@ -163,6 +163,10 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   proposals awaiting a recorded decision. The report reads decision groups anywhere in commit messages,
   warns about incomplete groups, and links related topics and changed topic IDs. `--json` supports both
   the report and the sheet. See `dt guide questions`.
+  With `--base`, the report and sheet separate topics introduced by the change from existing topics it affects,
+  with the reason in business wording (a scenario command changed, or another part of a touched aggregate);
+  strongly affected answered topics ask to confirm the earlier answer, quoting the recorded `Asked` and `Answer`.
+  `--fail-on-open` exits 1 for open topics in scope and for answers added or changed without a decision trailer.
 
 - Opt-in generated domain purity lint (ADR 0047): set `generate.ts.domain`, run `dt generate ts`, then extend
   `<generate.ts.out>/oxlint.domain.json` from the project's oxlint config. It checks the selected files for effectful
