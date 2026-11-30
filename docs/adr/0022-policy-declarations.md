@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-24
+- Amended by [ADR 0048](0048-correlation-and-cross-aggregate-rules.md) for correlation roles and cross-aggregate rules.
 
 ## Context
 

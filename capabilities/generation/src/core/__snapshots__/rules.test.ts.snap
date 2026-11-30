@@ -1,0 +1,334 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`describes candidate creation and observes every binding creation 1`] = `
+{
+  "adapter": {
+    "cases": [
+      "preDrain",
+      "duplicateDelivery",
+    ],
+    "correlations": "allMatches",
+    "observations": {
+      "commit": [
+        "command",
+        "outcome",
+        "instanceIds",
+      ],
+      "independentOfCommandResult": true,
+      "refusedAttempt": [
+        "command",
+        "error",
+        "instanceIds",
+      ],
+    },
+    "optionalHook": "betweenReadAndCommit",
+    "quiescence": {
+      "applicationSelectedEscape": "unsupportedScope",
+      "causality": [
+        "reactions",
+        "compensation",
+      ],
+      "globalDrain": false,
+      "scope": "family",
+      "track": [
+        "pending",
+        "inFlight",
+      ],
+    },
+    "reportSeparately": [
+      "serial",
+      "overlapping",
+    ],
+  },
+  "binding": {
+    "familyKey": {
+      "field": "id",
+      "participant": "o",
+    },
+    "participants": [
+      {
+        "aggregate": "Ordering.PurchaseOrder",
+        "cardinality": "one",
+        "name": "o",
+        "optional": false,
+      },
+      {
+        "aggregate": "Dispatch.Shipment",
+        "by": "order",
+        "cardinality": "one",
+        "name": "s",
+        "optional": false,
+        "referenceOptional": false,
+      },
+    ],
+  },
+  "observationPoints": [
+    {
+      "at": "initialization",
+    },
+    {
+      "at": "bindingCreation",
+    },
+    {
+      "at": "participantCommit",
+    },
+  ],
+  "stepBinding": {
+    "candidateOnCreation": {
+      "applies": true,
+      "before": "absent",
+      "idField": "id",
+      "joinKeyAfter": "order",
+      "participant": "i",
+      "requiresOtherRequiredParticipants": true,
+    },
+    "familyKey": {
+      "field": "id",
+      "participant": "o",
+    },
+    "participants": [
+      {
+        "aggregate": "Ordering.PurchaseOrder",
+        "cardinality": "one",
+        "name": "o",
+        "optional": false,
+      },
+      {
+        "aggregate": "Billing.Invoice",
+        "by": "order",
+        "cardinality": "one",
+        "name": "i",
+        "optional": false,
+        "referenceOptional": false,
+      },
+    ],
+  },
+  "stepPoints": [
+    {
+      "at": "participantCommit",
+      "includesCreation": true,
+      "participant": "i",
+    },
+  ],
+}
+`;
+
+exports[`describes a refused attempt and controls for both commands 1`] = `
+{
+  "bothSucceeded": {
+    "feasibleByBehaviour": true,
+    "kind": "staticApproximation",
+    "participants": [
+      {
+        "aggregate": "Ordering.PurchaseOrder",
+        "optional": false,
+        "participant": "o",
+        "states": [
+          {
+            "facts": {},
+            "state": "Cancelled",
+          },
+          {
+            "facts": {},
+            "state": "Placed",
+          },
+        ],
+      },
+      {
+        "aggregate": "Dispatch.Shipment",
+        "optional": false,
+        "participant": "s",
+        "states": [
+          {
+            "facts": {},
+            "state": "Dispatched",
+          },
+        ],
+      },
+    ],
+    "target": {
+      "aggregate": "Dispatch.Shipment",
+      "states": [
+        {
+          "facts": {},
+          "state": "Dispatched",
+        },
+      ],
+    },
+    "witness": "none",
+  },
+  "credit": {
+    "decision": "refused",
+    "kind": "answered",
+    "reading": "注文 is 取消済み and 出荷指示 is 出荷済み cannot coexist for the same 注文",
+  },
+  "findingId": "1511b638111f8fba",
+  "first": {
+    "command": "Dispatch.Shipment:dispatch",
+    "outcomes": [
+      {
+        "from": "Requested",
+        "outcome": "shipped",
+        "to": "Dispatched",
+      },
+    ],
+  },
+  "groupId": "1ecbf98ac5aba730",
+  "id": "5521a4503e316de9",
+  "observationPoints": [
+    "commit",
+    "refusedAttempt",
+  ],
+  "order": "pathFirst",
+  "pathCommands": [
+    "Dispatch.Shipment:dispatch",
+  ],
+  "pathId": "d8750cf51d3d584b",
+  "pathPolicies": [],
+  "policy": "Dispatch.CancelShipment",
+  "positiveControls": {
+    "alone": [
+      "Dispatch.Shipment:dispatch",
+      "Ordering.PurchaseOrder:cancel",
+    ],
+    "expected": "success",
+    "inputs": "valid",
+    "unrelatedFamilyMidScenario": [
+      "Dispatch.Shipment:dispatch",
+      "Ordering.PurchaseOrder:cancel",
+    ],
+  },
+  "question": "admission",
+  "second": {
+    "command": "Ordering.PurchaseOrder:cancel",
+    "outcomes": [
+      {
+        "from": "Placed",
+        "outcome": "Cancelled",
+        "to": "Cancelled",
+      },
+    ],
+    "pathOutcomes": [
+      {
+        "from": "Placed",
+        "outcome": "Cancelled",
+        "to": "Cancelled",
+      },
+    ],
+  },
+  "targetCommand": "Dispatch.Shipment:cancel",
+  "topic": "Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel",
+}
+`;
+
+exports[`retains the scenario of a matched data rule with zero credit 1`] = `
+{
+  "bothSucceeded": {
+    "feasibleByBehaviour": true,
+    "kind": "staticApproximation",
+    "participants": [
+      {
+        "aggregate": "Ordering.PurchaseOrder",
+        "optional": false,
+        "participant": "o",
+        "states": [
+          {
+            "facts": {},
+            "state": "Placed",
+          },
+          {
+            "facts": {},
+            "state": "Cancelled",
+          },
+        ],
+      },
+      {
+        "aggregate": "Dispatch.Shipment",
+        "optional": false,
+        "participant": "s",
+        "states": [
+          {
+            "facts": {},
+            "state": "Dispatched",
+          },
+        ],
+      },
+    ],
+    "target": {
+      "aggregate": "Dispatch.Shipment",
+      "states": [
+        {
+          "facts": {},
+          "state": "Dispatched",
+        },
+      ],
+    },
+    "witness": "none",
+  },
+  "credit": {
+    "kind": "zero",
+    "reason": "not evaluated statically: s.lines.some(l => !o.lines.some(x => x.sku == l.sku && x.quantity + x.freeQuantity == l.quantity))",
+    "unknownTerm": Any<String>,
+  },
+  "findingId": "eccf98e8b988f6d2",
+  "first": {
+    "command": "Ordering.PurchaseOrder:cancelLine",
+    "outcomes": [
+      {
+        "from": "Placed",
+        "outcome": "Placed",
+        "to": "Placed",
+      },
+    ],
+  },
+  "groupId": "8eb60af631478277",
+  "id": "f27e3c37000b5800",
+  "observationPoints": [
+    "commit",
+  ],
+  "order": "emitterFirst",
+  "pathCommands": [
+    "Dispatch.Shipment:dispatch",
+  ],
+  "pathId": "d8750cf51d3d584b",
+  "pathPolicies": [],
+  "policy": "Dispatch.RemoveShipmentLine",
+  "positiveControls": {
+    "alone": [
+      "Ordering.PurchaseOrder:cancelLine",
+      "Dispatch.Shipment:dispatch",
+    ],
+    "expected": "success",
+    "inputs": "valid",
+    "unrelatedFamilyMidScenario": [
+      "Ordering.PurchaseOrder:cancelLine",
+      "Dispatch.Shipment:dispatch",
+    ],
+  },
+  "question": "outcome",
+  "second": {
+    "command": "Dispatch.Shipment:dispatch",
+    "outcomes": [
+      {
+        "from": "Requested",
+        "outcome": "shipped",
+        "to": "Dispatched",
+      },
+      {
+        "from": "Packing",
+        "outcome": "shipped",
+        "to": "Dispatched",
+      },
+    ],
+    "pathOutcomes": [
+      {
+        "from": "Requested",
+        "outcome": "shipped",
+        "to": "Dispatched",
+      },
+    ],
+  },
+  "targetCommand": "Dispatch.Shipment:removeLine",
+  "topic": "Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine",
+}
+`;

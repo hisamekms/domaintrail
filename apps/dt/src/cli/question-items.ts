@@ -1,4 +1,4 @@
-import { commandId, stableQuestionId, type PolicyQuestion, type QuestionResult, type questionAnswers } from '@domaintrail/modeling';
+import { commandId, questionItemId, type PolicyQuestion, type QuestionResult, type questionAnswers } from '@domaintrail/modeling';
 
 type Finding = PolicyQuestion['findings'][number];
 type Path = Finding['paths'][number];
@@ -35,7 +35,7 @@ export function* pathItems(topic: string, finding: Finding, path: Path): Generat
         const [first, second] = order === 'pathFirst' ? [path.initiator.id, emitter] : [emitter, path.initiator.id];
         for (const question of ['admission', 'outcome'] as const) {
             yield {
-                id: stableQuestionId([topic, first, second, question]),
+                id: questionItemId(topic, first, second, question),
                 topic,
                 first,
                 second,

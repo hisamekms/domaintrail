@@ -19,7 +19,7 @@ export function generateFromAnalysis(
     modules?: Parameters<typeof generateTypeScript>[4],
     options: Parameters<typeof generateTypeScript>[5] = {},
 ): ReturnType<typeof generateTypeScript> {
-    return generateTypeScript(result.model!, dirs, tests, policies, modules, { ...options, ir: semanticIROf(result) });
+    return generateTypeScript(result.model!, dirs, tests, policies, modules, { ...options, ir: semanticIROf(result), source: result.sourceModel });
 }
 
 const ROOT = path.join(import.meta.dir, '..', '..', '..');

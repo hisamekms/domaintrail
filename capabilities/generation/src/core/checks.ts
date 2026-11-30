@@ -155,7 +155,7 @@ export const aggregateBinding = (js: string, agg: AggregateModel, pairs: readonl
 });
 
 /** The pairs of an aggregate taking a command: for each of `kinds` (`undefined` without kinds), in each of its sources. */
-const sourcePairs = (agg: AggregateModel, kinds: readonly (string | undefined)[], sources: (kind: string | undefined) => readonly string[]): PairTag[] =>
+export const sourcePairs = (agg: AggregateModel, kinds: readonly (string | undefined)[], sources: (kind: string | undefined) => readonly string[]): PairTag[] =>
     kinds.flatMap((kind) =>
         agg.states.length
             ? [...new Set(sources(kind))].map((from) => ({ ...(kind !== undefined && { kind }), from }))
@@ -386,7 +386,10 @@ export class ExprCompiler {
     private readonly notLambda: ReadonlySet<string>;
     private readonly irIndex: ReturnType<typeof exprModelIndex>;
 
-    constructor(private readonly env: CheckEnv) {
+    constructor(
+        private readonly env: CheckEnv,
+        private readonly ruleAtom?: (expr: Extract<ExprModel, { k: 'ruleState' | 'ruleChange' }>, compiler: ExprCompiler) => string,
+    ) {
         const { model, ctx } = env;
         this.irIndex = exprModelIndex(env.ir, model);
         // the other contexts are imported as namespaces, and the equality of this context's types is called by name
@@ -480,6 +483,10 @@ export class ExprCompiler {
             case 'event':
             case 'union':
                 return this.env.typeRef(t.el.id);
+            case 'list':
+                return `readonly (${this.tsType(t.elem)})[]`;
+            case 'opt':
+                return `${this.tsType(t.inner)} | undefined`;
             default:
                 return 'string';
         }
@@ -507,7 +514,8 @@ export class ExprCompiler {
         switch (e.k) {
             case 'ruleState':
             case 'ruleChange':
-                throw new Error('Rule atoms do not compile as aggregate expressions.');
+                if (!this.ruleAtom) throw new Error('Rule atoms do not compile as aggregate expressions.');
+                return wrapped(this.ruleAtom(e, this), true);
             case 'bool':
                 return { js: String(e.value) };
             case 'int':
@@ -825,7 +833,7 @@ export class ExprCompiler {
 }
 
 /** The direct subexpressions of an expression. */
-function exprChildren(e: ExprModel): readonly ExprModel[] {
+export function exprChildren(e: ExprModel): readonly ExprModel[] {
     switch (e.k) {
         case 'member':
             return [e.receiver];
@@ -1213,7 +1221,7 @@ const memberPath = (e: ExprModel): string[] | undefined => {
 };
 
 /** The conjuncts of an expression: `a && b && c` as `a`, `b`, `c`. */
-const conjuncts = (e: ExprModel): ExprModel[] => (e.k === 'binary' && e.op === 'and' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e]);
+export const conjuncts = (e: ExprModel): ExprModel[] => (e.k === 'binary' && e.op === 'and' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e]);
 
 /** The aggregate a command takes, as its generated checks type it (`never` when it takes none it could be called on). */
 function subjectType(agg: AggregateModel, c: CommandModel): string {

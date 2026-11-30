@@ -506,7 +506,7 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
             const policies = policyModes(cfg, contextNames(a.model));
             const ir = semanticIROf(a);
             if (tests) for (const w of testsWarnings(a.model, ir, tests.types)) io.err(`Warning: ${w}`);
-            const files = generateTypeScript(a.model, dirs, tests, policies, cfg.tsModules, { ir }).map((f) => ({
+            const files = generateTypeScript(a.model, dirs, tests, policies, cfg.tsModules, { ir, source: a.sourceModel }).map((f) => ({
                 ...f,
                 file: path.resolve(cfg.root, f.path),
             }));
@@ -1526,13 +1526,16 @@ Examples:
                     : undefined;
             let ts;
             let tsOmittedReason: string | undefined;
-            if (target && !(target.kind === 'element' && target.el.kind === 'rule')) {
+            if (target) {
                 if (errors) tsOmittedReason = 'not shown while the model has errors (dt check)';
                 else if (targetCapabilityDiagnostics(model, 'ts').some((d) => d.severity === 'error'))
                     tsOmittedReason = 'not shown while the TypeScript target has errors (dt generate ts)';
                 else {
                     const { dirs, tests } = tsOutputs(cfg, model);
-                    const files = generateTypeScript(model, dirs, tests, policyModes(cfg, contextNames(model)), cfg.tsModules, { ir: semanticIROf(a) });
+                    const files = generateTypeScript(model, dirs, tests, policyModes(cfg, contextNames(model)), cfg.tsModules, {
+                        ir: semanticIROf(a),
+                        source: a.sourceModel,
+                    });
                     ts = await showTypeScript(cfg.root, target, files);
                 }
             }

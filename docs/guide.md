@@ -1835,7 +1835,24 @@ A root used solely for joining is allowed. M044 warns about unsupported settled 
 always settled and the same condition can be written as `never (!(P))`.
 
 Compare the label with the generated reading in `dt show NoPaymentAfterCancellation` or `dt check --explain`.
-DomainTrail checks declarations and generates readings. Runtime enforcement is future work.
+`dt generate ts` exports a pure predicate such as `holdsNoPaymentAfterCancellation` and a companion
+`NoPaymentAfterCancellationRuleDescriptor`. Pass the records of one binding in declaration order. Pass
+`undefined` for an absent optional participant. For a step, pass the before records and append the moving
+participant's after record. Pass `undefined` for its before record on creation. For a settled rule, call the
+predicate when the family is observed quiescent. Application code arranges the observation and enforcement.
+
+Decision JSDoc names the rules that concern the command and records their generated readings as stated, not tested.
+The context module exports the descriptor and loads its data from the generated `<Context>.rules.ts` file.
+The descriptor records how to bind participants and observe the rule, including binding creation even when
+the creation command writes none of the fields read by the rule. Each matched question item identifies the finding,
+path, action order and question. Those four fields determine its unique `id` within the descriptor. Its `groupId`
+matches the question report's grouping by topic, ordered command pair and question. The item also records command
+outcomes, credit, and a static approximation of the both-succeeded region. A related data rule can have zero static
+credit and still carry the scenario.
+Positive controls expect valid commands to succeed on their own and on an unrelated family while the first
+family is mid-scenario. Future rule tests use independent observations of commits and refused attempts, all
+correlation matches, and causal tracking of pending and in-flight work by family. The predicate and the
+descriptor are available today for application code and hand-written tests.
 
 <!-- topic: questions -->
 ### Policy ordering questions
@@ -1851,29 +1868,41 @@ Tracing stops when a command has zero or multiple triggering policies, when a tr
 modeled emitting commands, or before revisiting a command. Related topics link conflicts across these boundaries.
 For `B -> P1 -> M -> P2 -> K`, the paths are from `B`, directly via `M` with `P2 -> K`, and directly via `K`.
 
-Use `dt questions --base <ref> --ask` to ask the requester the printed open items in both orders.
-**Admission** asks whether the second action may succeed. **Outcome** asks what should hold if both succeed.
-Write the agreed answer as behaviour or a `rule`. Record any answer the DSL cannot express in the
-requester's words.
-Use `--lang ja` for Japanese questions or `--lang en` for English, the default.
+Run `npx dt questions --base <base> --ask` and ask the requester each open item using its printed questions.
+**Admission** asks whether the second action may succeed after the first. **Outcome** asks what should hold if both
+succeed. Record each answer as behaviour when one aggregate can express it, or as a [cross-aggregate rule](#cross-aggregate-rules).
+Use `never` for coexistence, step `never` (`becomes` or `changes`) for a refused transition, and `settled` for the
+final outcome after both actions succeed. Write a rule only for what the requester answered.
+Leave an answer the DSL cannot express, such as “it may succeed”, open and report the requester's words.
+Implement and test each rule. Before finishing, run `npx dt questions --base <base>` and report the open items
+and the rules and bindings you changed. Use `--lang ja` for Japanese questions or `--lang en` for English, the default.
 
-`--base <ref>` compares the working model with the tracked model at the starting revision. Introduced
-topics precede affected topics. Changes to scenario commands, policies or resolved bindings are strong
-touches. Changes elsewhere in a target or emitting aggregate are weak touches. Persistent open items are
-summarized as one count per topic. The report also shows changes to references, event roles, bindings, and
-available routes and links topic IDs that changed.
 `--fail-on-topics` exits 1 when a topic in scope has an open item. The command otherwise exits 0 on success and
 2 for errors such as invalid syntax or an unknown base revision.
 
-The report recomputes answers from the model on each run. A `never` rule answers admission when it
-excludes every success of the second command, even after intervening commits. On the same instance, the
-state machine can show where the second command is available and list its requirements. A refused
-admission makes its paired outcome inapplicable. A `settled` rule can answer outcome by narrowing the
-target's reachable states after both actions succeed. A required sibling that may be absent leaves a case
-for review. If the only reachable state depends on a follow-up action being blocked, the outcome stays
-open and the report names that action. A blocked action that would write fields or emit events keeps the
-outcome open even if the final state would be the same. Data the analysis cannot establish leaves the item
-open, with a related rule when one applies. A policy path and a direct call each need their own evidence.
+The report recomputes answers from the model on each run. A path must prove the relevant instances share a
+binding before a rule can answer. A direct call and a policy path each need their own evidence. The immediate
+decision point uses the state after the first commit and its modeled path. The lasting point allows intervening
+commits and is the one the question sheet asks about. A field fact established by a literal assignment survives
+only while every possible intervening outcome preserves it.
+
+| Admission evidence, in order | Result |
+|---|---|
+| A state `never` forbids every success of the second command at the lasting point | Refused |
+| A step `never` guard holds there and every success enters the forbidden state or necessarily changes the field | Refused |
+| A rule covers some successes, some states, or a write whose value can stay equal | Open with the part covered |
+| Both commands act on the same instance | Behaviour lists immediate and lasting availability by state, with the requirements of eligible commands. If there is no eligible state, refused |
+| The actions have different instances and no rule decides | Open |
+
+| Outcome evidence | Result |
+|---|---|
+| Admission refused | Inapplicable |
+| One reachable target state in the both-succeeded region | Behaviour leaves that state. A rule can restate or contradict it. If reaching it depends on a blocked follow-up action that matters to state, writes, or emissions, the report leaves the outcome open |
+| A `settled` or state `never` rule narrows the reachable target states in every case | Required states, shown per sibling state if the allowed sets differ |
+| A required sibling may be absent, a term is unknown, or a case remains unrestricted | Open with the reason or related rule where available |
+
+For the same instance, the both-succeeded region composes the two transitions in order and then follows reachable
+states. The result is a static approximation of possible behaviour.
 
 An answered item is **stated, not tested**. Outcome readings have no execution witness. The report
 summarizes a topic as closed only when all its items are answered. Rules that match no finding are
@@ -4296,6 +4325,9 @@ storming Fulfillment "注文の履行" {
 <!-- topic: rules -->
 ## Rules
 
+For business properties over related instances, see [Cross-aggregate rules](#cross-aggregate-rules)
+(`dt guide cross-aggregate-rules`). That topic covers `never`, `settled`, and their generated TypeScript contracts.
+
 Each diagnostic names its rule. A `hint` says what to change when the message does not; unresolved names get
 `did you mean …?` instead. The S rules check `.dtes` files, with an example and a fix each in [Diagnostics of a
 storming](#diagnostics-of-a-storming).
@@ -4313,7 +4345,7 @@ storming](#diagnostics-of-a-storming).
 | M008 | an invariant or requirement is a Bool expression |
 | M009 | operators and operands have compatible types; optional values need a null check before field access, and emitted event values are compared by fields, not as whole values; a Decimal of known scale fits the `Decimal(n)` it is placed in (`x.round(n)` rounds it: a Decimal `x`, an Int literal `n` from 0 to 30); a domain primitive compares with the same one, literals, and (over `Int` / `Decimal`) `.length`; `match` has one case for each variant of a union, or for each state (kind) the aggregate can be in there (`this`, `before`, `after`), states and kinds not mixed, and `this` is only a `match` subject or a function's argument |
 | M010 | state-specific fields are used only in their own state's invariants, and in requirements of commands whose every source state has them; a kind's fields only inside its kind |
-| M011 | generated TypeScript names do not collide, including the events of one command (keyed by name) |
+| M011 | generated TypeScript names do not collide, including rule predicates and descriptors and the events of one command (keyed by name) |
 | M012 | the ownership graph has no cycle through an entity or an aggregate; a recursive value object or union has a finite value |
 | M013 | aggregates and entities have an `id` field of their own ID type |
 | M014 | shared contexts: only value types, no dependency on other contexts, consistent `shared`, unambiguous names (shadowing is a warning) |

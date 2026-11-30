@@ -14,6 +14,12 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   M041–M044 check the binding, expression, detectable vacuity, and settled scope. `dt show <Rule>`,
   `dt check --explain`, and the Live View show the rule's generated reading beside its label.
 
+- Generate a pure `holds<Rule>` predicate and a `<Rule>RuleDescriptor` with binding, observation points,
+  matched question items, static regions, positive controls and the future adapter contract. Descriptor data
+  is generated in a companion `<Context>.rules.ts` file. The relevant command decisions show the rule reading
+  as stated, not tested. The guide and the change loop in
+  `dt guide` and `dt init` explain how to record and implement agreed answers and report items still open.
+
 - Declare static correlation with `references order: OrderId -> Order unique` and an event role such as
   `references orderId: OrderId -> Order from emitter`. A policy can bind automatically through one declared
   to-one route, select a route with `by order = orderId`, declare fan-out with `by order all`, or pin

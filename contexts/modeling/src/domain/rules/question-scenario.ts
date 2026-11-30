@@ -175,9 +175,11 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
             return next.length > 0;
         };
         let competingAttempts: Success[] = [];
+        let firstSuccesses = order === 'emitterFirst' && emitter && emitterNode ? successes(emitter, allStates(emitterNode), emits(finding.edge)) : [];
         const runPath = (frame: Frame, from: number) => {
             for (let i = from; i < pathActions.length; i++) {
                 const attempts = successes(pathActions[i], statesAt(frame, pathNodes[i]), pathEffect(i));
+                if (i === 0) firstSuccesses = attempts;
                 if (i === pathActions.length - 1) competingAttempts = attempts;
                 if (!write(frame, pathNodes[i], attempts)) return false;
             }
@@ -185,10 +187,7 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
         };
 
         const immediate: Frame = new Map();
-        const feasible =
-            order === 'pathFirst'
-                ? runPath(immediate, 0)
-                : !!emitter && !!emitterNode && write(immediate, emitterNode, successes(emitter, allStates(emitterNode), emits(finding.edge)));
+        const feasible = order === 'pathFirst' ? runPath(immediate, 0) : !!emitterNode && write(immediate, emitterNode, firstSuccesses);
         const pending = order === 'emitterFirst' ? finding.edge.target.id : undefined;
         const lasting = new Map([...immediate].map(([node, states]) => [node, forward(node, states, node === target ? pending : undefined)]));
         const attempts = second && secondNode && feasible ? successes(second, statesAt(lasting, secondNode)) : [];
@@ -221,6 +220,8 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
             immediate,
             lasting,
             attempts,
+            firstSuccesses,
+            causal,
             region,
             dependsOnRejection,
             both,
