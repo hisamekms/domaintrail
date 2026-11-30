@@ -5,12 +5,12 @@ entry Model:
 
 // A shared context (shared kernel) holds value types usable by name from every context.
 Context:
-    (shared?='shared')? 'context' name=ID label=STRING? '{' (elements+=ContextElement | terms+=Terms | functions+=FunctionDecl)* '}';
+    (shared?='shared')? 'context' name=Identifier label=STRING? '{' (elements+=ContextElement | terms+=Terms | functions+=FunctionDecl)* '}';
 
 // `function name(p: T, …): R { expr }`: a pure function (a predicate when R is Bool) of its parameters, called in
 // expressions of its context and, from a shared context, of every context. No recursion or call cycles (M032).
 FunctionDecl:
-    'function' name=ID label=STRING? '(' (params+=Parameter (',' params+=Parameter)*)? ')' ':' returns=TypeRef
+    'function' name=Identifier label=STRING? '(' (params+=Parameter (',' params+=Parameter)*)? ')' ':' returns=TypeRef
         multiplicity=Multiplicity? '{' body=Expression '}';
 
 // Japanese (display) names of fields and parameters, defined once per name in a context.
@@ -29,16 +29,16 @@ type TypeDecl = IdType | PrimitiveDecl | VerifiedDecl | EnumDecl | ValueObject |
 // Domain primitives: a single value wrapping a primitive type, with optional invariants on `value`.
 // An ID is a domain primitive that identifies an aggregate or entity.
 IdType:
-    'id' name=ID label=STRING? ':' base=PrimitiveType ('(' scale=INT ')')? PrimitiveBody?;
+    'id' name=Identifier label=STRING? ':' base=PrimitiveType ('(' scale=INT ')')? PrimitiveBody?;
 
 PrimitiveDecl:
-    'primitive' name=ID label=STRING? ':' base=PrimitiveType ('(' scale=INT ')')? PrimitiveBody?;
+    'primitive' name=Identifier label=STRING? ':' base=PrimitiveType ('(' scale=INT ')')? PrimitiveBody?;
 
 // Evidence that a check outside the aggregate was made (ADR 0023): a value of the base type that only its factory
 // makes. `for` names the context the check needs (optional with `?`); `errors` are those of the factory. Used as the
 // type of command parameters (and as the base of another verified type) only, checked by M024.
 VerifiedDecl:
-    'verified' name=ID label=STRING? 'of' base=TypeRef ('for' context=TypeRef contextOptional?='?'?)?
+    'verified' name=Identifier label=STRING? 'of' base=TypeRef ('for' context=TypeRef contextOptional?='?'?)?
     ('errors' errors+=[ErrorDecl:QualifiedName] (',' errors+=[ErrorDecl:QualifiedName])*)?;
 
 // Either named invariants, or a single anonymous constraint: `{ value > 0 }`.
@@ -46,17 +46,17 @@ fragment PrimitiveBody:
     '{' (invariants+=Invariant+ | constraint=Expression) '}';
 
 EnumDecl:
-    'enum' name=ID label=STRING? '{' (values+=EnumValue (','? values+=EnumValue)*)? '}';
+    'enum' name=Identifier label=STRING? '{' (values+=EnumValue (','? values+=EnumValue)*)? '}';
 
 EnumValue:
     name=ValueName label=STRING?;
 
 ValueObject:
-    'value' name=ID label=STRING? WithFieldSets? ('{' members+=DataMember* '}')?;
+    'value' name=Identifier label=STRING? WithFieldSets? ('{' members+=DataMember* '}')?;
 
 // Fields that several aggregates, entities, value objects or events take on with `with`: plain fields only.
 FieldSet:
-    'fields' name=ID label=STRING? WithFieldSets? '{' members+=DataMember* '}';
+    'fields' name=Identifier label=STRING? WithFieldSets? '{' members+=DataMember* '}';
 
 // `with A, B`: the fields of field sets, placed before the element's own fields. Only aggregates, entities, value
 // objects and events take field sets; elsewhere (and nested in a field set) it is reported by M016.
@@ -66,29 +66,29 @@ fragment WithFieldSets:
 // A value whose shape depends on a fixed kind: a tagged union of variants. The discriminator is `kind` unless
 // named with `by`; `by name: Enum` binds its values to an enum.
 UnionDecl:
-    'union' name=ID label=STRING? ('by' discriminator=FeatureName (':' tagType=[EnumDecl:QualifiedName])?)?
+    'union' name=Identifier label=STRING? ('by' discriminator=FeatureName (':' tagType=[EnumDecl:QualifiedName])?)?
     '{' variants+=Variant* '}';
 
 Variant:
     name=ValueName label=STRING? ('{' members+=DataMember* '}')?;
 
 Entity:
-    'entity' name=ID label=STRING? WithFieldSets? '{' members+=DataMember* '}';
+    'entity' name=Identifier label=STRING? WithFieldSets? '{' members+=DataMember* '}';
 
 Aggregate:
-    'aggregate' name=ID label=STRING? WithFieldSets? '{' members+=AggregateMember* '}';
+    'aggregate' name=Identifier label=STRING? WithFieldSets? '{' members+=AggregateMember* '}';
 
 AggregateMember:
     DataMember | State | Command | Initial | Kind;
 
 Initial:
-    'initial' state=[State:ID];
+    'initial' state=[State:Identifier];
 
 // `kind Name { … }` (ADR 0037): one of the kinds of the aggregate, fixed when it is made. Its fields and invariants add
 // to the common ones; its commands (its create commands among them) are for this kind only; `on command { … }` gives
 // the outcomes of a common command for this kind.
 Kind:
-    'kind' name=ID label=STRING? '{' members+=KindMember* '}';
+    'kind' name=Identifier label=STRING? '{' members+=KindMember* '}';
 
 KindMember:
     DataMember | Command | Initial | CommandCase;
@@ -100,7 +100,7 @@ DataMember:
     Field | OwnsField | ReferenceField | Invariant;
 
 State:
-    'state' name=ID label=STRING? ('{' members+=DataMember* '}')?;
+    'state' name=Identifier label=STRING? ('{' members+=DataMember* '}')?;
 
 Field:
     (readonly?='readonly')? name=FeatureName ':' type=TypeRef multiplicity=Multiplicity? label=STRING?;
@@ -109,7 +109,7 @@ OwnsField:
     'owns' name=FeatureName ':' type=TypeRef multiplicity=Multiplicity? label=STRING?;
 
 ReferenceField:
-    'references' name=FeatureName ':' type=TypeRef multiplicity=Multiplicity? '->' target=[Aggregate:QualifiedName] label=STRING?;
+    'references' name=FeatureName ':' type=TypeRef multiplicity=Multiplicity? '->' target=[Aggregate:QualifiedName] (unique?='unique')? label=STRING?;
 
 // `changes a, b` (after `requires`, before `emits`): the fields the command may change — common fields, and
 // state-specific fields it would otherwise carry over. Without it, a command changes no common field. Field names,
@@ -126,7 +126,7 @@ Command:
     ('errors' errors+=[ErrorDecl:QualifiedName] (',' errors+=[ErrorDecl:QualifiedName])*)?);
 
 Outcome:
-    'outcome' name=FeatureName ':' (from+=[State:ID] ('|' from+=[State:ID])*)? '->' to=[State:ID]
+    'outcome' name=FeatureName ':' (from+=[State:Identifier] ('|' from+=[State:Identifier])*)? '->' to=[State:Identifier]
     ('select' (('{' selectExpr=Expression '}') | selectText=STRING) external=ExternalCheck?)?
     ('changes' changes+=Change (',' changes+=Change)*)?
     ('emits' emits+=Emit (',' emits+=Emit)*)?
@@ -147,7 +147,7 @@ ExternalCheck:
 // `A | B -> C | D`: a command in one of the source states ends in one of the target states. A factory
 // (`create command`) has a single transition without sources: `-> Draft`.
 Transition:
-    (from+=[State:ID] ('|' from+=[State:ID])*)? '->' to+=[State:ID] ('|' to+=[State:ID])*;
+    (from+=[State:Identifier] ('|' from+=[State:Identifier])*)? '->' to+=[State:Identifier] ('|' to+=[State:Identifier])*;
 
 // `emits X`: exactly one X when the command succeeds; a multiplicity as for fields (`X?`, `X[0..*]`, `X[1..*]`,
 // `X[n..m]`). `when A | B -> C`: only for the outcomes of the command that match the pattern (either side may be left
@@ -156,29 +156,41 @@ Emit:
     event=[EventDecl:QualifiedName] multiplicity=Multiplicity? ('when' when=OutcomePattern)?;
 
 OutcomePattern:
-    (from+=[State:ID] ('|' from+=[State:ID])*)? '->' (to+=[State:ID] ('|' to+=[State:ID])*)?;
+    (from+=[State:Identifier] ('|' from+=[State:Identifier])*)? '->' (to+=[State:Identifier] ('|' to+=[State:Identifier])*)?;
 
 // `requires name "label" { expr } else Error`: the command is accepted only if the expression holds over its
 // parameters and the aggregate's current data; otherwise it returns the error, which joins its `errors`. Like an
 // invariant, a requirement without an expression needs a label or a `///` description (M018).
 Requirement:
-    'requires' name=ID label=STRING? ('{' expr=Expression '}')? external=ExternalCheck? 'else' error=[ErrorDecl:QualifiedName];
+    'requires' name=Identifier label=STRING? ('{' expr=Expression '}')? external=ExternalCheck? 'else' error=[ErrorDecl:QualifiedName];
 
 Parameter:
     name=FeatureName ':' type=TypeRef multiplicity=Multiplicity? label=STRING?;
 
 // `persistent` marks an event whose contract is to be persisted (stored as a fact); events are not persisted by default.
 EventDecl:
-    (persistent?='persistent')? 'event' name=ID label=STRING? WithFieldSets? ('{' members+=Field* '}')?;
+    (persistent?='persistent')? 'event' name=Identifier label=STRING? WithFieldSets? ('{' members+=EventMember* '}')?;
+
+EventMember:
+    Field | EventRoleField;
+
+EventRoleField:
+    'references' name=FeatureName ':' type=TypeRef multiplicity=Multiplicity? '->' target=[Aggregate:QualifiedName]
+    (fromEmitter?='from' 'emitter' ('.' emitterReference=[+ReferenceField:FeatureName])?)? label=STRING?;
 
 // `policy Name "label" when Event -> Aggregate.command`: when the event happens, the command is eventually run (by
 // any mechanism). Declared in the reacting context: the aggregate is one of its own, the event may be of any context
 // (checked by M023), so the aggregate is named without its context. The command is looked up in the aggregate.
 Policy:
-    'policy' name=ID label=STRING? 'when' event=[EventDecl:QualifiedName] '->' aggregate=[Aggregate:ID] '.' command=[Command:FeatureName];
+    'policy' name=Identifier label=STRING? 'when' event=[EventDecl:QualifiedName] '->' aggregate=[Aggregate:Identifier] '.' command=[Command:FeatureName] binding=PolicyBinding?;
+
+PolicyBinding:
+    'by' (application?='application' | targetField=[BindingField:BindingName] ('=' eventField=[EventRoleField:FeatureName])? (all?='all')?);
+
+type BindingField = Field | ReferenceField;
 
 ErrorDecl:
-    'error' name=ID label=STRING? WithFieldSets? ('{' members+=Field* '}')?;
+    'error' name=Identifier label=STRING? WithFieldSets? ('{' members+=Field* '}')?;
 
 TypeRef:
     // `Decimal(2)`: a decimal with 2 digits after the point, which `/` rounds to (half-even)
@@ -192,7 +204,7 @@ Multiplicity:
 
 // Without an expression, an invariant is declared for documentation only: it needs a label or a `///` description (M018).
 Invariant:
-    'invariant' name=ID label=STRING? ('{' expr=Expression '}')? external=ExternalCheck?;
+    'invariant' name=Identifier label=STRING? ('{' expr=Expression '}')? external=ExternalCheck?;
 
 // ---- Invariant expressions ----
 
@@ -256,8 +268,8 @@ Primary infers Expression:
         '{' cases+=MatchCase (',' cases+=MatchCase)* ','? '}'
         // prototype spellings of the Phase 2 AI trial, read only under DOMAINTRAIL_TRIAL_ARM (parse.ts): M2 and M3
         | '{' whenCases+=WhenCase+ '}'
-        | withCases+=WithCase+ '.' end=ID '(' ')')
-    | {infer CallExpr} function=ID '(' (args+=Expression (',' args+=Expression)*)? ')'
+        | withCases+=WithCase+ '.' end=Identifier '(' ')')
+    | {infer CallExpr} function=Identifier '(' (args+=Expression (',' args+=Expression)*)? ')'
     | {infer NameRef} name=FeatureName;
 
 // `Variant { field, … } => value`: a case of `match`, with the variant's fields it reads by name
@@ -266,11 +278,11 @@ MatchCase:
 
 // M2 (trial): `when { kind: Union.Variant, field, … }: value;`
 WhenCase:
-    'when' '{' tagKey=FeatureName ':' tagType=ID '.' variant=ValueName (',' bindings+=FeatureName)* ','? '}' ':' body=Expression ';';
+    'when' '{' tagKey=FeatureName ':' tagType=Identifier '.' variant=ValueName (',' bindings+=FeatureName)* ','? '}' ':' body=Expression ';';
 
 // M3 (trial): `.with({ kind: Union.Variant }, v => value)`, the handler's parameter narrowed to the variant
 WithCase:
-    '.' 'with' '(' '{' tagKey=FeatureName ':' tagType=ID '.' variant=ValueName '}' ',' param=LambdaParam '=>' body=Expression ')';
+    '.' 'with' '(' '{' tagKey=FeatureName ':' tagType=Identifier '.' variant=ValueName '}' ',' param=LambdaParam '=>' body=Expression ')';
 
 ListElement:
     spread?='...'? value=Expression;
@@ -283,7 +295,10 @@ LambdaParam:
 // keyword is told apart from a name by what follows: a name is followed by `:` (or `(` for a command). The words of
 // expressions (`not`, `in`, `and`, `or`, `implies`, `true`, `false`) and the primitive types are not names.
 FeatureName returns string:
-    ID | 'id' | 'value' | 'by' | 'persistent' | 'fields' | 'with' | 'requires' | 'else' | 'when' | 'changes' | 'verified' | 'of' | 'for' | 'policy'
+    BindingName | 'application';
+
+BindingName returns string:
+    ID | 'from' | 'emitter' | 'id' | 'value' | 'by' | 'persistent' | 'fields' | 'with' | 'requires' | 'else' | 'when' | 'changes' | 'verified' | 'of' | 'for' | 'policy'
     | 'context' | 'shared' | 'terms' | 'primitive' | 'enum' | 'union' | 'entity' | 'aggregate' | 'state' | 'owns' | 'references' | 'create'
     | 'command' | 'emits' | 'errors' | 'event' | 'error' | 'invariant'
     | 'readonly' | 'initial' | 'kind' | 'on' | 'outcome' | 'select'
@@ -296,7 +311,11 @@ ValueName returns string:
     | 'Date' | 'Time' | 'YearMonth' | 'DateTime' | 'ZonedDateTime' | 'TimeZone';
 
 QualifiedName returns string:
-    ID ('.' ID)*;
+    Identifier ('.' Identifier)*;
+
+// Contextual keywords added for correlation are identifiers outside their clauses.
+Identifier returns string:
+    ID | 'from' | 'emitter' | 'application';
 
 hidden terminal WS: /\s+/;
 terminal DECIMAL returns string: /\d+\.\d+/;

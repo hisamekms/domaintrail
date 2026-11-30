@@ -437,8 +437,16 @@ export function validateInvoiceTransition(t: InvoiceTransition, _checks?: Record
  */
 export interface InvoicePaid {
     readonly type: 'Billing.InvoicePaid';
-    /** 請求書ID */
+    /**
+     * 請求書ID
+     * @see {@link Invoice}
+     */
     readonly invoiceId: InvoiceId;
+    /**
+     * 注文
+     * @see {@link Sales.Order}
+     */
+    readonly order: Sales.OrderId;
     /** 支払日時 */
     readonly paidAt: Timestamp;
 }
@@ -2152,7 +2160,10 @@ export function equalOrderItem(a: OrderItem, b: OrderItem): boolean {
  */
 export interface OrderPlaced {
     readonly type: 'Sales.OrderPlaced';
-    /** 注文ID */
+    /**
+     * 注文ID
+     * @see {@link Order}
+     */
     readonly orderId: OrderId;
 }
 
@@ -2163,7 +2174,10 @@ export interface OrderPlaced {
  */
 export interface OrderConfirmed {
     readonly type: 'Sales.OrderConfirmed';
-    /** 注文ID */
+    /**
+     * 注文ID
+     * @see {@link Order}
+     */
     readonly orderId: OrderId;
     /** 確定日時 — 顧客が注文を確定した日時。キャンセル可否の判定に使う。 */
     readonly confirmedAt: Timestamp;
@@ -2175,7 +2189,10 @@ export interface OrderConfirmed {
  */
 export interface OrderCancelled {
     readonly type: 'Sales.OrderCancelled';
-    /** 注文ID */
+    /**
+     * 注文ID
+     * @see {@link Order}
+     */
     readonly orderId: OrderId;
     /** 取消理由 */
     readonly reason: CancelReason;
@@ -2188,7 +2205,10 @@ export interface OrderCancelled {
  */
 export interface RefundRequested {
     readonly type: 'Sales.RefundRequested';
-    /** 注文ID */
+    /**
+     * 注文ID
+     * @see {@link Order}
+     */
     readonly orderId: OrderId;
 }
 
@@ -2198,7 +2218,10 @@ export interface RefundRequested {
  */
 export interface NoteChanged {
     readonly type: 'Sales.NoteChanged';
-    /** 注文ID */
+    /**
+     * 注文ID
+     * @see {@link Order}
+     */
     readonly orderId: OrderId;
     /** 備考 */
     readonly note?: string;
@@ -3202,7 +3225,7 @@ export function arbitraries(options: Omit<Partial<Options>, 'declared'> & Pick<G
         OpenInvoice: () => testing.withExamples(given.OpenInvoice ?? testing.cast<Billing.OpenInvoice>(fc.record({ state: fc.constant('Open' as const), id: a.InvoiceId, order: SalesArbs().OrderId, billedAmount: CommonArbs().Money })), options.examples?.Invoice?.states?.Open, () => [], 'Billing.OpenInvoice'),
         PaidInvoice: () => testing.withExamples(given.PaidInvoice ?? testing.cast<Billing.PaidInvoice>(fc.record({ state: fc.constant('Paid' as const), id: a.InvoiceId, order: SalesArbs().OrderId, billedAmount: CommonArbs().Money, paidAt: testing.cast<Timestamp>(scalar.Timestamp) })), options.examples?.Invoice?.states?.Paid, () => [], 'Billing.PaidInvoice'),
         Invoice: () => given.Invoice ?? fc.oneof(a.OpenInvoice, a.PaidInvoice),
-        InvoicePaid: () => given.InvoicePaid ?? testing.cast<Billing.InvoicePaid>(fc.record({ type: fc.constant('Billing.InvoicePaid' as const), invoiceId: a.InvoiceId, paidAt: testing.cast<Timestamp>(scalar.Timestamp) })),
+        InvoicePaid: () => given.InvoicePaid ?? testing.cast<Billing.InvoicePaid>(fc.record({ type: fc.constant('Billing.InvoicePaid' as const), invoiceId: a.InvoiceId, order: SalesArbs().OrderId, paidAt: testing.cast<Timestamp>(scalar.Timestamp) })),
         IssueInvoiceParams: () => testing.cast<Billing.IssueInvoiceParams>(fc.record({ id: a.InvoiceId, order: SalesArbs().OrderId, billedAmount: CommonArbs().Money })),
         PayInvoiceParams: () => testing.cast<Billing.PayInvoiceParams>(fc.record({ paidAt: testing.cast<Timestamp>(scalar.Timestamp) })),
     });

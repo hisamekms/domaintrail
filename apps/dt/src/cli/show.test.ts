@@ -98,11 +98,12 @@ describe('policy declarations', () => {
         expect(showText(m, el('Billing.BillConfirmedOrder'))).toEqual([
             '/// 確定した注文は請求する。',
             'policy Billing.BillConfirmedOrder "請求する" when Sales.OrderConfirmed -> Invoice.issue  // billing.dt:16',
+            '  binding application-selected',
             '  event Sales.OrderConfirmed { orderId: OrderId, at: Timestamp }  // sales.dt:13',
             '  create command Invoice.issue(id: InvoiceId, order: Sales.OrderId, total: Money, note: String?)  // billing.dt:12',
             '  input { id: InvoiceId, order: Sales.OrderId, total: Money, note: String? }  // what the application needs to run it, eventually (any mechanism)',
         ]);
-        expect(showText(m, el('Billing.SendConfirmed'))[3]).toBe(
+        expect(showText(m, el('Billing.SendConfirmed'))[4]).toBe(
             '  input { invoice: InvoiceId, sentAt: Timestamp, lines: Amount[1..3] }  // what the application needs to run it, eventually (any mechanism)',
         );
         const invoice = elementOf(m, 'Billing.Invoice') as AggregateModel;

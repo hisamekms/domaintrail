@@ -1,7 +1,11 @@
 import {
     AstUtils,
+    type AstNodeLocator,
+    type LangiumDocuments,
     DefaultScopeComputation,
     DefaultScopeProvider,
+    DefaultTokenBuilder,
+    type GrammarAST,
     EmptyFileSystem,
     createDefaultCoreModule,
     createDefaultSharedCoreModule,
@@ -14,9 +18,24 @@ import {
     type ReferenceInfo,
     type Scope,
 } from 'langium';
-import { Command, Context, State, isAggregate, isCommandCase, isContext, isPolicy, type Model } from './generated/ast.js';
+import {
+    Aggregate,
+    Command,
+    Context,
+    State,
+    isAggregate,
+    isCommandCase,
+    isContext,
+    isEmit,
+    isEventRoleField,
+    isField,
+    isPolicy,
+    isPolicyBinding,
+    isReferenceField,
+    type Model,
+} from './generated/ast.js';
 import { DomainGeneratedModule, DomainGeneratedSharedModule } from './generated/module.js';
-import { commandsOf } from './model-index.js';
+import { commandsOf, commonFields } from './model-index.js';
 import { DomainParserErrorMessageProvider, nameKeywords } from './parser-messages.js';
 
 /** Export prefix for elements of shared contexts, which are visible by simple name everywhere. */
@@ -51,13 +70,52 @@ export class DomainScopeComputation extends DefaultScopeComputation {
  * State references are resolved within the owning aggregate (Langium's default local scoping).
  */
 export class DomainScopeProvider extends DefaultScopeProvider {
+    private readonly documents: LangiumDocuments;
+    private readonly locator: AstNodeLocator;
+
+    constructor(services: LangiumCoreServices) {
+        super(services);
+        this.documents = services.shared.workspace.LangiumDocuments;
+        this.locator = services.workspace.AstNodeLocator;
+    }
+
     override getScope(context: ReferenceInfo): Scope {
+        const node = context.container;
+        if (isPolicyBinding(node)) {
+            if (context.property === 'eventField') {
+                return this.createScopeForNodes(node.$container.event?.ref?.members.filter(isEventRoleField) ?? []);
+            }
+            if (context.property === 'targetField') {
+                const aggregate = node.$container.aggregate?.ref;
+                return this.createScopeForNodes(aggregate ? commonFields(aggregate).filter((f) => isReferenceField(f) || (isField(f) && f.name === 'id')) : []);
+            }
+        }
+        if (isEventRoleField(node) && context.property === 'emitterReference') {
+            const event = node.$container;
+            const target = node.target?.ref;
+            const emitters = this.indexManager.allElements(Aggregate.$type).flatMap((description) => {
+                if (description.name.startsWith(SHARED_PREFIX)) return [];
+                const root = this.documents.getDocument(description.documentUri)?.parseResult.value;
+                const aggregate = root && this.locator.getAstNode(root, description.path);
+                if (!isAggregate(aggregate)) return [];
+                return AstUtils.streamAllContents(aggregate).some((child) => isEmit(child) && child.event?.ref === event) ? [aggregate] : [];
+            });
+            return this.createScopeForNodes(
+                emitters.flatMap((aggregate) =>
+                    commonFields(aggregate).filter(
+                        (f) =>
+                            isReferenceField(f) &&
+                            f.target?.ref === target &&
+                            (!f.multiplicity || f.multiplicity.optional || (!f.multiplicity.unbounded && (f.multiplicity.upper ?? 1) <= 1)),
+                    ),
+                ),
+            );
+        }
         const referenceType = this.reflection.getReferenceType(context);
         if (referenceType === State.$type) {
             return super.getScope(context);
         }
         if (referenceType === Command.$type) {
-            const node = context.container;
             const agg = isPolicy(node) ? node.aggregate?.ref : isCommandCase(node) ? AstUtils.getContainerOfType(node, isAggregate) : undefined;
             const commands = agg ? commandsOf(agg) : []; // M030 reports an `on` case for a kind's command
             return this.createScopeForNodes(commands);
@@ -78,10 +136,21 @@ export class DomainScopeProvider extends DefaultScopeProvider {
     }
 }
 
+/** A field named `unique` can immediately follow a reference without a modifier. */
+class DomainTokenBuilder extends DefaultTokenBuilder {
+    protected override buildKeywordPattern(keyword: GrammarAST.Keyword, caseInsensitive: boolean) {
+        if (keyword.value === 'unique') {
+            return this.regexPatternFunction(/unique\b(?!(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\r\n]*(?:\r\n?|\n|$))*:)/);
+        }
+        return super.buildKeywordPattern(keyword, caseInsensitive);
+    }
+}
+
 export type DomainServices = LangiumCoreServices;
 
 export const DomainModule = {
     parser: {
+        TokenBuilder: () => new DomainTokenBuilder(),
         ParserErrorMessageProvider: (services: LangiumCoreServices) => new DomainParserErrorMessageProvider(nameKeywords(services.Grammar)),
     },
     references: {

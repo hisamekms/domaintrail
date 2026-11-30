@@ -77,7 +77,10 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 
 **The contract keywords:**
 
-- `owns x: T` — an entity or value held by the aggregate; `references x: XId -> X` — another aggregate, by ID only.
+- `owns x: T` holds an entity or value. `references x: XId -> X` stores another aggregate's ID. Add `unique`
+  when at most one owner may hold each present ID.
+- In an event, `references f: XId -> X` declares which aggregate the field identifies. `from emitter` ties the
+  ID to the emitter's identity or reference. Use `from emitter.ref` to select a reference explicitly.
 - `invariant name { expr }` — holds whenever the aggregate (or, inside a `state`, that state) exists.
 - `state S { … }` — what changes in its life (own fields); `kind K { … }` — what is fixed at creation (`dt guide kinds`).
 - `initial S` — declares one starting state. Repeat `initial` for each starting state.
@@ -92,6 +95,8 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `errors E` — errors it may return besides those of `else`; on an error it emits no event.
 - `verified V of T for C? errors E` — evidence of a check outside the aggregate, as a parameter (`dt guide verified`).
 - `policy P when E -> A.c` — when event `E` happens, command `A.c` eventually runs (`dt guide reactions`).
+  Use `by id` or `by ref` to choose the target key, `= f` to select an event field, `all` for fan-out,
+  or `by application` to leave target selection to the handler.
   Use `dt questions --ask` to review ordering conflicts with the requester (`dt guide questions`).
 
 **The commands:**
@@ -241,7 +246,7 @@ context Rental "レンタル" { // a bounded context; "…" is a label (表示�
 
   aggregate Lease "貸出" {
     id: LeaseId
-    references member: MemberId -> Member // another aggregate, by its ID type
+    references member: MemberId -> Member
     owns fee: Fee // a value or entity held by the aggregate
     discount: Discount? // ? = optional, [0..*] = a list
     invariant feePositive { fee.amount > 0 }
@@ -265,14 +270,16 @@ context Rental "レンタル" { // a bounded context; "…" is a label (表示�
     member: MemberId
   }
   event LeaseClosed {
-    leaseId: LeaseId
+    references leaseId: LeaseId -> Lease from emitter
+    references member: MemberId -> Member from emitter.member
     closedAt: Timestamp
   }
   event MemberUpgraded {
     memberId: MemberId
   }
   error DiscountPending
-  policy UpgradeAfterLease when LeaseClosed -> Member.upgrade // when the event happens, the command runs
+  policy UpgradeAfterLease when LeaseClosed -> Member.upgrade by id = member
+  policy UpgradeAfterStart when LeaseStarted -> Member.upgrade by application
 }
 ```
 
@@ -346,7 +353,7 @@ context Sales { // a bounded context; may be split across files
     orderId: OrderId
   }
   persistent event OrderConfirmed {
-    orderId: OrderId
+    references orderId: OrderId -> Order from emitter
     confirmedAt: Timestamp
   }
   event OrderCancelled { // not persisted (default)
@@ -399,6 +406,9 @@ For commands with several targets for one input, see [how to convert transitions
   [Reactions to events](#reactions-to-events-policies)).
 - Fields: `name: Type`, `owns name: Type` (entities and values held by the aggregate),
   `references name: IdType -> Aggregate` (other aggregates, by ID only). Entities are owned by exactly one aggregate.
+  Add `unique` after the target when each present referenced ID may belong to at most one owner. Optional
+  references such as `references order: OrderId? -> Order unique` allow any number of owners with no reference.
+  Lists cannot declare `unique` (M038).
   An ID is held by its ID type: a `customerId: String` (or `UUID`) while `CustomerId` or `Customer` exists is a warning
   (M027).
 - Primitive types: `String`, `Int` (integers only), `Decimal`, `Bool`, `UUID`, `Timestamp` (an instant), `Date`, `Time`, `YearMonth`
@@ -1638,7 +1648,7 @@ Storming's policy (the lilac sticky between an event and a command). It is decla
 // billing/policies.dt
 context Billing {
   /// 確定した注文は、その合計で請求する。
-  policy BillConfirmedOrder "確定した注文に請求する" when Sales.OrderConfirmed -> Invoice.issue
+  policy BillConfirmedOrder "確定した注文に請求する" when Sales.OrderConfirmed -> Invoice.issue by order
 }
 ```
 
@@ -1655,6 +1665,33 @@ context Billing {
   context is declared in the wrong context: the hint names the one), the command is one of the aggregate; two
   policies of a context that state the same reaction are a warning. Names are unique in the context (M002).
 - `policy` is also usable as a field and parameter name.
+
+#### Correlating a policy target
+
+An event declares its instance keys once. `references orderId: OrderId -> Order` says the field holds an order ID.
+Add `from emitter` if the field carries the emitting order's own ID or the emitter's one single-valued reference
+to that order. Use `from emitter.order` to name the reference explicitly. On creation this role reads the new
+record. On other commands it reads the pre-commit record. A non-create outcome that writes the referenced field
+while emitting the event must omit `from emitter` on that role (M039).
+
+A route pairs an event role with the target's `id` or a common single-valued reference to the same aggregate.
+`dt check` resolves policies in this order.
+
+1. `by application` pins target selection to the application.
+2. `by id` or `by ref` selects the target field. Use `= f` when several event roles name the same aggregate.
+   For a non-create command, a non-unique reference requires `all`, as in `by order = orderId all`.
+3. With no `by`, a non-create command binds automatically if there is exactly one route and it uses `id` or a
+   `unique` reference. Several declared routes need an explicit selection (M040).
+4. Otherwise the application selects the target. Use `dt show <policy>` to see candidate routes and how to declare
+   or select one. Editors show this guidance as a hint.
+
+A create command can use `by ref` with or without `= f`. Every creation outcome must assign the reference from
+a parameter, as in `changes order = order`. The binding supplies the new instance's reference rather than looking
+up an existing instance. `by id` and `all` are invalid for creation (M040).
+
+`dt show <Policy>` displays the binding and the selected event field. A route through a role such as
+`replacementFor` can identify a different order from the one that emitted the event. These declarations are
+checked statically in this release. The application implements the correlation and enumerates all matches for fan-out.
 
 For each policy, `dt generate ts` writes the type of its **handler**, from the event to what the application needs to
 run the command, the command's **input**: its parameters by name, after the ID of the aggregate to run it on (named
@@ -4221,6 +4258,9 @@ storming](#diagnostics-of-a-storming).
 | M030 | the kinds of an aggregate (ADR 0037): a common command has its behaviour in itself or in an `on` case of every kind, never both; an `on` case names a common command that is not a factory; the create commands are the kinds', one per kind; no field is named `kind`; with states, commands name their outcomes; no field of an aggregate and no parameter of its commands is named `this` or `emitted` |
 | M031 | (warning) kinds that declare nothing (a readonly enum field); `on` cases of a common command that are alike in every kind (a common behaviour); a field every kind declares with the same type (a common field); a state no kind reaches; optional fields an aggregate without kinds requires only for some values of an enum field (the fields of kinds) |
 | M032 | a function's body has its declared type; a call names a function of its context or of a shared context, with arguments of the parameters' types (for an aggregate parameter, that aggregate itself: `this`, `before`, `after` or such a parameter); an aggregate parameter is one aggregate of the function's context, and no function returns an aggregate; no function calls itself, directly or through others |
+| M038 | `unique` requires a single-valued reference to an aggregate, with optional references allowed. It warns when the reference cannot be a route because it is outside the common fields of an aggregate |
+| M039 | an event role holds one ID of the named aggregate. Each emitter supplies its own ID or the selected single-valued reference. A non-create outcome cannot write that reference while emitting the role. Create commands may assign it while emitting the role |
+| M040 | select a valid policy route, disambiguate multiple routes or roles, use `all` through a non-unique reference on a non-create command, and assign a bound factory reference from a parameter on every creation outcome. Using `all` through a unique reference warns because at most one instance can match. Unpinned application-selected policies get editor hints and guidance in `dt show <policy>` |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |
@@ -4695,8 +4735,9 @@ runs until the client shuts it down. It offers:
   an event.
 - **Outline** (document symbols), **completion** of names, and **rename** of context elements, states and commands
   (a command is referenced by policies), which updates every reference (a qualified `Sales.Order` keeps its context).
-  Contexts, fields and parameters are not renamed, since their names also appear outside references (in qualified
-  names, expressions and terms).
+  Rename also supports common aggregate reference fields and event role fields. It updates policy bindings,
+  explicit emitter references, and uses in expressions. If any possible use is unresolved, the editor refuses the
+  rename.
 - **In `.dtes` files**: the diagnostics (S rules, the `ref`s checked against the model), formatting as `dt fmt`, hover
   (kind, ID, label, `///` description, storming and `ref`), the outline of each storming, and go to definition of a
   local reference (a relation's target, a timeline step) and of each part of a `ref` (`Sales`, `Sales.Order`, its

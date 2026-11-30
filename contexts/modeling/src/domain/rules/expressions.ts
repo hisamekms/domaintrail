@@ -18,6 +18,7 @@ import {
     statesOf,
     type AggregateDecl,
     type CommandDecl,
+    type Declared,
     type DomainPrimitiveDecl,
     type EnumDecl,
     type EventDecl,
@@ -29,6 +30,7 @@ import {
     type OutcomeDecl,
     type ParamDecl,
     type RequirementDecl,
+    type Site,
     type SourceModel,
     type StateDecl,
     type UnionDecl,
@@ -79,9 +81,10 @@ export interface ExpressionFact {
              */
             | 'frame';
         name: string;
-        declaration?: object;
+        declaration?: Declared;
         id?: string;
         binding?: Expr;
+        bindingDeclaration?: FieldDecl | ParamDecl;
     };
     paths?: string[];
     scope?: {
@@ -96,7 +99,10 @@ export interface ExpressionFact {
         onCase?: object;
     };
 }
-export type ExpressionFactsSink = (fact: ExpressionFact) => void;
+export type ExpressionFactsSink = ((fact: ExpressionFact) => void) & {
+    matchBinding?: (at: Site, field: FieldDecl | ParamDecl | undefined) => void;
+    unresolved?: (expression: Expr) => void;
+};
 
 interface Scope {
     ctx: string;
@@ -105,7 +111,7 @@ interface Scope {
     /** M010 diagnostics for fields of the aggregate that exist but are not in scope here, by name. */
     hidden: Map<string, Hidden>;
     /** Lambda parameters, innermost last. */
-    lambdas: Array<[string, Ty, Expr?]>;
+    lambdas: Array<[string, Ty, Expr?, (FieldDecl | ParamDecl)?]>;
     implicitValueId?: string;
     /** Paths proven present by an enclosing `exists(...)` guard. */
     present: Set<string>;
@@ -1099,6 +1105,7 @@ class ExprChecker {
                 ...(this.symbols.has(e) ? { symbol: this.symbols.get(e) } : {}),
                 ...(this.comparisons.has(e) ? { comparison: this.comparisons.get(e) } : {}),
             });
+        else this.sink?.unresolved?.(e);
         return type;
     }
 
@@ -1236,11 +1243,13 @@ class ExprChecker {
                     seen.add(c.variant);
                     const fields = new Map(fieldsOf(variant.members).map((f) => [f.name, f]));
                     const lambdas = [...scope.lambdas];
-                    for (const name of c.bindings) {
+                    for (const [i, name] of c.bindings.entries()) {
                         this.reserved(name, c.at);
                         const f = fields.get(name);
                         if (!f) this.rules.error('M009', `Variant '${c.variant}' has no field '${name}'.`, c.at, didYouMean(name, [...fields.keys()]));
-                        lambdas.push([name, f ? memberType(f) : ERROR, c.body]);
+                        const site = c.bindingsAt?.[i];
+                        if (site) this.sink?.matchBinding?.(site, f);
+                        lambdas.push([name, f ? memberType(f) : ERROR, c.body, f]);
                     }
                     const t = this.check(c.body, { ...scope, lambdas });
                     if (t.k === 'error' || this.aggregateResult(t, c.body)) continue;
@@ -1654,7 +1663,7 @@ class ExprChecker {
             const inner = narrow(subjectName, frame, true, subjectTy.param);
             const fields = inner.k === 'frame' ? inner.fields : new Map<string, FieldDecl | ParamDecl>();
             const lambdas = [...scope.lambdas];
-            for (const name of c.bindings) {
+            for (const [i, name] of c.bindings.entries()) {
                 this.reserved(name, c.at);
                 const f = fields.get(name);
                 if (!f)
@@ -1674,7 +1683,9 @@ class ExprChecker {
                             ? `read the field as '${e.subject.name}.${name}' without binding it, or rename the parameter`
                             : `rename the parameter (e.g. 'new${name[0]!.toUpperCase()}${name.slice(1)}'), so that '${name}' in the case means the field`,
                     );
-                lambdas.push([name, f ? memberType(f) : ERROR, c.body]);
+                const site = c.bindingsAt?.[i];
+                if (site) this.sink?.matchBinding?.(site, f);
+                lambdas.push([name, f ? memberType(f) : ERROR, c.body, f]);
             }
             const frames = scope.frames
                 ? new Map(
@@ -1912,6 +1923,7 @@ class ExprChecker {
                     name,
                     ...(scope.implicitValueId && name === 'value' ? { id: scope.implicitValueId } : {}),
                     ...(scope.lambdas[i][2] ? { binding: scope.lambdas[i][2] } : {}),
+                    ...(scope.lambdas[i][3] ? { bindingDeclaration: scope.lambdas[i][3] } : {}),
                 });
                 return narrow(scope.lambdas[i][1], name, scope);
             }

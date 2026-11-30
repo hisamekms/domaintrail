@@ -155,7 +155,8 @@ function checkPayload(
     at: Site,
 ): void {
     for (const f of [...includedFields(decl).map((x) => x.field), ...decl.members]) {
-        if (idType && f.type?.decl?.target === idType) continue;
+        // The role declares what this key identifies. Its source can intentionally have another name.
+        if (f.role || (idType && f.type?.decl?.target === idType)) continue;
         const type = valueType(f);
         if (!type || (type.k === 'prim' && GENERIC.has(type.name))) continue;
         if (sources.some((s) => s.name === f.name && matches(s.type, type))) continue;

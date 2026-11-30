@@ -1500,6 +1500,10 @@ Examples:
                 return;
             }
             const target = found?.found;
+            const bindingHint =
+                target?.kind === 'element' && target.el.kind === 'policy'
+                    ? a.policyBindingHints.find((hint) => hint.elementId === target.el.id)?.hint
+                    : undefined;
             let ts;
             let tsOmittedReason: string | undefined;
             if (target) {
@@ -1515,14 +1519,20 @@ Examples:
             if (json) {
                 io.out(
                     JSON.stringify(
-                        { ...showJson(model, target), ...(ts && { ts }), ...(tsOmittedReason && { tsOmittedReason }), ...(errors && { modelErrors: errors }) },
+                        {
+                            ...showJson(model, target),
+                            ...(bindingHint && { bindingHint }),
+                            ...(ts && { ts }),
+                            ...(tsOmittedReason && { tsOmittedReason }),
+                            ...(errors && { modelErrors: errors }),
+                        },
                         null,
                         2,
                     ),
                 );
                 return;
             }
-            for (const line of showText(model, target)) io.out(line);
+            for (const line of showText(model, target, bindingHint)) io.out(line);
             if (ts && target) for (const line of showTypeScriptText(ts, target, rootArgument(cfg.root))) io.out(line);
             if (tsOmittedReason) io.out(`ts: ${tsOmittedReason}`);
             if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);

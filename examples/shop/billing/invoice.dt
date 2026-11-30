@@ -3,7 +3,7 @@ context Billing {
 
   aggregate Invoice "請求書" {
     id: InvoiceId
-    references order: Sales.OrderId -> Sales.Order
+    references order: Sales.OrderId -> Sales.Order unique
     billedAmount: Money "請求金額"
 
     state Open "未払い"
@@ -23,7 +23,8 @@ context Billing {
 
   /// 入金の記録として残す。
   persistent event InvoicePaid "支払完了" {
-    invoiceId: InvoiceId
+    references invoiceId: InvoiceId -> Invoice from emitter
+    references order: Sales.OrderId -> Sales.Order from emitter.order
     paidAt: Timestamp
   }
 }

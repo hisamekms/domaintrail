@@ -115,6 +115,15 @@ async function pin(name: string, payload: ViewPayload, dir: string): Promise<voi
 describe('the Live View payload of examples/shop', () => {
     test('with its stormings', async () => {
         const { dir, view } = await shop(true);
+        const elements = view.state.model?.elements;
+        expect(elements?.find((element) => element.name === 'BillConfirmedOrder')).toMatchObject({
+            policy: { binding: { status: 'factory', route: { targetField: 'order', eventField: 'orderId', fromEmitter: true } } },
+        });
+        const event = elements?.find((element) => element.name === 'OrderConfirmed');
+        expect(event?.kind === 'event' && event.fields.find((field) => field.name === 'orderId')).toMatchObject({
+            target: 'Sales.Order',
+            eventRole: { fromEmitter: true },
+        });
         await pin('with-stormings', view.state, dir);
     });
 

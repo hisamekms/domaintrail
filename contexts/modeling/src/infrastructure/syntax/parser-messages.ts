@@ -12,7 +12,7 @@ const found = (token: Token | undefined): string => (!token || isEof(token) ? 'e
 export function nameKeywords(grammar: Grammar): Set<string> {
     const out = new Set<string>();
     for (const rule of grammar.rules) {
-        if (rule.name !== 'FeatureName' && rule.name !== 'ValueName') continue;
+        if (!['Identifier', 'BindingName', 'FeatureName', 'ValueName'].includes(rule.name)) continue;
         for (const node of AstUtils.streamAllContents(rule)) if (GrammarAST.isKeyword(node)) out.add(node.value);
     }
     return out;

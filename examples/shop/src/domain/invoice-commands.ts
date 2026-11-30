@@ -8,6 +8,11 @@ export const invoiceCommands: Billing.InvoiceCommands = {
 
     pay: Billing.decidePayInvoice({
         Open: (invoice, { paidAt }) =>
-            ok({ Paid: { set: { paidAt }, events: { 'Billing.InvoicePaid': { type: 'Billing.InvoicePaid', invoiceId: invoice.id, paidAt } } } }),
+            ok({
+                Paid: {
+                    set: { paidAt },
+                    events: { 'Billing.InvoicePaid': { type: 'Billing.InvoicePaid', invoiceId: invoice.id, order: invoice.order, paidAt } },
+                },
+            }),
     }),
 };

@@ -22,6 +22,7 @@ export interface Analysis {
     index: DomainAnalysis['index'];
     /** The diagnostics of the `.dt` and the `.dtes` sources, sorted. */
     diagnostics: Diagnostic[];
+    policyBindingHints: DomainAnalysis['policyBindingHints'];
     /** True when every `.dt` file parsed without lexer/parser errors (a `.dtes` syntax error does not count). */
     syntaxOk: boolean;
     /** True when there are no error-level diagnostics at all, in `.dt` or `.dtes` files. */
@@ -53,6 +54,7 @@ export async function analyze(allSources: readonly SourceFile[]): Promise<Analys
         resolveFile: domain.resolveFile,
         index: domain.index,
         diagnostics: dedupeDiagnostics(diagnostics),
+        policyBindingHints: domain.policyBindingHints,
         syntaxOk: domain.syntaxOk,
         ok: domain.syntaxOk && !hasErrors(diagnostics),
         model: domain.model,

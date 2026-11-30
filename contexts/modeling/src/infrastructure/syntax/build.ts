@@ -31,6 +31,7 @@ import {
     isEnumDecl,
     isErrorDecl,
     isEventDecl,
+    isEventRoleField,
     isFieldSet,
     isIdType,
     isInvariant,
@@ -41,6 +42,7 @@ import {
     isUnionDecl,
     isValueObject,
     isVerifiedDecl,
+    type EventRoleField,
     type Command,
     type Change,
     type Outcome,
@@ -59,7 +61,8 @@ import { expressionText } from './format.js';
 import { cardinality, multiplicityText } from '../../domain/types.js';
 import type { FileResolver } from './site.js';
 import { regexSource } from './regex-source.js';
-import { buildSourceModel } from './build-source.js';
+import type { SourceModel } from '../../domain/source-model.js';
+import type { PolicyModel } from '../../domain/model.js';
 import { lifecyclesOf } from '../../domain/lifecycle.js';
 import {
     commandsOf,
@@ -97,11 +100,15 @@ import type {
 } from '../../domain/model.js';
 
 /** Builds the Typed Model. Tolerates unresolved references so that the view can render models with semantic errors. */
-export function buildModel(index: ModelIndex, fileOf: FileResolver): DomainModel {
-    const source = buildSourceModel(index, fileOf);
+export function buildModel(
+    index: ModelIndex,
+    fileOf: FileResolver,
+    source: SourceModel,
+    bindings: ReadonlyMap<string, Pick<PolicyModel, 'binding' | 'selection'>>,
+): DomainModel {
     const elements = new Map<string, ElementModel>();
     const labels = new LabelResolver(index);
-    const field = (f: FieldLike | Parameter): FieldModel => fieldModel(f, labels);
+    const field = (f: FieldLike | EventRoleField | Parameter): FieldModel => fieldModel(f, labels);
     const loc = (node: AstNode): Location => ({
         file: fileOf(AstUtils.getDocument(node).uri.toString()),
         line: (node.$cstNode?.range.start.line ?? 0) + 1,
@@ -201,12 +208,21 @@ export function buildModel(index: ModelIndex, fileOf: FileResolver): DomainModel
                         event: refName(el.event),
                         aggregate: refName(el.aggregate),
                         command: el.command.$refText,
+                        ...(bindings.get(id) ?? { binding: { status: 'invalid' } }),
                     },
                 };
             }
             if (isFieldSet(el)) return { ...head, kind: 'fieldSet', ...common, fields: fieldsOf(el.members).map(field) };
+            if (isEventDecl(el))
+                return {
+                    ...head,
+                    kind: 'event',
+                    ...common,
+                    fieldSets: fieldSets(el),
+                    fields: [...included(el), ...el.members.map(field)],
+                    persistent: el.persistent,
+                };
             const fields = [...included(el), ...fieldsOf(el.members).map(field)];
-            if (isEventDecl(el)) return { ...head, kind: 'event', ...common, fieldSets: fieldSets(el), fields, persistent: el.persistent };
             if (isErrorDecl(el)) return { ...head, kind: 'error', ...common, fieldSets: fieldSets(el), fields };
             const invariants = invariantsOf(el.members).map(invariant);
             return { ...head, kind: isEntity(el) ? 'entity' : 'valueObject', ...common, fieldSets: fieldSets(el), fields, invariants };
@@ -282,18 +298,25 @@ function bounds(m: Multiplicity | undefined): { lower: number; upper?: number } 
     return m.unbounded ? { lower: m.lower ?? 0 } : { lower: m.lower ?? 0, upper: m.upper ?? 0 };
 }
 
-function fieldModel(f: FieldLike | Parameter, labels: LabelResolver): FieldModel {
-    const t = isReferenceField(f) ? f.target : undefined;
+function fieldModel(f: FieldLike | EventRoleField | Parameter, labels: LabelResolver): FieldModel {
+    const t = isReferenceField(f) || isEventRoleField(f) ? f.target : undefined;
     const target = t?.ref ? qname(t.ref) : t?.$refText !== undefined ? qualifiedName(t.$refText) : undefined;
     const label = labels.fieldLabel(f);
     const doc = labels.fieldDoc(f);
     return {
         name: f.name,
-        kind: f.$type === 'Parameter' ? 'param' : isOwnsField(f) ? 'owns' : isReferenceField(f) ? 'references' : 'field',
+        kind: f.$type === 'Parameter' ? 'param' : isOwnsField(f) ? 'owns' : isReferenceField(f) || isEventRoleField(f) ? 'references' : 'field',
         type: typeExpr(f.type),
         cardinality: cardinality(f.multiplicity),
         multiplicity: multiplicityText(f.multiplicity),
         ...(target !== undefined && { target }),
+        ...(isReferenceField(f) && f.unique && { unique: true }),
+        ...(isEventRoleField(f) && {
+            eventRole: {
+                fromEmitter: f.fromEmitter,
+                ...(f.emitterReference && { emitterReference: f.emitterReference.$refText }),
+            },
+        }),
         ...(label && { label: label.label, labelSource: label.source }),
         ...(doc && { doc }),
         readonly: 'readonly' in f && f.readonly === true,

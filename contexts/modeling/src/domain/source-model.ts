@@ -31,6 +31,13 @@ export interface Ref<T> {
     at: Site;
 }
 
+/** One spelling that names a reference field on each emitting aggregate. */
+export interface MultiRef<T> {
+    text: string;
+    targets: T[];
+    at: Site;
+}
+
 /** What every named declaration has: its name, inline label and `///` description, and their sites. */
 export interface Declared {
     name: string;
@@ -68,6 +75,8 @@ export interface FieldDecl extends Declared {
     multiplicity?: Multiplicity;
     /** The aggregate a `references` field points at (`-> Aggregate`; the syntax's `target`). */
     aggregate?: Ref<AggregateDecl>;
+    uniqueAt?: Site;
+    role?: { fromEmitter: boolean; reference?: MultiRef<FieldDecl>; at: Site };
     typeAt: Site;
     readonly: boolean;
 }
@@ -269,7 +278,7 @@ export interface AggregateDecl extends WithFieldSetsBase {
 export interface EventDecl extends WithFieldSetsBase {
     kind: 'event';
     persistent: boolean;
-    /** Plain fields only. */
+    /** Plain fields and declared roles. */
     members: FieldDecl[];
 }
 
@@ -294,6 +303,7 @@ export interface PolicyDecl extends ElementBase {
     aggregate: Ref<AggregateDecl>;
     /** Looked up in the aggregate. */
     command: Ref<CommandDecl>;
+    binding?: { application: boolean; targetField?: Ref<FieldDecl>; eventField?: Ref<FieldDecl>; all: boolean; at: Site };
 }
 
 export type ElementDecl =
@@ -385,7 +395,15 @@ export type Expr = ExprBase &
               k: 'match';
               subject: Expr;
               /** `tag`: the trial's M2/M3 spellings name the variant by its tag, `kind: Union.Variant` (trial-arm.ts). */
-              cases: { variant: string; bindings: string[]; body: Expr; at: Site; variantAt: Site; tag?: { key: string; union: string; at: Site } }[];
+              cases: {
+                  variant: string;
+                  bindings: string[];
+                  bindingsAt?: Site[];
+                  body: Expr;
+                  at: Site;
+                  variantAt: Site;
+                  tag?: { key: string; union: string; at: Site };
+              }[];
               subjectAt: Site;
           }
         | { k: 'call'; name: string; args: Expr[]; nameAt: Site; argsAt: Site[] }

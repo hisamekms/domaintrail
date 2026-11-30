@@ -115,7 +115,12 @@ describe('policies', () => {
         const paid = await shop.app.payInvoice(invoice!.aggregate.id);
         expect(paid).toMatchObject({ ok: true, value: { state: 'Paid' } });
         const [stored] = shop.events.stored.filter((s) => s.event.type === 'Billing.InvoicePaid');
-        expect(stored.event).toEqual({ type: 'Billing.InvoicePaid', invoiceId: invoice!.aggregate.id, paidAt: expect.any(String) });
+        expect(stored.event).toEqual({
+            type: 'Billing.InvoicePaid',
+            invoiceId: invoice!.aggregate.id,
+            order: invoice!.aggregate.order,
+            paidAt: expect.any(String),
+        });
     });
 
     test('cancelling a confirmed order records a refund request; cancelling a draft does not', async () => {

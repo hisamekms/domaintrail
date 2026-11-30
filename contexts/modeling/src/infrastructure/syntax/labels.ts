@@ -1,5 +1,5 @@
 import { AstUtils, type AstNode, type CstNode } from 'langium';
-import { isContext, isReferenceField, type Parameter, type TermEntry } from './generated/ast.js';
+import { isContext, isEventRoleField, isReferenceField, type EventRoleField, type Parameter, type TermEntry } from './generated/ast.js';
 import type { FieldLike, ModelIndex } from './model-index.js';
 
 export type LabelSource = 'inline' | 'term' | 'type';
@@ -54,17 +54,17 @@ export class LabelResolver {
             .find(Boolean);
     }
 
-    fieldLabel(f: FieldLike | Parameter): ResolvedLabel | undefined {
+    fieldLabel(f: FieldLike | EventRoleField | Parameter): ResolvedLabel | undefined {
         if (f.label) return { label: f.label, source: 'inline' };
         const ctx = AstUtils.getContainerOfType(f, isContext)?.name;
         const term = ctx ? this.termFor(ctx, f.name) : undefined;
         if (term) return { label: term.label, source: 'term' };
-        const typeLabel = isReferenceField(f) ? f.target?.ref?.label : f.type?.decl?.ref?.label;
+        const typeLabel = isReferenceField(f) || isEventRoleField(f) ? f.target?.ref?.label : f.type?.decl?.ref?.label;
         return typeLabel ? { label: typeLabel, source: 'type' } : undefined;
     }
 
     /** Description of a field: its own `///` comment, or the one of its term. */
-    fieldDoc(f: FieldLike | Parameter): string | undefined {
+    fieldDoc(f: FieldLike | EventRoleField | Parameter): string | undefined {
         const own = docComment(f);
         if (own) return own;
         const ctx = AstUtils.getContainerOfType(f, isContext)?.name;

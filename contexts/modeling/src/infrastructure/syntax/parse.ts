@@ -16,6 +16,7 @@ import {
     isEnumDecl,
     isErrorDecl,
     isEventDecl,
+    isEventRoleField,
     isFieldSet,
     isIdType,
     isMatchExpr,
@@ -24,6 +25,7 @@ import {
     isNullLiteral,
     isPolicy,
     isPrimitiveDecl,
+    isReferenceField,
     isUnionDecl,
     isValueObject,
     isVerifiedDecl,
@@ -45,7 +47,7 @@ export interface ParsedDomain {
     /** The documents, in the order of the sources. */
     documents: DomainDocument[];
     index: ModelIndex;
-    /** The diagnostics of the syntax (SYNTAX) and of the links (M001, M006, M007, M016, M023), in the order found. */
+    /** The diagnostics of the syntax (SYNTAX) and of the links (M001, M006, M007, M016, M023, M038), in the order found. */
     diagnostics: Diagnostic[];
     /** True when every `.dt` file parsed without lexer/parser errors. */
     syntaxOk: boolean;
@@ -102,7 +104,10 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                 previous = at;
             }
             const property = data?.property ?? '';
+            // Local correlation links support editor navigation. The model rules report on them with M039/M040.
+            if (isLink && ['targetField', 'eventField', 'emitterReference'].includes(property)) continue;
             const node = isLink ? nodeAt(doc, d.range.start.line, d.range.start.character) : undefined;
+            if (isLink && property === 'target' && isEventRoleField(node)) continue;
             const policy = node && AstUtils.getContainerOfType(node, isPolicy);
             const link = policy ? policyLink(index, policy, property, data?.refText ?? '') : undefined;
             if (link === null) continue;
@@ -112,7 +117,13 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                 start: { line: d.range.start.line + 1, column: d.range.start.character + 1 },
                 end: { line: d.range.end.line + 1, column: d.range.end.character + 1 },
                 severity: d.severity === 2 ? 'warning' : 'error',
-                code: link ? 'M023' : isLink ? (LINK_RULES[property] ?? 'M001') : 'SYNTAX',
+                code: link
+                    ? 'M023'
+                    : isLink
+                      ? property === 'target' && isReferenceField(node) && node.unique
+                          ? 'M038'
+                          : (LINK_RULES[property] ?? 'M001')
+                      : 'SYNTAX',
                 message: link
                     ? link.message
                     : isLink

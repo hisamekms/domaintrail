@@ -229,10 +229,20 @@ context Modeling {
     multiplicity: String
     /// Qualified name of the referenced aggregate (`references` only).
     target: QualifiedName?
+    /// At most one owner per present reference value.
+    unique: Bool?
+    /// Present for fields that declare an event role.
+    eventRole: EventRoleModel?
     labelSource: LabelSource?
     /// Qualified name of the field set the field comes from (`with`); absent for the element's own fields.
     fieldSet: QualifiedName?
     readonly: Bool?
+  }
+
+  value EventRoleModel {
+    fromEmitter: Bool
+    /// The reference explicitly selected in `from emitter.ref`.
+    emitterReference: String?
   }
 
   /// `invariant name "label" { expr }`.
@@ -410,6 +420,44 @@ context Modeling {
     aggregate: QualifiedName
     /// Name of the target command in the aggregate.
     command: String
+    binding: PolicyBindingModel
+    /// The explicit clause, when the policy pins how to bind.
+    selection: PolicySelectionModel?
+  }
+
+  enum PolicyBindingStatus { application automatic explicit fanOut factory invalid }
+
+  value PolicyBindingModel {
+    status: PolicyBindingStatus
+    /// Present for each resolved binding other than application selection.
+    route: PolicyRouteModel?
+    /// Creation outcomes can use different parameters.
+    factory: PolicyFactoryModel?
+  }
+
+  value PolicyRouteModel {
+    targetField: String
+    eventField: String
+    /// The aggregate whose ID is carried by the event field.
+    aggregate: QualifiedName
+    fromEmitter: Bool
+  }
+
+  value PolicyFactoryModel {
+    parameters: PolicyFactoryParameter[0..*]
+  }
+
+  value PolicyFactoryParameter {
+    /// The named outcome, when declared, and its kind for an `on` case.
+    outcome: String?
+    kind: String?
+    parameter: String
+  }
+
+  value PolicySelectionModel {
+    targetField: String
+    eventField: String?
+    all: Bool
   }
 
   /// `verified X of T for C? errors E`: evidence that a check outside the aggregate was made — a value of `of` that

@@ -352,6 +352,128 @@ describe('dt lsp', () => {
         expect(await client.request('textDocument/prepareRename', 'sales.dt', at(SALES, 'total:'))).toBeNull();
     });
 
+    test('correlation links navigate and rename across policy, event and emitter files', async () => {
+        const sales = SALES.replace('event OrderPlaced { orderId: OrderId }', 'event OrderPlaced { references orderId: OrderId -> Order from emitter }');
+        const billing = BILLING.replace(
+            '    state Open',
+            `    state Open
+    create command issue(id: InvoiceId, order: Sales.OrderId) -> Open changes id = id, order = order
+    command pay() Open -> Open emits InvoicePaid`,
+        );
+        const events = `context Billing {
+  event InvoicePaid {
+    references invoiceId: InvoiceId -> Invoice from emitter
+    references originalOrder: Sales.OrderId -> Sales.Order from emitter.order
+  }
+}
+`;
+        const policies = 'context Billing { policy BillPlaced when Sales.OrderPlaced -> Invoice.issue by order = orderId }';
+        const client = await start({ 'common.dt': COMMON, 'sales.dt': sales, 'billing.dt': billing, 'events.dt': events, 'policies.dt': policies });
+        expect(await client.until('policies.dt', () => true)).toEqual([]);
+        expect(await client.until('events.dt', () => true)).toEqual([]);
+        const target = at(policies, 'by order', 3);
+        const selected = at(policies, '= orderId', 2);
+        const emitter = at(events, 'emitter.order', 'emitter.'.length);
+        type Position = { line: number; character: number };
+        type Range = { start: Position; end: Position };
+        type Edits = { changes: Record<string, { range: Range; newText: string }[]> };
+        const references = await client.request<{ uri: string; range: Range }[]>('textDocument/references', 'events.dt', emitter, {
+            context: { includeDeclaration: true },
+        });
+        expect(references.map(({ uri, range }) => [uri, range.start])).toEqual(
+            expect.arrayContaining([
+                [client.uri('events.dt'), emitter],
+                [client.uri('policies.dt'), target],
+                [client.uri('billing.dt'), at(billing, 'references order', 'references '.length)],
+            ]),
+        );
+        expect(await client.request('textDocument/prepareRename', 'policies.dt', selected)).toEqual({
+            start: selected,
+            end: { ...selected, character: selected.character + 'orderId'.length },
+        });
+        const renameRole = await client.request<Edits>('textDocument/rename', 'policies.dt', selected, { newName: 'origin' });
+        expect(renameRole.changes[client.uri('sales.dt')]?.map((edit) => [edit.range.start, edit.newText])).toEqual([
+            [at(sales, 'references orderId', 'references '.length), 'origin'],
+        ]);
+        expect(renameRole.changes[client.uri('policies.dt')]?.map((edit) => [edit.range.start, edit.newText])).toEqual([[selected, 'origin']]);
+        const renameReference = await client.request<Edits>('textDocument/rename', 'events.dt', emitter, { newName: 'purchase' });
+        expect(renameReference.changes[client.uri('events.dt')]?.map((edit) => [edit.range.start, edit.newText])).toEqual([[emitter, 'purchase']]);
+        expect(renameReference.changes[client.uri('policies.dt')]?.map((edit) => [edit.range.start, edit.newText])).toEqual([[target, 'purchase']]);
+        expect(renameReference.changes[client.uri('billing.dt')]?.map((edit) => [edit.range.start, edit.newText])).toEqual(
+            expect.arrayContaining([
+                [at(billing, 'references order', 'references '.length), 'purchase'],
+                [at(billing, ', order = order', 2), 'purchase'],
+            ]),
+        );
+    });
+
+    test('correlation rename follows expression uses and match bindings, preserving shadowed names', async () => {
+        const source = `context Dispatch {
+  id OrderId: UUID
+  id ShipmentId: UUID
+  aggregate Order {
+    id: OrderId
+    create command place(id: OrderId) -> Open changes id = id emits OrderPlaced
+    state Open
+  }
+  aggregate Shipment {
+    id: ShipmentId
+    references order: OrderId -> Order unique
+    invariant hasOrder { order != id }
+    invariant matched { match (this) { Active { order } => order == order } }
+    create command request(id: ShipmentId, order: OrderId) -> Active
+      changes id = id, order = order
+      emits ShipmentRequested
+      ensures { emitted.ShipmentRequested.orderRef == after.order }
+    state Active
+  }
+  event OrderPlaced { references orderId: OrderId -> Order from emitter }
+  event ShipmentRequested { references orderRef: OrderId -> Order from emitter.order }
+  policy F when OrderPlaced -> Shipment.request by order = orderId
+  function held(shipment: Shipment): OrderId { shipment.order }
+  function unrelated(order: OrderId): Bool { order == order }
+}`;
+        const file = 'dispatch.dt';
+        const client = await start({ [file]: source });
+        // The review probe compares two different ID types and the event lacks a shipment ID. Both operand names still resolve.
+        expect((await client.until(file, () => true)).map((diagnostic) => diagnostic.code)).toEqual(['M009', 'M017']);
+        type Edit = { range: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string };
+        const rename = async (position: { line: number; character: number }, newName: string) => {
+            const { changes } = await client.request<{ changes: Record<string, Edit[]> }>('textDocument/rename', file, position, { newName });
+            const offset = ({ line, character }: { line: number; character: number }) =>
+                source
+                    .split('\n')
+                    .slice(0, line)
+                    .reduce((sum, text) => sum + text.length + 1, 0) + character;
+            return changes[client.uri(file)]
+                .sort((a, b) => offset(b.range.start) - offset(a.range.start))
+                .reduce((text, edit) => text.slice(0, offset(edit.range.start)) + edit.newText + text.slice(offset(edit.range.end)), source);
+        };
+        expect(await rename(at(source, 'order != id'), 'parent')).toBe(
+            source
+                .replace('references order:', 'references parent:')
+                .replace('order != id', 'parent != id')
+                .replace('Active { order } => order == order', 'Active { parent } => parent == parent')
+                .replaceAll('after.order', 'after.parent')
+                .replace('changes id = id, order = order', 'changes id = id, parent = order')
+                .replace('emitter.order', 'emitter.parent')
+                .replace('shipment.order', 'shipment.parent')
+                .replace('by order = orderId', 'by parent = orderId'),
+        );
+        expect(await rename(at(source, 'ShipmentRequested.orderRef', 'ShipmentRequested.'.length), 'parentRef')).toBe(
+            source.replace('references orderRef:', 'references parentRef:').replace('ShipmentRequested.orderRef', 'ShipmentRequested.parentRef'),
+        );
+    });
+
+    test('correlation rename refuses a member use whose receiver cannot be resolved', async () => {
+        const billing = BILLING.replace('    state Open', '    state Open\n    command pay() Open -> Open ensures { missing.order == after.order }');
+        const client = await start({ 'common.dt': COMMON, 'sales.dt': SALES, 'billing.dt': billing });
+        await client.until('billing.dt', (diagnostics) => diagnostics.some((d) => d.code === 'M001'));
+        const position = at(billing, 'references order', 'references '.length);
+        expect(await client.request('textDocument/prepareRename', 'billing.dt', position)).toBeNull();
+        expect(await client.request('textDocument/rename', 'billing.dt', position, { newName: 'purchase' })).toBeNull();
+    });
+
     test('hovers on a command list its emits entries; renaming a state renames it in `when` too', async () => {
         const sales = SALES.replace('emits OrderPlaced', 'emits OrderPlaced[1..*] when Draft -> Placed');
         const client = await start({ 'common.dt': COMMON, 'sales.dt': sales });
@@ -427,13 +549,56 @@ describe('dt lsp', () => {
         expect(edit.changes[client.uri('sales.dt')]).toHaveLength(2);
     });
 
+    test('policy hints give the default declaration for replacement IDs and unrelated emitters', async () => {
+        const sales = `context Sales {
+  id OrderId: UUID
+  id OtherId: UUID
+  id ShipmentId: UUID
+  aggregate Order { id: OrderId command replace() emits OrderReplaced }
+  aggregate Other { id: OtherId command report() emits Noted }
+  aggregate Shipment { id: ShipmentId references order: OrderId -> Order command cancel() }
+  event OrderReplaced {
+    references orderId: OrderId -> Order from emitter
+    replacementFor: OrderId
+  }
+  event Noted { otherId: OtherId order: OrderId }
+  policy CancelReplaced when OrderReplaced -> Shipment.cancel
+  policy CancelNoted when Noted -> Shipment.cancel
+}`;
+        const client = await start({ 'sales.dt': sales });
+        const diagnostics = await client.until('sales.dt', () => true);
+        expect(diagnostics).toEqual([
+            expect.objectContaining({
+                code: 'M040',
+                severity: 4,
+                message:
+                    "Policy 'CancelReplaced' has an application-selected target.\nhint: Compatible routes: 'order = replacementFor' (field has no role), 'order = orderId' (declared route needs `all`). Declare `references replacementFor: Sales.OrderId -> Sales.Order` on event Sales.OrderReplaced. Write `by order = orderId all` to select that route. For a role targeting Sales.Order, add `from emitter` only if the field holds the emitter's own ID. Write `by application` to keep the target application-selected.",
+            }),
+            expect.objectContaining({
+                code: 'M040',
+                severity: 4,
+                message:
+                    "Policy 'CancelNoted' has an application-selected target.\nhint: Compatible routes: 'order = order' (field has no role). Declare `references order: Sales.OrderId -> Sales.Order` on event Sales.Noted. Write `by application` to keep the target application-selected.",
+            }),
+        ]);
+    });
+
     test('policies: hover, outline, and renaming the event or the command updates them', async () => {
         const billing = BILLING.replace('    state Open\n', '    state Open\n    create command issue(id: InvoiceId) -> Open changes id = id, order\n').replace(
             '  id InvoiceId: UUID\n',
             '  id InvoiceId: UUID\n  /// Bill what is placed.\n  policy BillPlaced "請求する" when Sales.OrderPlaced -> Invoice.issue\n',
         );
         const client = await start({ 'common.dt': COMMON, 'sales.dt': SALES, 'billing.dt': billing });
-        expect(await client.until('billing.dt', () => true)).toEqual([]);
+        expect(await client.until('billing.dt', () => true)).toEqual([
+            expect.objectContaining({
+                code: 'M040',
+                severity: 4,
+                message: expect.stringContaining(
+                    "Declare `references orderId: Sales.OrderId -> Sales.Order` on event Sales.OrderPlaced. For a role targeting Sales.Order, add `from emitter` only if the field holds the emitter's own ID. Write `by application` to keep the target application-selected.",
+                ),
+            }),
+        ]);
+        expect(await checkOutput(client.root, 'billing.dt')).toEqual([]);
         const hover = (file: string, pos: { line: number; character: number }) =>
             client.request<{ contents: { value: string } } | null>('textDocument/hover', file, pos).then((h) => h?.contents.value);
         expect(await hover('billing.dt', at(billing, 'BillPlaced'))).toBe(
