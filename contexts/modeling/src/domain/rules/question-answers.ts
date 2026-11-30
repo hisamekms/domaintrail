@@ -235,6 +235,9 @@ function admission(rule: Rule, binding: Binding, scenario: QuestionScenario, sou
     // For a cross-instance attempt, the first command's reactions may already
     // have disabled the second. The rule can still exclude its declared success.
     const candidates = step || attempts.length || firstNode === secondNode ? attempts : scenario.successes(second, scenario.allStates(secondNode));
+    if (step?.k === 'ruleChange' && candidates.length && candidates.every(({ effect }) => !effect.changes.some(({ name }) => name === step.field))) {
+        return { relatedRules: [relatedRule(rule, 'noProjection', `${second.command} does not write ${step.field}`)] };
+    }
     if (rows.length * candidates.length > GRID_LIMIT) return limit();
     const test = (attempt: Success, row: Row, changed?: Truth) => {
         for (const alias of aliases) row.set(alias, step ? attempt.before : attempt.after);
@@ -410,6 +413,14 @@ function resultOf(results: QuestionResult[], fallback?: QuestionAnswer, openReas
     };
 }
 
+export interface RuleMatch {
+    rule: string;
+    question: 'admission' | 'outcome';
+    binding: Binding;
+    result: QuestionResult;
+    scenario: QuestionScenario;
+}
+
 export function questionAnswers(model: DomainModel, source: SourceModel | undefined, invalidRules: ReadonlySet<string> = new Set()) {
     const rules = (source?.elements ?? []).flatMap((declaration): Rule[] => {
         if (declaration.kind !== 'rule' || invalidRules.has(declaration.id)) return [];
@@ -420,7 +431,12 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
     });
     const matched = new Set<string>();
     const scenarios = source && questionScenarios(model, source);
-    function evaluate(finding: QuestionFinding, path: QuestionPath, order: QuestionOrder): { admission: QuestionResult; outcome: QuestionResult } {
+    function evaluate(
+        finding: QuestionFinding,
+        path: QuestionPath,
+        order: QuestionOrder,
+        { observe }: { observe?: (match: RuleMatch) => void } = {},
+    ): { admission: QuestionResult; outcome: QuestionResult } {
         if (!source || !scenarios) return { admission: {}, outcome: {} };
         if (path.targetRelation.kind === 'unknown') {
             const reason = `The model cannot identify which ${finding.edge.target.aggregate.split('.').at(-1)} instance ${finding.edge.event.split('.').at(-1)} concerns for this order of actions.`;
@@ -434,6 +450,26 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
             return [{ rule, binding }];
         });
         const admissions = scenario.feasible ? applicable.map(({ rule, binding }) => admission(rule, binding, scenario, source)) : [];
+        if (observe) {
+            applicable.forEach(({ rule, binding }, index) => {
+                if (rule.declaration.form === 'never' && (!rule.step || binding.get(rule.step.participant)?.node === scenario.secondNode)) {
+                    const result = admissions[index] ?? { openReason: `The model does not establish a successful first action for this path.` };
+                    observe({ rule: rule.reference.id, question: 'admission', binding, result, scenario });
+                }
+            });
+        }
+        const observeOutcome = (rule: Rule, binding: Binding, result: QuestionResult) => {
+            if (!observe || rule.step) return;
+            observe({ rule: rule.reference.id, question: 'outcome', binding, result, scenario });
+        };
+        const observeOpenOutcomes = (result: QuestionResult, except?: string) => {
+            if (!observe) return;
+            for (const { rule } of applicable) {
+                if (rule.step || rule.reference.id === except) continue;
+                const binding = bindingOf(rule, scenario, true);
+                if (binding) observeOutcome(rule, binding, result);
+            }
+        };
         const refusal = admissions.find((item) => item.answer)?.answer;
         const difference =
             path.targetRelation.kind === 'possiblyDifferent'
@@ -443,15 +479,27 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
         const decision = resultOf(admissions, behaviour, difference);
         if (decision.answer?.decision === 'refused') {
             const resolved = decision.answer;
-            return { admission: decision, outcome: { answer: answer('notApplicable', 'not applicable because admission is refused', resolved.rule) } };
+            const result = { answer: answer('notApplicable', 'not applicable because admission is refused', resolved.rule) };
+            if (observe && resolved.rule) {
+                const match = applicable.find(({ rule }) => rule.reference.id === resolved.rule?.id);
+                if (match) observe({ rule: match.rule.reference.id, question: 'outcome', binding: match.binding, result, scenario });
+            }
+            observeOpenOutcomes({ openReason: result.answer.reading }, resolved.rule?.id);
+            return { admission: decision, outcome: result };
         }
-        if (difference) return { admission: decision, outcome: { openReason: difference } };
-        if (!scenario.both) return { admission: decision, outcome: { openReason: 'The model does not establish a both-succeeded region for this path.' } };
+        if (difference || !scenario.both) {
+            const result = { openReason: difference ?? 'The model does not establish a both-succeeded region for this path.' };
+            observeOpenOutcomes(result);
+            return { admission: decision, outcome: result };
+        }
         const targets = scenario.region.get(scenario.target) ?? [];
         const reach = [...new Set(targets.flatMap(({ state }) => (state ? [state] : [])))];
         const outcomes = applicable.flatMap(({ rule }) => {
             const binding = bindingOf(rule, scenario, true);
-            return binding ? [outcome(rule, binding, scenario, source, targets, reach)] : [];
+            if (!binding) return [];
+            const result = outcome(rule, binding, scenario, source, targets, reach);
+            observeOutcome(rule, binding, result);
+            return [result];
         });
         const directAlternative = path.kind === 'direct' && path.initiator.id !== finding.paths[0].initiator.id && scenario.firstNode !== scenario.secondNode;
         const unresolvedChange = applicable.some(({ rule }, index) => rule.step?.k === 'ruleChange' && !!admissions[index]?.openReason);

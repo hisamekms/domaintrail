@@ -15,6 +15,7 @@ import type {
     PrimitiveName,
     RequirementModel,
     SemanticIR,
+    SourceModel,
     TypeExpr,
     UnionModel,
 } from '@domaintrail/modeling';
@@ -47,9 +48,11 @@ import {
     primitiveInvariants,
     quote,
     type DomainPrimitive,
+    type CheckEnv,
 } from './checks.js';
 import { emittedModule, type GeneratedExport } from './export-metadata.js';
 import { correlationLookups, factoryParameterNames } from './correlations.js';
+import { emitRule, ruleGeneration, ruleTagGuard, usesRuleTags } from './rules.js';
 import { generateTests, type TestsOptions } from './tests.js';
 import {
     AGGREGATE_TYPE,
@@ -809,6 +812,7 @@ export const zonedCompare = (a: ZonedDateTime, b: ZonedDateTime): -1 | 0 | 1 => 
  * (ADR 0020) into `tests.dir`. `policies` gives the mode of each context's policies (absent: `optional`). `modules`
  * gives the module of each context written into another package (ADR 0028): code in another directory imports the
  * context from it, and the context's tests are written into `<its directory>/tests`. Requires a model without errors.
+ * Rule descriptors use the written source model to reuse the question evaluator.
  */
 export function generateTypeScript(
     model: DomainModel,
@@ -816,10 +820,11 @@ export function generateTypeScript(
     tests?: TestsOptions,
     policies: Readonly<Record<string, PolicyMode>> = {},
     modules: Readonly<Record<string, string>> = {},
-    options: { ir?: SemanticIR } = {},
+    options: { ir?: SemanticIR; source?: SourceModel } = {},
 ): GeneratedFile[] {
     if (!options.ir) throw new Error('generateTypeScript needs the Semantic IR (options.ir)');
     const ir = options.ir;
+    const rules = ruleGeneration(model, ir, options.source);
     const dirOf = (ctx: string): string => posix.normalize(dirs[ctx] || '.');
     // a context of another package by its module, one of the same directory by relative path
     const moduleOf = (from: string, ctx: string): string => (modules[ctx] && dirOf(ctx) !== from ? modules[ctx] : moduleSpecifier(from, dirOf(ctx), ctx));
@@ -829,10 +834,20 @@ export function generateTypeScript(
         const contexts = contextNames(model).filter((c) => dirOf(c) === dir);
         files.push({ path: posix.join(dir, '_runtime.ts'), content: RUNTIME });
         for (const ctx of contexts) {
+            const { ruleData, ...domain } = new ContextEmitter(
+                model,
+                ctx,
+                (other) => moduleOf(dir, other),
+                policies[ctx] ?? 'optional',
+                !!tests,
+                ir,
+                rules,
+            ).emit();
             files.push({
                 path: posix.join(dir, `${ctx}.ts`),
-                ...new ContextEmitter(model, ctx, (other) => moduleOf(dir, other), policies[ctx] ?? 'optional', !!tests, ir).emit(),
+                ...domain,
             });
+            if (ruleData.length) files.push({ path: posix.join(dir, `${ctx}.rules.ts`), content: [HEADER, ...ruleData, ''].join('\n') });
         }
         const index = [
             HEADER,
@@ -959,6 +974,7 @@ class ContextEmitter {
     /** Contexts named by a `{@link}` in a doc comment; imported for types only, so that the link resolves in editors. */
     private readonly linked = new Set<string>();
     private readonly out: string[] = [];
+    private readonly ruleData: string[] = [];
     private readonly owners = new Map<number, string>();
     private readonly declarations = new Map<number, number>();
     private element: string;
@@ -978,6 +994,7 @@ class ContextEmitter {
     }
 
     private readonly checks: CheckWriter;
+    private readonly checkEnv: CheckEnv;
     /** The `…Input` types written, once each. */
     private readonly inputs = new Set<string>();
 
@@ -989,9 +1006,10 @@ class ContextEmitter {
         private readonly policies: PolicyMode,
         private readonly generatesTests: boolean,
         private readonly ir: SemanticIR,
+        private readonly rules: ReturnType<typeof ruleGeneration>,
     ) {
         this.element = ctx;
-        this.checks = new CheckWriter({
+        this.checkEnv = {
             model,
             ctx,
             ir: this.ir,
@@ -1009,7 +1027,12 @@ class ContextEmitter {
                 this.jsdoc([...lines, seeLine(loc)]);
                 return this.out.splice(start);
             },
-        });
+        };
+        this.checks = new CheckWriter(this.checkEnv);
+    }
+
+    private ruleLines(command: CommandModel): string[] {
+        return [...(this.rules.commands.get(command.id) ?? [])].map(({ id, rule }) => `Rule ${id} (stated, not tested): ${rule.reading}.`);
     }
 
     /** Lines of generated checks, after a blank line (nothing when there are none). */
@@ -1019,8 +1042,10 @@ class ContextEmitter {
         for (const text of lines) this.line(text);
     }
 
-    emit(): ReturnType<typeof emittedModule> {
-        for (const el of elementsIn(this.model, this.ctx))
+    emit(): ReturnType<typeof emittedModule> & { ruleData: string[] } {
+        const elements = elementsIn(this.model, this.ctx);
+        if (elements.some((element) => element.kind === 'rule' && usesRuleTags(element.rule.body))) this.push(ruleTagGuard);
+        for (const el of elements)
             this.withElement(el.id, () => {
                 switch (el.kind) {
                     case 'id':
@@ -1070,6 +1095,12 @@ class ContextEmitter {
                     case 'policy':
                         this.policy(el);
                         break;
+                    case 'rule': {
+                        const { lines, data } = emitRule(this.checkEnv, el, this.rules.items.get(el.id));
+                        this.push(lines);
+                        this.ruleData.push(data);
+                        break;
+                    }
                 }
                 this.out.push('');
             });
@@ -1135,6 +1166,7 @@ class ContextEmitter {
         ].filter((n) => new RegExp(`(^|[^\\w$.])${n}(?:<[^>]*>)?\\(`, 'm').test(code));
         if (code.includes('bindDecision<') && !values.includes('bindDecision')) values.push('bindDecision');
         const imports = [
+            ...(this.ruleData.length ? [`import * as $ruleDescriptors from './${this.ctx}.rules.js';`] : []),
             ...(runtime.length ? [`import type { ${runtime.join(', ')} } from './_runtime.js';`] : []),
             ...(values.length ? [`import { ${values.join(', ')} } from './_runtime.js';`] : []),
             ...[...new Set([...this.imports, ...this.linked])].sort().flatMap((c) => [
@@ -1147,7 +1179,7 @@ class ContextEmitter {
             const element = this.owners.get(i);
             return element ? { text, element, declarationChunks: this.declarations.get(i) } : text;
         });
-        return emittedModule(this.ctx, 'domain', [HEADER, ...imports, ''], body);
+        return { ...emittedModule(this.ctx, 'domain', [HEADER, ...imports, ''], body), ruleData: this.ruleData };
     }
 
     /** Declared decision errors, keyed by aggregate and command, including commands that cannot return an error. */
@@ -2125,6 +2157,7 @@ class ContextEmitter {
                 : `Decision of ${agg.name}.${c.name}; each named outcome gives only its set fields and events.`,
             `Use the generated decide${commandStem(agg, c)} constructor to supply targets, availability, and generated contract checks.`,
             ...ensuresLines(all),
+            ...this.ruleLines(c),
             seeLine(c.location),
         ]);
         if (c.factory) {
@@ -2346,6 +2379,7 @@ class ContextEmitter {
             ...changes,
             ...ensures,
             ...outcomeLines,
+            ...this.ruleLines(c),
             ...(keyed ? [] : this.emitsLines(c.emits.map((e) => ({ e, when: e.when })))),
             seeLine(c.location),
         ]);

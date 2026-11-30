@@ -581,10 +581,11 @@ test('show and check --explain put the rule reading beside the author’s label'
     expect(show.code).toBe(0);
     expect(show.out.join('\n')).toContain(`"${label}"  // orders.dt:3\n  Reading: ${reading}`);
     const showJson = await run('-r', root, 'show', 'NoPaymentOnWaivedInvoice', '--format', 'json');
-    expect(show.out.some((line) => /^ts\b/.test(line))).toBe(false);
+    expect(show.out.join('\n')).toContain('function holdsNoPaymentOnWaivedInvoice');
+    expect(show.out.join('\n')).toContain('const NoPaymentOnWaivedInvoiceRuleDescriptor');
     const detail = JSON.parse(showJson.out.join('\n'));
     expect(detail.element.rule.reading).toBe(reading);
-    expect(detail).not.toHaveProperty('ts');
+    expect(detail.ts.exports.map(({ name }: { name: string }) => name)).toEqual(['holdsNoPaymentOnWaivedInvoice', 'NoPaymentOnWaivedInvoiceRuleDescriptor']);
 
     const plain = await run('-r', root, 'check');
     expect(plain.out).toEqual(['2 file(s) checked: 0 error(s), 0 warning(s).']);

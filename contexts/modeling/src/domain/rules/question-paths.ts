@@ -67,6 +67,10 @@ export function stableQuestionId(parts: readonly unknown[]): string {
     return hash.toString(16).padStart(16, '0');
 }
 
+/** Groups finding and path evidence for an ordered command pair in the question report and rule descriptors. */
+export const questionItemId = (topic: string, first: string, second: string, question: 'admission' | 'outcome') =>
+    stableQuestionId([topic, first, second, question]);
+
 const step = (aggregate: string, command: string): CommandStep => ({ aggregate, command, id: commandId(aggregate, command) });
 
 function emissionsOf(model: DomainModel): Map<string, CommandStep[]> {

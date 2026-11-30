@@ -1,0 +1,109 @@
+import { commandId } from '../ids.js';
+import type { DomainModel } from '../model.js';
+import type { SourceModel } from '../source-model.js';
+import { policyQuestions } from './policy-questions.js';
+import { questionAnswers, type RuleMatch } from './question-answers.js';
+import { questionItemId, stableQuestionId, type CommandStep, type QuestionFinding, type QuestionPath } from './question-paths.js';
+import type { QuestionOrder, Success, RecordState } from './question-scenario.js';
+
+function outcomes(command: CommandStep, successes: readonly Success[]) {
+    const choices = successes.map(({ effect, before, after }) => ({
+        outcome: effect.outcome ?? after.state ?? command.aggregate.slice(command.aggregate.lastIndexOf('.') + 1),
+        ...(before?.state && { from: before.state }),
+        ...(after.state && { to: after.state }),
+        ...(after.kind && { kind: after.kind }),
+    }));
+    return [...new Map(choices.map((choice) => [JSON.stringify(choice), choice])).values()];
+}
+
+function record({ state, kind, facts }: RecordState) {
+    return { state, kind, facts: Object.fromEntries(facts) };
+}
+
+function observation(topic: string, finding: QuestionFinding, path: QuestionPath, order: QuestionOrder, match: RuleMatch) {
+    const { scenario, question, result } = match;
+    const emitter = finding.edge.emitter!;
+    const [first, second] = order === 'pathFirst' ? [path.initiator, emitter] : [emitter, path.initiator];
+    const attempt = (step: CommandStep, successes: readonly Success[]) => ({ command: step.id, outcomes: outcomes(step, successes) });
+    const secondOutcomes = scenario.attempts.length
+        ? scenario.attempts
+        : scenario.causal.length
+          ? scenario.causal
+          : scenario.successes(second, scenario.allStates(scenario.secondNode!));
+    const unknown = result.relatedRules?.find(({ kind }) => kind === 'unknownTerm');
+    const region = (node: typeof scenario.target) => scenario.statesAt(scenario.region, node).map(record);
+    return {
+        id: stableQuestionId([finding.id, path.id, order, question]),
+        groupId: questionItemId(topic, first.id, second.id, question),
+        topic,
+        findingId: finding.id,
+        pathId: path.id,
+        policy: finding.edge.policy,
+        pathPolicies: path.edges.map(({ policy }) => policy),
+        pathCommands: [path.initiator.id, ...path.edges.map(({ target }) => target.id)],
+        targetCommand: finding.edge.target.id,
+        order,
+        question,
+        first: attempt(first, scenario.firstSuccesses),
+        second: { ...attempt(second, secondOutcomes), pathOutcomes: outcomes(second, scenario.causal) },
+        credit: result.answer
+            ? { kind: 'answered' as const, decision: result.answer.decision, reading: result.answer.reading }
+            : {
+                  kind: 'zero' as const,
+                  reason:
+                      unknown?.detail ??
+                      result.openReason ??
+                      result.relatedRules?.[0]?.detail ??
+                      `No lasting success of ${second.command} is excluded by the rule.`,
+                  ...(unknown?.term && { unknownTerm: unknown.term }),
+              },
+        observationPoints: ['commit', ...(question === 'admission' ? ['refusedAttempt'] : [])],
+        positiveControls: {
+            alone: [first.id, second.id],
+            unrelatedFamilyMidScenario: [first.id, second.id],
+            inputs: 'valid',
+            expected: 'success',
+        },
+        bothSucceeded: {
+            kind: 'staticApproximation',
+            witness: 'none',
+            feasibleByBehaviour: !!scenario.both,
+            ...(scenario.both && {
+                participants: [...match.binding].map(([participant, { node, aggregate, optional }]) => ({
+                    participant,
+                    aggregate,
+                    optional,
+                    ...(node && { states: region(node) }),
+                })),
+                target: { aggregate: scenario.target.aggregate, states: region(scenario.target) },
+            }),
+        },
+    };
+}
+
+export function ruleObservations(model: DomainModel, source: SourceModel) {
+    type Observation = ReturnType<typeof observation>;
+    const byRule = new Map<string, Map<string, Observation>>();
+    const coverage = questionAnswers(model, source);
+    for (const { findings, topics } of policyQuestions(model)) {
+        for (const { id, emitter } of topics) {
+            if (!emitter) continue;
+            for (const finding of findings) {
+                if (finding.edge.emitter?.id !== commandId(emitter.aggregate, emitter.command)) continue;
+                for (const path of finding.paths) {
+                    for (const order of ['pathFirst', 'emitterFirst'] as const) {
+                        coverage.evaluate(finding, path, order, {
+                            observe(match) {
+                                const items = byRule.get(match.rule) ?? new Map<string, Observation>();
+                                const item = observation(id, finding, path, order, match);
+                                items.set(item.id, item);
+                                byRule.set(match.rule, items);
+                            },
+                        });
+                    }
+                }
+            }
+        }
+    }
+    return new Map([...byRule].map(([rule, items]) => [rule, [...items.values()]]));
+}

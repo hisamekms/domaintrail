@@ -146,6 +146,8 @@ export const pairTypeName = (agg: Named, kind: Named | string, state: Named | st
 /** The guard of an aggregate's kind: `isStorePickupSite`. */
 export const isKindName = (agg: Named, kind: Named | string): string => `is${kindTypeName(agg, kind)}`;
 export const commandsInterfaceName = (agg: Named): string => `${agg.name}Commands`;
+export const rulePredicateName = (rule: Named): string => `holds${pascal(rule.name)}`;
+export const ruleDescriptorName = (rule: Named): string => `${rule.name}RuleDescriptor`;
 /** What a command decides, e.g. `ConfirmOrderDecision`: implemented by the user, turned into the command by `decide`. */
 export const decisionTypeName = (agg: Named, cmd: Named): string => `${commandStem(agg, cmd)}Decision`;
 export const choiceChecksTypeName = (agg: Named, cmd: Named): string => `${commandStem(agg, cmd)}ChoiceChecks`;
@@ -260,6 +262,11 @@ export function generatedNames(model: SourceModel, ctx: string, hasCorrelations 
                 inputs.add(cmd);
                 out.push({ name: inputTypeName(agg, cmd), origin: `the input of '${agg.name}.${cmd.name}'`, at });
             }
+            continue;
+        }
+        if (el.kind === 'rule') {
+            out.push({ name: rulePredicateName(el), origin: `the predicate of rule '${el.name}'`, at });
+            out.push({ name: ruleDescriptorName(el), origin: `the descriptor of rule '${el.name}'`, at });
             continue;
         }
         if (el.kind !== 'aggregate') {

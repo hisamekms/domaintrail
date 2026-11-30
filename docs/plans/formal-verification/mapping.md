@@ -160,6 +160,29 @@ constrained invariant runs plus a probe run, with one additional run per action 
 existential witness. Capture B17b took 84.86 seconds across 45 timed invocations. See the
 [detection table and stop criteria](spike/results.md#stop-criteria).
 
+## Phase 7 correlation and cross-aggregate rules proposal
+
+The current policies row remains Unsupported. The proposal uses `dt verify` with TLC as the default backend and
+optional bounded Apalache. [ADR 0039](../../adr/0039-tla-backend-and-tools.md), [ADR 0041](../../adr/0041-check-verify-boundary-and-results.md), [ADR 0048](../../adr/0048-correlation-and-cross-aggregate-rules.md)
+
+| Model element | Candidate mapping | Evidence and limits |
+|---|---|---|
+| Family | Compose a module per root. Each correlated aggregate is a function from finite IDs to a record or `Absent`. Key and ID sets come from the `.verify.dt` scope, with two keys by default. | Report scope bounds. |
+| `unique` | For distinct existing IDs whose references are both present, the reference values differ. | Check as a property. Two absent optional references are legal. Keep uniqueness out of guards and assumptions. |
+| Policy binding | Compute the obligation's target from the declared role. | An application-selected policy leaves dependent claims Unsupported. Name the policy in the result. |
+| `p: A?` | Enumerate every match. Bind `p` to `Absent` only when no match exists. | A violated uniqueness property stays observable. |
+| State `never P` | Check `INVARIANT \A bindings : ~P`. | A refusal needs an order-specific same-family witness where the first command committed, the binding exists, and the second can be attempted with its own source state and data requirements satisfied. The forbidden success is excluded. A conditional outcome needs a same-family execution where both commands succeeded in that order. Separate reachability of each state is insufficient. |
+| Step `never` | Check the action property `[][\A bindings : ~(Q /\ p \notin S /\ p' \in S)]_vars`. For `changes` use `p.f' # p.f` under DSL value equality. Evaluate `Q` unprimed and use the same instance ID on both sides. A creation binds the new key with `p` absent before the action. It can enter `S`. The field-change atom applies to existing instances. | TLC can check the action property directly. Apalache checks it as a bounded action invariant. The property needs no history, `ENABLED`, or fairness. |
+| `settled P` | Check `INVARIANT \A bindings : Pending(key) = {} => P`. `Pending` holds outstanding and in-flight obligations of that family. | Require witnessed quiescence in the both-succeeded region. Without a witness, report “vacuous in this scope”. This is a safety property. |
+| Body data | Use the expression mapping above. Unspecified `changes` outputs are nondeterministic. | Classify a violation that depends on unspecified output as Underspecified and a forced violation as Counterexample found. [ADR 0044](../../adr/0044-formal-classification-and-claims.md) |
+| Guard parameters standing for another aggregate | Keep these parameters unconstrained. With a declared `needs`, tie the read to the actual read/commit boundary. | Unconstrained parameters can expose a guard gap when no independent transition excludes the forbidden state. Keep the rule as a property outside `Next`. [ADR 0045](../../adr/0045-tla-generator-and-tool-execution.md) |
+
+Every result reports delivery assumptions, finite scope and the backend's bounds. Phase 7 must define delivery
+including ordering, loss, at-least-once and rejected deliveries, and deliveries before a target exists. The
+composed model also needs occurrence identity beyond trace labels, the contents of `Pending` including compensation,
+atomic command or split read/commit step boundaries, repeated creation under `unique`, progress and fairness, and
+kind and key bounds.
+
 ## Phase 0 tool and runtime notes
 
 TLC 1.7.4 (latest stable): [tla2tools.jar](https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar),
