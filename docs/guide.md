@@ -1854,12 +1854,16 @@ family is mid-scenario. Future rule tests use independent observations of commit
 correlation matches, and causal tracking of pending and in-flight work by family. The predicate and the
 descriptor are available today for application code and hand-written tests.
 
+Use `dt questions --base <ref>` to review edits to the rule's label, participants, form and body alongside
+changes in which decisions the rule answers. Added and edited rules appear even when no finding matches.
+DomainTrail checks declarations and generates readings.
+
 <!-- topic: questions -->
 ### Policy ordering questions
 
 For a policy `P when E -> Y.T`, `dt questions` detects when a competing command `K` can move an instance
 of `Y` out of a state where `T` can run. The report groups these conflicts into topics. `--ask` gives the
-requester one block per topic with questions for both command orders and one line for each path.
+requester one block per topic with business questions for both command orders and any missing facts.
 
 A topic pairs the event's emitting command with the traced initiator of the competing command. The topic ID
 joins their qualified names in lexical order with `~`, as in
@@ -1877,6 +1881,21 @@ Leave an answer the DSL cannot express, such as “it may succeed”, open and r
 Implement and test each rule. Before finishing, run `npx dt questions --base <base>` and report the open items
 and the rules and bindings you changed. Use `--lang ja` for Japanese questions or `--lang en` for English, the default.
 
+`--base <ref>` resolves the working model and the model at the Git revision on each run. The report and
+JSON show rule additions, removals and edits with their labels and generated readings. They also show changes
+to reference cardinality, event roles, policy bindings, available routes and the equalities each path establishes.
+Adding a role can make a policy bind automatically even when its declaration is untouched.
+
+Each review topic groups its binding and decision changes. Admission and outcome evidence appears by
+command order and references rules by ID. A rule can gain or lose coverage when a command, transition or
+binding changes. A matching rule that earns no static credit appears with the decision. Rules without a
+matching finding appear with their declaration changes. Both `--json` and `--ask --json` expose the same
+comparison in `review` and `bindingChanges`.
+
+Introduced topics precede affected topics. Changes to scenario commands, policies or resolved bindings are
+strong touches. Changes elsewhere in a target or emitting aggregate are weak touches. The ask sheet prompts
+for open decisions in introduced or affected findings. Its persistent section distinguishes decisions the
+requester can make from questions that need a missing business fact. The report links topic IDs that changed.
 `--fail-on-topics` exits 1 when a topic in scope has an open item. The command otherwise exits 0 on success and
 2 for errors such as invalid syntax or an unknown base revision.
 
@@ -1919,10 +1938,12 @@ Each item in `findingGroups` is keyed by topic, first command, second command, a
 (`admission` or `outcome`). Its evidence links all matching findings and paths across outcomes, transitions,
 and kinds, with an answer or partial coverage on each evidence entry. Short IDs come from those structural
 fields. `topicResults` gives open and answered counts per topic, and `unmatchedRules` lists rules without a
-matching finding. With `--base`, a binding change can affect an item
-while retaining its ID. The JSON report includes `affectedItemIds`, `removedItems`, `bindingChanges`,
-`persistent`, `gone`, and `topicChanges`. `--ask --json` gives the topic questions, path notes, and
-persistent counts. See `schema/questions.schema.json` in the package.
+matching finding. With `--base`, `findingGroups` contains affected items with their evidence IDs, and
+`review.topics` links item evidence to `review.evaluations`. Route changes link finding and path IDs to the
+before and after entries in `review.routes`, whose edge IDs resolve in `review.edges`. Rule IDs resolve in
+`review.rules` or `review.ruleChanges`. The report also includes `affectedItemIds`, `removedItems`,
+`bindingChanges`, `persistent`, `gone`, and `topicChanges`. `--ask --json` includes the requester questions
+and persistent business wording. See `schema/questions.schema.json` in the package.
 
 <!-- topic: modeling-practice -->
 ### Modeling with DomainTrail
@@ -4369,8 +4390,8 @@ storming](#diagnostics-of-a-storming).
 | M032 | a function's body has its declared type; a call names a function of its context or of a shared context, with arguments of the parameters' types (for an aggregate parameter, that aggregate itself: `this`, `before`, `after` or such a parameter); an aggregate parameter is one aggregate of the function's context, and no function returns an aggregate; no function calls itself, directly or through others |
 | M038 | `unique` requires a single-valued reference to an aggregate, with optional references allowed. It warns when the reference cannot be a route because it is outside the common fields of an aggregate. Required policy contract tests report multiple matches on a unique route |
 | M039 | an event role holds one ID of the named aggregate. Each emitter supplies its own ID or the selected single-valued reference. A non-create outcome cannot write that reference while emitting the role. Create commands may assign it while emitting the role. The generated decision checks the actual payload for `from emitter` |
-| M040 | select a valid policy route, disambiguate multiple routes or roles, use `all` through a non-unique reference on a non-create command, and assign a bound factory reference from a parameter on every creation outcome. Using `all` through a unique reference warns because at most one instance can match. Unpinned application-selected policies get editor hints and guidance in `dt show <policy>`. Required policy contract tests check the resolved binding |
-| M041 | give a cross-aggregate rule a label, at least two distinct participants, an owning context and a required root. Join other participants through a single-valued reference to the root. Optional participants require a unique reference |
+| M040 | select a valid policy route, disambiguate multiple routes or roles, use `all` through a non-unique reference on a non-create command, and assign a bound factory reference from a parameter on every creation outcome. Using `all` through a unique reference warns because at most one instance can match. Unpinned application-selected policies get editor hints and guidance in `dt show <policy>`. Required policy contract tests check the resolved binding. `dt questions --base <ref>` shows resolved binding changes |
+| M041 | give a cross-aggregate rule a label, at least two distinct participants, an owning context and a required root. Join other participants through a single-valued reference to the root. Optional participants require a unique reference. `dt questions --base <ref>` shows changes to the participants and the rule's coverage |
 | M042 | use a well-typed Bool rule expression and visible participants, fields and functions. Use at most one step atom, as a top-level conjunct of `never`. Keep join references stable on non-create commits |
 | M043 | give the rule a nonconstant condition that reads every participant, except a root used only for joining. The check leaves data terms unknown and evaluates up to 4096 bindings or step pairs |
 | M044 | warning for `settled` when a binding is always settled or a path can leave the family and return |

@@ -72,7 +72,7 @@ export function compareBindings(base: DomainModel, current: DomainModel) {
     });
 }
 
-export function bindingChangesText(changes: ReturnType<typeof compareBindings> = []): string[] {
+export function bindingChangeText({ id, before, after }: ReturnType<typeof compareBindings>[number]): string {
     const describe = (entry: BindingEntry | undefined): string => {
         if (!entry) return 'absent';
         if (entry.kind === 'reference') return `${entry.unique ? 'unique ' : ''}${entry.optional ? 'optional ' : ''}reference to ${entry.target}`;
@@ -81,8 +81,12 @@ export function bindingChangesText(changes: ReturnType<typeof compareBindings> =
         const route = ({ targetField, eventField, fromEmitter }: PolicyRouteModel) => `${targetField} = ${eventField}${fromEmitter ? ' (from emitter)' : ''}`;
         const selected = entry.binding.route ? ` by ${route(entry.binding.route)}` : '';
         const routes = entry.routes.length ? ` [routes: ${entry.routes.map(route).join(', ')}]` : '';
-        const pinned = entry.selection?.targetField === 'application' ? ' (pinned)' : '';
-        return `${entry.event} → ${entry.target}, ${entry.binding.status}${selected}${pinned}${routes}`;
+        const selection = entry.selection;
+        const declared = selection
+            ? ` [declared by ${selection.targetField}${selection.all ? ' all' : ''}${selection.eventField ? ` = ${selection.eventField}` : ''}]`
+            : '';
+        const factory = entry.binding.factory?.parameters.map(({ parameter, outcome, kind }) => [parameter, outcome, kind].filter(Boolean).join(' / '));
+        return `${entry.event} → ${entry.target}, ${entry.binding.status}${selected}${declared}${routes}${factory?.length ? ` [factory parameters: ${factory.join(', ')}]` : ''}`;
     };
-    return changes.length ? ['Binding changes', ...changes.map(({ id, before, after }) => `- ${id} [${describe(before)}] → [${describe(after)}]`)] : [];
+    return `${id} [${describe(before)}] → [${describe(after)}]`;
 }

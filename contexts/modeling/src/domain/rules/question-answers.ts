@@ -47,6 +47,16 @@ export interface QuestionResult {
     relatedRules?: RelatedQuestionRule[];
 }
 
+interface QuestionReview {
+    rules: { rule: RuleReference; result?: QuestionResult }[];
+    region?: string[];
+    immediate?: string[];
+}
+
+function statesForReview(scenario: QuestionScenario, node: Instance, states: RecordState[]): string[] {
+    return [...new Set(states.map(({ state, kind }) => stateLabel(scenario, node, state) + (kind ? ` (${kind})` : '')))].sort();
+}
+
 const terms = (expr: Expr): Expr[] => (expr.k === 'binary' && expr.op === 'and' ? [...terms(expr.left), ...terms(expr.right)] : [expr]);
 
 function stateLabel(scenario: QuestionScenario, node: Instance, state: string | undefined) {
@@ -435,14 +445,17 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
         finding: QuestionFinding,
         path: QuestionPath,
         order: QuestionOrder,
-        { observe }: { observe?: (match: RuleMatch) => void } = {},
+        { review, observe }: { review?: Record<'admission' | 'outcome', QuestionReview>; observe?: (match: RuleMatch) => void } = {},
     ): { admission: QuestionResult; outcome: QuestionResult } {
+        if (review) review.outcome.region = [];
         if (!source || !scenarios) return { admission: {}, outcome: {} };
         if (path.targetRelation.kind === 'unknown') {
             const reason = `The model cannot identify which ${finding.edge.target.aggregate.split('.').at(-1)} instance ${finding.edge.event.split('.').at(-1)} concerns for this order of actions.`;
             return { admission: { openReason: reason }, outcome: { openReason: reason } };
         }
         const scenario = scenarios(finding, path, order);
+        const targets = scenario.both && path.targetRelation.kind === 'sameInstance' ? (scenario.region.get(scenario.target) ?? []) : [];
+        if (review) review.outcome.region = statesForReview(scenario, scenario.target, targets);
         const applicable = rules.flatMap((rule) => {
             const binding = bindingOf(rule, scenario, false);
             if (!binding) return [];
@@ -450,6 +463,13 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
             return [{ rule, binding }];
         });
         const admissions = scenario.feasible ? applicable.map(({ rule, binding }) => admission(rule, binding, scenario, source)) : [];
+        if (review) {
+            review.admission.rules = applicable.map(({ rule }, index) => ({ rule: rule.reference, result: admissions[index] }));
+            if (scenario.feasible && scenario.secondNode) {
+                review.admission.immediate = statesForReview(scenario, scenario.secondNode, scenario.statesAt(scenario.immediate, scenario.secondNode));
+                review.admission.region = statesForReview(scenario, scenario.secondNode, scenario.statesAt(scenario.lasting, scenario.secondNode));
+            }
+        }
         if (observe) {
             applicable.forEach(({ rule, binding }, index) => {
                 if (rule.declaration.form === 'never' && (!rule.step || binding.get(rule.step.participant)?.node === scenario.secondNode)) {
@@ -492,13 +512,13 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
             observeOpenOutcomes(result);
             return { admission: decision, outcome: result };
         }
-        const targets = scenario.region.get(scenario.target) ?? [];
         const reach = [...new Set(targets.flatMap(({ state }) => (state ? [state] : [])))];
         const outcomes = applicable.flatMap(({ rule }) => {
             const binding = bindingOf(rule, scenario, true);
             if (!binding) return [];
             const result = outcome(rule, binding, scenario, source, targets, reach);
             observeOutcome(rule, binding, result);
+            review?.outcome.rules.push({ rule: rule.reference, result });
             return [result];
         });
         const directAlternative = path.kind === 'direct' && path.initiator.id !== finding.paths[0].initiator.id && scenario.firstNode !== scenario.secondNode;
