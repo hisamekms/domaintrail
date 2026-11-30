@@ -3,6 +3,7 @@ import {
     commandKinds,
     elementOf,
     exprModelIndex,
+    kindCase,
     outcomesOfCommand,
     ruleObservations,
     validStatesFor,
@@ -292,6 +293,24 @@ export function emitRule(env: CheckEnv, element: Rule, items: Items = []) {
             : rule.form === 'never'
               ? [{ at: 'initialization' }, { at: 'bindingCreation' }, { at: 'participantCommit' }]
               : [{ at: 'familyQuiescence', witnessed: true }],
+        reactionSources: Object.fromEntries(
+            [...new Set(items.flatMap(({ targetCommand, pathCommands }) => [targetCommand, ...pathCommands.slice(1)]))].flatMap((id) => {
+                const agg = elementOf(env.model, id.slice(0, id.lastIndexOf(':')));
+                if (agg?.kind !== 'aggregate') return [];
+                const cmd = agg.commands.find((command) => command.id === id);
+                if (!cmd || cmd.factory) return [];
+                const sources = commandKinds(agg, cmd).flatMap((kind) => {
+                    const tags = {
+                        ...(kind !== '*' && { kind }),
+                        ...((cmd.requires.length || (!cmd.legacy && kindCase(agg, kind, cmd.name)?.requires.length)) && { requires: true }),
+                    };
+                    if (!agg.states.length) return [tags];
+                    const branches = cmd.legacy ? outcomesOfCommand(cmd, true) : applicableOutcomes(agg, cmd, kind);
+                    return [...new Set(branches.flatMap(({ from }) => from))].map((state) => ({ ...tags, state }));
+                });
+                return [[id, sources] as const];
+            }),
+        ),
         adapter,
     };
     const name = ruleDescriptorName(element);

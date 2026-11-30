@@ -346,13 +346,16 @@ test('decision JSDoc covers the commands concerned by each rule', () => {
 });
 
 test('explains zero credit when the attempted command does not write the step field', () => {
-    const { items } = descriptor('Dispatch', 'NoLineChangeAfterDispatch');
+    const { items, reactionSources } = descriptor('Dispatch', 'NoLineChangeAfterDispatch');
     expect(items).toContainEqual(
         expect.objectContaining({
+            question: 'admission',
             second: expect.objectContaining({ command: 'Ordering.PurchaseOrder:cancel' }),
             credit: { kind: 'zero', reason: 'cancel does not write lines' },
+            observationPoints: ['commit'],
         }),
     );
+    expect(reactionSources).toMatchObject({ 'Dispatch.Shipment:removeLine': [{ state: 'Requested' }] });
 });
 
 test('retains the scenario of a matched data rule with zero credit', () => {

@@ -33,6 +33,7 @@ const descriptor = {
         ],
     },
     observationPoints: [{ at: 'initialization' }, { at: 'bindingCreation' }, { at: 'participantCommit' }],
+    reactionSources: { [recall]: [{ state: 'Waiting' }, { state: 'Sent' }, { state: 'Recalled' }] },
     items: [item],
     holds,
 } as const;
@@ -50,6 +51,10 @@ interface FixtureOptions {
     lastOrderGuard?: boolean;
     unobservedDelivery?: boolean;
     noopDelivery?: boolean;
+    reportedDelivery?: 'noop' | 'refused';
+    retainPendingDelivery?: boolean;
+    mutateOnDelivery?: boolean;
+    siblingDelivery?: 'observed' | 'with unobserved change';
     trace?: string[];
 }
 
@@ -59,6 +64,7 @@ function fixture(options: FixtureOptions = {}): RuleScenarioAdapter {
             const orders = new Map(['primary', 'unrelated'].map((id): [string, Row] => [id, { id, state: 'Open' }]));
             const shipmentId = (family: string) => `${family}-shipment`;
             const shipments = new Map<string, Row>();
+            const invoices = new Map<string, Row>();
             if (!options.create) {
                 for (const family of orders.keys()) shipments.set(shipmentId(family), { id: shipmentId(family), state: 'Waiting', order: family });
             }
@@ -126,7 +132,7 @@ function fixture(options: FixtureOptions = {}): RuleScenarioAdapter {
                 },
                 async deliver(family, reaction) {
                     reads?.push(`deliver ${reaction.id}`);
-                    pending.delete(family);
+                    if (!options.retainPendingDelivery) pending.delete(family);
                     if (seen.has(reaction.id)) return;
                     seen.add(reaction.id);
                     if (options.noopDelivery) return;
@@ -136,30 +142,65 @@ function fixture(options: FixtureOptions = {}): RuleScenarioAdapter {
                     }
                     const id = shipmentId(family);
                     const before = shipments.get(id);
-                    if (!before || options.omitRepair) return;
+                    if (options.omitRepair && reaction.policy !== policy) return;
+                    const target = { command: recall, attempt: reaction.id, family, id, aggregate: 'Dispatch.Shipment' };
+                    if (options.siblingDelivery) {
+                        const invoice = { id: `${family}-invoice`, state: 'Voided', order: family };
+                        invoices.set(invoice.id, invoice);
+                        if (options.siblingDelivery === 'with unobserved change') {
+                            const extra = { ...invoice, id: `${family}-extra-invoice` };
+                            invoices.set(extra.id, extra);
+                        }
+                        await observe({
+                            ...target,
+                            command: 'Billing.Invoice:void',
+                            aggregate: 'Billing.Invoice',
+                            id: invoice.id,
+                            at: 'commit',
+                            before: undefined,
+                            outcome: 'Voided',
+                        });
+                    }
+                    if (options.mutateOnDelivery) events.set(family, ['unobserved effect']);
+                    if (options.reportedDelivery === 'noop') return { kind: 'noop', id, reason: 'shipment already reconciled' } as const;
+                    if (options.reportedDelivery === 'refused') {
+                        await observe({ ...target, at: 'refusedAttempt', error: { type: 'Unavailable' } });
+                        return;
+                    }
+                    if (!before) return { kind: 'noop', id, reason: 'shipment missing' } as const;
                     if (options.settle && reaction.policy === policy) inFlight.set(family, reaction);
                     const outcome = options.settle && reaction.policy === policy ? before.state : 'Recalled';
                     shipments.set(id, { ...before, state: outcome });
                     events.set(family, [...(events.get(family) ?? []), 'recalled']);
                     await observe({
+                        ...target,
                         at: 'commit',
-                        command: recall,
-                        attempt: reaction.id,
-                        family,
-                        id,
-                        aggregate: 'Dispatch.Shipment',
                         before,
                         outcome,
                     });
                 },
                 read: (aggregate, id) => (aggregate === 'Sales.Order' ? orders : shipments).get(id),
                 matches: (_aggregate, _reference, family) => [...shipments.keys()].filter((id) => id.startsWith(`${family}-`)),
-                snapshot: (family) => ({
-                    order: orders.get(family),
-                    shipments: [...shipments.values()].filter(({ order }) => order === family),
-                    journal: journal.get(family),
-                    events: events.get(family),
-                }),
+                snapshot: (family) =>
+                    options.siblingDelivery
+                        ? {
+                              kind: 'byRecord',
+                              records: [
+                                  { aggregate: 'Sales.Order', id: family, value: orders.get(family) },
+                                  ...[...shipments.values()]
+                                      .filter(({ order }) => order === family)
+                                      .map((row) => ({ aggregate: 'Dispatch.Shipment', id: row.id, value: row })),
+                                  ...[...invoices.values()]
+                                      .filter(({ order }) => order === family)
+                                      .map((row) => ({ aggregate: 'Billing.Invoice', id: row.id, value: row })),
+                              ],
+                          }
+                        : {
+                              order: orders.get(family),
+                              shipments: [...shipments.values()].filter(({ order }) => order === family),
+                              journal: journal.get(family),
+                              events: events.get(family),
+                          },
             };
         },
     };
@@ -184,7 +225,54 @@ test('duplicates the same queued occurrence, and reports a causal escape as unsu
     expect(trace.filter((entry) => entry === 'deliver first-reaction')).toEqual(['deliver first-reaction', 'deliver first-reaction']);
     await rejects(async () => scenario('pre-drain', fixture({ escape: true })).run(), /unsupported scope: policy selected an external target/);
     await rejects(async () => scenario('pre-drain', fixture({ unobservedDelivery: true })).run(), /changed without a matching participant commit/);
-    await rejects(async () => scenario('pre-drain', fixture({ noopDelivery: true })).run(), /did not observe a commit of Dispatch\.Shipment:recall/);
+    await rejects(async () => scenario('pre-drain', fixture({ noopDelivery: true })).run(), /did not observe a commit or refusal of Dispatch\.Shipment:recall/);
+});
+
+test('witnesses delivery through a refusal or an explicit no-op, and requires the occurrence to leave the queue', async () => {
+    const unavailable = { ...descriptor, reactionSources: { [recall]: [{ state: 'Sent' }] } };
+    await scenario('pre-drain', fixture({ reportedDelivery: 'refused' }), unavailable).run();
+    await scenario('duplicate delivery', fixture({ reportedDelivery: 'noop' }), unavailable).run();
+    await rejects(async () => scenario('pre-drain', fixture(), unavailable).run(), /expected a refusal of Dispatch\.Shipment:recall/);
+    await rejects(async () => scenario('pre-drain', fixture({ reportedDelivery: 'noop', retainPendingDelivery: true }), unavailable).run(), /remained pending/);
+    await rejects(
+        async () => scenario('pre-drain', fixture({ reportedDelivery: 'noop', mutateOnDelivery: true }), unavailable).run(),
+        /changed without a matching participant commit/,
+    );
+
+    const guarded = { ...descriptor, reactionSources: { [recall]: [{ state: 'Waiting', requires: true }] } };
+    for (const reportedDelivery of ['noop', 'refused'] as const) {
+        await scenario('pre-drain', fixture({ reportedDelivery }), guarded).run();
+        await scenario('pre-drain', fixture({ reportedDelivery, create: true })).run();
+        await rejects(async () => scenario('pre-drain', fixture({ reportedDelivery })).run(), /expected a commit of Dispatch\.Shipment:recall/);
+    }
+});
+
+test('matches sibling commits to individual records outside the rule participants', async () => {
+    const unavailable = { ...descriptor, reactionSources: { [recall]: [{ state: 'Sent' }] } };
+    await scenario('pre-drain', fixture({ siblingDelivery: 'observed', reportedDelivery: 'noop' }), unavailable).run();
+    await rejects(
+        async () => scenario('pre-drain', fixture({ siblingDelivery: 'with unobserved change', reportedDelivery: 'noop' }), unavailable).run(),
+        /extra-invoice.*changed without a matching commit observation/,
+    );
+});
+
+test('zero-credit items allow either admission result while keeping rule checks and positive controls', async () => {
+    for (const question of ['admission', 'outcome'] as const) {
+        const open = { ...descriptor, items: [{ ...item, question, credit: { kind: 'zero' } }] };
+        const permitsBoth = { ...open, holds: () => true };
+        const admitted = scenario('pre-drain', fixture({ settle: true }), permitsBoth);
+        expect(admitted.name).toContain('admission not asserted (no rule answers it)');
+        await admitted.run();
+        await scenario('overlapping reads', fixture(), permitsBoth).run();
+        await scenario('post-drain', fixture(), permitsBoth).run();
+        await rejects(async () => scenario('pre-drain', fixture({ settle: true }), open).run(), /violated at commit of Dispatch\.Shipment:dispatch/);
+        await rejects(async () => scenario('post-drain', { ...fixture({ lastOrderGuard: true }), seed: 40 }, permitsBoth).run(), /must succeed on primary/);
+    }
+});
+
+test('required outcomes omit the zero-credit label', () => {
+    const rule = { ...descriptor, items: [{ ...item, question: 'outcome', credit: { kind: 'answered', decision: 'required' } }] } as const;
+    expect(scenario('pre-drain', fixture(), rule).name).not.toContain('admission not asserted');
 });
 
 test('requires scenarios unless the unmatched rule explicitly opts out', async () => {
