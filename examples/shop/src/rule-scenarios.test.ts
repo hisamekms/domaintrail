@@ -1,0 +1,147 @@
+import { rejects } from 'node:assert/strict';
+import { test } from 'bun:test';
+import type { Billing as BillingTypes, Sales } from '../generated/domain/index.js';
+import { Billing, register } from '../generated/domain/tests/index.js';
+import { cases, type RuleReaction } from 'domaintrail/testing';
+import type { Stored, DomainEvent } from './app/event-store.js';
+import { fixedProviders } from './app/providers.js';
+import { createShop } from './app/shop.js';
+import { idOf, makeInvoiceId, makeOrderId } from './domain/primitives.js';
+
+const orderId = (id: string) => idOf(makeOrderId(id));
+const invoiceId = (id: string) => idOf(makeInvoiceId(id));
+
+const adapter = (afterReplay?: (shop: ReturnType<typeof createShop>, order: Sales.OrderId) => Promise<void>): Billing.ScenarioAdapter => ({
+    async open(_request, observe) {
+        const held = new Set<string>();
+        const pending = new Map<string, RuleReaction[]>();
+        const deliveries = new Map<string, () => Promise<void>>();
+        const delivered = new Set<string>();
+        const inFlight = new Map<string, number>();
+        const published: Stored<DomainEvent>[] = [];
+        const shop = createShop(fixedProviders(), {
+            observe,
+            onEvent: (event) => {
+                published.push(event);
+            },
+            dispatch: (policy, occurrence, deliver) => {
+                const family = occurrence.event.orderId;
+                if (!held.has(family)) return deliver();
+                const reaction = { id: occurrence.meta.eventId, policy: `Billing.${policy}`, origin: occurrence.meta.correlationId };
+                pending.set(family, [...(pending.get(family) ?? []), reaction]);
+                deliveries.set(reaction.id, deliver);
+            },
+        });
+
+        const customer = await shop.app.registerCustomer('Test Customer', 'scenario@example.com');
+        if (!customer.ok) throw new Error(customer.error.type);
+        const seed = async (): Promise<{ order: Sales.OrderId; invoice: BillingTypes.InvoiceId }> => {
+            const placed = await shop.app.placeOrder(customer.value.id);
+            if (!placed.ok) throw new Error(placed.error.type);
+            const id = placed.value.id;
+            const item = await shop.app.addItem(id, { sku: 'ABC-0001', quantity: 1, unitPrice: { amount: '12.50', currency: 'USD' } });
+            if (!item.ok) throw new Error(item.error.type);
+            const confirmed = await shop.app.confirmOrder(id);
+            if (!confirmed.ok) throw new Error(confirmed.error.type);
+            const invoices = await shop.correlations.invoicesByOrder(id);
+            if (invoices.length !== 1) throw new Error('Expected one open invoice for the scenario');
+            return { order: id, invoice: invoices[0]! };
+        };
+        const primary = await seed();
+        const other = await seed();
+        const targets = new Map([
+            [String(primary.order), primary],
+            [String(other.order), other],
+        ]);
+        const split: NonNullable<Awaited<ReturnType<Billing.ScenarioAdapter['open']>>['split']> = async ({ command, id, attempt }) => {
+            const cause = { correlationId: attempt };
+            const finish =
+                command === 'Sales.Order:cancel'
+                    ? await shop.app.prepareCancelOrder(orderId(id), 'Requested', cause)
+                    : await shop.app.preparePayInvoice(invoiceId(id), cause);
+            return {
+                async commit() {
+                    const result = await finish();
+                    return result.ok ? { ok: true, outcome: result.value.state } : result;
+                },
+            };
+        };
+        return {
+            family: primary.order,
+            unrelated: other.order,
+            target(command, family) {
+                const binding = targets.get(family);
+                if (!binding) throw new Error(`Unknown family ${family}`);
+                return command === 'Sales.Order:cancel' ? binding.order : binding.invoice;
+            },
+            async run(call) {
+                const { command, id, attempt } = call;
+                const cause = { correlationId: attempt };
+                const result =
+                    command === 'Sales.Order:cancel'
+                        ? await shop.app.cancelOrder(orderId(id), 'Requested', cause)
+                        : await shop.app.payInvoice(invoiceId(id), cause);
+                return result.ok ? { ok: true, outcome: result.value.state } : result;
+            },
+            split,
+            hold: (family) => {
+                held.add(family);
+            },
+            work: (family) => ({ pending: pending.get(family) ?? [], inFlight: inFlight.get(family) ?? 0 }),
+            async deliver(family, reaction) {
+                const deliver = deliveries.get(reaction.id);
+                if (!deliver) throw new Error(`Unknown delivery ${reaction.id}`);
+                pending.set(
+                    family,
+                    (pending.get(family) ?? []).filter(({ id }) => id !== reaction.id),
+                );
+                inFlight.set(family, (inFlight.get(family) ?? 0) + 1);
+                try {
+                    await deliver();
+                    if (delivered.has(reaction.id)) await afterReplay?.(shop, orderId(family));
+                    delivered.add(reaction.id);
+                } finally {
+                    inFlight.set(family, (inFlight.get(family) ?? 1) - 1);
+                }
+            },
+            async read(aggregate, id) {
+                return aggregate === 'Sales.Order' ? (await shop.orders.load(orderId(id)))?.aggregate : (await shop.invoices.load(invoiceId(id)))?.aggregate;
+            },
+            matches(aggregate, reference, family) {
+                if (aggregate !== 'Billing.Invoice' || reference !== 'order') throw new Error(`Unknown correlation ${aggregate}.${reference}`);
+                return shop.correlations.invoicesByOrder(orderId(family));
+            },
+            async snapshot(family) {
+                const id = orderId(family);
+                return {
+                    order: await shop.orders.load(id),
+                    invoices: await shop.invoices.findAll((invoice) => invoice.order === id),
+                    events: published.filter(({ event }) => ('orderId' in event && event.orderId === id) || ('order' in event && event.order === id)),
+                    refunds: shop.policies.refundRequests.filter(({ order }) => order === id),
+                };
+            },
+        };
+    },
+});
+
+register(Billing.scenarios(adapter()));
+
+const replay = async (effect: NonNullable<Parameters<typeof adapter>[0]>, diagnostic: RegExp) => {
+    const entry = cases(Billing.scenarios(adapter(effect))).find(({ name }) => name.endsWith(' > duplicate delivery'));
+    if (!entry) throw new Error('Expected a duplicate-delivery scenario');
+    await rejects(async () => entry.run(), diagnostic);
+};
+
+test('replaying cancellation must not issue another invoice', async () => {
+    await replay(async (shop, order) => {
+        const original = await shop.invoices.find((invoice) => invoice.order === order);
+        if (!original) throw new Error('Expected the original invoice');
+        await shop.app.issueInvoice({ id: invoiceId(shop.providers.newId('invoice')), order, billedAmount: original.aggregate.billedAmount });
+    }, /replaying Billing\.VoidCancelledInvoice delivery .* changed family|violates correlation cardinality/);
+});
+
+test('replaying cancellation must not record another refund event', async () => {
+    await replay(async (shop, orderId) => {
+        await shop.events.record([{ type: 'Sales.RefundRequested', orderId }], { correlationId: 'duplicate-refund' });
+    }, /replaying Billing\.VoidCancelledInvoice delivery .* changed family/);
+});

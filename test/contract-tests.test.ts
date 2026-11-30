@@ -475,7 +475,7 @@ describe('generated contract tests', () => {
 });
 
 describe('the shop example', () => {
-    test('generates contract tests that pass against its implementation with bun:test', async () => {
+    test('generates contract and rule scenario tests that pass against its implementation with bun:test', async () => {
         const shop = await tempCopyOfExamples();
         dirs.push(shop);
         await linkNodeModules(shop);
@@ -490,13 +490,32 @@ describe('the shop example', () => {
         const r = Bun.spawnSync([process.execPath, 'test'], { cwd: shop });
         const output = r.stdout.toString() + r.stderr.toString();
         expect(output).toContain(' 0 fail');
-        expect(output).toMatch(/Ran \d+ tests across 6 files/);
+        expect(output).toMatch(/Ran \d+ tests across 7 files/);
         expect(r.exitCode).toBe(0);
+        const overlaps = Bun.spawnSync([process.execPath, 'test', 'src/rule-scenarios.test.ts', '-t', 'overlapping reads'], { cwd: shop });
+        expect(overlaps.stderr.toString() + overlaps.stdout.toString()).toContain('2 pass');
+        expect(overlaps.exitCode).toBe(0);
         const demo = Bun.spawnSync([process.execPath, 'src/demo.ts'], { cwd: shop });
         expect(demo.stderr.toString()).toBe('');
         expect(demo.stdout.toString()).toContain(
             'policy BillConfirmedOrder: issued 00000006-0000-4000-8000-000000000001 for 00000004-0000-4000-8000-000000000001: 3380 JPY',
         );
         expect(demo.exitCode).toBe(0);
+
+        // Run the same generated suite against source-level mutations of the application.
+        const useCases = path.join(shop, 'src/app/use-cases.ts');
+        const original = await readFile(useCases, 'utf8');
+        const originalGuard = "(await orders.load(invoice.order))?.aggregate.state === 'Cancelled'";
+        expect(original).toContain(originalGuard);
+        for (const [condition, message] of [
+            ['false', 'violated at commit of Billing.Invoice:pay'],
+            ['true', 'Billing.Invoice:pay must succeed on'],
+            ["(await orders.findAll(() => true)).at(-1)?.aggregate.state === 'Cancelled'", 'Billing.Invoice:pay must succeed on'],
+        ] as const) {
+            await writeFile(useCases, original.replace(originalGuard, condition));
+            const mutant = Bun.spawnSync([process.execPath, 'test', 'src/rule-scenarios.test.ts', '-t', 'Billing rule scenarios'], { cwd: shop });
+            expect(mutant.exitCode).toBe(1);
+            expect(mutant.stderr.toString() + mutant.stdout.toString()).toContain(message);
+        }
     }, 180_000);
 });

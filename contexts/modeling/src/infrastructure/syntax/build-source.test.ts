@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { AstUtils, isMultiReference, isReference, type AstNode, type CstNode, type Reference } from 'langium';
 import { analyzeDomain, type DomainAnalysis } from '../../application/analyze.js';
 import { check, exampleSources } from '../../test-helpers.js';
+import { isRuleChangeAtom, isRuleStateAtom } from './generated/ast.js';
 import type { ExprModel } from '../../domain/model.js';
 import {
     commandsOf,
@@ -221,12 +222,25 @@ describe('the model as written', () => {
             }
             const refs = collect(a.sourceModel!, isRef);
             const byRange = new Map(refs.map((r) => [siteRange(r.at), r]));
-            const astRefs = nodesOf(a).flatMap((n) =>
-                Object.values(n)
+            // Rule atoms retain the selector and participant spelling on the expression itself.
+            type RuleAtom = Extract<Expr, { k: 'ruleState' | 'ruleChange' }>;
+            const atoms = collect(a.sourceModel!, (v): v is RuleAtom => 'k' in v && (v.k === 'ruleState' || v.k === 'ruleChange'));
+            const atomsByRange = new Map(atoms.map((atom) => [siteRange(atom.at), atom]));
+            const astRefs = nodesOf(a).flatMap((n) => {
+                if (isRuleStateAtom(n) || isRuleChangeAtom(n)) {
+                    const atom = atomsByRange.get(rangeKey(fileOf(a, n), rangeOf(n.$cstNode)));
+                    expect(atom).toMatchObject(
+                        isRuleStateAtom(n)
+                            ? { k: 'ruleState', participant: n.subject.$refText, operator: n.operator, selectors: n.selectors.map((r) => r.$refText) }
+                            : { k: 'ruleChange', participant: n.subject.$refText, field: n.field.$refText },
+                    );
+                    return [];
+                }
+                return Object.values(n)
                     .flat()
                     .filter((v): v is Reference => isReference(v))
-                    .map((r) => ({ r, file: fileOf(a, n) })),
-            );
+                    .map((r) => ({ r, file: fileOf(a, n) }));
+            });
             expect(astRefs.length).toBe(refs.length);
             for (const { r, file } of astRefs) {
                 const ref = byRange.get(rangeKey(file, rangeOf(r.$refNode)));

@@ -16,10 +16,10 @@ A small shop in three bounded contexts — **Sales** (customers, orders), **Bill
 # from the repository root (inside the example: `dt fmt`, `dt check`, … without -r)
 bun run dt -r examples/shop fmt            # 1. edit .dt files, then format them
 bun run dt -r examples/shop check          # 2. until it exits 0 (no errors, no warnings)
-bun run dt -r examples/shop generate ts    # 3. the contracts and the contract tests
+bun run dt -r examples/shop generate ts    # 3. the contracts and the generated tests
 #                                            4. implement the contracts in src/
 bunx tsc -p examples/shop                  # 5. the compiler checks src/ against the contracts
-(cd examples/shop && bun test)             # 6. the contract tests and the application's tests
+(cd examples/shop && bun test)             # 6. the contract, rule scenario and application tests
 (cd examples/shop && bun src/demo.ts)      #    and a walk through the shop
 ```
 
@@ -38,8 +38,8 @@ rejected by the application, as `NotAllowed`). `InvoicePaid` became `persistent`
   like the `.dt` one. Its three timelines share their start (the Live View draws `OrderPlaced → ItemAdded → OrderConfirmed`
   once), and a group holds the two results of cancelling a confirmed order. What the model lacks is
   left without `ref` and asked in hotspots: `Invoice.issue` emits no event (`InvoiceIssued`), a payment may fail
-  (`PaymentFailed`, reported by the external `PaymentService`), and the invoice of a cancelled order is open. The
-  hotspot on mixed currencies is resolved: the model's `singleCurrency` answers it.
+  (`PaymentFailed`, reported by the external `PaymentService`). The model now voids an open invoice on cancellation.
+  The hotspot on mixed currencies is resolved: the model's `singleCurrency` answers it.
 - `returns.dtes` (UC1: before any model) — returns at Big Picture only: events, two timelines and open questions.
 
 ## What the agent wrote, and why
@@ -67,16 +67,22 @@ rejected by the application, as `NotAllowed`). `InvoicePaid` became `persistent`
   and optimistic locking on save.
 - `event-store.ts` — stores the events the DSL declares `persistent` in an envelope `{ event, meta }` (event ID,
   recording time, correlation and causation) and publishes every event to subscribers.
-- `policies.ts` — reactions across contexts. Billing declares one in the DSL, `policy BillConfirmedOrder when
+- `policies.ts` — reactions across contexts. Billing declares `policy BillConfirmedOrder when
   Sales.OrderConfirmed -> Invoice.issue` (`billing/context.dt`), and its handler implements the generated
   `Billing.BillConfirmedOrderPolicy`: from the event to `IssueInvoiceInput`, the new ID, the order and its total. The
   in-process bus runs `Invoice.issue` with it right after the event; the rule only says "eventually", so a queue or a
   batch would do as well. Billing's policies are `required` (`generate.ts.contexts.Billing.policies` in
   `domaintrail.jsonc`): `Billing.BillingPolicyHandlers` must list every one, and the contract tests run them (the
-  example is clearer with the handler tested than with a type nobody has to use). A refund request is only recorded
-  for a person: there is no refund command, so no policy can name one.
+  example is clearer with the handler tested than with a type nobody has to use). `VoidCancelledInvoice` looks up the
+  invoice by order and voids it if it is open. The `CancelOrPay` rule guards payment after cancellation and
+  cancellation after payment. The application records refund requests for manual handling.
 - `providers.ts`, `shop.ts` — IDs and the clock, injected; the wiring.
 
 `src/contract.test.ts` registers the generated contract tests of every context, aggregate and domain primitive, and of
-Billing's policy (with the order it reads given for any ID);
-`src/app.test.ts` tests what happens around the commands; `src/demo.ts` is the walk through the shop.
+Billing's policies. `src/rule-scenarios.test.ts` runs the generated `CancelOrPay` scenarios against the use cases
+and repositories with a family-scoped delivery queue. Passing the serial schedules covers the tested command orderings
+and delivery timings, including duplicate delivery. Stale reads need a separate overlapping schedule. The adapter
+prepares cancellation and payment before either writes, then resumes the same commit path the normal use cases call.
+That path locks by order ID, rechecks the cross-aggregate guard, saves the outcome, and releases the lock before
+publishing events. This makes concurrent cancellation and payment safe even though they write different aggregates.
+`src/app.test.ts` also exercises the concurrent public commands, and `src/demo.ts` walks through the shop.

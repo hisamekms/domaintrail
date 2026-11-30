@@ -7,6 +7,7 @@ context Billing {
     billedAmount: Money "請求金額"
 
     state Open "未払い"
+    state Voided "無効"
     state Paid "支払済み" {
       paidAt: Timestamp
     }
@@ -14,6 +15,8 @@ context Billing {
     create command issue(id: InvoiceId, order: Sales.OrderId, billedAmount: Money "請求金額") "請求書を発行する"
       -> Open
       changes id = id, order = order, billedAmount = billedAmount
+
+    command void() "請求書を無効にする" Open -> Voided
 
     command pay(paidAt: Timestamp) "支払う"
       Open -> Paid

@@ -17,6 +17,7 @@ const causedBy = (s: Stored<unknown>): Cause => ({ correlationId: s.meta.correla
 /** What Billing's handlers read and make: the order to bill, and the new invoice's ID. */
 export interface PolicyDeps {
     readonly loadOrder: (id: Sales.OrderId) => Promise<Sales.Order | undefined>;
+    readonly correlations: Billing.BillingCorrelations;
     readonly newInvoiceId: () => Billing.InvoiceId;
 }
 
@@ -24,8 +25,13 @@ export interface PolicyDeps {
  * The handlers of Billing's policies. They read and make what they need through `deps`, so that the application and the
  * contract tests (src/contract.test.ts) wire them differently. A handler that cannot compute the input rejects.
  */
-export function billingPolicies({ loadOrder, newInvoiceId }: PolicyDeps): Billing.BillingPolicyHandlers {
+export function billingPolicies({ loadOrder, newInvoiceId, correlations }: PolicyDeps): Billing.BillingPolicyHandlers {
     return {
+        VoidCancelledInvoice: async (event) => {
+            const [invoice] = await correlations.invoicesByOrder(event.orderId);
+            if (!invoice) throw new Error(`no invoice for ${event.orderId}`);
+            return { invoice };
+        },
         // a confirmed order is billed for its total
         BillConfirmedOrder: async (event) => {
             const order = await loadOrder(event.orderId);
@@ -43,6 +49,13 @@ export interface RefundRequest {
     readonly requestedAt: Timestamp;
 }
 
+/** A delivery seam for a queue, including the deterministic queue used in the scenario tests. */
+export type PolicyDelivery = (
+    policy: keyof Billing.BillingPolicyHandlers,
+    occurrence: Stored<Sales.OrderCancelled | Sales.OrderConfirmed>,
+    deliver: () => Promise<void>,
+) => void | Promise<void>;
+
 /** Subscribes the policies to the events they react to; returns the refund requests collected. */
 export function registerPolicies(
     events: InMemoryEventStore,
@@ -50,24 +63,36 @@ export function registerPolicies(
     app: UseCases,
     billing: Billing.BillingPolicyHandlers,
     log: (line: string) => void,
+    dispatch: PolicyDelivery = (_policy, _occurrence, deliver) => deliver(),
 ): { readonly refundRequests: readonly RefundRequest[] } {
     const refundRequests: RefundRequest[] = [];
 
-    events.on('Sales.OrderConfirmed', async (s) => {
-        let input: Billing.IssueInvoiceInput;
-        try {
-            input = await billing.BillConfirmedOrder(s.event);
-        } catch (e) {
-            log(`policy BillConfirmedOrder: no invoice for ${s.event.orderId}: ${e instanceof Error ? e.message : String(e)}`);
-            return;
-        }
-        const r = await app.issueInvoice(input, causedBy(s));
-        if (r.ok)
-            log(
-                `policy BillConfirmedOrder: issued ${r.value.id} for ${s.event.orderId}: ${r.value.billedAmount.amount} ${r.value.billedAmount.currency} (caused by ${s.meta.eventId})`,
-            );
-        else log(`policy BillConfirmedOrder: could not issue an invoice for ${s.event.orderId}: ${r.error.type}`);
-    });
+    events.on('Sales.OrderConfirmed', (s) =>
+        dispatch('BillConfirmedOrder', s, async () => {
+            let input: Billing.IssueInvoiceInput;
+            try {
+                input = await billing.BillConfirmedOrder(s.event);
+            } catch (e) {
+                log(`policy BillConfirmedOrder: no invoice for ${s.event.orderId}: ${e instanceof Error ? e.message : String(e)}`);
+                return;
+            }
+            const r = await app.issueInvoice(input, causedBy(s));
+            if (r.ok)
+                log(
+                    `policy BillConfirmedOrder: issued ${r.value.id} for ${s.event.orderId}: ${r.value.billedAmount.amount} ${r.value.billedAmount.currency} (caused by ${s.meta.eventId})`,
+                );
+            else log(`policy BillConfirmedOrder: could not issue an invoice for ${s.event.orderId}: ${r.error.type}`);
+        }),
+    );
+
+    events.on('Sales.OrderCancelled', (s) =>
+        dispatch('VoidCancelledInvoice', s, async () => {
+            const found = await invoices.find((invoice) => invoice.order === s.event.orderId);
+            if (!found) return;
+            const input = await billing.VoidCancelledInvoice(s.event);
+            await app.voidInvoice(input.invoice, causedBy(s));
+        }),
+    );
 
     // Not a policy of the DSL: a policy names the command it runs, and Billing has no refund command yet. So the request
     // is only recorded for a person to handle. Adding the command (and then the policy) to the DSL is the way to

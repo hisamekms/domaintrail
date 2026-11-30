@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { questionItemId, stableQuestionId } from '@domaintrail/modeling';
-import { check, generateFromAnalysis } from '../test-helpers.js';
+import { check, generateFromAnalysis, linkNodeModules } from '../test-helpers.js';
 
 const fixtures = new URL('../../../../contexts/modeling/src/domain/rules/fixtures/', import.meta.url);
 const fixture = (name: string) => Bun.file(new URL(name, fixtures)).text();
@@ -79,6 +79,7 @@ type Item = {
 type Descriptor = { items: Item[]; holds: Predicate } & Row;
 
 let dir: string;
+let withScenarios: ReturnType<typeof generateFromAnalysis>;
 let generated: ReturnType<typeof generateFromAnalysis>;
 const modules = new Map<string, Record<string, Predicate | Descriptor>>();
 const descriptor = (context: string, rule: string) => modules.get(context)![`${rule}RuleDescriptor`] as Descriptor;
@@ -87,6 +88,7 @@ beforeAll(async () => {
     const analysis = await check({ 'core.dt': core, 'x4.dt': x4, 'y1.dt': y1, 'subset.dt': subset, 'creation.dt': creation, 'helper.dt': helperRead });
     expect(analysis.diagnostics).toEqual([]);
     generated = generateFromAnalysis(analysis);
+    withScenarios = generateFromAnalysis(analysis, {}, { dir: 'tests', ruleContexts: ['Billing', 'Dispatch'] }, { Dispatch: 'required' });
     dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-rules-'));
     for (const { path: file, content } of generated) await writeFile(path.join(dir, file), content);
     for (const context of ['Ordering', 'Dispatch', 'Stock', 'Billing']) {
@@ -258,7 +260,11 @@ test('an entry guard can use prior data and can be established using the other p
     expect(holds(order(), undefined, invoice('Paid'))).toBe(true);
 });
 
-test('generated predicates and descriptors type-check across contexts', () => {
+test('generated predicates, descriptors, and scenario adapter types check across contexts', async () => {
+    const scenarioDir = path.join(dir, 'scenario');
+    await mkdir(path.join(scenarioDir, 'tests'), { recursive: true });
+    await linkNodeModules(scenarioDir);
+    for (const { path: file, content } of withScenarios) await writeFile(path.join(scenarioDir, file), content);
     const tsc = path.join(import.meta.dir, '../../../../node_modules/.bin/tsc');
     const result = Bun.spawnSync(
         [
@@ -269,6 +275,9 @@ test('generated predicates and descriptors type-check across contexts', () => {
             '--noUnusedLocals',
             '--noUnusedParameters',
             '--exactOptionalPropertyTypes',
+            '--skipLibCheck',
+            '--types',
+            '',
             '--target',
             'ES2023',
             '--module',
@@ -276,8 +285,9 @@ test('generated predicates and descriptors type-check across contexts', () => {
             '--moduleResolution',
             'bundler',
             'index.ts',
+            'tests/index.ts',
         ],
-        { cwd: dir },
+        { cwd: scenarioDir },
     );
     expect(result.stdout.toString() + result.stderr.toString()).toBe('');
     expect(result.exitCode).toBe(0);
@@ -359,4 +369,14 @@ test('retains the scenario of a matched data rule with zero credit', () => {
         bothSucceeded: { kind: 'staticApproximation', witness: 'none', target: { aggregate: 'Dispatch.Shipment' } },
     });
     expect(item).toMatchSnapshot();
+});
+
+test('scenario adapter generation is opt-in and preserves policy modes', () => {
+    const tests = (context: string) => withScenarios.find(({ path }) => path === `tests/${context}.ts`)!.content;
+    const scenarios = (context: string) => tests(context).slice(tests(context).indexOf('const $ruleScenarios'));
+    expect(tests('Stock')).not.toContain('function scenarios');
+    expect(tests('Dispatch')).toContain('readonly policies: Dispatch.DispatchPolicyHandlers;');
+    expect(tests('Billing')).not.toContain('readonly policies:');
+    expect(scenarios('Dispatch')).toMatchSnapshot();
+    expect(scenarios('Billing')).toMatchSnapshot();
 });

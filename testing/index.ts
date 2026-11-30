@@ -1,5 +1,5 @@
 /**
- * `domaintrail/testing`: the generic helpers of the generated contract tests (the same for every model), shipped with
+ * `domaintrail/testing`: the generic helpers of the generated tests (the same for every model), shipped with
  * domaintrail as a subpath of its package (ADR 0028, decision 5). Inputs are generated with fast-check from the types,
  * and only values that hold their invariants are used (ADR 0020); the generated checks are the oracle. fast-check is
  * an optional peer dependency: only a project with contract tests installs it.
@@ -39,11 +39,12 @@ export function checkVersion(generatedWith: string): void {
     }
 }
 
-/** A named test case. A `todo` case names something the suite does not check; its `run` does nothing. */
+/** A named test case. A `todo` or `skip` case has a no-op `run`. */
 export interface TestCase {
     readonly name: string;
     readonly run: () => void | Promise<void>;
     readonly todo?: boolean;
+    readonly skip?: string;
 }
 
 /** Test cases grouped like `describe`. */
@@ -2055,4 +2056,510 @@ export function policyCases(s: PolicySpec, options: RunOptions): TestCase[] {
         });
     const expectation = fanOut ? 'one command input per matching target' : 'an input that the command accepts';
     return [{ name: `${s.name} (${s.reaction}) resolves every event to ${expectation}`, run }];
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Cross-aggregate rule scenarios (ADR 0048)
+
+export interface RuleScenarioItem {
+    readonly id: string;
+    readonly findingId: string;
+    readonly pathId: string;
+    readonly order: 'pathFirst' | 'emitterFirst';
+    readonly question: 'admission' | 'outcome';
+    readonly first: RuleScenarioStep;
+    readonly second: RuleScenarioStep;
+    readonly policy: string;
+    readonly pathPolicies: readonly string[];
+    readonly pathCommands: readonly string[];
+    readonly targetCommand: string;
+    readonly credit: { readonly kind: string; readonly decision?: string };
+}
+
+interface RuleScenarioStep {
+    readonly command: string;
+    readonly outcomes: readonly { readonly outcome: string; readonly from?: string; readonly to?: string; readonly kind?: string }[];
+}
+
+interface RuleScenarioDescriptor<Item extends RuleScenarioItem = RuleScenarioItem> {
+    readonly id: string;
+    readonly form: 'never' | 'stepNever' | 'settled';
+    readonly binding: {
+        readonly participants: readonly {
+            readonly name: string;
+            readonly aggregate: string;
+            readonly by?: string | undefined;
+            readonly optional: boolean;
+            readonly cardinality: 'one' | 'many';
+        }[];
+        readonly candidateOnCreation?: { readonly participant: string; readonly applies: boolean };
+    };
+    readonly observationPoints: readonly { readonly at: string; readonly participant?: string }[];
+    readonly items: readonly Item[];
+    readonly holds: (...records: never[]) => boolean;
+}
+
+export interface RuleInvocation<Command extends string = string> {
+    /** Unique within this scenario. Use this to tie the independent observation and queued work to this call. */
+    readonly attempt: string;
+    readonly command: Command;
+    readonly family: string;
+    /** Target ID, or the new ID reserved for a factory call. */
+    readonly id: string;
+}
+
+export type RuleCommandResult = { readonly ok: true; readonly outcome: string } | { readonly ok: false; readonly error: unknown };
+
+export type RuleObservation = {
+    readonly family: string;
+    readonly attempt: string;
+    readonly command: string;
+    readonly aggregate: string;
+    readonly id: string;
+} & ({ readonly at: 'commit'; readonly before: unknown; readonly outcome: string } | { readonly at: 'refusedAttempt'; readonly error: unknown });
+
+export interface RuleReaction {
+    /** Stable across retries. Use this ID as the target command observation's attempt. */
+    readonly id: string;
+    readonly policy: string;
+    /** The initiating invocation, preserved through all causally downstream work. */
+    readonly origin: string;
+}
+
+export type RuleFamilyWork = { readonly pending: readonly RuleReaction[]; readonly inFlight: number } | { readonly unsupportedScope: string };
+
+export type RuleSchedule = 'pre-drain' | 'post-drain' | 'duplicate delivery' | 'overlapping reads' | 'first alone' | 'second alone';
+
+export interface RuleScenarioSession<Command extends string = string, Aggregate extends string = string> {
+    /** Two candidate root keys, randomized by the harness. Both start ready for either command in isolation. */
+    readonly family: string;
+    readonly unrelated: string;
+    /** The attempt disambiguates two calls of the same command, including an overlapping pair. */
+    target(command: Command, family: string, attempt: string): string | Promise<string>;
+    run(call: RuleInvocation<Command>): RuleCommandResult | Promise<RuleCommandResult>;
+    /** Hold automatic delivery for this family. Explicit deliver calls still run the named work. */
+    hold(family: string): void | Promise<void>;
+    work(family: string): RuleFamilyWork | Promise<RuleFamilyWork>;
+    /** Delivers and awaits the occurrence, retaining its identity for replay. Enqueue any resulting work causally. */
+    deliver(family: string, reaction: RuleReaction): void | Promise<void>;
+    /** Wait for in-flight work that can finish while queued work is held. */
+    waitForInFlight?(family: string): void | Promise<void>;
+    read(aggregate: Aggregate, id: string): object | undefined | Promise<object | undefined>;
+    /** Return all matching IDs even for a unique reference. */
+    matches(aggregate: Aggregate, reference: string, family: string): readonly string[] | Promise<readonly string[]>;
+    /** Plain, structured-cloneable family records, versions, events and effects. Report delivery bookkeeping via work(). */
+    snapshot(family: string): object | Promise<object>;
+    /** Complete all decision reads before returning the continuation, with writes deferred until commit. */
+    split?(call: RuleInvocation<Command>): Promise<{ commit(): RuleCommandResult | Promise<RuleCommandResult> }>;
+    dispose?(): void | Promise<void>;
+}
+
+export interface RuleScenarioAdapter<Item extends RuleScenarioItem = RuleScenarioItem, Command extends string = string, Aggregate extends string = string> {
+    /** Reproduce the choice of primary family (defaults to DEFAULT_SEED). */
+    readonly seed?: number;
+    /** Explicitly skip overlapping reads or a rule with no matched scenarios, with a reason. */
+    readonly overlapping?: { readonly unsupported: string };
+    readonly unmatched?: Readonly<Record<string, { readonly unsupported: string }>>;
+    /**
+     * Seed fresh, isolated families and choose valid inputs and targets for the item and schedule. For an alone control
+     * or the unrelated family, prepare the command's own valid starting state. Invoke and await the observer from
+     * the persistence or admission boundary, before another commit, delivery or repair can hide the observed state.
+     */
+    open(
+        request: { readonly rule: string; readonly item: Item; readonly schedule: RuleSchedule },
+        observe: (event: RuleObservation) => Promise<void>,
+    ): RuleScenarioSession<Command, Aggregate> | Promise<RuleScenarioSession<Command, Aggregate>>;
+}
+
+/** Execution could not witness the requested scope; runners surface the reason instead of passing the case. */
+export class UnsupportedRuleScope extends Error {
+    constructor(reason: string) {
+        super(`unsupported scope: ${reason}`);
+        this.name = 'UnsupportedRuleScope';
+    }
+}
+
+type Binding = readonly { readonly id: string; readonly record: unknown }[];
+
+async function participantRecords<A extends string>(
+    participant: RuleScenarioDescriptor['binding']['participants'][number],
+    session: RuleScenarioSession<string, A>,
+    family: string,
+) {
+    const aggregate = participant.aggregate as A;
+    const ids = participant.by === undefined ? [family] : await session.matches(aggregate, participant.by, family);
+    return Promise.all([...ids].sort().map(async (id) => ({ id, record: await session.read(aggregate, id) })));
+}
+
+async function ruleBindings<A extends string>(rule: RuleScenarioDescriptor, session: RuleScenarioSession<string, A>, family: string): Promise<Binding[]> {
+    let bindings: Binding[] = [[]];
+    for (const participant of rule.binding.participants) {
+        const { aggregate, by } = participant;
+        const records = await participantRecords(participant, session, family);
+        const ids = records.map(({ id }) => id);
+        if (new Set(ids).size !== ids.length || (participant.cardinality === 'one' && ids.length > 1))
+            fail(`${rule.id}: ${aggregate}.${by ?? 'id'} violates correlation cardinality for ${family}: ${show(ids)}`);
+        const missing = records.find(({ record }) => record === undefined);
+        if (missing && by !== undefined) fail(`${rule.id}: correlation returned missing ${aggregate} ${missing.id}`);
+        if (by !== undefined) {
+            const foreign = records.find(({ record }) => (record as Record<string, unknown> | undefined)?.[by] !== family);
+            if (foreign) fail(`${rule.id}: ${aggregate} ${foreign.id} does not reference family ${family} through ${by}`);
+        }
+        if (!records.length && participant.optional) records.push({ id: '', record: undefined });
+        bindings = bindings.flatMap((binding) => records.map((record) => [...binding, record]));
+    }
+    return bindings.filter((binding) => binding.every(({ record }, index) => record !== undefined || rule.binding.participants[index]!.optional));
+}
+
+function checkRule(rule: RuleScenarioDescriptor, records: readonly unknown[], where: string) {
+    if (!rule.holds(...(records as readonly never[]))) fail(`${rule.id} violated at ${where}: ${show(records)}`);
+}
+
+async function observeRule<A extends string>(
+    rule: RuleScenarioDescriptor,
+    session: RuleScenarioSession<string, A>,
+    family: string,
+    point: 'initialization' | RuleObservation,
+) {
+    if (typeof point === 'string') {
+        if (rule.observationPoints.some(({ at }) => at === point)) {
+            for (const binding of await ruleBindings(rule, session, family))
+                checkRule(
+                    rule,
+                    binding.map(({ record }) => record),
+                    `${point} of ${family}`,
+                );
+        }
+        return;
+    }
+    if (point.at !== 'commit' || !rule.binding.participants.some((p) => p.aggregate === point.aggregate)) return;
+    const commit = rule.observationPoints.find(({ at }) => at === 'participantCommit');
+    const creation = point.before === undefined;
+    if (!commit && !(creation && rule.observationPoints.some(({ at }) => at === 'bindingCreation'))) return;
+    const where = `${creation ? 'binding creation' : 'commit'} of ${point.command} on ${point.id}`;
+    const bindings = await ruleBindings(rule, session, family);
+    const participant = creation ? rule.binding.candidateOnCreation?.participant : commit?.participant;
+    const moving = rule.binding.participants.findIndex((p) => p.name === participant);
+    if (creation && rule.form === 'stepNever' && !rule.binding.candidateOnCreation?.applies) return;
+    for (const binding of bindings) {
+        if (rule.form === 'never') {
+            checkRule(
+                rule,
+                binding.map(({ record }) => record),
+                where,
+            );
+        } else if (rule.binding.participants[moving]?.aggregate === point.aggregate && binding[moving]?.id === point.id) {
+            checkRule(rule, [...binding.map(({ record }, index) => (index === moving ? point.before : record)), binding[moving]!.record], where);
+        }
+    }
+}
+
+interface RecordedRuleObservation {
+    readonly event: RuleObservation;
+    readonly after: unknown;
+}
+
+function witness(
+    call: RuleInvocation,
+    result: RuleCommandResult,
+    observations: readonly RecordedRuleObservation[],
+    step: RuleScenarioStep,
+    expected: 'success' | 'refusal',
+) {
+    const records = observations.filter(({ event }) => event.attempt === call.attempt);
+    if (expected === 'success' && !result.ok) fail(`${call.command} must succeed on ${call.family}: ${show(result.error)}`);
+    if (expected === 'refusal' && result.ok) fail(`${call.command} must be refused on ${call.family}; it succeeded with ${result.outcome}`);
+    const [observation] = records;
+    const event = observation?.event;
+    if (
+        records.length !== 1 ||
+        !event ||
+        event.command !== call.command ||
+        event.family !== call.family ||
+        event.id !== call.id ||
+        event.aggregate !== call.command.slice(0, call.command.lastIndexOf(':')) ||
+        (result.ok ? event.at !== 'commit' || event.outcome !== result.outcome : event.at !== 'refusedAttempt' || !deepEqual(event.error, result.error))
+    ) {
+        fail(
+            `${call.command} on ${call.id}: expected an independent ${result.ok ? 'commit' : 'refused attempt'} matching the result; observed ${show(records)}`,
+        );
+    }
+    if (result.ok && event.at === 'commit') {
+        const before = event.before as { state?: string } | undefined;
+        const after = observation?.after as { state?: string; kind?: string } | undefined;
+        const matches = step.outcomes.some(
+            ({ outcome, from, to, kind }) =>
+                outcome === result.outcome &&
+                (from === undefined || from === before?.state) &&
+                (to === undefined || to === after?.state) &&
+                (kind === undefined || kind === after?.kind),
+        );
+        if (!after || !matches)
+            fail(
+                `${call.command} on ${call.id}: observed ${result.outcome} from ${show(before)} to ${show(after)} outside the item's outcomes ${show(step.outcomes)}`,
+            );
+    }
+}
+
+function refusalExpected(item: RuleScenarioItem) {
+    return item.question === 'admission' || item.credit.decision === 'notApplicable';
+}
+
+async function runRuleScenario<I extends RuleScenarioItem, C extends string, A extends string>(
+    rule: RuleScenarioDescriptor,
+    item: I,
+    adapter: RuleScenarioAdapter<I, C, A>,
+    schedule: RuleSchedule,
+    requiredPolicies: readonly string[],
+    swapFamilies: boolean,
+) {
+    const observations: RecordedRuleObservation[] = [];
+    const delivered: { reaction: RuleReaction; family: string }[] = [];
+    const observationErrors: unknown[] = [];
+    let session: RuleScenarioSession<C, A> | undefined;
+    const opened = await adapter.open({ rule: rule.id, item, schedule }, async (event) => {
+        if (!session) return; // fixture setup precedes initialization
+        // Keep the first violation as evidence even if application code catches observer errors or repairs the state.
+        try {
+            const relevant =
+                rule.binding.participants.some(({ aggregate }) => aggregate === event.aggregate) ||
+                [item.first.command, item.second.command].includes(event.command);
+            const after = event.at === 'commit' && relevant ? await session.read(event.aggregate as A, event.id) : undefined;
+            observations.push(structuredClone({ event, after }));
+            await observeRule(rule, session, event.family, event);
+        } catch (error) {
+            observationErrors.push(error);
+        }
+    });
+    session = opened;
+    const [family, unrelated] = swapFamilies ? [session.unrelated, session.family] : [session.family, session.unrelated];
+    try {
+        if (family === unrelated) fail('the positive controls require two distinct families');
+        for (const key of [family, unrelated]) {
+            await session.hold(key);
+            const root = rule.binding.participants[0]!.aggregate as A;
+            if (
+                (await session.read(root, key)) === undefined &&
+                ![item.first, item.second].some(({ command, outcomes }) => command.startsWith(`${root}:`) && outcomes.some(({ from }) => from === undefined))
+            ) {
+                fail(`${rule.id}: scenario family ${key} has no root record`);
+            }
+            await observeRule(rule, session, key, 'initialization');
+        }
+
+        const work = async (key: string) => {
+            const state = await opened.work(key);
+            if ('unsupportedScope' in state) throw new UnsupportedRuleScope(state.unsupportedScope);
+            return state;
+        };
+
+        const snapshot = async (key: string) => structuredClone([await opened.snapshot(key), await work(key)]);
+
+        async function drain(key: string, replay = false, requireBinding = false) {
+            let deliveries = 0;
+            for (;;) {
+                const { pending, inFlight } = await work(key);
+                if (++deliveries > 1000) fail(`family ${key} did not reach quiescence`);
+                if (inFlight) {
+                    if (!opened.waitForInFlight) throw new UnsupportedRuleScope(`cannot wait for in-flight work in ${key}`);
+                    await checkedWork(key, () => opened.waitForInFlight?.(key));
+                    continue;
+                }
+                const next = pending[0];
+                if (!next) break;
+                await checkedWork(key, () => opened.deliver(key, next));
+                delivered.push({ reaction: next, family: key });
+                if (replay && scenarioPolicies.includes(next.policy)) await checkedWork(key, () => opened.deliver(key, next), next);
+            }
+            const bindings = await ruleBindings(rule, opened, key);
+            if (requireBinding && !bindings.length) throw new UnsupportedRuleScope(`no complete binding for ${rule.id} at quiescence of ${key}`);
+            if (rule.form === 'settled') {
+                for (const binding of bindings)
+                    checkRule(
+                        rule,
+                        binding.map(({ record }) => record),
+                        `familyQuiescence of ${key}`,
+                    );
+            }
+        }
+
+        const scenarioPolicies = [item.policy, ...item.pathPolicies];
+        const invocation = async (step: RuleScenarioStep, key: string, attempt: string): Promise<RuleInvocation<C>> => {
+            // The generated command union contains both commands of each item.
+            const command = step.command as C;
+            return { attempt, family: key, command, id: await opened.target(command, key, attempt) };
+        };
+        const otherFamily = (key: string) => (key === family ? unrelated : family);
+
+        async function isolated<T>(key: string, action: () => T | Promise<T>): Promise<T> {
+            const other = otherFamily(key);
+            const before = await snapshot(other);
+            const start = observations.length;
+            const result = await action();
+            await work(key);
+            if (observationErrors.length) throw observationErrors[0];
+            if (!deepEqual(before, await snapshot(other)) || observations.slice(start).some(({ event }) => event.family !== key))
+                fail(`work in family ${key} changed another family`);
+            return result;
+        }
+
+        async function checkedWork<T>(key: string, action: () => T | Promise<T>, replay?: RuleReaction): Promise<T> {
+            const participants = rule.binding.participants;
+            const records = () => Promise.all(participants.map((participant) => participantRecords(participant, opened, key)));
+            const before = structuredClone(await opened.snapshot(key));
+            const prior = structuredClone(await records());
+            const start = observations.length;
+            const result = await isolated(key, action);
+            const after = await opened.snapshot(key);
+            if (replay && !deepEqual(before, after)) fail(`replaying ${replay.policy} delivery ${replay.id} changed family ${key}`);
+
+            const commits = observations.slice(start).filter(({ event }) => event.at === 'commit');
+            const current = await records();
+            let participantCommitted = false;
+            for (const [index, { aggregate }] of participants.entries()) {
+                const oldRecords = new Map(prior[index]!.map(({ id, record }) => [id, record]));
+                const newRecords = new Map(current[index]!.map(({ id, record }) => [id, record]));
+                for (const id of new Set([...oldRecords.keys(), ...newRecords.keys()])) {
+                    const actual = newRecords.get(id);
+                    const lastCommit = [...commits].reverse().find((c: RecordedRuleObservation) => c.event.aggregate === aggregate && c.event.id === id);
+                    const matched = lastCommit !== undefined && deepEqual(lastCommit.after, actual);
+                    if (!deepEqual(oldRecords.get(id), actual) && !matched)
+                        fail(`family ${key}: ${aggregate} ${id} changed without a matching commit observation`);
+                    participantCommitted ||= matched;
+                }
+            }
+            if (!deepEqual(before, after) && !participantCommitted) fail(`family ${key} changed without a matching participant commit observation`);
+            return result;
+        }
+
+        async function run(
+            call: RuleInvocation<C>,
+            step: RuleScenarioStep,
+            expected: 'success' | 'refusal',
+            execute: () => RuleCommandResult | Promise<RuleCommandResult> = () => opened.run(call),
+        ) {
+            const before = await snapshot(call.family);
+            const start = observations.length;
+            const result = await checkedWork(call.family, async () => {
+                const result = await execute();
+                if (!result.ok && (!deepEqual(before, await snapshot(call.family)) || observations.slice(start).some(({ event }) => event.at === 'commit')))
+                    fail(`refused ${call.command} changed family ${call.family}`);
+                return result;
+            });
+            witness(call, result, observations, step, expected);
+            return result.ok;
+        }
+
+        function checkDelivery(policy: string, origin: string) {
+            const matching = delivered.filter(({ reaction }) => reaction.policy === policy && reaction.origin === origin);
+            if (!matching.length) {
+                if (!requiredPolicies.includes(policy)) throw new UnsupportedRuleScope(`optional policy ${policy} produced no observable work for ${origin}`);
+                fail(`expected delivery of ${policy} for ${origin}`);
+            }
+            const target = policy === item.policy ? item.targetCommand : item.pathCommands[item.pathPolicies.indexOf(policy) + 1];
+            for (const { reaction, family } of matching) {
+                if (
+                    !observations.some(
+                        ({ event }) => event.at === 'commit' && event.command === target && event.attempt === reaction.id && event.family === family,
+                    )
+                )
+                    fail(`delivery ${reaction.id} of ${policy} did not observe a commit of ${target}`);
+            }
+        }
+
+        const firstPolicies = item.order === 'emitterFirst' ? [item.policy] : item.pathPolicies;
+        const secondPolicies = item.order === 'pathFirst' ? [item.policy] : item.pathPolicies;
+        const alone = schedule === 'first alone' ? item.first : schedule === 'second alone' ? item.second : undefined;
+        if (alone) {
+            await run(await invocation(alone, family, schedule), alone, 'success');
+            await drain(family);
+            return;
+        }
+
+        const first = await invocation(item.first, family, 'first');
+        if (schedule === 'overlapping reads') {
+            const split = opened.split?.bind(opened);
+            if (!split) fail('overlapping reads require a split hook or an explicit overlapping opt-out with a reason');
+            const second = await invocation(item.second, family, 'second');
+            const beforeReads = await snapshot(family);
+            const observationsBeforeReads = observations.length;
+            const [a, b] = await isolated(family, () => Promise.all([split(first), split(second)]));
+            if (!deepEqual(beforeReads, await snapshot(family)) || observations.length !== observationsBeforeReads)
+                fail('the read/commit split changed state or reported a decision before either commit');
+            await run(first, item.first, 'success', () => a.commit());
+            const succeeded = await run(second, item.second, refusalExpected(item) ? 'refusal' : 'success', () => b.commit());
+            await drain(family, false, item.question === 'outcome' && succeeded);
+            firstPolicies.forEach((policy) => checkDelivery(policy, first.attempt));
+            if (succeeded) secondPolicies.forEach((policy) => checkDelivery(policy, second.attempt));
+            return;
+        }
+
+        await run(first, item.first, 'success');
+        // The two timing cases run different controls mid-scenario so neither inherits the other's writes.
+        const replayControl = schedule === 'duplicate delivery' && refusalExpected(item) && secondPolicies.length > 0;
+        const control = schedule === 'pre-drain' ? item.first : item.second;
+        await run(await invocation(control, unrelated, 'unrelated control'), control, 'success');
+        await drain(unrelated, replayControl);
+        if (schedule === 'post-drain') await drain(family);
+        const second = await invocation(item.second, family, 'second');
+        const succeeded = await run(second, item.second, refusalExpected(item) ? 'refusal' : 'success');
+        await drain(family, schedule === 'duplicate delivery', item.question === 'outcome' && succeeded);
+        firstPolicies.forEach((policy) => checkDelivery(policy, first.attempt));
+        if (succeeded) secondPolicies.forEach((policy) => checkDelivery(policy, second.attempt));
+        // If the emitting second command is refused, try duplicate delivery after a successful emission on a
+        // separate family. The refusal itself is still witnessed on the primary family.
+        if (replayControl && !succeeded) {
+            secondPolicies.forEach((policy) => checkDelivery(policy, 'unrelated control'));
+        }
+    } finally {
+        await session.dispose?.();
+    }
+}
+
+/** Generated, runner-agnostic scenarios. The adapter provides application-specific fixtures and observations. */
+export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, A extends string>(
+    rule: RuleScenarioDescriptor<I>,
+    adapter: RuleScenarioAdapter<I, C, A>,
+    requiredPolicies: readonly string[],
+): Suite {
+    const skipped = (name: string, reason: string): TestCase => ({ name: `${name} (skipped: ${reason})`, skip: reason, run: () => {} });
+    if (!rule.items.length) {
+        const reason = adapter.unmatched?.[rule.id]?.unsupported.trim();
+        return suite(rule.id, [
+            reason ? skipped('no matched scenarios', reason) : { name: 'no matched scenarios', run: () => fail(`rule ${rule.id} has no matched scenarios`) },
+        ]);
+    }
+
+    const items = rule.items.filter(
+        (item) =>
+            item.question !== 'outcome' ||
+            item.credit.decision !== 'notApplicable' ||
+            !rule.items.some(
+                (peer) => peer.question === 'admission' && peer.findingId === item.findingId && peer.pathId === item.pathId && peer.order === item.order,
+            ),
+    );
+    const seed = adapter.seed ?? DEFAULT_SEED;
+    const swaps = fc.sample(fc.boolean(), { seed, numRuns: items.length });
+    return suite(
+        rule.id,
+        items.map((item, index) => {
+            const swap = swaps[index]!;
+            const name = `${item.id} ${item.question}: ${item.first.command} then ${item.second.command} (seed ${seed}, primary fixture ${swap ? 2 : 1})`;
+            const scenario = (schedule: RuleSchedule): TestCase => ({
+                name: schedule,
+                run: () => runRuleScenario(rule, item, adapter, schedule, requiredPolicies, swap),
+            });
+            const reason = adapter.overlapping?.unsupported.trim();
+            return suite(name, [
+                suite('serial', [
+                    scenario('first alone'),
+                    scenario('second alone'),
+                    scenario('pre-drain'),
+                    scenario('post-drain'),
+                    scenario('duplicate delivery'),
+                ]),
+                suite('overlapping', [reason ? skipped('overlapping reads', reason) : scenario('overlapping reads')]),
+            ]);
+        }),
+    );
 }

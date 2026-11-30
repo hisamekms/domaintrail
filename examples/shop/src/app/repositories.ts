@@ -39,6 +39,10 @@ export class InMemoryRepository<Id extends string, A extends { readonly id: Id }
         return [...this.#items.values()].find((v) => matches(v.aggregate));
     }
 
+    async findAll(matches: (aggregate: A) => boolean): Promise<readonly Versioned<A>[]> {
+        return [...this.#items.values()].filter((v) => matches(v.aggregate));
+    }
+
     async save(aggregate: A, expected: number | undefined, at: Timestamp): Promise<Result<Versioned<A>, VersionConflict>> {
         const current = this.#items.get(aggregate.id);
         if (current?.meta.version !== expected) return err({ type: 'VersionConflict', id: aggregate.id, expected, actual: current?.meta.version });

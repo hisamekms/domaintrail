@@ -411,12 +411,15 @@ describe('generated export metadata', () => {
             expect(emitted).toEqual(file.exports?.map(({ kind, name, line }) => ({ kind, name, line })) ?? []);
         }
         const owners = {
-            Billing: ['PersistentEvent', 'DomainEvent', 'Aggregate', 'BillingPolicyHandlers', 'commandErrors'],
+            Billing: ['PersistentEvent', 'DomainEvent', 'Aggregate', 'BillingPolicyHandlers', 'BillingCorrelations', 'commandErrors'],
             'Billing.InvoiceId': ['InvoiceId', 'InvalidInvoiceId', 'MakeInvoiceId', 'checkInvoiceId', 'makeInvoiceId'],
             'Billing.BillConfirmedOrder': ['BillConfirmedOrderPolicy'],
+            'Billing.VoidCancelledInvoice': ['VoidCancelledInvoicePolicy'],
+            'Billing.CancelOrPay': ['holdsCancelOrPay', 'CancelOrPayRuleDescriptor'],
             'Billing.InvoicePaid': ['InvoicePaid'],
             'Billing.Invoice.Open': ['OpenInvoice'],
             'Billing.Invoice.Paid': ['PaidInvoice'],
+            'Billing.Invoice.Voided': ['VoidedInvoice'],
             'Billing.Invoice': [
                 'InvoiceCommon',
                 'Invoice',
@@ -449,6 +452,16 @@ describe('generated export metadata', () => {
                 'canPayInvoice',
                 'PayInvoiceUnavailable',
                 'PayInvoiceFromAnyState',
+            ],
+            'Billing.Invoice.void': [
+                'VoidInvoiceInput',
+                'VoidInvoiceCommand',
+                'VoidInvoiceDecision',
+                'checkVoidInvoiceEnsures',
+                'decideVoidInvoice',
+                'canVoidInvoice',
+                'VoidInvoiceUnavailable',
+                'VoidInvoiceFromAnyState',
             ],
         };
         const billing = files.find((file) => file.path === 'Billing.ts')!;

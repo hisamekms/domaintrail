@@ -1752,8 +1752,13 @@ the parameter assigned in the selected creation outcome. The factory needs no co
 
 ```ts
 // examples/shop/src/app/policies.ts
-export function billingPolicies({ loadOrder, newInvoiceId }: PolicyDeps): Billing.BillingPolicyHandlers {
+export function billingPolicies({ loadOrder, newInvoiceId, correlations }: PolicyDeps): Billing.BillingPolicyHandlers {
     return {
+        VoidCancelledInvoice: async (event) => {
+            const [invoice] = await correlations.invoicesByOrder(event.orderId);
+            if (!invoice) throw new Error(`no invoice for ${event.orderId}`);
+            return { invoice };
+        },
         // a confirmed order is billed for its total
         BillConfirmedOrder: async (event) => {
             const order = await loadOrder(event.orderId);
@@ -1850,9 +1855,8 @@ matches the question report's grouping by topic, ordered command pair and questi
 outcomes, credit, and a static approximation of the both-succeeded region. A related data rule can have zero static
 credit and still carry the scenario.
 Positive controls expect valid commands to succeed on their own and on an unrelated family while the first
-family is mid-scenario. Future rule tests use independent observations of commits and refused attempts, all
-correlation matches, and causal tracking of pending and in-flight work by family. The predicate and the
-descriptor are available today for application code and hand-written tests.
+family is mid-scenario. Opt into [generated rule scenario tests](#rule-scenario-tests) to execute these items
+against your application. The generated predicate checks the records observed by your adapter.
 
 Use `dt questions --base <ref>` to review edits to the rule's label, participants, form and body alongside
 changes in which decisions the rule answers. Added and edited rules appear even when no finding matches.
@@ -2710,7 +2714,7 @@ registers a suite with that runner, and the test file is a few lines:
 
 ```ts
 // examples/shop/src/contract.test.ts
-import { parseDecimal, timestampOf, type Sales as SalesTypes } from '../generated/domain/index.js';
+import { parseDecimal, timestampOf, type Billing as BillingTypes, type Sales as SalesTypes } from '../generated/domain/index.js';
 import { Billing, Common, Sales, register } from '../generated/domain/tests/index.js';
 import { billingPolicies } from './app/policies.js';
 import { customerCommands } from './domain/customer-commands.js';
@@ -2748,9 +2752,12 @@ const confirmed = (id: SalesTypes.OrderId): SalesTypes.ConfirmedOrder => ({
 });
 let invoices = 0;
 const invoiceId = (): string => `00000000-0000-4000-8000-${String(++invoices).padStart(12, '0')}`;
-const policies = billingPolicies({ loadOrder: async (id) => confirmed(id), newInvoiceId: () => ok(makeInvoiceId(invoiceId())) });
+const correlations: BillingTypes.BillingCorrelations = {
+    invoicesByOrder: async (id) => [ok(makeInvoiceId(id))],
+};
+const policies = billingPolicies({ correlations, loadOrder: async (id) => confirmed(id), newInvoiceId: () => ok(makeInvoiceId(invoiceId())) });
 
-register(Billing.contract({ make: { InvoiceId: makeInvoiceId }, Invoice: invoiceCommands, policies }));
+register(Billing.contract({ make: { InvoiceId: makeInvoiceId }, Invoice: invoiceCommands, policies, correlations }));
 register(Common.contract({ make: { EmailAddress: makeEmailAddress, Amount: makeAmount } }));
 ```
 
@@ -2798,10 +2805,86 @@ const tree = fc.letrec<{ t: Tree }>((tie) => ({ t: fc.oneof({ depthSize: 'small'
 register(M.contract(impl, { arbitraries: { M: { Tree: tree } } }));
 ```
 
-**Outside the generated tests** is what happens around the commands, which your own tests cover (as
-`examples/shop/src/app.test.ts` does): the factories of verified types (`MakeAvailableEmail`, with your repositories and
-services), the constraints without an expression where you pass no check, and the application — loading, saving,
-publishing events.
+**Outside the contract tests** are the factories of verified types (`MakeAvailableEmail`, with your repositories and
+services) and the constraints without an expression where you pass no check. The model-based and rule scenario suites
+can exercise application code through adapters.
+
+#### Rule scenario tests
+
+In a project with `generate.ts.tests`, opt a context in with `generate.ts.contexts.<Context>.rules: "tests"`.
+Its generated test module exports `ScenarioAdapter` and `scenarios(adapter)`. Register this suite with the same
+runner as `contract(impl)`. The `policies` setting continues to govern whether the contract suite takes policy
+handlers. A scenario expects delivery of applicable required policies. A missing optional policy is reported
+as unsupported scope when the scenario needs its delivery.
+
+```ts
+import { Billing, register } from '../generated/domain/tests/index.js';
+
+export function registerBillingScenarios(adapter: Billing.ScenarioAdapter) {
+    register(Billing.scenarios(adapter));
+}
+```
+
+The adapter opens a fresh fixture for each case. The request gives the rule ID, the descriptor item (including the
+ordered commands, expected outcomes and policy path) and the schedule. Seed two unrelated families with valid inputs
+for the commands being exercised. The harness picks the primary from the pair and reports the choice and seed
+in each test name. Set `adapter.seed` to reproduce or vary the choice. `target` names the instance for the given attempt (or
+reserves the new ID for a factory), and `run` calls the real application. Use stable string keys for family and instance IDs. `read` reads
+the stored record by ID. `matches` enumerates every record joined by the given reference, including every match
+on a `unique` reference.
+
+Call and await the observer at the commit or refusal boundary, before later work changes the evidence. A commit
+reports the command, outcome, instance and its prior record. A refusal reports the command, error and instance.
+Use the invocation's attempt ID so the harness can compare the reported observation with the returned result.
+`snapshot` returns comparable plain data for the family's records, versions, events and other application effects.
+Keep delivery bookkeeping in `work`. A change to the family snapshot during a command or delivery requires a
+matching participant commit observation.
+
+Hold automatic reactions per family and expose queued occurrences and in-flight work through `work`. `deliver`
+runs one occurrence and allows it to be replayed by the same ID. Carry the originating attempt through reactions
+and compensation. Use the delivery ID as the reaction target command's observed attempt so the suite can witness
+its commit. When an application-selected policy takes work outside the tracked family, return
+`{ unsupportedScope: reason }` from `work` so the case reports the missing scope. You can supply
+`waitForInFlight` when in-flight work can finish with queued deliveries held.
+
+- **Serial schedules** hold reactions until after the second command or drain the first command's family before
+  the second attempt. Admission cases require an observed refusal and an unchanged family. Outcome cases witness
+  both declared outcomes when applicable. A `never` rule is checked at initialization, binding creation and every
+  participant commit. Step rules check the before and after binding, including candidate creation. A `settled`
+  rule is checked after the family's pending and in-flight work finishes. Every rule form checks correlation
+  matches and cardinality at quiescence. Passing serial cases establishes behavior for the tested ordering
+  and delivery schedules. Concurrent admission under stale reads needs its own execution evidence.
+- **Controls and retry** run each command alone and on a fresh unrelated family while the primary family is
+  mid-scenario. The duplicate-delivery case replays the same occurrence and compares family snapshots after the
+  first delivery and the replay. If the second command emits the reaction and the rule requires that command to
+  be refused on the primary family, replay uses the successful unrelated-family control.
+- **Overlapping reads** use the session's `split` hook so both commands finish their initial decision reads
+  before either commit continuation runs. A split that serializes the commands proves no overlapping behavior.
+  A missing hook fails the overlapping case. Set `overlapping: { unsupported: "reason" }` to report an explicit
+  skip. A rule with no matched items also fails by default. Use
+  `unmatched: { "Billing.CancelOrPay": { unsupported: "reason" } }` to skip that rule with a reason.
+
+#### Adapters for database applications
+
+Call and await `observe` after the transaction commits and before releasing messages to the broker. With a
+transactional outbox, write the outbox rows inside the transaction and hold the relay until observation completes.
+Use queries for `read`, all-match correlation lookups and family snapshots. Include the relevant rows, versions,
+durable events and application effects, and return them in a stable order. Keep broker offsets, acknowledgement
+state and attempt counters in delivery bookkeeping.
+
+Use an isolated test queue or subscription and pause automatic consumption for the test families. Let `work`
+report pending and in-flight deliveries. Run the actual consumer handler from `deliver` and retain the original
+message envelope so the same message ID and payload can be replayed. Wait for the handler and any tracked
+downstream work before declaring the family quiescent.
+
+Place the split after the application's initial decision reads. Resume through the normal commit path, including its
+concurrency controls. Shop uses a per-family lock around a guard recheck and save. In a database-backed application,
+use a transaction that protects the entire family decision, for example by locking a common family row before
+re-reading the guard and writing the outcome.
+
+See `examples/shop/src/rule-scenarios.test.ts` for the adapter that holds Billing's void-invoice reaction and tests
+the `CancelOrPay` rule. Generated decision JSDoc and question reports describe static model evidence. Run the
+scenario suite to get execution evidence for the adapter's fixtures and schedules.
 
 <!-- topic: model-based -->
 ### Model-based tests
@@ -4722,9 +4805,9 @@ without your seeing it.
       // policies: "optional" (a handler type each) or "required" (also <Context>PolicyHandlers, which the contract tests take)
       "policies": "optional",                               // default: "optional"
       // per context: a directory of its own instead of "out" (with "module": the name its package exports it by),
-      // and/or its own "policies" (all optional; see dt guide output-dirs)
-      "contexts": { "Common": { "out": "packages/shared/src/generated" }, "Billing": { "policies": "required" } },
-      // contract tests, written only with this key (optional); they import domaintrail/testing and need fast-check
+      // its own "policies", or "rules": "tests" to opt into rule scenarios
+      "contexts": { "Common": { "out": "packages/shared/src/generated" }, "Billing": { "policies": "required", "rules": "tests" } },
+      // generated tests, written only with this key (optional); they import domaintrail/testing and need fast-check
       "tests": {
         "out": "src/domain/generated/tests", // default: <out>/tests
         "runner": "vitest",                 // bun, vitest, jest, node

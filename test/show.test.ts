@@ -161,21 +161,24 @@ describe('dt show', () => {
             '  /// 注文への請求と支払いを扱う。',
             '  terms paidAt "支払日時", invoiceId "請求書ID"',
             '  policy BillConfirmedOrder "確定した注文に請求する" when Sales.OrderConfirmed -> Invoice.issue by order  // billing/context.dt:9',
+            '  policy VoidCancelledInvoice when Sales.OrderCancelled -> Invoice.void by order  // billing/context.dt:11',
+            '  rule CancelOrPay "取消済みの注文に支払いを記録できない"  // billing/context.dt:13',
             '  id InvoiceId "請求書ID": UUID  // billing/invoice.dt:2',
-            '  aggregate Invoice "請求書" (states Open, Paid)  // billing/invoice.dt:4',
-            '  persistent event InvoicePaid "支払完了"  // billing/invoice.dt:25',
+            '  aggregate Invoice "請求書" (states Open, Voided, Paid)  // billing/invoice.dt:4',
+            '  persistent event InvoicePaid "支払完了"  // billing/invoice.dt:28',
         ]);
     });
 
     test('without a name: the contexts and their elements', async () => {
         const r = await shop();
         expect(r.code).toBe(0);
-        expect(r.out.slice(0, 6)).toEqual([
+        expect(r.out.slice(0, 7)).toEqual([
             'context Billing "請求"',
             '  aggregate Invoice',
             '  id InvoiceId',
             '  event InvoicePaid',
-            '  policy BillConfirmedOrder',
+            '  policy BillConfirmedOrder, VoidCancelledInvoice',
+            '  rule CancelOrPay',
             'shared context Common "共通"',
         ]);
         expect(r.out).toContain('shared context Common "共通"');
@@ -325,7 +328,7 @@ describe('dt show --format json', () => {
         const context = await json('Billing');
         expect(context.context).toMatchObject({ name: 'Billing', label: '請求', shared: false });
         expect(context.context.elements[0]).toMatchObject({ id: 'Billing.BillConfirmedOrder', kind: 'policy' });
-        expect(context.context.elements[1]).toEqual({
+        expect(context.context.elements.find((e: { id: string }) => e.id === 'Billing.InvoiceId')).toEqual({
             id: 'Billing.InvoiceId',
             kind: 'id',
             name: 'InvoiceId',
@@ -405,8 +408,10 @@ describe('dt show generated TypeScript', () => {
 
     test('a context groups its own exports by module and counts the other exports', async () => {
         const text = tsText((await shop('Billing')).out);
-        expect(text).toMatch(/domain .+\/Billing\.ts \(36 other exports\)\n    type PersistentEvent :\d+/);
-        expect(text).toMatch(/    type DomainEvent :\d+\n    type Aggregate :\d+\n    interface BillingPolicyHandlers :\d+\n    const commandErrors :\d+/);
+        expect(text).toMatch(/domain .+\/Billing\.ts \(48 other exports\)\n    type PersistentEvent :\d+/);
+        expect(text).toMatch(
+            /    type DomainEvent :\d+\n    type Aggregate :\d+\n    interface BillingPolicyHandlers :\d+\n    interface BillingCorrelations :\d+\n    const commandErrors :\d+/,
+        );
         expect(text).toMatch(/tests .+\/Billing\.ts \(1 other export\)/);
         expect(text).toMatch(/interface Implementation :\d+/);
         expect(text).toMatch(/function arbitraries :\d+/);
@@ -414,14 +419,15 @@ describe('dt show generated TypeScript', () => {
         expect(text).not.toContain('InvoiceModelSpec');
         const { ts } = await json(EXAMPLES, 'Billing');
         expect(ts.modules).toEqual([
-            { kind: 'domain', path: expect.stringMatching(/domain\/Billing\.ts$/), exportCount: 41, otherExportCount: 36 },
-            { kind: 'tests', path: expect.stringMatching(/tests\/Billing\.ts$/), exportCount: 9, otherExportCount: 1 },
+            { kind: 'domain', path: expect.stringMatching(/domain\/Billing\.ts$/), exportCount: 54, otherExportCount: 48 },
+            { kind: 'tests', path: expect.stringMatching(/tests\/Billing\.ts$/), exportCount: 14, otherExportCount: 1 },
         ]);
         expect(ts.exports.map(({ name }: { name: string }) => name)).toEqual([
             'PersistentEvent',
             'DomainEvent',
             'Aggregate',
             'BillingPolicyHandlers',
+            'BillingCorrelations',
             'commandErrors',
             'Arbitraries',
             'DeclaredChecks',
@@ -431,6 +437,11 @@ describe('dt show generated TypeScript', () => {
             'Implementation',
             'arbitraries',
             'contract',
+            'ScenarioItem',
+            'ScenarioCommand',
+            'ScenarioAggregate',
+            'ScenarioAdapter',
+            'scenarios',
         ]);
         for (const entry of ts.exports) {
             expect(entry.element).toBe('Billing');

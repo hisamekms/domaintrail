@@ -8,6 +8,7 @@ export function register(suite: Suite): void {
     describe(suite.name, () => {
         for (const c of suite.children) {
             if (isSuite(c)) register(c);
+            else if (c.skip) test.skip(c.name, () => c.run());
             else if (c.todo) test.todo(c.name);
             else test(c.name, () => c.run());
         }

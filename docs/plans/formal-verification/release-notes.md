@@ -20,10 +20,19 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   `dt check --explain`, and the Live View show the rule's generated reading beside its label.
 
 - Generate a pure `holds<Rule>` predicate and a `<Rule>RuleDescriptor` with binding, observation points,
-  matched question items, static regions, positive controls and the future adapter contract. Descriptor data
+  matched question items, static regions, positive controls and the scenario adapter contract. Descriptor data
   is generated in a companion `<Context>.rules.ts` file. The relevant command decisions show the rule reading
   as stated, not tested. The guide and the change loop in
   `dt guide` and `dt init` explain how to record and implement agreed answers and report items still open.
+
+- With `generate.ts.tests` configured, opt a context into generated rule scenario tests with
+  `generate.ts.contexts.<Context>.rules: "tests"`. Register its `scenarios(adapter)` suite to witness rule commits,
+  refused attempts, family quiescence, seeded unrelated-family controls and unchanged snapshots after duplicate
+  delivery. Passing serial cases covers the tested orderings and delivery schedules. Stale reads require the
+  separately reported overlapping schedule. Missing read/commit support or matched scenarios fails the suite
+  unless the adapter explicitly skips the scope with a reason. Shop uses a per-family lock and rechecks the guard
+  before saving to keep concurrent cancellation and payment mutually exclusive.
+  See `dt guide tests` and the Shop example.
 
 - Declare static correlation with `references order: OrderId -> Order unique` and an event role such as
   `references orderId: OrderId -> Order from emitter`. A policy can bind automatically through one declared

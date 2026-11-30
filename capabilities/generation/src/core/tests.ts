@@ -59,8 +59,10 @@ import {
     policyHandlersName,
     correlationsName,
     stateTypeName,
+    ruleDescriptorName,
 } from './naming.js';
 import { emittedModule, type ModuleChunk } from './export-metadata.js';
+import type { ruleGeneration } from './rules.js';
 import type { PolicyMode, GeneratedFile } from './typescript.js';
 // the version of domaintrail, which the generated tests state (outside the package: the root package is domaintrail)
 import { version as VERSION } from '../../../../package.json' with { type: 'json' };
@@ -73,6 +75,8 @@ export interface TestsOptions {
     /** Directory of the test modules (`/`-separated, relative to the output root). */
     dir: string;
     runner?: Runner;
+    /** Contexts opting into generated rule scenarios. */
+    ruleContexts?: readonly string[] | undefined;
     /** The mode of each context's policies (absent: `optional`); `required` adds `policies` to `contract(impl)`. */
     policies?: Readonly<Record<string, PolicyMode>>;
     /** The directory of the test modules of the contexts written elsewhere than `dir` (into another package), by context. */
@@ -111,6 +115,7 @@ export function register(suite: Suite): void {
     describe(suite.name, () => {
         for (const c of suite.children) {
             if (isSuite(c)) register(c);
+            else if (c.skip) test.skip(c.name, () => c.run());
             else if (c.todo) ${todo};
             else test(c.name, () => c.run());
         }
@@ -184,6 +189,7 @@ export function generateTests(
     header: string,
     opts: TestsOptions,
     moduleOf: (from: string, ctx: string) => string,
+    rules: ReturnType<typeof ruleGeneration>,
 ): GeneratedFile[] {
     const irIndex = exprModelIndex(ir, model);
     const cycles = recursiveCycles(model, ir, opts.maxRecursionDepth, opts.types);
@@ -211,6 +217,7 @@ export function generateTests(
                     cycles,
                     (c) => testsOf(dir, c),
                     (c) => contexts.includes(c),
+                    opts.ruleContexts?.includes(ctx) ? ruleScenarios(model, ctx, rules.items, opts.policies) : [],
                 ).emit(),
             });
         }
@@ -224,6 +231,42 @@ export function generateTests(
         files.push({ path: posix.join(dir, 'index.ts'), content: index.join('\n') });
     }
     return files;
+}
+
+/** Builds the context-specific adapter interface and wires the rule descriptors to the shared runner. */
+function ruleScenarios(model: DomainModel, ctx: string, items: ReturnType<typeof ruleGeneration>['items'], policies: TestsOptions['policies']): string[] {
+    const rules = elementsIn(model, ctx).filter((element) => element.kind === 'rule');
+    if (!rules.length) return [];
+    const descriptors = rules.map((rule) => `${ctx}.${ruleDescriptorName(rule)}`);
+    const commands = new Set<string>();
+    const aggregates = new Set(rules.flatMap(({ rule }) => rule.participants.map(({ aggregate }) => String(aggregate))));
+    const scenarioPolicies = new Set<string>();
+    for (const rule of rules) {
+        for (const item of items.get(rule.id) ?? []) {
+            for (const { command } of [item.first, item.second]) {
+                commands.add(command);
+                aggregates.add(command.slice(0, command.lastIndexOf(':')));
+            }
+            [item.policy, ...item.pathPolicies].forEach((policy) => scenarioPolicies.add(policy));
+        }
+    }
+    const required = [...scenarioPolicies].filter((policy) => policies?.[policy.slice(0, policy.indexOf('.'))] === 'required');
+    const union = (names: Set<string>) => [...names].map(quote).join(' | ') || 'never';
+    return [
+        `const $ruleScenarios = [${descriptors.join(', ')}] as const;`,
+        `export type ScenarioItem = (typeof $ruleScenarios)[number]['items'][number];`,
+        `export type ScenarioCommand = ${union(commands)};`,
+        `export type ScenarioAggregate = ${union(aggregates)};`,
+        '',
+        `/** Application adapter for the rule scenarios of ${ctx}. */`,
+        `export interface ScenarioAdapter extends testing.RuleScenarioAdapter<ScenarioItem, ScenarioCommand, ScenarioAggregate> {}`,
+        '',
+        `/** Rule scenario tests as a runner-agnostic suite. Pass it to the same register function as contract tests. */`,
+        `export function scenarios(adapter: ScenarioAdapter): testing.Suite {`,
+        `    return testing.suite('${ctx} rule scenarios', $ruleScenarios.map((rule) => testing.ruleScenarioSuite<ScenarioItem, ScenarioCommand, ScenarioAggregate>(rule, adapter, ${JSON.stringify(required)})));`,
+        '}',
+        '',
+    ];
 }
 
 /** Bounds read from the invariants of a domain primitive (`value in 1..999`, `length(value) <= 8`, `matches`). */
@@ -319,6 +362,7 @@ class TestsEmitter {
         private readonly testsOf: (ctx: string) => string = (c) => `./${c}.js`,
         /** Whether another context's tests are in the same directory as these. */
         private readonly nextTo: (ctx: string) => boolean = () => true,
+        private readonly scenarios: readonly string[] = [],
     ) {
         this.els = elementsIn(model, ctx);
     }
@@ -1136,6 +1180,7 @@ class TestsEmitter {
             `}`,
             '',
         ];
+        body.push(...this.scenarios);
         const text = body.map((chunk) => (typeof chunk === 'string' ? chunk : chunk.text)).join('\n');
         // modules used only for types are imported as types
         const used = (prefix: string): boolean => text.includes(prefix);
@@ -1151,7 +1196,7 @@ class TestsEmitter {
             ...(runtimeTypes.length ? [`import type { ${runtimeTypes.join(', ')} } from '${this.moduleOf(ctx).replace(/[^/]+\.js$/, '_runtime.js')}';`] : []),
             ...(runtimeValues.length ? [`import { ${runtimeValues.join(', ')} } from '${this.moduleOf(ctx).replace(/[^/]+\.js$/, '_runtime.js')}';`] : []),
             `import * as testing from '${TESTING}';`,
-            `import ${used(`${ctx}.check`) ? '' : 'type '}* as ${ctx} from '${this.moduleOf(ctx)}';`,
+            `import ${this.scenarios.length || used(`${ctx}.check`) ? '' : 'type '}* as ${ctx} from '${this.moduleOf(ctx)}';`,
             ...checked.map((c) => `import ${used(`${c}.check`) ? '' : 'type '}* as ${c} from '${this.moduleOf(c)}';`),
             ...all.filter((c) => c !== ctx).map((c) => `import ${used(`${c}Tests.arbitraries(`) ? '' : 'type '}* as ${c}Tests from '${this.testsOf(c)}';`),
             '',

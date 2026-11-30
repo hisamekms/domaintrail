@@ -33,28 +33,28 @@ async function nextUpdate(pred: (p: ViewPayload) => boolean, timeoutMs = 8000): 
     throw new Error('timed out waiting for an update');
 }
 
-beforeAll(async () => {
-    dir = await tempCopyOfExamples();
-    git('init', '-q', '-b', 'main');
-    git('add', '.');
-    git('commit', '-qm', 'first');
-    server = await startViewServer({ root: dir, port: 0, debounceMs: 30 });
-    await server.ready;
-    ws = new WebSocket(server.url.replace('http', 'ws') + 'ws');
-    ws.onmessage = (ev) => received.push(JSON.parse(ev.data as string));
-    await new Promise((r) => (ws.onopen = r));
-    while (received.length === 0) await Bun.sleep(10);
-});
-
-afterAll(async () => {
-    ws?.close();
-    await server?.stop();
-    await rm(dir, { recursive: true, force: true });
-});
-
 const API = ['api/state', 'api/focus?contexts=Billing', 'api/git/refs', 'api/baseline'];
 
 describe('the Live View server', () => {
+    beforeAll(async () => {
+        dir = await tempCopyOfExamples();
+        git('init', '-q', '-b', 'main');
+        git('add', '.');
+        git('commit', '-qm', 'first');
+        server = await startViewServer({ root: dir, port: 0, debounceMs: 30 });
+        await server.ready;
+        ws = new WebSocket(server.url.replace('http', 'ws') + 'ws');
+        ws.onmessage = (ev) => received.push(JSON.parse(ev.data as string));
+        await new Promise((r) => (ws.onopen = r));
+        while (received.length === 0) await Bun.sleep(10);
+    });
+
+    afterAll(async () => {
+        ws?.close();
+        await server?.stop();
+        await rm(dir, { recursive: true, force: true });
+    });
+
     test('rejects a foreign Host and a cross-origin request on every endpoint', async () => {
         for (const api of API) {
             const method = api === 'api/baseline' ? 'POST' : 'GET';
@@ -126,16 +126,21 @@ describe('the Live View server', () => {
 
 describe('dt generate ts', () => {
     test('writes the same files with the same contents for the example', async () => {
-        const out = path.join(dir, 'generated-snapshot');
-        expect(await runCli(['-r', dir, 'generate', 'ts', '--out', 'generated-snapshot'], { out: () => {}, err: () => {} }, cliDeps())).toBe(0);
-        const files = (await readdir(out, { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
-        const hashes: Record<string, string> = {};
-        for (const f of files) {
-            const file = path.join(f.parentPath, f.name);
-            hashes[path.relative(out, file).split(path.sep).join('/')] = createHash('sha256')
-                .update(withoutVersion(await readFile(file, 'utf8')))
-                .digest('hex');
+        const dir = await tempCopyOfExamples();
+        try {
+            const out = path.join(dir, 'generated-snapshot');
+            expect(await runCli(['-r', dir, 'generate', 'ts', '--out', 'generated-snapshot'], { out: () => {}, err: () => {} }, cliDeps())).toBe(0);
+            const files = (await readdir(out, { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
+            const hashes: Record<string, string> = {};
+            for (const f of files) {
+                const file = path.join(f.parentPath, f.name);
+                hashes[path.relative(out, file).split(path.sep).join('/')] = createHash('sha256')
+                    .update(withoutVersion(await readFile(file, 'utf8')))
+                    .digest('hex');
+            }
+            expect(Object.fromEntries(Object.entries(hashes).sort(([a], [b]) => a.localeCompare(b)))).toMatchSnapshot();
+        } finally {
+            await rm(dir, { recursive: true, force: true });
         }
-        expect(Object.fromEntries(Object.entries(hashes).sort(([a], [b]) => a.localeCompare(b)))).toMatchSnapshot();
     });
 });

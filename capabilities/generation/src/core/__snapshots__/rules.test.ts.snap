@@ -332,3 +332,35 @@ exports[`retains the scenario of a matched data rule with zero credit 1`] = `
   "topic": "Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine",
 }
 `;
+
+exports[`scenario adapter generation is opt-in and preserves policy modes 1`] = `
+"const $ruleScenarios = [Dispatch.CancelOrDispatchRuleDescriptor, Dispatch.NoLineChangeAfterDispatchRuleDescriptor, Dispatch.ShippedLinesMatchOrderRuleDescriptor, Dispatch.CancelledOrderHasNoLiveShipmentRuleDescriptor, Dispatch.FailedAllocationNeverShipsRuleDescriptor, Dispatch.ShippedLinesAreSubsetRuleDescriptor] as const;
+export type ScenarioItem = (typeof $ruleScenarios)[number]['items'][number];
+export type ScenarioCommand = 'Dispatch.Shipment:dispatch' | 'Ordering.PurchaseOrder:cancelLine' | 'Ordering.PurchaseOrder:cancel' | 'Dispatch.Shipment:cancel' | 'Stock.Allocation:fail' | 'Stock.Allocation:consume';
+export type ScenarioAggregate = 'Ordering.PurchaseOrder' | 'Dispatch.Shipment' | 'Stock.Allocation';
+
+/** Application adapter for the rule scenarios of Dispatch. */
+export interface ScenarioAdapter extends testing.RuleScenarioAdapter<ScenarioItem, ScenarioCommand, ScenarioAggregate> {}
+
+/** Rule scenario tests as a runner-agnostic suite. Pass it to the same register function as contract tests. */
+export function scenarios(adapter: ScenarioAdapter): testing.Suite {
+    return testing.suite('Dispatch rule scenarios', $ruleScenarios.map((rule) => testing.ruleScenarioSuite<ScenarioItem, ScenarioCommand, ScenarioAggregate>(rule, adapter, ["Dispatch.RemoveShipmentLine","Dispatch.CancelShipment"])));
+}
+"
+`;
+
+exports[`scenario adapter generation is opt-in and preserves policy modes 2`] = `
+"const $ruleScenarios = [Billing.CancelledOrderIsNotChargedRuleDescriptor, Billing.NoPaymentOnWaivedInvoiceRuleDescriptor, Billing.WaivedInvoiceIsNotChargedRuleDescriptor, Billing.WaiverNeedsInvoiceRuleDescriptor, Billing.NoEntryOnWaivedOrOfflineInvoiceRuleDescriptor] as const;
+export type ScenarioItem = (typeof $ruleScenarios)[number]['items'][number];
+export type ScenarioCommand = 'Billing.Invoice:pay' | 'Ordering.PurchaseOrder:waiveInvoice' | 'Ordering.PurchaseOrder:cancel' | 'Ordering.PurchaseOrder:cancelLine';
+export type ScenarioAggregate = 'Ordering.PurchaseOrder' | 'Billing.Invoice';
+
+/** Application adapter for the rule scenarios of Billing. */
+export interface ScenarioAdapter extends testing.RuleScenarioAdapter<ScenarioItem, ScenarioCommand, ScenarioAggregate> {}
+
+/** Rule scenario tests as a runner-agnostic suite. Pass it to the same register function as contract tests. */
+export function scenarios(adapter: ScenarioAdapter): testing.Suite {
+    return testing.suite('Billing rule scenarios', $ruleScenarios.map((rule) => testing.ruleScenarioSuite<ScenarioItem, ScenarioCommand, ScenarioAggregate>(rule, adapter, ["Dispatch.RemoveShipmentLine","Dispatch.CancelShipment"])));
+}
+"
+`;
