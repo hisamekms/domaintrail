@@ -14,7 +14,7 @@ import {
     type ReferenceInfo,
     type Scope,
 } from 'langium';
-import { Command, Context, State, isAggregate, isCommandCase, isContext, isPolicy, type Model } from './generated/ast.js';
+import { Command, Context, State, isAggregate, isCommandCase, isContext, isPolicy, isPolicyAnswer, type Model } from './generated/ast.js';
 import { DomainGeneratedModule, DomainGeneratedSharedModule } from './generated/module.js';
 import { commandsOf } from './model-index.js';
 import { DomainParserErrorMessageProvider, nameKeywords } from './parser-messages.js';
@@ -57,9 +57,9 @@ export class DomainScopeProvider extends DefaultScopeProvider {
             return super.getScope(context);
         }
         if (referenceType === Command.$type) {
-            // `Aggregate.command` of a policy: the commands of the aggregate named before the dot
-            const policy = context.container;
-            const agg = isPolicy(policy) ? policy.aggregate?.ref : isCommandCase(policy) ? AstUtils.getContainerOfType(policy, isAggregate) : undefined;
+            const node = context.container;
+            const policy = isPolicyAnswer(node) ? node.$container : node;
+            const agg = isPolicy(policy) ? policy.aggregate?.ref : isCommandCase(node) ? AstUtils.getContainerOfType(node, isAggregate) : undefined;
             const commands = agg ? commandsOf(agg) : []; // M030 reports an `on` case for a kind's command
             return this.createScopeForNodes(commands);
         }

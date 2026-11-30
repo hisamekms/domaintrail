@@ -410,6 +410,25 @@ context Modeling {
     aggregate: QualifiedName
     /// Name of the target command in the aggregate.
     command: String
+    answers: PolicyAnswerModel[0..*]
+  }
+
+  /// The decision if a competing command ran first and the policy's command is rejected.
+  value PolicyAnswerModel {
+    command: String
+    resolution: PolicyResolutionModel
+  }
+
+  union PolicyResolutionModel {
+    accept {
+      reason: String
+    }
+    prevent {
+      reason: String
+    }
+    compensate {
+      policy: QualifiedName
+    }
   }
 
   /// `verified X of T for C? errors E`: evidence that a check outside the aggregate was made — a value of `of` that

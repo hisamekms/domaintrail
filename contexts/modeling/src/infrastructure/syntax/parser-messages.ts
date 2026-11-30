@@ -8,17 +8,16 @@ const isEof = (token: { tokenType: { name: string } } | undefined): boolean => t
 const labelOf = (t: TokenType): string => t.LABEL ?? t.name;
 const found = (token: Token | undefined): string => (!token || isEof(token) ? 'end of file' : `\`${token.image}\``);
 
-/** The keywords a name may be (the rules `FeatureName` and `ValueName` of the grammar). */
+/** The keywords a name may be (the rules `Identifier`, `FeatureName` and `ValueName` of the grammar). */
 export function nameKeywords(grammar: Grammar): Set<string> {
     const out = new Set<string>();
     for (const rule of grammar.rules) {
-        if (rule.name !== 'FeatureName' && rule.name !== 'ValueName') continue;
+        if (rule.name !== 'Identifier' && rule.name !== 'FeatureName' && rule.name !== 'ValueName') continue;
         for (const node of AstUtils.streamAllContents(rule)) if (GrammarAST.isKeyword(node)) out.add(node.value);
     }
     return out;
 }
 
-const PRIMITIVES = ['String', 'Int', 'Decimal', 'Bool', 'Timestamp', 'UUID', 'Date', 'Time', 'YearMonth', 'DateTime', 'ZonedDateTime', 'TimeZone'];
 /** Keywords that start a declaration in a context: read as a field's name inside a block, a `}` may be missing above. */
 const DECLARATIONS = new Set([
     'context',
@@ -51,13 +50,12 @@ export class DomainParserErrorMessageProvider extends LangiumParserErrorMessageP
         super();
     }
 
-    /** Token labels, the identifier and the keywords that may be names as one "a name" (with the primitives, "a type"). */
+    /** Token labels, with the identifier and the keywords that may be names grouped as "a name". */
     private describe(labels: string[]): string {
         const unique = [...new Set(labels)];
         const named = unique.includes('ID');
-        const type = named && PRIMITIVES.every((p) => unique.includes(p)) && unique.every((l) => l === 'ID' || PRIMITIVES.includes(l) || !this.names.has(l));
         const rest = unique.filter((l) => !(named && (l === 'ID' || this.names.has(l)))).map((l) => (l === 'EOF' ? 'end of file' : `'${l}'`));
-        const all = [...(named ? [type ? 'a type' : 'a name'] : []), ...rest];
+        const all = [...(named ? ['a name'] : []), ...rest];
         return all.length < 2 ? all.join('') : `${all.slice(0, -1).join(', ')} or ${all[all.length - 1]}`;
     }
 
@@ -76,6 +74,8 @@ export class DomainParserErrorMessageProvider extends LangiumParserErrorMessageP
     override buildNoViableAltMessage(options: Options<'buildNoViableAltMessage'>): string {
         const paths = options.expectedPathsPerAlt.flat();
         const [head, next] = options.actual;
+        // Langium appends a zero-width space to its Chevrotain rule names.
+        if (options.ruleName.replace(/\u200B$/, '') === 'TypeRef') return `Expecting a type but found ${found(head)}.`;
         // the input starts like some alternatives (a keyword that may also be a name), then goes wrong
         const started = head ? paths.filter((p) => p.length > 1 && p[0].name === head.tokenType.name) : [];
         if (started.length) {

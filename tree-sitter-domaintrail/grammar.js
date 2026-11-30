@@ -33,6 +33,9 @@ const FEATURE_KEYWORDS = [
   'count', 'exists', 'length', 'matches', 'all', 'any', 'unique', 'contains', 'function', 'match', 'ensures',
 ];
 
+/** Policy answer keywords are also usable wherever a plain identifier is accepted. */
+const IDENTIFIER_KEYWORDS = ['after', 'accept', 'prevent', 'compensate'];
+
 /** The other keywords that may name enum values, union variants and members after `.` (ValueName). */
 const VALUE_KEYWORDS = ['not', 'in', 'and', 'or', 'implies', 'true', 'false', 'null', 'String', 'Int', 'Decimal', 'Bool', 'Timestamp', 'UUID', 'Date', 'Time', 'YearMonth', 'DateTime', 'ZonedDateTime', 'TimeZone'];
 
@@ -60,7 +63,7 @@ module.exports = grammar({
     context: ($) => seq(
       optional('shared'),
       'context',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       '{',
       repeat(choice($._context_element, $.terms, $.function_declaration)),
@@ -72,7 +75,7 @@ module.exports = grammar({
     // `function name(p: T): R { expr }`
     function_declaration: ($) => seq(
       'function',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       $.parameters,
       ':',
@@ -107,7 +110,7 @@ module.exports = grammar({
     primitive_declaration: ($) => seq('primitive', $._primitive_head),
 
     _primitive_head: ($) => seq(
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       ':',
       field('base', $.primitive_type),
@@ -121,7 +124,7 @@ module.exports = grammar({
     // Evidence that a check outside the aggregate was made (ADR 0023).
     verified_declaration: ($) => seq(
       'verified',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       'of',
       field('base', $._type),
@@ -131,7 +134,7 @@ module.exports = grammar({
 
     enum_declaration: ($) => seq(
       'enum',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       '{',
       optional(seq($.enum_value, repeat(seq(optional(','), $.enum_value)))),
@@ -142,7 +145,7 @@ module.exports = grammar({
 
     value_declaration: ($) => seq(
       'value',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       optional($.with_clause),
       optional(field('body', $.member_block)),
@@ -150,7 +153,7 @@ module.exports = grammar({
 
     field_set_declaration: ($) => seq(
       'fields',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       optional($.with_clause),
       field('body', $.member_block),
@@ -160,7 +163,7 @@ module.exports = grammar({
 
     union_declaration: ($) => seq(
       'union',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       optional(seq(
         'by',
@@ -180,7 +183,7 @@ module.exports = grammar({
 
     entity_declaration: ($) => seq(
       'entity',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       optional($.with_clause),
       field('body', $.member_block),
@@ -188,7 +191,7 @@ module.exports = grammar({
 
     aggregate_declaration: ($) => seq(
       'aggregate',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       optional($.with_clause),
       field('body', $.aggregate_body),
@@ -196,11 +199,11 @@ module.exports = grammar({
 
     aggregate_body: ($) => seq('{', repeat(choice($._data_member, $.state, $.command, $.initial, $.kind)), '}'),
 
-    initial: ($) => seq('initial', field('state', $.identifier)),
+    initial: ($) => seq('initial', field('state', $._identifier)),
 
     // `kind Name { … }` (ADR 0037): one of the kinds of an aggregate, fixed when it is made
     kind: ($) => seq(
-      'kind', field('name', $.identifier), optional(field('label', $.string)),
+      'kind', field('name', $._identifier), optional(field('label', $.string)),
       '{', repeat(choice($._data_member, $.command, $.initial, $.command_case)), '}',
     ),
 
@@ -212,7 +215,7 @@ module.exports = grammar({
 
     state: ($) => seq(
       'state',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       optional(field('body', $.member_block)),
     ),
@@ -277,14 +280,14 @@ module.exports = grammar({
 
     // `A | B -> C | D`; a factory has no sources: `-> Draft`.
     transition: ($) => seq(
-      optional(pipeSep1(field('from', $.identifier))),
+      optional(pipeSep1(field('from', $._identifier))),
       '->',
-      pipeSep1(field('to', $.identifier)),
+      pipeSep1(field('to', $._identifier)),
     ),
 
     outcome: ($) => seq(
       'outcome', field('name', $._feature_name), ':',
-      optional(pipeSep1(field('from', $.identifier))), '->', field('to', $.identifier),
+      optional(pipeSep1(field('from', $._identifier))), '->', field('to', $._identifier),
       optional(seq('select', choice(seq('{', field('condition', $._expression), '}'), field('declaration', $.string)), optional($.external_check))),
       optional($.changes_clause), optional($.emits_clause), optional($.ensures_clause),
     ),
@@ -293,7 +296,7 @@ module.exports = grammar({
 
     requirement: ($) => seq(
       'requires',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       optional(seq('{', field('condition', $._expression), '}')),
       optional($.external_check),
@@ -317,9 +320,9 @@ module.exports = grammar({
     ),
 
     outcome_pattern: ($) => seq(
-      optional(pipeSep1(field('from', $.identifier))),
+      optional(pipeSep1(field('from', $._identifier))),
       '->',
-      optional(pipeSep1(field('to', $.identifier))),
+      optional(pipeSep1(field('to', $._identifier))),
     ),
 
     errors_clause: ($) => seq('errors', commaSep1(field('error', $.qualified_name))),
@@ -329,14 +332,26 @@ module.exports = grammar({
     // `policy Name "label" when Event -> Aggregate.command`
     policy_declaration: ($) => seq(
       'policy',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       'when',
       field('event', $.qualified_name),
       '->',
-      field('aggregate', $.identifier),
+      field('aggregate', $._identifier),
       '.',
       field('command', $._feature_name),
+      optional(seq('{', repeat($.policy_answer), '}')),
+    ),
+
+    policy_answer: ($) => seq(
+      'after',
+      field('command', $._feature_name),
+      ':',
+      choice(
+        seq('accept', field('reason', $.string)),
+        seq('prevent', field('reason', $.string)),
+        seq('compensate', 'by', field('policy', $.qualified_name)),
+      ),
     ),
 
     // ---- Events and errors ----
@@ -344,7 +359,7 @@ module.exports = grammar({
     event_declaration: ($) => seq(
       optional('persistent'),
       'event',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       optional($.with_clause),
       optional(field('body', $.field_block)),
@@ -352,7 +367,7 @@ module.exports = grammar({
 
     error_declaration: ($) => seq(
       'error',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       optional($.with_clause),
       optional(field('body', $.field_block)),
@@ -362,7 +377,7 @@ module.exports = grammar({
 
     invariant: ($) => seq(
       'invariant',
-      field('name', $.identifier),
+      field('name', $._identifier),
       optional(field('label', $.string)),
       optional(seq('{', field('condition', $._expression), '}')),
       optional($.external_check),
@@ -453,7 +468,7 @@ module.exports = grammar({
     ),
 
     // `name(args)`: a call of a function of the context
-    call_expression: ($) => prec(PREC.member, seq(field('function', alias($.identifier, $.function_name)), '(', optional(seq($._expression, repeat(seq(',', $._expression)))), ')')),
+    call_expression: ($) => prec(PREC.member, seq(field('function', choice(alias($.identifier, $.function_name), alias(choice(...IDENTIFIER_KEYWORDS), $.function_name))), '(', optional(seq($._expression, repeat(seq(',', $._expression)))), ')')),
 
     // `[a, b, ...xs]`
     list: ($) => seq('[', optional(seq($._list_item, repeat(seq(',', $._list_item)))), ']'),
@@ -470,11 +485,13 @@ module.exports = grammar({
 
     // ---- Names and tokens ----
 
-    _feature_name: ($) => choice($.identifier, alias(choice(...FEATURE_KEYWORDS), $.identifier)),
+    _identifier: ($) => choice($.identifier, alias(choice(...IDENTIFIER_KEYWORDS), $.identifier)),
+
+    _feature_name: ($) => choice($._identifier, alias(choice(...FEATURE_KEYWORDS), $.identifier)),
 
     _value_name: ($) => choice($._feature_name, alias(choice(...VALUE_KEYWORDS), $.identifier)),
 
-    qualified_name: ($) => seq($.identifier, repeat(seq('.', $.identifier))),
+    qualified_name: ($) => seq($._identifier, repeat(seq('.', $._identifier))),
 
     identifier: (_) => /[_a-zA-Z][\w_]*/,
 

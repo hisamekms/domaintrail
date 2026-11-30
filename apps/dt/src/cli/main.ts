@@ -48,6 +48,7 @@ import {
     TunnelError,
 } from './ports.js';
 import { checkSvgOptions, exportSvg, SvgExportError, type SvgExportOptions } from './export-svg.js';
+import { questionReport, questionText } from './questions.js';
 import { lookup, showJson, showText } from './show.js';
 import { showTypeScript, showTypeScriptText } from './show-typescript.js';
 import {
@@ -265,6 +266,7 @@ Examples:
   dt mcp                        MCP server over stdio: the project's knowledge for Claude Code (read-only)
   dt knowledge list             search and page through knowledge items (read-only)
   dt knowledge show kn_...      show an item and optionally its history
+  dt questions                  list unanswered questions about policy command ordering
   dt show Sales.Order           one element resolved (field sets, labels, commands, used by), instead of reading files
   dt export sources             the .dt and .dtes files and the config as <workspace>-sources.zip, to share without git
   dt export svg --storming S -o s.svg   a diagram as the Live View's 書き出し → SVG saves it, without a browser
@@ -1403,6 +1405,20 @@ Examples:
     };
 
     program
+        .command('questions')
+        .description('List questions about commands that can run before a policy and cause its command to be rejected.')
+        .option('--all', 'include answered questions and their answers')
+        .option('--json', 'print one JSON document')
+        .addHelpText('after', '\nUse `dt guide questions` for how to answer in the model. Unanswered questions do not affect the exit code.')
+        .action(async ({ all = false, json = false }: { all?: boolean; json?: boolean }) => {
+            const { model, errors } = await analyzeModel(await config());
+            const report = questionReport(model, all);
+            if (json) io.out(JSON.stringify(report, null, 2));
+            else for (const line of questionText(report, all)) io.out(line);
+            if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
+        });
+
+    program
         .command('show')
         .description('Print the resolved model of one element, state, command, function or context (all contexts without a name).')
         .argument('[name]', 'Sales.Order, Order, Sales, Sales.Order.confirm (command), Sales.Order.Confirmed (state), Sales.isBulk (function)')
@@ -1439,13 +1455,8 @@ Examples:
         .action(async (name: string | undefined, opts: { format: Format }) => {
             const json = opts.format === 'json';
             const cfg = await config();
-            // .dt only: stormings are not shown in v0.1 (ADR 0024)
-            const sources = (await deps.loadWorkspace(cfg.root, cfg.sources, cfg.respectGitignore)).filter((s) => !isStormingFile(s.path));
-            if (sources.length === 0) throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`);
-            const a = await analyze(sources);
-            if (!a.model) throw new CliError('The model has syntax errors; run `dt check` and fix them first.');
-            const errors = a.diagnostics.filter((d) => d.severity === 'error').length;
-            const found = name === undefined ? undefined : lookup(a.model, name);
+            const { analysis: a, model, errors } = await analyzeModel(cfg);
+            const found = name === undefined ? undefined : lookup(model, name);
             if (found && !('found' in found)) {
                 const candidates = 'ambiguous' in found ? found.ambiguous : found.suggestions;
                 const message =
@@ -1458,7 +1469,6 @@ Examples:
                 return;
             }
             const target = found?.found;
-            const model = a.model;
             let ts;
             let tsOmittedReason: string | undefined;
             if (target) {
@@ -1638,6 +1648,14 @@ Examples:
         if (!info) throw new CliError(`Root directory not found: ${program.opts().root}`);
         if (!info.isDirectory()) throw new CliError(`Root is not a directory: ${program.opts().root}`);
         return deps.loadConfig({ start, configPath: program.opts().config });
+    };
+
+    const analyzeModel = async (cfg: ResolvedConfig) => {
+        const sources = (await deps.loadWorkspace(cfg.root, cfg.sources, cfg.respectGitignore)).filter((s) => !isStormingFile(s.path));
+        if (sources.length === 0) throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`);
+        const analysis = await analyze(sources);
+        if (!analysis.model) throw new CliError('The model has syntax errors; run `dt check` and fix them first.');
+        return { analysis, model: analysis.model, errors: analysis.diagnostics.filter((d) => d.severity === 'error').length };
     };
 
     registerKnowledgeCommand(program, { config, deps, io, setExitCode: (code) => (exitCode = code) });

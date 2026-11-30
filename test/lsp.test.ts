@@ -479,6 +479,81 @@ describe('dt lsp', () => {
         );
     });
 
+    test('policy answers link the competing command and compensation policy, and publish stale-answer warnings', async () => {
+        const billing = `context Billing {
+  id InvoiceId: UUID
+  event Triggered
+  event Prepared
+  aggregate Invoice {
+    id: InvoiceId
+    state Open
+    state Sent
+    state Cancelled
+    create command issue(id: InvoiceId) -> Open changes id = id
+    command send() Open -> Sent
+    command cancel() Open -> Cancelled
+  }
+  policy CancelOnTrigger when Triggered -> Invoice.cancel {
+    after send: compensate by Recovery.Recover
+    after cancel: accept "Cancellation already applied"
+  }
+}
+`;
+        const recovery = `context Recovery {
+  id ReviewId: UUID
+  aggregate Review {
+    id: ReviewId
+    create command open(id: ReviewId) changes id = id
+  }
+  policy Recover when Billing.Prepared -> Review.open
+}
+`;
+        const client = await start({ 'billing.dt': billing, 'recovery.dt': recovery });
+        const diagnostics = await client.until('billing.dt', (d) => d.some(({ code }) => code === 'M037'));
+        expect(diagnostics.map(({ code }) => code)).toEqual(['M037']);
+        type Link = { targetUri: string; targetSelectionRange: { start: { line: number } } };
+        const command = await client.request<Link[]>('textDocument/definition', 'billing.dt', at(billing, 'after send', 'after '.length));
+        expect(command.map(({ targetUri, targetSelectionRange }) => [targetUri, targetSelectionRange.start.line])).toEqual([
+            [client.uri('billing.dt'), at(billing, 'command send').line],
+        ]);
+        const policy = await client.request<Link[]>('textDocument/definition', 'billing.dt', at(billing, 'Recovery.Recover', 'Recovery.'.length));
+        expect(policy.map(({ targetUri, targetSelectionRange }) => [targetUri, targetSelectionRange.start.line])).toEqual([
+            [client.uri('recovery.dt'), at(recovery, 'policy Recover').line],
+        ]);
+
+        const rangeOf = (text: string, prefix: string, name: string) => ({
+            start: at(text, prefix + name, prefix.length),
+            end: at(text, prefix + name, prefix.length + name.length),
+        });
+        type Range = ReturnType<typeof rangeOf>;
+        type Edits = { changes: Record<string, { range: Range; newText: string }[]> };
+        const send = rangeOf(billing, 'command ', 'send');
+        const recover = rangeOf(recovery, 'policy ', 'Recover');
+        const afterSend = rangeOf(billing, 'after ', 'send');
+        const qualifiedRecovery = rangeOf(billing, 'compensate by ', 'Recovery.Recover');
+        const refs = { context: { includeDeclaration: false } };
+        expect(await client.request('textDocument/references', 'billing.dt', send.start, refs)).toEqual([{ uri: client.uri('billing.dt'), range: afterSend }]);
+        expect(await client.request('textDocument/references', 'recovery.dt', recover.start, refs)).toEqual([
+            { uri: client.uri('billing.dt'), range: qualifiedRecovery },
+        ]);
+
+        const renameCommand = await client.request<Edits>('textDocument/rename', 'billing.dt', afterSend.start, { newName: 'dispatch' });
+        expect(renameCommand.changes[client.uri('billing.dt')]).toEqual(
+            expect.arrayContaining([
+                { range: send, newText: 'dispatch' },
+                { range: afterSend, newText: 'dispatch' },
+            ]),
+        );
+        expect(renameCommand.changes[client.uri('billing.dt')]).toHaveLength(2);
+        const renamePolicy = await client.request<Edits>('textDocument/rename', 'billing.dt', at(billing, 'Recovery.Recover', 'Recovery.'.length), {
+            newName: 'OpenReview',
+        });
+        expect(renamePolicy.changes).toEqual({
+            [client.uri('recovery.dt')]: [{ range: recover, newText: 'OpenReview' }],
+            [client.uri('billing.dt')]: [{ range: rangeOf(billing, 'Recovery.', 'Recover'), newText: 'OpenReview' }],
+        });
+    });
+
     test('uses the config of --root and its sources', async () => {
         const dir = await workspace({});
         const root = path.join(dir, 'domain');

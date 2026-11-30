@@ -157,6 +157,10 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Added
 
+- `dt questions` lists commands that can run before a policy and move its target aggregate to a state that rejects
+  the policy's command. Policy bodies record the answers with `after K: accept "reason"`, `prevent "reason"`, or
+  `compensate by Policy`. M033–M037 check the answers, and generated TypeScript handler comments include them.
+
 - Opt-in generated domain purity lint (ADR 0047): set `generate.ts.domain`, run `dt generate ts`, then extend
   `<generate.ts.out>/oxlint.domain.json` from the project's oxlint config. It checks the selected files for effectful
   imports, clock/randomness/I/O globals and unsafe type assertions.

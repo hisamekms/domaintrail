@@ -4,8 +4,9 @@ import { createDomainServices } from './domain-module.js';
 
 /**
  * `dt fmt`: the one canonical layout of a `.dt` file. The printer works on the tokens of the parsed file: it keeps every
- * token and comment in order and only decides the whitespace between them, except for three normalizations that do
- * not change the model (`[0..1]` → `?`, `[1..1]` → nothing, no commas between enum values or between transitions).
+ * token and comment in order and only decides the whitespace between them, except for normalizations that do not
+ * change the model (`[0..1]` → `?`, `[1..1]` → nothing, no commas between enum values or between transitions,
+ * and no braces for empty policy bodies without comments).
  *
  * The rules (also in the guide, "Formatting"):
  * - 2 spaces per level; every member of a `{ … }` block on its own line; up to one blank line the author wrote between
@@ -277,11 +278,20 @@ class Layout {
         else if (ast.isPolicy(node)) this.policy(node, indent);
     }
 
-    /** A policy stays on one line if it fits and has no comments; else `when …` goes on a line of its own, one level deeper. */
+    /** Keep the policy header on one line if it fits, and lay out its answers as a block. */
     private policy(node: ast.Policy, indent: number): void {
-        if (this.fits(indent, this.first(node), this.last(node))) return;
-        const when = this.keywords(node, 'when')[0];
-        if (when !== undefined) this.set(when, 'line', indent + INDENT);
+        const open = this.keywords(node, '{')[0];
+        const close = this.keywords(node, '}')[0];
+        const empty = open !== undefined && close !== undefined && !node.answers.length && !this.hasComment(open, close);
+        if (empty) {
+            this.drop.add(open);
+            this.drop.add(close);
+        }
+        const headerEnd = open === undefined ? this.last(node) : empty ? open - 1 : open;
+        const wrapped = !this.fits(indent, this.first(node), headerEnd);
+        const bodyIndent = wrapped ? indent + INDENT : indent;
+        if (wrapped) this.set(this.keywords(node, 'when')[0], 'line', bodyIndent);
+        if (!empty) this.block(node, node.answers, bodyIndent);
     }
 
     private enumeration(node: ast.EnumDecl, indent: number): void {

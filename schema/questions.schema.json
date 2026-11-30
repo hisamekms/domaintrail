@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://domaintrail.dev/schema/questions.schema.json",
+  "title": "DomainTrail policy questions (dt questions --json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["questions", "totals"],
+  "properties": {
+    "questions": {
+      "description": "Unanswered questions in policy and command declaration order. --all includes the answered questions.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["policy", "event", "aggregate", "command", "after", "pairs", "runByPolicies", "file", "line"],
+        "properties": {
+          "policy": { "type": "string", "description": "Qualified ID of the policy that raises the question." },
+          "event": { "type": "string", "description": "Qualified name of the policy's triggering event." },
+          "aggregate": { "type": "string", "description": "Qualified name of the policy's target aggregate." },
+          "command": { "type": "string", "description": "Name of the policy's target command." },
+          "after": { "type": "string", "description": "Name of the competing command on the same aggregate." },
+          "pairs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["from", "to", "acceptedStates"],
+              "properties": {
+                "from": { "type": "string" },
+                "to": { "type": "string" },
+                "kind": { "type": "string", "description": "Set when the aggregate declares kinds." },
+                "acceptedStates": {
+                  "type": "array",
+                  "items": { "type": "string" },
+                  "description": "States where the policy's target command is accepted for this pair's kind, or for the aggregate if it has no kinds."
+                }
+              }
+            }
+          },
+          "runByPolicies": { "type": "array", "items": { "type": "string" }, "description": "Qualified IDs of the policies that run the competing command." },
+          "file": { "type": "string", "description": "Policy's source file relative to the workspace." },
+          "line": { "type": "integer", "minimum": 1 },
+          "answer": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "reason"],
+                "properties": { "kind": { "enum": ["accept", "prevent"] }, "reason": { "type": "string" } }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "policy"],
+                "properties": { "kind": { "const": "compensate" }, "policy": { "type": "string" } }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "totals": {
+      "description": "Workspace counts regardless of --all.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policies", "answered", "unanswered"],
+      "properties": {
+        "policies": { "type": "integer", "minimum": 0 },
+        "answered": { "type": "integer", "minimum": 0 },
+        "unanswered": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}
