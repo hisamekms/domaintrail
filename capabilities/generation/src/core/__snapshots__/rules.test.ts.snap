@@ -158,8 +158,9 @@ exports[`describes a refused attempt and controls for both commands 1`] = `
     "witness": "none",
   },
   "credit": {
+    "basis": "evaluated",
     "decision": "refused",
-    "kind": "answered",
+    "kind": "refusal",
     "reading": "注文 is 取消済み and 出荷指示 is 出荷済み cannot coexist for the same 注文",
   },
   "findingId": "1511b638111f8fba",
@@ -266,7 +267,7 @@ exports[`retains the scenario of a matched data rule with zero credit 1`] = `
     "witness": "none",
   },
   "credit": {
-    "kind": "zero",
+    "kind": "none",
     "reason": "not evaluated statically: s.lines.some(l => !o.lines.some(x => x.sku == l.sku && x.quantity + x.freeQuantity == l.quantity))",
     "unknownTerm": Any<String>,
   },

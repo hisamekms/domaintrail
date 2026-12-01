@@ -398,6 +398,67 @@ function checkFunctions(model: SourceModel, rules: RuleSink, sink?: ExpressionFa
 }
 
 /** The direct subexpressions of an expression, in order. */
+const localScope = (scope: ReadonlyMap<string, string>, names: string[], depth: number) =>
+    new Map([...scope, ...names.map((name, index) => [name, `@local${depth}.${index}`] as const)]);
+
+// Rename bindings by scope and normalize inequality to a negated equality.
+export function predicateShape(expr: Expr, names: ReadonlyMap<string, string> = new Map()): string {
+    function shape(node: Expr, scope: ReadonlyMap<string, string>, depth = 0, negative = false): unknown {
+        if (node.k === 'not') return shape(node.operand, scope, depth, !negative);
+        if (node.k === 'binary' && node.op === '!=') return shape({ ...node, op: '==' }, scope, depth, !negative);
+        const children = new Map<unknown, Expr>(childExprs(node).map((child) => [child, child]));
+        const body = Object.fromEntries(
+            Object.entries(node)
+                .sort(([left], [right]) => left.localeCompare(right))
+                .flatMap(([key, value]: [string, unknown]) => {
+                    if (
+                        key === 'at' ||
+                        key.endsWith('At') ||
+                        key === 'text' ||
+                        key === 'source' ||
+                        key === 'stateMatches' ||
+                        (key === 'method' && node.k === 'quantifier')
+                    )
+                        return [];
+                    if (key === 'param') return [[key, '@']];
+                    if ((key === 'name' && node.k === 'name') || key === 'participant') return [[key, scope.get(String(value)) ?? value]];
+                    if (node.k === 'match' && key === 'cases') {
+                        return [
+                            [
+                                key,
+                                node.cases.map(({ variant, bindings, body, tag }) => [
+                                    variant,
+                                    bindings.length,
+                                    shape(body, localScope(scope, bindings, depth), depth + 1),
+                                    tag,
+                                ]),
+                            ],
+                        ];
+                    }
+                    const nested =
+                        (node.k === 'quantifier' || node.k === 'listMethod' || node.k === 'unique') && node.param && (key === 'body' || key === 'keys')
+                            ? localScope(scope, [node.param], depth)
+                            : scope;
+                    return [[key, childShape(value, nested, depth + 1, children)]];
+                }),
+        );
+        return negative ? { k: 'not', operand: body } : body;
+    }
+    function childShape(value: unknown, scope: ReadonlyMap<string, string>, depth: number, children: Map<unknown, Expr>): unknown {
+        if (Array.isArray(value)) return value.map((entry: unknown) => childShape(entry, scope, depth, children));
+        const child = children.get(value);
+        if (child) return shape(child, scope, depth);
+        if (value && typeof value === 'object' && 'spread' in value && 'value' in value) return [value.spread, childShape(value.value, scope, depth, children)];
+        return value;
+    }
+    return JSON.stringify(shape(expr, names));
+}
+
+export function reflexiveComparison(expr: Extract<Expr, { k: 'binary' }>): boolean | undefined {
+    if (!['==', '!=', '<', '<=', '>', '>='].includes(expr.op) || predicateShape(expr.left) !== predicateShape(expr.right)) return undefined;
+    return ['==', '<=', '>='].includes(expr.op);
+}
+
 export function childExprs(x: Expr): Expr[] {
     switch (x.k) {
         case 'member':

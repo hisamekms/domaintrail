@@ -215,6 +215,10 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   `equal<Entity>`: two entities with the same `id` and another field are no longer equal. The Semantic IR's
   comparison kind for entities is `entityStructural` (was `entityId`). Compare IDs to compare identity: `a.id == b.id`.
 
+- Decision results distinguish evaluated answers from stated answers and record scenario credit separately.
+  Conditional refusals and acceptances leave the paired outcome available for analysis.
+  Generated scenarios retain the existing unconditional expectations until the guard-aware oracle lands.
+
 ## Added
 
 - `dt check` counts the reaction commands assumed to be policy-only. JSON and `dt show <topic>` include the
@@ -281,6 +285,11 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   `cause`. It is a bug of the decision, not a domain error. The runtime also exports `SuccessOf<Command>`, the success
   value of a command.
 - The Semantic IR gives `before` and `after` a `frame` symbol (they have no IR type).
+
+- `dt check`, `dt ask` and `dt show` surface unresolved equal-value, commit-time, skipped-effect,
+  repeated-effect and lost-reaction obligations. Topic detail shows the clause that discharges an obligation
+  and related clauses that leave it open. The check counts open and answered items once each. Reported lines
+  include obligations no model clause can resolve and stated answers whose terms are still unknown.
 
 ## Removed
 

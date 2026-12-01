@@ -67,6 +67,9 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
         return value?.kind === 'aggregate' ? value : undefined;
     };
 
+    const allStates = (instance: Instance) => records.get(instance.aggregate) ?? [];
+    const effects = (action: CommandStep) => commands.get(action.aggregate)?.find(({ command }) => command.name === action.command)?.effects ?? [];
+
     function successes(
         action: CommandStep,
         states: RecordState[],
@@ -158,7 +161,6 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
         const second = order === 'pathFirst' ? emitter : pathActions[0];
         const firstNode = order === 'pathFirst' ? initiator : emitterNode;
         const secondNode = order === 'pathFirst' ? emitterNode : initiator;
-        const allStates = (instance: Instance) => records.get(instance.aggregate) ?? [];
         const statesAt = (frame: Frame, instance: Instance) => frame.get(instance) ?? allStates(instance);
         const emits = (edge: QuestionFinding['edge']) => (effect: Effect, before: RecordState | undefined, kind: string | undefined) =>
             edge.emissions.some(
@@ -174,11 +176,13 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
             );
             return next.length > 0;
         };
+        const pathAttempts: Success[][] = [];
         let competingAttempts: Success[] = [];
         let firstSuccesses = order === 'emitterFirst' && emitter && emitterNode ? successes(emitter, allStates(emitterNode), emits(finding.edge)) : [];
         const runPath = (frame: Frame, from: number) => {
             for (let i = from; i < pathActions.length; i++) {
                 const attempts = successes(pathActions[i], statesAt(frame, pathNodes[i]), pathEffect(i));
+                pathAttempts[i] = attempts;
                 if (i === 0) firstSuccesses = attempts;
                 if (i === pathActions.length - 1) competingAttempts = attempts;
                 if (!write(frame, pathNodes[i], attempts)) return false;
@@ -194,6 +198,7 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
         const afterBoth = new Map(lasting);
         const causal =
             second && secondNode ? successes(second, statesAt(lasting, secondNode), order === 'pathFirst' ? emits(finding.edge) : pathEffect(0)) : [];
+        if (order === 'emitterFirst') pathAttempts[0] = causal;
         if (order === 'emitterFirst' && pathActions.length === 1) competingAttempts = causal;
         const both = feasible && secondNode && write(afterBoth, secondNode, causal) && (order === 'pathFirst' || runPath(afterBoth, 1));
         // The pending delivery has been rejected here. Subsequent calls may
@@ -201,18 +206,27 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
         const region = new Map([...afterBoth].map(([node, states]) => [node, forward(node, states)]));
         // Replay the pending reaction before the competing command. A write
         // or emission matters even when the final target state is the same.
-        const dependsOnRejection = (state: string) => {
-            const inputs = competingAttempts.flatMap(({ before }) => (before ? [before] : []));
-            return successes(finding.edge.target, inputs).some(({ after, effect }) => {
-                if (effect.changes.length || effect.emits.length) return true;
+        const skipped = successes(
+            finding.edge.target,
+            competingAttempts.flatMap(({ before }) => (before ? [before] : [])),
+        );
+        const losesState = (state: string) =>
+            skipped.some(({ after }) => {
                 const competition = successes(finding.competing, [after], competing);
                 const alternate = competition.length ? competition.map((success) => success.after) : [after];
                 return forward(target, alternate).some((record) => record.state !== state);
             });
-        };
+        const dependsOnRejection = (state: string) =>
+            skipped.some(({ effect }) => effect.changes.length || effect.emits.some(({ multiplicity }) => multiplicity?.upper !== 0)) || losesState(state);
+        const reactions = [
+            ...path.edges.map(({ target: command }, index) => ({ command, node: pathNodes[index + 1] })),
+            { command: finding.edge.target, node: target },
+        ];
+        const first = order === 'pathFirst' ? pathActions[0] : emitter;
         return {
             family,
             instances,
+            first,
             firstNode,
             secondNode,
             second,
@@ -224,6 +238,12 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
             causal,
             region,
             dependsOnRejection,
+            skipped,
+            losesState,
+            reactions,
+            pathAttempts: pathAttempts.slice(1),
+            commit: (node: Instance) => (node === secondNode ? causal.map(({ after }) => after) : statesAt(lasting, node)),
+            effects,
             both,
             feasible,
             statesAt,
@@ -232,10 +252,10 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
             successes,
         };
     }
-    return scenario;
+    return { evaluate: scenario, allStates, successes, effects };
 }
 
-export type QuestionScenario = ReturnType<ReturnType<typeof questionScenarios>>;
+export type QuestionScenario = ReturnType<ReturnType<typeof questionScenarios>['evaluate']>;
 
 export function requirementsOf(source: SourceModel, command: CommandDecl, aggregate: string, kind: string | undefined) {
     const agg = lookup(source, aggregate);
