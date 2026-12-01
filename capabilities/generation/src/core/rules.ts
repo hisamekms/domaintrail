@@ -5,12 +5,14 @@ import {
     exprModelIndex,
     kindCase,
     outcomesOfCommand,
+    ruleClauseId,
     ruleObservations,
     validStatesFor,
     type DomainModel,
     type ElementOf,
     type ExprModel,
     type FunctionModel,
+    type RuleClauseModel,
     type SemanticIR,
     type SourceModel,
 } from '@domaintrail/modeling';
@@ -18,6 +20,10 @@ import { aggregateBinding, conjuncts, ExprCompiler, exprChildren, fieldTy, negat
 import { KIND_TAG, ruleDescriptorName, rulePredicateName, STATE_TAG } from './naming.js';
 
 type Rule = ElementOf<'rule'>;
+type GeneratedClause = RuleClauseModel & { form: 'never' | 'settled' };
+
+export const generatedClause = (rule: Rule): GeneratedClause | undefined =>
+    rule.rule.clauses.find((clause): clause is GeneratedClause => clause.form !== 'allow');
 type Atom = Extract<ExprModel, { k: 'ruleState' | 'ruleChange' }>;
 type Items = NonNullable<ReturnType<ReturnType<typeof ruleObservations>['get']>>;
 
@@ -43,15 +49,19 @@ const adapter = {
 const isStep = (expr: ExprModel): expr is Atom => expr.k === 'ruleChange' || (expr.k === 'ruleState' && expr.enters);
 
 export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: SourceModel) {
-    const rules = model.elements.filter((element) => element.kind === 'rule');
-    if (!rules.length) return { items: new Map<string, Items>(), commands: new Map<string, Set<Rule>>() };
+    const rules = model.elements.flatMap((element) => {
+        if (element.kind !== 'rule') return [];
+        const clause = generatedClause(element);
+        return clause ? [{ rule: element, clause }] : [];
+    });
+    if (!rules.length) return { items: new Map<string, Items>(), commands: new Map<string, Map<Rule, GeneratedClause>>() };
     if (!source) throw new Error('generateTypeScript needs the Source Model (options.source) to describe rules');
     const items = ruleObservations(model, source);
     const expressions = exprModelIndex(ir, model);
     const functions = new Map<string, FunctionModel>(model.contexts.flatMap(({ name, functions }) => functions.map((fn) => [`${name}.${fn.name}`, fn])));
-    const commands = new Map<string, Set<Rule>>();
-    for (const rule of rules) {
-        const step = conjuncts(rule.rule.body).find(isStep);
+    const commands = new Map<string, Map<Rule, GeneratedClause>>();
+    for (const { rule, clause } of rules) {
+        const step = conjuncts(clause.body).find(isStep);
         const ids = new Set<string>();
         for (const participant of rule.rule.participants) {
             const aggregate = elementOf(model, participant.aggregate);
@@ -88,7 +98,7 @@ export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: Sour
                 }
                 exprChildren(expr).forEach((child) => collect(child, alias, kind));
             }
-            collect(rule.rule.body, participant.name, 'frame');
+            collect(clause.body, participant.name, 'frame');
             for (const command of aggregate.commands) {
                 const outcomes = [
                     ...outcomesOfCommand({ ...command, outcomes: [] }),
@@ -112,12 +122,12 @@ export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: Sour
                     ids.add(command.id);
             }
         }
-        for (const item of items.get(rule.id) ?? []) {
+        for (const item of items.get(ruleClauseId(rule.id, clause.form)) ?? []) {
             [item.first.command, item.second.command, item.targetCommand, ...item.pathCommands].forEach((id) => ids.add(id));
         }
         for (const id of ids) {
-            const concerned = commands.get(id) ?? new Set<Rule>();
-            concerned.add(rule);
+            const concerned = commands.get(id) ?? new Map<Rule, GeneratedClause>();
+            concerned.set(rule, clause);
             commands.set(id, concerned);
         }
     }
@@ -185,9 +195,9 @@ function creationCondition(
 }
 
 /** The predicate assumes the supplied records form one candidate binding. */
-export function emitRule(env: CheckEnv, element: Rule, items: Items = []) {
+export function emitRule(env: CheckEnv, element: Rule, clause: GeneratedClause, items: Items = []) {
     const { rule } = element;
-    const step = conjuncts(rule.body).find(isStep);
+    const step = conjuncts(clause.body).find(isStep);
     const participants = rule.participants.map((participant) => {
         const aggregate = elementOf(env.model, participant.aggregate);
         if (aggregate?.kind !== 'aggregate') throw new Error(`Cannot resolve rule participant '${participant.aggregate}'.`);
@@ -236,9 +246,9 @@ export function emitRule(env: CheckEnv, element: Rule, items: Items = []) {
     });
     const params = participants.map(({ js }) => js);
     const compile = (expr: ExprModel) => compiler.compileIn(expr, scope, params);
-    const body = compile(rule.body);
+    const body = compile(clause.body);
     const predicate = rulePredicateName(element);
-    const property = rule.form === 'never' ? negate(body) : body.js;
+    const property = clause.form === 'never' ? negate(body) : body.js;
     const stepChecks: string[] = [];
     if (step && moving) {
         const before = moving.js;
@@ -247,7 +257,7 @@ export function emitRule(env: CheckEnv, element: Rule, items: Items = []) {
                 ? 'false'
                 : !moving.optional
                   ? creationCondition(
-                        rule.body,
+                        clause.body,
                         step,
                         selects(step, after, moving.type),
                         (expr) => {
@@ -264,9 +274,9 @@ export function emitRule(env: CheckEnv, element: Rule, items: Items = []) {
     }
     const descriptor = {
         id: element.id,
-        form: step ? 'stepNever' : rule.form,
+        form: step ? 'stepNever' : clause.form,
         label: element.label,
-        reading: rule.reading,
+        reading: clause.reading,
         binding: {
             familyKey: { participant: participants[0]!.name, field: 'id' },
             participants: rule.participants.map(({ name, aggregate, reference, optional, unique }) => ({
@@ -290,7 +300,7 @@ export function emitRule(env: CheckEnv, element: Rule, items: Items = []) {
         },
         observationPoints: step
             ? [{ at: 'participantCommit', participant: step.participant, includesCreation: true }]
-            : rule.form === 'never'
+            : clause.form === 'never'
               ? [{ at: 'initialization' }, { at: 'bindingCreation' }, { at: 'participantCommit' }]
               : [{ at: 'familyQuiescence', witnessed: true }],
         reactionSources: Object.fromEntries(
@@ -317,7 +327,7 @@ export function emitRule(env: CheckEnv, element: Rule, items: Items = []) {
     const descriptorDoc = env.jsdoc([`Binding and scenario metadata for rule ${element.id}.`], element.location);
     return {
         lines: [
-            ...env.jsdoc([`Rule ${element.id} (stated, not tested): ${rule.reading}.`], element.location),
+            ...env.jsdoc([`Rule ${element.id} (stated, not tested): ${clause.reading}.`], element.location),
             `export function ${predicate}(${args.join(', ')}): boolean {`,
             ...stepChecks,
             `    return ${property};`,

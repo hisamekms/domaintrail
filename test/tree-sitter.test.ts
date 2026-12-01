@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { Language, Parser, Query, type Node } from 'web-tree-sitter';
@@ -13,6 +14,9 @@ import { sourceSelection } from '@domaintrail/analysis';
 
 const ROOT = path.join(import.meta.dir, '..');
 const ZED_LANGUAGE = path.join(ROOT, 'editors', 'zed', 'languages', 'domaintrail');
+const extension = await readFile(path.join(ROOT, 'editors', 'zed', 'extension.toml'), 'utf8');
+const zedRevision = /^rev = "([0-9a-f]+)"$/m.exec(extension)?.[1];
+const pinnedHighlights = spawnSync('git', ['show', `${zedRevision}:tree-sitter-domaintrail/queries/highlights.scm`], { cwd: ROOT, encoding: 'utf8' });
 
 let parser: Parser;
 let language: Language;
@@ -181,8 +185,9 @@ describe('tree-sitter grammar', () => {
         }
     });
 
-    test("the Zed extension highlights like the grammar, with Zed's capture for context names", async () => {
-        const grammar = await readFile(path.join(GRAMMAR_DIR, 'queries', 'highlights.scm'), 'utf8');
-        expect(await readFile(path.join(ZED_LANGUAGE, 'highlights.scm'), 'utf8')).toBe(grammar.replace('@module', '@type'));
+    test("the Zed extension highlights like its pinned grammar, with Zed's capture for context names", async () => {
+        expect(zedRevision).toBeDefined();
+        expect(pinnedHighlights.status).toBe(0);
+        expect(await readFile(path.join(ZED_LANGUAGE, 'highlights.scm'), 'utf8')).toBe(pinnedHighlights.stdout.replace('@module', '@type'));
     });
 });

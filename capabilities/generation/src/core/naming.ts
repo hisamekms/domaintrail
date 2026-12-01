@@ -265,6 +265,7 @@ export function generatedNames(model: SourceModel, ctx: string, hasCorrelations 
             continue;
         }
         if (el.kind === 'rule') {
+            if (!el.clauses.some(({ form }) => form !== 'allow')) continue;
             out.push({ name: rulePredicateName(el), origin: `the predicate of rule '${el.name}'`, at });
             out.push({ name: ruleDescriptorName(el), origin: `the descriptor of rule '${el.name}'`, at });
             continue;

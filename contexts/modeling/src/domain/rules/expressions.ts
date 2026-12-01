@@ -1068,7 +1068,7 @@ function checkInvariant(
 
 export const RESERVED_RULE_NAMES = new Set(['this', 'before', 'after', 'emitted']);
 
-export function checkRuleExpression(rule: RuleDecl, model: SourceModel, rules: RuleSink, sink?: ExpressionFactsSink): boolean {
+export function checkRuleExpression(rule: RuleDecl, body: Expr, model: SourceModel, rules: RuleSink, sink?: ExpressionFactsSink): boolean {
     const local = new RuleSink();
     const participants = new Map(rule.participants.map((p) => [p.name, p]));
     const frames = new Map<string, Ty>();
@@ -1080,8 +1080,8 @@ export function checkRuleExpression(rule: RuleDecl, model: SourceModel, rules: R
         frames.set(name, participant.optional ? { k: 'opt', inner: common } : common);
     }
     const rootFact: NonNullable<ExpressionFact['scope']> = { owner: rule, fields: [], parameters: rule.participants, lambdas: [] };
-    sink?.({ expression: rule.body, scope: rootFact });
-    const t = new ExprChecker(model, local, sink, (name, binding) => rootFact.lambdas.push({ name, binding })).check(rule.body, {
+    sink?.({ expression: body, scope: rootFact });
+    const t = new ExprChecker(model, local, sink, (name, binding) => rootFact.lambdas.push({ name, binding })).check(body, {
         ctx: rule.context,
         fields: new Map(),
         hidden: new Map(),
@@ -1090,7 +1090,7 @@ export function checkRuleExpression(rule: RuleDecl, model: SourceModel, rules: R
         frames,
         participants,
     });
-    if (t.k !== 'error' && !isBool(t)) local.error('M042', `The body of rule '${rule.name}' must be Bool, but has type '${showType(t)}'.`, rule.body.at);
+    if (t.k !== 'error' && !isBool(t)) local.error('M042', `The body of rule '${rule.name}' must be Bool, but has type '${showType(t)}'.`, body.at);
     rules.items.push(...local.items.map((item) => ({ ...item, code: 'M042' as const })));
     return t.k !== 'error' && !local.items.length;
 }

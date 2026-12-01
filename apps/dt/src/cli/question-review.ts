@@ -1,4 +1,4 @@
-import type { DomainModel, PolicyQuestion, questionAnswers } from '@domaintrail/modeling';
+import { ruleReading, type DomainModel, type PolicyQuestion, type questionAnswers } from '@domaintrail/modeling';
 import type { compareQuestions } from './question-baseline.js';
 import { evidenceKey, topicFindings, type FindingGroup } from './question-items.js';
 
@@ -13,11 +13,11 @@ function rules(model: DomainModel, coverage: Coverage) {
     return new Map(
         model.elements.flatMap((element) => {
             if (element.kind !== 'rule') return [];
-            const { form, participants, body, source, reading } = element.rule;
+            const { participants, clauses } = element.rule;
             return [
                 [
                     element.id,
-                    { label: element.label ?? element.name, form, participants, body, source, reading, unmatched: unmatched.has(element.id) },
+                    { label: element.label ?? element.name, participants, clauses, reading: ruleReading(element.rule), unmatched: unmatched.has(element.id) },
                 ] as const,
             ];
         }),
@@ -27,7 +27,10 @@ function rules(model: DomainModel, coverage: Coverage) {
 type RuleVersion = ReturnType<ReturnType<typeof rules>['get']>;
 
 function declarationValue(rule: RuleVersion, key: 'label' | 'participants' | 'form' | 'body') {
-    return JSON.stringify(key === 'participants' ? rule?.participants.map(({ unique: _unique, ...participant }) => participant) : rule?.[key]);
+    if (key === 'participants') return JSON.stringify(rule?.participants.map(({ unique: _unique, ...participant }) => participant));
+    if (key === 'form') return JSON.stringify(rule?.clauses.map(({ form }) => form));
+    if (key === 'body') return JSON.stringify(rule?.clauses.map(({ body, participant, command }) => ({ body, participant, command })));
+    return JSON.stringify(rule?.label);
 }
 
 function compareRules(current: DomainModel, baseline: DomainModel, now: Coverage, previous: Coverage) {
@@ -64,7 +67,7 @@ function pathBinding({ finding, path }: { finding: Finding; path: Path }) {
 function compactResult(result: Evidence['result']) {
     if (!result) return undefined;
     const { answer, relatedRules, openReason } = result;
-    const reasons = relatedRules?.map(({ id, kind, detail, term }) => ({ id, kind, detail, term }));
+    const reasons = relatedRules?.map(({ id, clause, kind, detail, term }) => ({ id, clause, kind, detail, term }));
     const repeated = new Set(relatedRules?.map(({ id, reading, detail }) => `${reading} (rule ${id}); ${detail}.`));
     const reason = openReason
         ?.split('\n')
@@ -73,7 +76,7 @@ function compactResult(result: Evidence['result']) {
     const compactAnswer = (answer: NonNullable<Evidence['result']>['answer']) => {
         if (!answer) return undefined;
         const { rule, reading, ...decision } = answer;
-        return { ...decision, ruleId: rule?.id, reading: rule?.reading === reading ? undefined : reading };
+        return { ...decision, ruleId: rule?.id, clause: rule?.clause, reading: rule?.reading === reading ? undefined : reading };
     };
     return {
         ...(answer && { answer: compactAnswer(answer) }),
@@ -88,7 +91,7 @@ export function compactEvidence({ result, review, ...reference }: Evidence) {
         result: compactResult(result),
         review: review && {
             ...review,
-            rules: review.rules.map(({ rule, result }) => ({ ruleId: rule.id, result: compactResult(result) })),
+            rules: review.rules.map(({ rule, result }) => ({ ruleId: rule.id, clause: rule.clause, result: compactResult(result) })),
         },
     };
 }

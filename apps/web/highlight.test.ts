@@ -82,3 +82,9 @@ rule Final "Final state" {
             .map((token) => token.text),
     ).toEqual(['rule', 'for', 'by', 'never', 'is', 'becomes', 'rule', 'for', 'by', 'settled', 'is', 'is']);
 });
+
+test('highlights allow and reaction keywords in their clauses and as names', () => {
+    const tokens = highlight('allow: Bool\nwhile: Bool\nreaction: Bool\nreaction create command while()\nallow p.while while i is Paid').flat();
+    expect(tokens.filter(({ kind }) => kind === 'keyword').map(({ text }) => text)).toEqual(['reaction', 'create', 'command', 'allow', 'while', 'is']);
+    expect(tokens.filter(({ kind }) => kind === 'name').map(({ text }) => text)).toEqual(['allow', 'while', 'reaction', 'while', 'p', 'while', 'i']);
+});

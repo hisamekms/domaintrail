@@ -33,6 +33,7 @@ export type {
     OutcomeModel,
     PolicyModel,
     RuleModel,
+    RuleClauseModel,
     RuleParticipantModel,
     RuleForm,
     PolicyBindingModel,
@@ -52,6 +53,11 @@ export type {
     VerifiedModel,
     ValidKindStatesModel,
 } from '../generated/Modeling.js';
+
+export function ruleReading(rule: M.RuleModel): string {
+    if (rule.clauses.length === 1) return rule.clauses[0]!.reading;
+    return rule.clauses.map(({ form, reading }) => (form === 'allow' ? `allow: ${reading}` : reading)).join('\n');
+}
 
 type ElementModel = M.ElementModel;
 type FieldModel = M.FieldModel;

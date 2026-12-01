@@ -1668,6 +1668,18 @@
           "members": [
             {
               "type": "STRING",
+              "value": "reaction"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
               "value": "create"
             },
             {
@@ -2739,6 +2751,18 @@
                             },
                             {
                               "type": "STRING",
+                              "value": "allow"
+                            },
+                            {
+                              "type": "STRING",
+                              "value": "while"
+                            },
+                            {
+                              "type": "STRING",
+                              "value": "reaction"
+                            },
+                            {
+                              "type": "STRING",
                               "value": "is"
                             },
                             {
@@ -3077,21 +3101,51 @@
           ]
         },
         {
-          "type": "FIELD",
-          "name": "form",
-          "content": {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "STRING",
-                "value": "never"
-              },
-              {
-                "type": "STRING",
-                "value": "settled"
-              }
-            ]
-          }
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "never_clause"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "settled_clause"
+            },
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "allow_clause"
+                },
+                {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "settled_clause"
+                    },
+                    {
+                      "type": "BLANK"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "}"
+        }
+      ]
+    },
+    "never_clause": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "never"
         },
         {
           "type": "FIELD",
@@ -3100,10 +3154,64 @@
             "type": "SYMBOL",
             "name": "_expression"
           }
+        }
+      ]
+    },
+    "settled_clause": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "settled"
+        },
+        {
+          "type": "FIELD",
+          "name": "body",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_expression"
+          }
+        }
+      ]
+    },
+    "allow_clause": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "allow"
+        },
+        {
+          "type": "FIELD",
+          "name": "participant",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_name"
+          }
         },
         {
           "type": "STRING",
-          "value": "}"
+          "value": "."
+        },
+        {
+          "type": "FIELD",
+          "name": "command",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_feature_name"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "while"
+        },
+        {
+          "type": "FIELD",
+          "name": "guard",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_expression"
+          }
         }
       ]
     },
@@ -4326,6 +4434,18 @@
                       },
                       {
                         "type": "STRING",
+                        "value": "allow"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "while"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "reaction"
+                      },
+                      {
+                        "type": "STRING",
                         "value": "is"
                       },
                       {
@@ -4877,6 +4997,18 @@
               {
                 "type": "STRING",
                 "value": "settled"
+              },
+              {
+                "type": "STRING",
+                "value": "allow"
+              },
+              {
+                "type": "STRING",
+                "value": "while"
+              },
+              {
+                "type": "STRING",
+                "value": "reaction"
               },
               {
                 "type": "STRING",

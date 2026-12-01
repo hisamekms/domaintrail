@@ -37,6 +37,7 @@ import {
     isInvariant,
     isOwnsField,
     isPolicy,
+    isAllowClause,
     isRuleDecl,
     isRuleStateAtom,
     isRuleChangeAtom,
@@ -64,7 +65,7 @@ import { expressionText } from './format.js';
 import { cardinality, multiplicityText } from '../../domain/types.js';
 import type { FileResolver } from './site.js';
 import { regexSource } from './regex-source.js';
-import { ruleReading } from '../../domain/rules/rule-reading.js';
+import { clauseReading } from '../../domain/rules/rule-reading.js';
 import type { SourceModel } from '../../domain/source-model.js';
 import type { PolicyModel } from '../../domain/model.js';
 import { lifecyclesOf } from '../../domain/lifecycle.js';
@@ -210,7 +211,6 @@ export function buildModel(
                     kind: 'rule',
                     ...common,
                     rule: {
-                        form: el.form,
                         participants: el.participants.map((p) => ({
                             name: p.name,
                             aggregate: refName(p.aggregate),
@@ -218,9 +218,19 @@ export function buildModel(
                             optional: p.optional,
                             unique: p.join?.ref?.unique ?? false,
                         })),
-                        body: exprModel(el.body),
-                        source: sourceText(el.body),
-                        reading: declaration ? ruleReading(declaration, source) : sourceText(el.body),
+                        clauses: el.clauses.map((clause, index) => {
+                            const allow = isAllowClause(clause);
+                            const expression = allow ? clause.guard : clause.body;
+                            const text = sourceText(expression);
+                            const resolved = declaration?.clauses[index];
+                            return {
+                                form: allow ? 'allow' : clause.form,
+                                body: exprModel(expression),
+                                source: allow ? `${clause.participant.$refText}.${clause.command.$refText} while ${text}` : text,
+                                reading: declaration && resolved ? clauseReading(declaration, resolved, source) : text,
+                                ...(allow && { participant: clause.participant.$refText, command: clause.command.$refText }),
+                            };
+                        }),
                     },
                 };
             }
@@ -494,6 +504,7 @@ function command(aggId: ElementId, c: Command, loc: (n: AstNode) => Location, fi
         name: c.name,
         ...described(c),
         factory: c.factory,
+        reaction: c.reaction,
         params: c.params.map(field),
         transitions: c.transitions.map((t) => ({ from: t.from.map((r) => r.$refText), to: t.to.map((r) => r.$refText) })),
         outcomes: c.outcomes.map(outcome),

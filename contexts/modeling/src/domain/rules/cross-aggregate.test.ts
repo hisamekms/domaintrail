@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { analyzeDomain } from '../../application/analyze.js';
 import { formatDomain } from '../../infrastructure/syntax/format.js';
+import { ruleClauseId } from '../ids.js';
+import { ruleReading } from '../model.js';
 import { contextDependencies } from '../dependencies.js';
 import { semanticIROf } from '../semantic.js';
 import { gridTruth, positionsOf, type Position, type Truth } from './rule-grid.js';
@@ -30,12 +32,14 @@ describe('cross-aggregate rules', () => {
         expect(declared).toHaveLength(count);
         for (const rule of declared) {
             expect(rule.label).toBeTruthy();
-            expect(rule.rule.reading).toBeTruthy();
+            expect(rule.rule.clauses[0]?.reading).toBeTruthy();
             expect(rule.rule.participants[0]).toMatchObject({ aggregate: 'Ordering.PurchaseOrder' });
         }
         const semantic = semanticIROf(result);
         expect(semantic.declarations.filter((d) => d.kind === 'rule')).toHaveLength(count);
-        expect(semantic.expressions.filter((e) => declared.some((rule) => rule.id === e.root))).toHaveLength(count);
+        expect(
+            semantic.expressions.filter((e) => declared.some((rule) => rule.rule.clauses.some((clause) => ruleClauseId(rule.id, clause.form) === e.root))),
+        ).toHaveLength(count);
         expect(contextDependencies(result.model!).filter((d) => d.kind === 'rule')).toContainEqual(
             expect.objectContaining({ from: 'Billing', to: 'Ordering', target: 'Ordering.PurchaseOrder' }),
         );
@@ -163,12 +167,12 @@ describe('cross-aggregate rules', () => {
     test('readings name aggregates and distinguish participants of the same aggregate', async () => {
         const result = await inspect(x4);
         expect(result.model!.elements.find((e) => e.name === 'CancelledOrderNeverConsumes')).toMatchObject({
-            rule: { reading: '注文 is 取消済み and 引当 is 出庫済み cannot coexist for the same 注文' },
+            rule: { clauses: [{ reading: '注文 is 取消済み and 引当 is 出庫済み cannot coexist for the same 注文' }] },
         });
         const same = await inspect(wrap('never (i is Paid && j is Issued)', `${participants}, j: Invoice by order`));
         expect(same.diagnostics).toEqual([]);
         expect(same.model!.elements.find((e) => e.kind === 'rule')).toMatchObject({
-            rule: { reading: 'i is 支払済み and j is 発行済み cannot coexist for the same 注文' },
+            rule: { clauses: [{ reading: 'i is 支払済み and j is 発行済み cannot coexist for the same 注文' }] },
         });
     });
 
@@ -180,7 +184,7 @@ describe('cross-aggregate rules', () => {
         const result = await inspect(wrap(body, `${participants}, j: Invoice by order`));
         expect(result.diagnostics).toEqual([]);
         expect(result.model!.elements.find((e) => e.kind === 'rule')).toMatchObject({
-            rule: { reading: `once settled: 注文 is 請求免除済み ${word} i is 支払済み ${word} j is 無効` },
+            rule: { clauses: [{ reading: `once settled: 注文 is 請求免除済み ${word} i is 支払済み ${word} j is 無効` }] },
         });
     });
 
@@ -190,7 +194,7 @@ describe('cross-aggregate rules', () => {
         expect(codes(result)).toEqual([]);
         expect(result.model?.elements.find((e) => e.kind === 'rule')).toMatchObject({
             label: '取消済みの注文に支払済みの請求書はない',
-            rule: { reading: 'once settled: 注文 is 取消済み and 請求書 is 支払済み' },
+            rule: { clauses: [{ reading: 'once settled: 注文 is 取消済み and 請求書 is 支払済み' }] },
         });
         expect(codes(await inspect(wrap('never (!(o is Cancelled) || i is Voided | Refunded)')))).toEqual([]);
     });
@@ -268,7 +272,9 @@ describe('M043 state grid', () => {
         const a = await inspect(wrap('never (o.invoiceWaived && i becomes Paid)'));
         expect(a.diagnostics).toEqual([]);
         const decl = a.sourceModel!.elements.find((x) => x.kind === 'rule')!;
-        const step = decl.body.k === 'binary' ? decl.body.right : decl.body;
+        const clause = decl.clauses[0]!;
+        if (clause.form === 'allow') throw new Error('Expected a never clause');
+        const step = clause.body.k === 'binary' ? clause.body.right : clause.body;
         expect(step.k).toBe('ruleState');
         const invoice = decl.participants[1]!.aggregate.target!;
         if (step.k !== 'ruleState') throw new Error('Expected a state atom');
@@ -308,9 +314,85 @@ describe('M043 state grid', () => {
             expect.arrayContaining([{ before: { kind: 'Standard', state: 'Paid' } }, { before: { kind: 'Preview', state: 'Voided' } }, {}]),
         );
         expect(positionsOf(invoice, true)).not.toContainEqual({ before: { kind: 'Preview', state: 'Paid' } });
-        expect(evaluate(rule.body, new Map([['i', { before: { kind: 'Standard', state: 'Paid' } }]]))).toBe(false);
-        expect(evaluate(rule.body, new Map([['i', { before: { kind: 'Preview', state: 'Voided' } }]]))).toBeUndefined();
+        const clause = rule.clauses[0]!;
+        if (clause.form === 'allow') throw new Error('Expected a never clause');
+        expect(evaluate(clause.body, new Map([['i', { before: { kind: 'Standard', state: 'Paid' } }]]))).toBe(false);
+        expect(evaluate(clause.body, new Map([['i', { before: { kind: 'Preview', state: 'Voided' } }]]))).toBeUndefined();
         const mixed = await inspect(wrap('never (i is Preview | Paid)'), kindModel);
         expect(codes(mixed)).toContainEqual(['M042', 'error']);
+    });
+});
+
+describe('allow and reaction commands', () => {
+    const allow = 'allow o.cancel while i is Paid';
+    const settled = 'settled (!(o is Cancelled) || i is Voided)';
+
+    test('builds both clauses, gives them separate readings and formats each on its own line', async () => {
+        const source = wrap(`${allow} ${settled}`);
+        const result = await inspect(source);
+        expect(codes(result)).toEqual([]);
+        const rule = result.model!.elements.find((item) => item.kind === 'rule')!;
+        expect(rule.rule.clauses.map(({ form }) => form)).toEqual(['allow', 'settled']);
+        expect(ruleReading(rule.rule)).toBe('allow: cancel is accepted while 請求書 is 支払済み\nonce settled: not (注文 is 取消済み) or 請求書 is 無効');
+        expect(formatDomain(source)).toContain(`\n    ${allow}\n    ${settled}\n`);
+        const declaration = result.sourceModel!.elements.find((item) => item.kind === 'rule')!;
+        expect(declaration.clauses[0]).toMatchObject({ form: 'allow', participant: 'o', command: { target: { id: 'Ordering.PurchaseOrder:cancel' } } });
+        expect(semanticIROf(result).expressions.map(({ root }) => root)).toEqual(expect.arrayContaining(['Billing.R#allow', 'Billing.R#settled']));
+    });
+
+    test.each([
+        ['unknown participant', 'allow x.cancel while i is Paid', 'must name a rule participant'],
+        ['command on another participant', 'allow o.pay while i is Paid', "must name a command of 'PurchaseOrder'"],
+        ['create command', 'allow i.issue while o is Placed', "cannot name create command 'issue' because it has no source state"],
+        ['state entry in a guard', 'allow o.cancel while i becomes Paid', 'cannot contain a step atom'],
+        ['field change in a guard', 'allow o.cancel while i.order changes', 'cannot contain a step atom'],
+        ['only mover state', 'allow o.cancel while o is Placed', 'must read a participant other than the mover'],
+        ['only mover field', 'allow o.cancel while o.invoiceWaived', 'must read a participant other than the mover'],
+        ['constant guard', 'allow o.cancel while (i is Paid || !(i is Paid))', 'always true'],
+        ['empty clauses', '', 'Write one never, settled, or allow clause'],
+        ['allow precedes never', `${allow}\nnever (i is Paid)`, 'Write one never, settled, or allow clause'],
+        ['allow follows settled', `${settled}\n${allow}`, 'Write one never, settled, or allow clause'],
+        ['duplicate allow', `${allow}\n${allow}`, 'Write one never, settled, or allow clause'],
+        ['three clauses', `${allow}\n${settled}\n${settled}`, 'Write one never, settled, or allow clause'],
+    ])('M045 rejects %s', async (_case, body, detail) => {
+        const result = await inspect(wrap(body));
+        expect(codes(result)).toEqual([['M045', 'error']]);
+        expect(result.diagnostics[0]?.message).toContain(detail);
+    });
+
+    test('accepts contextual names and checks that reaction commands have a policy', async () => {
+        const base = core
+            .replace(
+                'command pay() Issued -> Paid',
+                `allow: Bool
+    while: Bool
+    reaction: Bool
+    command while() Issued -> Paid
+    reaction command pay() Issued -> Paid`,
+            )
+            .replace(
+                'create command issue(id: InvoiceId, order: Ordering.OrderId) -> Issued changes id = id, order = order',
+                'reaction create command issue(id: InvoiceId, order: Ordering.OrderId) -> Issued changes id = id, order = order, reaction = false, allow = false, while = false',
+            )
+            .replace('command void', 'reaction command void');
+        const result = await inspect(wrap('allow i.while while o.invoiceWaived'), base);
+        expect(codes(result)).toEqual([
+            ['M048', 'error'],
+            ['M048', 'error'],
+        ]);
+        expect(result.diagnostics.map(({ message }) => message)).toEqual([
+            "Reaction command 'Invoice.issue' must be targeted by a policy.",
+            "Reaction command 'Invoice.pay' must be targeted by a policy.",
+        ]);
+        const aggregate = result.model!.elements.find((item) => item.kind === 'aggregate' && item.name === 'Invoice');
+        if (aggregate?.kind !== 'aggregate') throw new Error('Expected Invoice');
+        expect(aggregate.fields.map(({ name }) => name)).toEqual(expect.arrayContaining(['reaction', 'allow', 'while']));
+        expect(aggregate.commands.map(({ name, reaction, factory }) => ({ name, reaction, factory }))).toEqual(
+            expect.arrayContaining([
+                { name: 'void', reaction: true, factory: false },
+                { name: 'issue', reaction: true, factory: true },
+                { name: 'while', reaction: false, factory: false },
+            ]),
+        );
     });
 });

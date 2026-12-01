@@ -13,6 +13,7 @@ import type {
 } from '@domaintrail/modeling';
 import {
     exprModelIndex,
+    ruleClauseId,
     fieldBounds,
     applicableOutcomes,
     BINARY_OP_TEXT,
@@ -62,7 +63,7 @@ import {
     ruleDescriptorName,
 } from './naming.js';
 import { emittedModule, type ModuleChunk } from './export-metadata.js';
-import type { ruleGeneration } from './rules.js';
+import { generatedClause, type ruleGeneration } from './rules.js';
 import type { PolicyMode, GeneratedFile } from './typescript.js';
 // the version of domaintrail, which the generated tests state (outside the package: the root package is domaintrail)
 import { version as VERSION } from '../../../../package.json' with { type: 'json' };
@@ -235,14 +236,18 @@ export function generateTests(
 
 /** Builds the context-specific adapter interface and wires the rule descriptors to the shared runner. */
 function ruleScenarios(model: DomainModel, ctx: string, items: ReturnType<typeof ruleGeneration>['items'], policies: TestsOptions['policies']): string[] {
-    const rules = elementsIn(model, ctx).filter((element) => element.kind === 'rule');
+    const rules = elementsIn(model, ctx).flatMap((element) => {
+        if (element.kind !== 'rule') return [];
+        const clause = generatedClause(element);
+        return clause ? [{ element, clause }] : [];
+    });
     if (!rules.length) return [];
-    const descriptors = rules.map((rule) => `${ctx}.${ruleDescriptorName(rule)}`);
+    const descriptors = rules.map(({ element }) => `${ctx}.${ruleDescriptorName(element)}`);
     const commands = new Set<string>();
-    const aggregates = new Set(rules.flatMap(({ rule }) => rule.participants.map(({ aggregate }) => String(aggregate))));
+    const aggregates = new Set(rules.flatMap(({ element }) => element.rule.participants.map(({ aggregate }) => String(aggregate))));
     const scenarioPolicies = new Set<string>();
-    for (const rule of rules) {
-        for (const item of items.get(rule.id) ?? []) {
+    for (const { element, clause } of rules) {
+        for (const item of items.get(ruleClauseId(element.id, clause.form)) ?? []) {
             for (const { command } of [item.first, item.second]) {
                 commands.add(command);
             }

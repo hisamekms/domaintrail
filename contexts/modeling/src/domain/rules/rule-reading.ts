@@ -1,11 +1,11 @@
 import { fieldLabel } from '../labels.js';
-import { commonFields, includedFields, kindsOf, statesOf, type Expr, type RuleDecl, type SourceModel } from '../source-model.js';
+import { commonFields, includedFields, kindsOf, statesOf, type Expr, type RuleClause, type RuleDecl, type SourceModel } from '../source-model.js';
 
 function termsOf(expr: Expr, op: 'and' | 'or'): Expr[] {
     return expr.k === 'binary' && expr.op === op ? [...termsOf(expr.left, op), ...termsOf(expr.right, op)] : [expr];
 }
 
-export function ruleReading(rule: RuleDecl, model: SourceModel): string {
+export function clauseReading(rule: RuleDecl, clause: RuleClause, model: SourceModel): string {
     const aggregates = new Map(rule.participants.map((p) => [p.name, p.aggregate.target]));
     const root = rule.participants[0];
     const displayName = (alias: string) => {
@@ -57,9 +57,13 @@ export function ruleReading(rule: RuleDecl, model: SourceModel): string {
                 return expr.text;
         }
     };
-    if (rule.form === 'settled') return `once settled: ${describe(rule.body)}`;
+    if (clause.form === 'allow') {
+        const command = clause.command.target?.label?.trim() || clause.command.text;
+        return `${command} is accepted while ${describe(clause.guard)}`;
+    }
+    if (clause.form === 'settled') return `once settled: ${describe(clause.body)}`;
 
-    const terms = termsOf(rule.body, 'and');
+    const terms = termsOf(clause.body, 'and');
     const step = terms.find((expr) => expr.k === 'ruleChange' || (expr.k === 'ruleState' && expr.operator === 'becomes'));
     if (step?.k === 'ruleChange' || step?.k === 'ruleState') {
         const action =
@@ -75,5 +79,5 @@ export function ruleReading(rule: RuleDecl, model: SourceModel): string {
     if (terms.length > 1 && terms.every((e): e is Extract<Expr, { k: 'ruleState' }> => e.k === 'ruleState' && e.operator === 'is')) {
         return `${terms.map((term) => describe(term)).join(' and ')} cannot coexist for the same ${rootName}`;
     }
-    return `cannot hold for the same ${rootName}: ${describe(rule.body)}`;
+    return `cannot hold for the same ${rootName}: ${describe(clause.body)}`;
 }

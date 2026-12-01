@@ -182,6 +182,7 @@ export interface CommandDecl extends Declared {
     /** Stable ID (`Sales.Order:confirm`). */
     id: string;
     factory: boolean;
+    reaction: boolean;
     params: ParamDecl[];
     transitions: TransitionDecl[];
     /** The site of each transition as a property of the command (`transitions`, index i). */
@@ -312,11 +313,14 @@ export interface RuleParticipantDecl extends Declared {
     optional: boolean;
 }
 
+export type RuleClause =
+    | { form: 'never' | 'settled'; body: Expr; at: Site }
+    | { form: 'allow'; participant: string; command: Ref<CommandDecl>; guard: Expr; at: Site };
+
 export interface RuleDecl extends ElementBase {
     kind: 'rule';
-    form: 'never' | 'settled';
     participants: RuleParticipantDecl[];
-    body: Expr;
+    clauses: RuleClause[];
 }
 
 export type ElementDecl =

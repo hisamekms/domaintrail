@@ -326,3 +326,8 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   every target that has it (before, a value of another type passed when not every target had `x`), and must have one
   target that has `x`; a field of the source of another type in the target is new there and must be listed;
   `before` / `after` cannot name a lambda parameter or a `match` binding in `changes` and `ensures`.
+
+- State conditional acceptance with `allow p.command while G`, alone or followed by `settled` in the same rule.
+  Rule readings show both clauses and M045 checks the allowed forms and guards. Mark a policy-only command with
+  `reaction command` or `reaction create command`. M048 checks that a policy targets it. The resolved model
+  exposes each rule's clauses and each command's reaction marker.

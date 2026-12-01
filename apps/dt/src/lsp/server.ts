@@ -381,7 +381,7 @@ function kindOf(node: AstNode): string | undefined {
     if (ast.isEntity(node)) return 'entity';
     if (ast.isAggregate(node)) return 'aggregate';
     if (ast.isState(node)) return 'state';
-    if (ast.isCommand(node)) return node.factory ? 'create command' : 'command';
+    if (ast.isCommand(node)) return `${node.reaction ? 'reaction ' : ''}${node.factory ? 'create ' : ''}command`;
     if (ast.isEventDecl(node)) return node.persistent ? 'persistent event' : 'event';
     if (ast.isErrorDecl(node)) return 'error';
     if (ast.isPolicy(node)) return 'policy';
@@ -450,7 +450,7 @@ class DomainHoverProvider extends AstNodeHoverProvider {
             );
         }
         if (ast.isRequirement(node)) lines.push(`\`\`\`dt\n${node.expr ? `{ ${cstText(node.expr)} } ` : ''}else ${node.error?.$refText ?? ''}\n\`\`\``);
-        if (ast.isRuleDecl(node)) lines.push(`\`\`\`dt\nfor ${node.participants.map(cstText).join(', ')}\n${node.form} ${cstText(node.body)}\n\`\`\``);
+        if (ast.isRuleDecl(node)) lines.push(`\`\`\`dt\nfor ${node.participants.map(cstText).join(', ')}\n${node.clauses.map(cstText).join('\n')}\n\`\`\``);
         if (ast.isPolicy(node)) {
             lines.push(
                 `\`\`\`dt\nwhen ${node.event.$refText} -> ${node.aggregate.$refText}.${node.command.$refText}${node.binding ? ` ${cstText(node.binding)}` : ''}\n\`\`\``,
@@ -458,7 +458,11 @@ class DomainHoverProvider extends AstNodeHoverProvider {
             lines.push('After the event, the command is run — eventually, by any mechanism.');
         }
         const policies = ast.isCommand(node) || ast.isEventDecl(node) ? this.policiesOf(node) : [];
-        if (policies.length) {
+        if (ast.isCommand(node) && node.reaction && policies.length) {
+            lines.push(
+                `${node.label || node.name} runs only as the reaction of ${policies.map((p) => `\`${p.$container.name}.${p.name}\``).join(', ')}; nobody starts it directly.`,
+            );
+        } else if (policies.length) {
             const what = ast.isCommand(node) ? 'Run by' : 'Reacted to by';
             lines.push(
                 `${what} ${policies.map((p) => `policy \`${p.$container.name}.${p.name}\`${ast.isCommand(node) ? ` (when ${p.event.$refText})` : ` (-> ${p.aggregate.$refText}.${p.command.$refText})`}`).join(', ')}`,

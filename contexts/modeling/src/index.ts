@@ -79,7 +79,9 @@ export {
     type PolicyModel,
     type RuleModel,
     type RuleParticipantModel,
+    ruleReading,
     type RuleForm,
+    type RuleClauseModel,
     type PolicyBindingModel,
     type PolicyBindingStatus,
     type PolicyRouteModel,
@@ -108,7 +110,7 @@ export {
     type DependencyKind,
 } from './domain/dependencies.js';
 export { commandsWithOutcome, fieldSetUsers, fieldUseText, fieldUses, identityOf, type FieldUse, type Named } from './domain/usages.js';
-export { commandId, contextName, elementId, idOfName, nameOfId, qualifiedName, stateId } from './domain/ids.js';
+export { commandId, contextName, elementId, idOfName, nameOfId, qualifiedName, ruleClauseId, stateId } from './domain/ids.js';
 export {
     changeId,
     ensuresId,
@@ -137,6 +139,8 @@ export type {
     AggregateDecl,
     AggregateMember,
     CommandDecl,
+    RuleClause,
+    RuleDecl,
     ContextFragment,
     DataMember,
     Declared,

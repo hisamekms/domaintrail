@@ -115,7 +115,7 @@ ReferenceField:
 // state-specific fields it would otherwise carry over. Without it, a command changes no common field. Field names,
 // checked by M021.
 Command:
-    (factory?='create')? 'command' name=FeatureName '(' (params+=Parameter (',' params+=Parameter)*)? ')' label=STRING?
+    (reaction?='reaction')? (factory?='create')? 'command' name=FeatureName '(' (params+=Parameter (',' params+=Parameter)*)? ')' label=STRING?
     ('{' (requirements+=Requirement | outcomes+=Outcome)* ('errors' errors+=[ErrorDecl:QualifiedName] (',' errors+=[ErrorDecl:QualifiedName])*)? '}'
     |
     (transitions+=Transition (','? transitions+=Transition)*)?
@@ -187,10 +187,19 @@ Policy:
 PolicyBinding:
     'by' (application?='application' | targetField=[BindingField:BindingName] ('=' eventField=[EventRoleField:FeatureName])? (all?='all')?);
 
-// A missing label is parsed so the rule checker can give M041.
+// Parse missing labels and invalid clause sequences so the checker can report M041 and M045.
 RuleDecl:
     'rule' name=Identifier label=STRING? '{' 'for' participants+=RuleParticipant (',' participants+=RuleParticipant)*
-    ';'? form=('never' | 'settled') body=Expression '}';
+    ';'? clauses+=RuleClause* '}';
+
+RuleClause:
+    StateRuleClause | AllowClause;
+
+StateRuleClause:
+    form=('never' | 'settled') body=Expression;
+
+AllowClause:
+    'allow' participant=[RuleParticipant:Identifier] '.' command=[Command:FeatureName] 'while' guard=Expression;
 
 RuleParticipant:
     name=Identifier ':' aggregate=[Aggregate:QualifiedName] optional?='?'? ('by' join=[ReferenceField:FeatureName])?;
@@ -312,7 +321,7 @@ FeatureName returns string:
     BindingName | 'application';
 
 BindingName returns string:
-    ID | 'rule' | 'never' | 'settled' | 'is' | 'becomes' | 'from' | 'emitter' | 'id' | 'value' | 'by' | 'persistent' | 'fields' | 'with' | 'requires' | 'else' | 'when' | 'changes' | 'verified' | 'of' | 'for' | 'policy'
+    ID | 'rule' | 'never' | 'settled' | 'allow' | 'while' | 'reaction' | 'is' | 'becomes' | 'from' | 'emitter' | 'id' | 'value' | 'by' | 'persistent' | 'fields' | 'with' | 'requires' | 'else' | 'when' | 'changes' | 'verified' | 'of' | 'for' | 'policy'
     | 'context' | 'shared' | 'terms' | 'primitive' | 'enum' | 'union' | 'entity' | 'aggregate' | 'state' | 'owns' | 'references' | 'create'
     | 'command' | 'emits' | 'errors' | 'event' | 'error' | 'invariant'
     | 'readonly' | 'initial' | 'kind' | 'on' | 'outcome' | 'select'
@@ -329,7 +338,7 @@ QualifiedName returns string:
 
 // Contextual keywords added for correlation are identifiers outside their clauses.
 Identifier returns string:
-    ID | 'from' | 'emitter' | 'application' | 'rule' | 'never' | 'settled' | 'is' | 'becomes';
+    ID | 'from' | 'emitter' | 'application' | 'rule' | 'never' | 'settled' | 'allow' | 'while' | 'reaction' | 'is' | 'becomes';
 
 hidden terminal WS: /\s+/;
 terminal DECIMAL returns string: /\d+\.\d+/;

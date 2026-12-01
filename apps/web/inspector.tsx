@@ -1,6 +1,7 @@
 import { Eye, Undo2 } from 'lucide-react';
 import { createContext, useContext, type ReactNode } from 'react';
 import {
+    ruleReading,
     type CommandModel,
     commandsOf,
     contextDependencies,
@@ -439,7 +440,7 @@ function Body(props: InspectorProps & { r: Resolved; tab: InspectorTab }) {
         );
     }
 
-    if (el.kind === 'rule') return <p>{el.rule.reading}</p>;
+    if (el.kind === 'rule') return <p style={{ whiteSpace: 'pre-line' }}>{ruleReading(el.rule)}</p>;
 
     // structure
     return (

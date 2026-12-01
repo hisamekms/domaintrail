@@ -281,7 +281,7 @@ class Layout {
         else if (ast.isRuleDecl(node)) {
             this.block(node, [], indent);
             this.set(this.keywords(node, 'for')[0], 'line', inner);
-            this.set(this.keywords(node, node.form)[0], 'line', inner);
+            for (const clause of node.clauses) this.set(this.first(clause), 'line', inner);
             for (const participant of node.participants.slice(1)) {
                 const first = this.first(participant);
                 if (!this.fits(inner, this.keywords(node, 'for')[0], this.last(participant))) this.set(first, 'line', inner + INDENT);

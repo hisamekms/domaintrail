@@ -39,15 +39,16 @@ context Billing {
         (qualified_name
           (identifier))
         (identifier))
-      (parenthesized_expression
-        (binary_expression
-          (rule_state_atom
-            (identifier)
-            (identifier))
-          (rule_state_atom
-            (identifier)
-            (identifier)
-            (identifier)))))
+      (never_clause
+        (parenthesized_expression
+          (binary_expression
+            (rule_state_atom
+              (identifier)
+              (identifier))
+            (rule_state_atom
+              (identifier)
+              (identifier)
+              (identifier))))))
     (rule_declaration
       (identifier)
       (string)
@@ -61,14 +62,15 @@ context Billing {
         (qualified_name
           (identifier))
         (identifier))
-      (parenthesized_expression
-        (binary_expression
-          (member_expression
-            (identifier)
-            (identifier))
-          (rule_state_atom
-            (identifier)
-            (identifier)))))
+      (never_clause
+        (parenthesized_expression
+          (binary_expression
+            (member_expression
+              (identifier)
+              (identifier))
+            (rule_state_atom
+              (identifier)
+              (identifier))))))
     (rule_declaration
       (identifier)
       (string)
@@ -82,14 +84,15 @@ context Billing {
         (qualified_name
           (identifier))
         (identifier))
-      (parenthesized_expression
-        (binary_expression
-          (rule_state_atom
-            (identifier)
-            (identifier))
-          (rule_change_atom
-            (identifier)
-            (identifier)))))
+      (never_clause
+        (parenthesized_expression
+          (binary_expression
+            (rule_state_atom
+              (identifier)
+              (identifier))
+            (rule_change_atom
+              (identifier)
+              (identifier))))))
     (rule_declaration
       (identifier)
       (string)
@@ -103,13 +106,111 @@ context Billing {
         (qualified_name
           (identifier))
         (identifier))
-      (parenthesized_expression
-        (binary_expression
-          (not_expression
-            (parenthesized_expression
-              (rule_state_atom
+      (settled_clause
+        (parenthesized_expression
+          (binary_expression
+            (not_expression
+              (parenthesized_expression
+                (rule_state_atom
+                  (identifier)
+                  (identifier))))
+            (rule_state_atom
+              (identifier)
+              (identifier))))))))
+
+==================
+Allow clauses and contextual keywords
+==================
+
+context Billing {
+  aggregate Order {
+    allow: Bool
+    while: Bool
+    reaction: Bool
+    command while()
+    reaction command notify()
+    reaction create command open()
+  }
+  rule AllowWhile "Accept while paid" {
+    for o: Order, i: Invoice by order
+    allow o.while while i is Paid
+  }
+  rule AllowAndSettle "Accept and refund" {
+    for o: Order, i: Invoice by order
+    allow o.notify while i is Paid
+    settled (i is Refunded || !o.allow)
+  }
+}
+
+---
+
+(source_file
+  (context
+    (identifier)
+    (aggregate_declaration
+      (identifier)
+      (aggregate_body
+        (field
+          (identifier)
+          (primitive_type))
+        (field
+          (identifier)
+          (primitive_type))
+        (field
+          (identifier)
+          (primitive_type))
+        (command
+          (identifier)
+          (parameters))
+        (command
+          (identifier)
+          (parameters))
+        (command
+          (identifier)
+          (parameters))))
+    (rule_declaration
+      (identifier)
+      (string)
+      (rule_participant
+        (identifier)
+        (qualified_name
+          (identifier)))
+      (rule_participant
+        (identifier)
+        (qualified_name
+          (identifier))
+        (identifier))
+      (allow_clause
+        (identifier)
+        (identifier)
+        (rule_state_atom
+          (identifier)
+          (identifier))))
+    (rule_declaration
+      (identifier)
+      (string)
+      (rule_participant
+        (identifier)
+        (qualified_name
+          (identifier)))
+      (rule_participant
+        (identifier)
+        (qualified_name
+          (identifier))
+        (identifier))
+      (allow_clause
+        (identifier)
+        (identifier)
+        (rule_state_atom
+          (identifier)
+          (identifier)))
+      (settled_clause
+        (parenthesized_expression
+          (binary_expression
+            (rule_state_atom
+              (identifier)
+              (identifier))
+            (not_expression
+              (member_expression
                 (identifier)
-                (identifier))))
-          (rule_state_atom
-            (identifier)
-            (identifier)))))))
+                (identifier)))))))))

@@ -33,6 +33,7 @@ import {
     outcomeFields,
     outcomesOfCommand,
     ownFields,
+    ruleClauseId,
     validStatesFor,
 } from '@domaintrail/modeling';
 import {
@@ -52,7 +53,7 @@ import {
 } from './checks.js';
 import { emittedModule, type GeneratedExport } from './export-metadata.js';
 import { correlationLookups, factoryParameterNames } from './correlations.js';
-import { emitRule, ruleGeneration, ruleTagGuard, usesRuleTags } from './rules.js';
+import { emitRule, generatedClause, ruleGeneration, ruleTagGuard, usesRuleTags } from './rules.js';
 import { generateTests, type TestsOptions } from './tests.js';
 import {
     AGGREGATE_TYPE,
@@ -1037,7 +1038,7 @@ class ContextEmitter {
     }
 
     private ruleLines(command: CommandModel): string[] {
-        return [...(this.rules.commands.get(command.id) ?? [])].map(({ id, rule }) => `Rule ${id} (stated, not tested): ${rule.reading}.`);
+        return [...(this.rules.commands.get(command.id) ?? [])].map(([{ id }, clause]) => `Rule ${id} (stated, not tested): ${clause.reading}.`);
     }
 
     /** Lines of generated checks, after a blank line (nothing when there are none). */
@@ -1049,7 +1050,8 @@ class ContextEmitter {
 
     emit(): ReturnType<typeof emittedModule> & { ruleData: string[] } {
         const elements = elementsIn(this.model, this.ctx);
-        if (elements.some((element) => element.kind === 'rule' && usesRuleTags(element.rule.body))) this.push(ruleTagGuard);
+        if (elements.some((element) => element.kind === 'rule' && element.rule.clauses.some((clause) => clause.form !== 'allow' && usesRuleTags(clause.body))))
+            this.push(ruleTagGuard);
         for (const el of elements)
             this.withElement(el.id, () => {
                 switch (el.kind) {
@@ -1101,7 +1103,9 @@ class ContextEmitter {
                         this.policy(el);
                         break;
                     case 'rule': {
-                        const { lines, data } = emitRule(this.checkEnv, el, this.rules.items.get(el.id));
+                        const clause = generatedClause(el);
+                        if (!clause) return;
+                        const { lines, data } = emitRule(this.checkEnv, el, clause, this.rules.items.get(ruleClauseId(el.id, clause.form)));
                         this.push(lines);
                         this.ruleData.push(data);
                         break;

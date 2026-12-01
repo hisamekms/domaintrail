@@ -32,6 +32,7 @@ import {
     shorthandOutcomeId,
     parameterId,
     requirementId,
+    ruleClauseId,
     stateId,
     variantId,
 } from './ids.js';
@@ -497,7 +498,8 @@ const expressionRoots = (model: SourceModel): { expr: Expr; id: string }[] => {
         for (const item of items) if (item.kind === 'invariant' && item.expr) roots.push({ expr: item.expr, id: invariantId(ownerId, item.name) });
     };
     for (const el of model.elements) {
-        if (el.kind === 'rule') roots.push({ id: el.id, expr: el.body });
+        if (el.kind === 'rule')
+            for (const clause of el.clauses) roots.push({ id: ruleClauseId(el.id, clause.form), expr: clause.form === 'allow' ? clause.guard : clause.body });
         if (el.kind === 'id' || el.kind === 'primitive') {
             for (const inv of el.invariants) if (inv.expr) roots.push({ expr: inv.expr, id: invariantId(el.id, inv.name) });
             if (el.constraint) roots.push({ expr: el.constraint, id: invariantId(el.id, 'valid') });
@@ -862,7 +864,7 @@ export function exprModelIndex(ir: SemanticIR, model: DomainModel): Map<ExprMode
             if (item.ensures) roots.push({ id: ensuresId(outcomeId(owner, item.name)), expr: item.ensures.expr });
         });
     for (const element of model.elements) {
-        if (element.kind === 'rule') roots.push({ id: element.id, expr: element.rule.body });
+        if (element.kind === 'rule') for (const clause of element.rule.clauses) roots.push({ id: ruleClauseId(element.id, clause.form), expr: clause.body });
         if ('invariants' in element) invariants(element.id, element.invariants);
         if (element.kind === 'union') for (const variant of element.variants) invariants(variantId(element.id, variant.name), variant.invariants);
         if (element.kind !== 'aggregate') continue;

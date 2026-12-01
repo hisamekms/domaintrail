@@ -197,7 +197,7 @@ context Modeling {
     }
   }
 
-  enum RuleForm { never settled }
+  enum RuleForm { never settled allow }
 
   value RuleParticipantModel {
     name: String
@@ -207,12 +207,19 @@ context Modeling {
     unique: Bool
   }
 
-  value RuleModel {
+  value RuleClauseModel {
     form: RuleForm
-    participants: RuleParticipantModel[0..*]
+    /// The condition of a never or settled clause, or the guard of an allow clause.
     body: ExprModel
     source: String
     reading: String
+    participant: String?
+    command: String?
+  }
+
+  value RuleModel {
+    participants: RuleParticipantModel[0..*]
+    clauses: RuleClauseModel[0..*]
   }
 
   /// A value of an enum, with its Japanese name.
@@ -411,6 +418,8 @@ context Modeling {
     name: String
     /// `create command`: it makes a new aggregate.
     factory: Bool
+    /// `reaction command`: delivery by a policy is its only entry point.
+    reaction: Bool
     params: FieldModel[0..*]
     /// State transitions; a factory has one without source states, an aggregate without states none.
     transitions: TransitionModel[0..*]

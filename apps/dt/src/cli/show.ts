@@ -1,4 +1,5 @@
 import {
+    ruleReading,
     type AggregateModel,
     type CommandModel,
     commandsOf,
@@ -468,9 +469,14 @@ function commandLines(model: DomainModel, agg: AggregateModel, c: CommandModel, 
     const i2 = `${indent}  `;
     const lines = [
         ...docLines(c.doc, indent),
-        `${indent}${c.factory ? 'create ' : ''}command ${signature(c, ctx)}${quoted(c.label)}${c.kind ? ` (kind ${c.kind})` : ''}${at(c.location)}`,
+        `${indent}${c.reaction ? 'reaction ' : ''}${c.factory ? 'create ' : ''}command ${signature(c, ctx)}${quoted(c.label)}${c.kind ? ` (kind ${c.kind})` : ''}${at(c.location)}`,
     ];
-    for (const p of policiesRunning(model, agg.id, c.name))
+    const policies = policiesRunning(model, agg.id, c.name);
+    if (c.reaction && policies.length)
+        lines.push(
+            `${i2}// ${c.label || c.name} runs only as the reaction of ${policies.map((p) => nameFrom(ctx, p.id)).join(', ')}; nobody starts it directly.`,
+        );
+    for (const p of policies)
         lines.push(`${i2}// triggered by policy ${nameFrom(ctx, p.id)}${quoted(p.label)} when ${nameFrom(ctx, p.policy.event)}`.trimEnd());
     for (const t of c.transitions) lines.push(`${i2}${[t.from.join(' | '), '->', t.to.join(' | ')].filter(Boolean).join(' ')}`);
     for (const r of c.requires) {
@@ -582,7 +588,9 @@ function policyText(model: DomainModel, el: PolicyElement, bindingHint?: string)
         ...(c.factory || !id ? [] : [`${aggregateParamName(agg)}: ${typeText(id, ctx)}`]),
         ...c.params.map((f) => `${f.name}: ${typeText(f, ctx)}${f.multiplicity}`),
     ];
-    lines.push(`  ${c.factory ? 'create ' : ''}command ${nameFrom(ctx, agg.id)}.${signature(c, ctx)}${quoted(c.label)}${at(c.location)}`);
+    lines.push(
+        `  ${c.reaction ? 'reaction ' : ''}${c.factory ? 'create ' : ''}command ${nameFrom(ctx, agg.id)}.${signature(c, ctx)}${quoted(c.label)}${at(c.location)}`,
+    );
     lines.push(`  input { ${input.join(', ')} }  // what the application needs to run it, eventually (any mechanism)`);
     return lines;
 }
@@ -590,7 +598,8 @@ function policyText(model: DomainModel, el: PolicyElement, bindingHint?: string)
 function elementText(model: DomainModel, el: ElementModel, bindingHint?: string): string[] {
     if (el.kind === 'policy') return policyText(model, el, bindingHint);
     if (el.kind === 'rule') {
-        const { participants, form, source, reading } = el.rule;
+        const { participants, clauses } = el.rule;
+        const reading = ruleReading(el.rule).replaceAll('\n', '\n           ');
         const bindings = participants.map(
             (p) => `${p.name}: ${nameFrom(el.context, p.aggregate)}${p.optional ? '?' : ''}${p.reference ? ` by ${p.reference}` : ''}`,
         );
@@ -599,7 +608,7 @@ function elementText(model: DomainModel, el: ElementModel, bindingHint?: string)
             `rule ${el.id}${quoted(el.label)}${at(el.location)}`,
             `  Reading: ${reading}`,
             `  for ${bindings.join(', ')}`,
-            `  ${form} ${source}`,
+            ...clauses.map(({ form, source }) => `  ${form} ${source}`),
         ];
     }
     const ctx = el.context;

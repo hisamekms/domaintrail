@@ -44,6 +44,9 @@ const KEYWORDS = new Set([
     'rule',
     'never',
     'settled',
+    'allow',
+    'while',
+    'reaction',
     'is',
     'becomes',
     'in',
@@ -84,7 +87,8 @@ export function highlight(source: string): Token[][] {
             const isFieldName = /^\s*:/.test(source.slice(end, end + 16));
             // after `.` any word is a value or member name (`Op.and`, `Kind.String`, `-> Order.create`)
             const isMember = /\.\s*$/.test(source.slice(Math.max(0, m.index - 16), m.index));
-            if (isMember && (KEYWORDS.has(word) || PRIMITIVES.has(word))) push('name', text);
+            const isCommandName = /^\s*\(/.test(source.slice(end, end + 16)) && /\bcommand\s*$/.test(source.slice(Math.max(0, m.index - 16), m.index));
+            if ((isMember || isCommandName) && (KEYWORDS.has(word) || PRIMITIVES.has(word))) push('name', text);
             else push(KEYWORDS.has(word) && !isFieldName ? 'keyword' : PRIMITIVES.has(word) ? 'primitive' : /^[A-Z]/.test(word) ? 'type' : 'name', text);
         } else push('plain', text);
     }
