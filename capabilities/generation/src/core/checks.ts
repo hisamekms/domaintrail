@@ -62,6 +62,7 @@ import {
     ensuresName,
     paramsArgName,
     paramsTypeName,
+    proposedFieldName,
 } from './naming.js';
 
 /**
@@ -1108,6 +1109,16 @@ function ensuresBranches(agg: AggregateModel, c: CommandModel): EnsuresBranch[] 
     );
 }
 
+function proposedFields(agg: AggregateModel, command: CommandModel) {
+    return ensuresBranches(agg, command).flatMap((branch) => {
+        const { from, to, kind, outcome } = branch;
+        const { set, carried } = outcomeFields(agg, command, from, to, outcome, kind);
+        return outcome.assignments.filter(({ field }) => [...set, ...carried].some(({ name }) => name === field)).map((assignment) => ({ branch, assignment }));
+    });
+}
+
+export const hasProposedFields = (agg: AggregateModel, command: CommandModel): boolean => proposedFields(agg, command).length > 0;
+
 /** Whether `ensures` below emits a check for this command. Keep test generation tied to the emitter's branches. */
 export function hasEnsuresCheck(model: DomainModel, agg: AggregateModel, c: CommandModel): boolean {
     return ensuresBranches(agg, c).some((branch) => {
@@ -1231,6 +1242,15 @@ function subjectType(agg: AggregateModel, c: CommandModel): string {
     return c.kind ? kindTypeName(agg, c.kind) : agg.name;
 }
 
+function requirementFailure(key: string, violated: string, targeted: boolean): string {
+    const condition = targeted ? `(!$onlyRequirements || $onlyRequirements.includes('${key}')) && (${violated})` : violated;
+    return `if (${condition}) return '${key}';`;
+}
+
+function requirementParams(signature: string, targeted: boolean, selection = '$onlyRequirements?: readonly string[]'): string {
+    return targeted ? [signature, selection].filter(Boolean).join(', ') : signature;
+}
+
 type AggregateCheckBlock = { lines: string[]; state?: string };
 
 class AggregateCheckBlocks {
@@ -1258,6 +1278,28 @@ export class CheckWriter {
 
     constructor(private readonly env: CheckEnv) {
         this.compiler = new ExprCompiler(env);
+    }
+
+    /** Evaluates a single declared change when a scenario rule reads the proposed field. */
+    proposedFields(agg: AggregateModel, command: CommandModel): string[] {
+        const fields = proposedFields(agg, command);
+        if (!fields.length) return [];
+        const body = fields.map(({ branch: { key, from, to, kind }, assignment }) => {
+            const beforeType = from && kind ? pairTypeName(agg, kind, from) : from ? stateTypeName(agg, from) : kind ? kindTypeName(agg, kind) : agg.name;
+            const scope: Scope = new Map(command.params.map(({ name }) => [name, { js: `($input as ${paramsTypeName(agg, command)}).${name}` }]));
+            const tags = { ...(from && { from }), ...(to && { to }), ...(kind && { kind }) };
+            if (!command.factory) scope.set('before', aggregateBinding(`($pre as ${beforeType})`, agg, [tags]));
+            const value = this.compiler.compileIn(assignment.expr, scope, ['$pre', '$input']).js;
+            return `    if ($outcome === ${quote(key)} && $field === ${quote(assignment.field)} && $state === ${from ? quote(from) : 'undefined'} && $kind === ${kind ? quote(kind) : 'undefined'}) return ${value};`;
+        });
+        const text = body.join('\n');
+        const name = proposedFieldName(commandStem(agg, command));
+        return [
+            `export function ${name}($outcome: string, $field: string, $state: string | undefined, $kind: string | undefined, ${text.includes('$pre') ? '$pre' : '_pre'}: unknown, ${text.includes('$input') ? '$input' : '_input'}: unknown): unknown {`,
+            ...body,
+            "    throw new Error('No declared value for the proposed field');",
+            '}',
+        ];
     }
 
     /** Predicate values for every named outcome; external choices have mandatory typed slots. */
@@ -1324,7 +1366,7 @@ export class CheckWriter {
     }
 
     /** Common requirements followed by those of the `on` case of the aggregate's kind. */
-    namedRequirements(agg: AggregateModel, c: CommandModel): string[] {
+    namedRequirements(agg: AggregateModel, c: CommandModel, scenarioChecks = false): string[] {
         const cases = agg.kinds.flatMap((k) => {
             const x = kindCase(agg, k.name, c.name);
             return x ? [{ kind: k.name, case: x }] : [];
@@ -1353,6 +1395,7 @@ export class CheckWriter {
             ),
         ];
         const external = entries.filter(({ requirement }) => !requirement.expr);
+        const targeted = scenarioChecks && entries.length > 1;
         const union = [...new Set(entries.map((e) => e.key))].map((x) => `'${x}'`).join(' | ');
         const lines: string[] = [];
         if (external.length) {
@@ -1367,7 +1410,7 @@ export class CheckWriter {
             if (!c.factory) scope.set('this', aggregateBinding(subject, agg, pairs));
             for (const p of c.params) scope.set(p.name, { js: `${parameters}.${p.name}` });
             const holds = requirement.expr ? this.compiler.compile(requirement.expr, scope).js : `checks.${key}(${names})`;
-            const check = `if (!(${holds})) return '${key}';`;
+            const check = requirementFailure(key, `!(${holds})`, targeted);
             if (!inCase || c.factory) return check;
             const guards = [matchesAny(subject, KIND_TAG, [kind!]), matchesAny(subject, 'state', sources)].filter(
                 (guard): guard is string => guard !== undefined,
@@ -1378,12 +1421,12 @@ export class CheckWriter {
         const name = external.length ? requiresWithName(type) : requiresName(type);
         const returns = `${union} | undefined`;
         if (external.length) {
-            lines.push(`export function ${name}(checks: ${declaredRequiresName(type)}): (${sig}) => ${returns} {`);
-            lines.push(`    return (${params(args, body.join(' '))}) => {`);
+            lines.push(`export function ${name}(checks: ${declaredRequiresName(type)}): (${requirementParams(sig, targeted)}) => ${returns} {`);
+            lines.push(`    return (${requirementParams(params(args, body.join(' ')), targeted)}) => {`);
             lines.push(...body.map((line) => `        ${line}`));
             lines.push('    };', '}');
         } else {
-            lines.push(`export function ${name}(${params(args, body.join(' '))}): ${returns} {`);
+            lines.push(`export function ${name}(${requirementParams(params(args, body.join(' ')), targeted)}): ${returns} {`);
             lines.push(...body.map((line) => `    ${line}`));
             lines.push('}');
         }
@@ -2001,7 +2044,7 @@ export class CheckWriter {
      * The requirements of a command: the first that does not hold, in declaration order (ADR 0020, D2), or `undefined`.
      * `subject` is the aggregate parameter (absent for a factory), `ps` the parameters object (absent without parameters).
      */
-    requires(agg: AggregateModel, c: CommandModel, typeName: string, subject: Param | undefined, ps: Param | undefined): string[] {
+    requires(agg: AggregateModel, c: CommandModel, typeName: string, subject: Param | undefined, ps: Param | undefined, scenarioChecks = false): string[] {
         if (!c.requires.length) return [];
         const scope = requirementScope(this.env.model, agg, c, subject?.name ?? '', ps?.name ?? '');
         const args = [...(subject ? [subject] : []), ...(ps ? [ps] : [])];
@@ -2009,8 +2052,11 @@ export class CheckWriter {
         const argNames = names.join(', ');
         const declared = hasDeclared(c.requires);
         const result = `${namesType(c.requires.map((r) => r.name))} | undefined`;
+        const targeted = scenarioChecks && c.requires.length > 1;
         const body = [
-            ...c.requires.map((r) => `if (${r.expr ? this.compiler.violated(r.expr, scope, names) : `!checks.${r.name}(${argNames})`}) return '${r.name}';`),
+            ...c.requires.map((r) =>
+                requirementFailure(r.name, r.expr ? this.compiler.violated(r.expr, scope, names) : `!checks.${r.name}(${argNames})`, targeted),
+            ),
             'return undefined;',
         ];
         const text = body.join('\n');
@@ -2018,7 +2064,7 @@ export class CheckWriter {
         if (!declared) {
             return [
                 ...this.env.jsdoc(doc, c.location),
-                `export function ${requiresName(typeName)}(${params(args, text)}): ${result} {`,
+                `export function ${requiresName(typeName)}(${requirementParams(params(args, text), targeted)}): ${result} {`,
                 ...body.map((l) => `    ${l}`),
                 '}',
             ];
@@ -2037,11 +2083,15 @@ export class CheckWriter {
                 .join('; ')} };`,
             '',
             ...this.env.jsdoc(doc, c.location),
-            `export function ${requiresWithName(typeName)}(checks: ${declaredRequiresName(typeName)}): (${sig}) => ${result} {`,
-            `    return (${params(
-                args.map((a) => ({ name: a.name, type: '' })),
-                text,
-            ).replace(/: (?=,|$)/g, '')}) => {`,
+            `export function ${requiresWithName(typeName)}(checks: ${declaredRequiresName(typeName)}): (${requirementParams(sig, targeted)}) => ${result} {`,
+            `    return (${requirementParams(
+                params(
+                    args.map((a) => ({ name: a.name, type: '' })),
+                    text,
+                ).replace(/: (?=,|$)/g, ''),
+                targeted,
+                '$onlyRequirements',
+            )}) => {`,
             ...body.map((l) => `        ${l}`),
             '    };',
             '}',

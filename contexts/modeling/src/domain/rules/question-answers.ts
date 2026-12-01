@@ -43,6 +43,7 @@ export interface Obligation {
     detail: string;
     subject: { participant?: string; aggregate: string; fields?: string[]; events?: string[]; commands?: string[] };
     closable: boolean;
+    policies?: readonly [string, string];
     dischargedBy?: RuleReference;
     nearMisses?: RelatedQuestionRule[];
 }
@@ -694,6 +695,7 @@ function repeatedObligations(scenario: QuestionScenario, byEvent: ReadonlyMap<st
                 discharge(
                     {
                         kind: 'repeatedEffect',
+                        policies: [left.id, right.id],
                         detail: `When ${left.id} and ${right.id} both run ${command}, what must the combined effect be?`,
                         subject: { aggregate, commands: [id], fields },
                         closable: boundKey !== undefined && fields.length > 0,

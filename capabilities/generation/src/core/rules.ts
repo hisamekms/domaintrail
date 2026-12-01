@@ -1,9 +1,12 @@
 import {
     applicableOutcomes,
     commandKinds,
+    commandId,
+    kindCase,
+    type AggregateModel,
+    type CommandModel,
     elementOf,
     exprModelIndex,
-    kindCase,
     outcomesOfCommand,
     ruleClauseId,
     ruleObservations,
@@ -17,13 +20,11 @@ import {
     type SourceModel,
 } from '@domaintrail/modeling';
 import { aggregateBinding, conjuncts, ExprCompiler, exprChildren, fieldTy, negate, quote, sourcePairs, type CheckEnv } from './checks.js';
-import { KIND_TAG, ruleDescriptorName, rulePredicateName, STATE_TAG } from './naming.js';
+import { KIND_TAG, ruleDescriptorName, rulePredicateName, ruleWhenName, ruleWhileName, STATE_TAG } from './naming.js';
 
 type Rule = ElementOf<'rule'>;
 type GeneratedClause = RuleClauseModel & { form: 'never' | 'settled' };
 
-export const generatedClause = (rule: Rule): GeneratedClause | undefined =>
-    rule.rule.clauses.find((clause): clause is GeneratedClause => clause.form !== 'allow');
 type Atom = Extract<ExprModel, { k: 'ruleState' | 'ruleChange' }>;
 type Items = NonNullable<ReturnType<ReturnType<typeof ruleObservations>['get']>>;
 type TagTest = { selectors: readonly string[]; positive?: boolean };
@@ -34,7 +35,7 @@ const adapter = {
     observations: {
         independentOfCommandResult: true,
         commit: ['command', 'outcome', 'instanceIds'],
-        refusedAttempt: ['command', 'error', 'instanceIds'],
+        refusedAttempt: ['command', 'reason', 'input', 'instanceIds'],
     },
     quiescence: {
         scope: 'family',
@@ -44,29 +45,38 @@ const adapter = {
         applicationSelectedEscape: 'unsupportedScope',
     },
     correlations: 'allMatches',
-    cases: ['preDrain', 'duplicateDelivery'],
+    cases: ['preDrain', 'postDrain', 'duplicateDelivery', 'deliveryOrders', 'equalValue'],
     optionalHook: 'betweenReadAndCommit',
     reportSeparately: ['serial', 'overlapping'],
 } as const;
 
 const isStep = (expr: ExprModel): expr is Atom => expr.k === 'ruleChange' || (expr.k === 'ruleState' && expr.enters);
 
-function generatedRules(model: DomainModel) {
+export function generatedRules(model: DomainModel) {
     return model.elements.flatMap((element) => {
         if (element.kind !== 'rule') return [];
-        const clause = generatedClause(element);
-        return clause ? [{ rule: element, clause }] : [];
+        return element.rule.clauses.map((clause) => ({ rule: element, clause }));
     });
+}
+
+export function allowCommand(rule: Rule, clause: RuleClauseModel): string | undefined {
+    const aggregate = rule.rule.participants.find(({ name }) => name === clause.participant)?.aggregate;
+    return clause.form === 'allow' && clause.command && aggregate ? commandId(aggregate, clause.command) : undefined;
 }
 
 export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: SourceModel, directlyIssued?: ReadonlySet<string>) {
     const rules = generatedRules(model);
     if (rules.length && !source) throw new Error('generateTypeScript needs the Source Model (options.source) to describe rules');
     const items = rules.length && source ? ruleObservations(model, source, directlyIssued) : new Map<string, Items>();
-    return { items, ...ruleCommandCatalogs(model, ir, rules, items) };
+    return { items, ...ruleCommandCatalogs(model, ir, undefined, items) };
 }
 
-export function ruleCommandCatalogs(model: DomainModel, ir: SemanticIR, rules = generatedRules(model), items?: ReadonlyMap<string, Items>) {
+export function ruleCommandCatalogs(
+    model: DomainModel,
+    ir: SemanticIR,
+    rules = generatedRules(model).filter((entry): entry is { rule: Rule; clause: GeneratedClause } => entry.clause.form !== 'allow'),
+    items?: ReadonlyMap<string, Items>,
+) {
     const commands = new Map<string, Map<Rule, GeneratedClause>>();
     const refusals = new Map<string, string[]>();
     if (!rules.length) return { commands, refusals };
@@ -207,6 +217,7 @@ function creationCondition(
     afterTest: string,
     readsBefore: (expr: ExprModel) => boolean,
     compile: (expr: ExprModel) => { js: string; wrapped?: boolean },
+    value = true,
 ): string | undefined {
     const some = (expr: ExprModel, test: (node: ExprModel) => boolean): boolean => test(expr) || exprChildren(expr).some((child) => some(child, test));
     if (!some(body, readsBefore)) return undefined;
@@ -239,13 +250,33 @@ function creationCondition(
         if (expr.k === 'exists' && readsBefore(expr.operand)) return String(!value);
         return 'false';
     }
-    return proves(body, true);
+    return proves(body, value);
+}
+
+export function scenarioCommandSources(aggregate: AggregateModel, command: CommandModel) {
+    const outcomes = commandKinds(aggregate, command).flatMap((kind) =>
+        (command.legacy ? outcomesOfCommand(command, aggregate.states.length > 0) : applicableOutcomes(aggregate, command, kind)).flatMap((outcome) =>
+            (outcome.from.length ? outcome.from : [undefined]).map((state) => ({
+                state,
+                kind: kind === '*' ? undefined : kind,
+                outcome: outcome.name === '*' ? aggregate.name : outcome.name,
+                to: outcome.to || undefined,
+                ...(outcome.changes.length && { unknownFields: outcome.changes }),
+            })),
+        ),
+    );
+    const sources = [...new Map(outcomes.map(({ state, kind }) => [JSON.stringify([state, kind]), { state, kind }])).values()];
+    const requires =
+        command.requires.length > 0 ||
+        (!command.legacy && aggregate.kinds.some(({ name }) => (kindCase(aggregate, name, command.name)?.requires.length ?? 0) > 0));
+    return { sources, requires, outcomes };
 }
 
 /** The predicate assumes the supplied records form one candidate binding. */
-export function emitRule(env: CheckEnv, element: Rule, clause: GeneratedClause, items: Items = []) {
+export function emitRule(env: CheckEnv, element: Rule, clause: RuleClauseModel, items: Items = [], refusals: ReadonlyMap<string, readonly string[]>) {
     const { rule } = element;
-    const step = conjuncts(clause.body).find(isStep);
+    const condition = clause.body;
+    const step = conjuncts(condition).find(isStep);
     const participants = rule.participants.map((participant) => {
         const aggregate = elementOf(env.model, participant.aggregate);
         if (aggregate?.kind !== 'aggregate') throw new Error(`Cannot resolve rule participant '${participant.aggregate}'.`);
@@ -294,9 +325,14 @@ export function emitRule(env: CheckEnv, element: Rule, clause: GeneratedClause, 
     });
     const params = participants.map(({ js }) => js);
     const compile = (expr: ExprModel) => compiler.compileIn(expr, scope, params);
-    const body = compile(clause.body);
-    const predicate = rulePredicateName(element);
+    const body = compile(condition);
+    const predicate = clause.form === 'allow' ? ruleWhileName(element) : rulePredicateName(element);
+    const when = ruleWhenName(element);
     const property = clause.form === 'never' ? negate(body) : body.js;
+    const readsMoving = (expr: ExprModel) => {
+        const symbol = expressionIndex?.get(expr)?.symbol;
+        return expr.k === 'name' && symbol?.kind === 'frame' && symbol.name === moving?.name;
+    };
     const stepChecks: string[] = [];
     if (step && moving) {
         const before = moving.js;
@@ -304,25 +340,39 @@ export function emitRule(env: CheckEnv, element: Rule, clause: GeneratedClause, 
             step.k === 'ruleChange'
                 ? 'false'
                 : !moving.optional
-                  ? creationCondition(
-                        clause.body,
-                        step,
-                        selects(step, after, moving.type),
-                        (expr) => {
-                            const symbol = expressionIndex?.get(expr)?.symbol;
-                            return expr.k === 'name' && symbol?.kind === 'frame' && symbol.name === moving.name;
-                        },
-                        compile,
-                    )
+                  ? creationCondition(condition, step, selects(step, after, moving.type), readsMoving, compile)
                   : undefined;
         if (inCreation !== undefined) stepChecks.push(`    if (${before} === undefined) return ${inCreation === 'false' ? 'true' : `!(${inCreation})`};`);
         const id = moving.model.fields.find(({ name }) => name === 'id')!;
         const differs = compiler.differs(fieldTy(env.model, id), `${before}.id`, `${after}.id`);
         stepChecks.push(`    if (${inCreation === undefined ? `${before} !== undefined && ` : ''}${differs}) return true;`);
     }
+    const ids = new Set(
+        items.flatMap(({ first, second, targetCommand, pathCommands, repeatedEffect }) => [
+            first.command,
+            second.command,
+            targetCommand,
+            ...pathCommands,
+            ...(repeatedEffect?.map(({ command }) => command) ?? []),
+        ]),
+    );
+    const competing = Object.fromEntries(
+        [...ids].map((id) => [id, (refusals.get(id) ?? []).filter((rule) => rule !== element.id).map((rule) => ruleClauseId(rule, 'never'))]),
+    );
+    const describedItems = items.map((item) => {
+        const step = (value: typeof item.first) => {
+            const aggregate = elementOf(env.model, value.command.slice(0, value.command.lastIndexOf(':')));
+            const command = aggregate?.kind === 'aggregate' && aggregate.commands.find(({ id }) => id === value.command);
+            return command && aggregate?.kind === 'aggregate' ? { ...value, eligibility: scenarioCommandSources(aggregate, command) } : value;
+        };
+        return { ...item, first: step(item.first), second: { ...item.second, ...step(item.second) } };
+    });
     const descriptor = {
-        id: element.id,
+        id: ruleClauseId(element.id, clause.form),
+        rule: element.id,
+        ...(clause.form === 'allow' && { command: allowCommand(element, clause), mover: clause.participant }),
         form: step ? 'stepNever' : clause.form,
+        ...(step?.k === 'ruleState' && { enters: step.selectors }),
         label: element.label,
         reading: clause.reading,
         binding: {
@@ -350,28 +400,43 @@ export function emitRule(env: CheckEnv, element: Rule, clause: GeneratedClause, 
             ? [{ at: 'participantCommit', participant: step.participant, includesCreation: true }]
             : clause.form === 'never'
               ? [{ at: 'initialization' }, { at: 'bindingCreation' }, { at: 'participantCommit' }]
-              : [{ at: 'familyQuiescence', witnessed: true }],
-        reactionSources: Object.fromEntries(
-            [...new Set(items.flatMap(({ targetCommand, pathCommands }) => [targetCommand, ...pathCommands.slice(1)]))].flatMap((id) => {
-                const agg = elementOf(env.model, id.slice(0, id.lastIndexOf(':')));
-                if (agg?.kind !== 'aggregate') return [];
-                const cmd = agg.commands.find((command) => command.id === id);
-                if (!cmd || cmd.factory) return [];
-                const sources = commandKinds(agg, cmd).flatMap((kind) => {
-                    const tags = {
-                        ...(kind !== '*' && { kind }),
-                        ...((cmd.requires.length || (!cmd.legacy && kindCase(agg, kind, cmd.name)?.requires.length)) && { requires: true }),
-                    };
-                    if (!agg.states.length) return [tags];
-                    const branches = cmd.legacy ? outcomesOfCommand(cmd, true) : applicableOutcomes(agg, cmd, kind);
-                    return [...new Set(branches.flatMap(({ from }) => from))].map((state) => ({ ...tags, state }));
-                });
-                return [[id, sources] as const];
-            }),
-        ),
+              : clause.form === 'allow'
+                ? []
+                : [{ at: 'familyQuiescence', witnessed: true }],
+        competing,
         adapter,
     };
-    const name = ruleDescriptorName(element);
+    const whenLines: string[] = [];
+    const commitGuard = `${when}CommitGuard`;
+    // For a state prohibition, the leading conjuncts guard the final forbidden condition.
+    const guardTerms = clause.form === 'never' && !step ? conjuncts(condition).slice(0, -1) : [];
+    if (clause.form === 'never') {
+        const guard = step
+            ? conjuncts(condition)
+                  .filter((term) => term !== step)
+                  .map((term) => `(${compile(term).js})`)
+                  .join(' && ') || 'true'
+            : `!${predicate}(${params.join(', ')})`;
+        const guardArgs = step ? args.slice(0, -1) : args;
+        const creationGuard: string[] = [];
+        if (step?.k === 'ruleState' && moving && !moving.optional) {
+            const yes = creationCondition(condition, step, 'true', readsMoving, compile);
+            const no = creationCondition(condition, step, 'true', readsMoving, compile, false);
+            if (yes !== undefined && no !== undefined)
+                creationGuard.push(`    if (${moving.js} === undefined) return (${yes}) ? true : (${no}) ? false : undefined;`);
+        } else if (step?.k === 'ruleChange' && moving && !moving.optional && guard.includes(moving.js)) {
+            creationGuard.push(`    if (${moving.js} === undefined) return undefined;`);
+        }
+        const used = [guard, ...creationGuard].join(' ');
+        const parameters = guardArgs.map((arg, i) => (used.includes(params[i]!) ? arg : `_${arg}`));
+        whenLines.push(`export function ${when}(${parameters.join(', ')}): boolean | undefined {`, ...creationGuard, `    return ${guard};`, '}');
+    }
+    if (guardTerms.length) {
+        const guard = guardTerms.map((term) => `(${compile(term).js})`).join(' && ');
+        const parameters = args.map((arg, i) => (guard.includes(params[i]!) ? arg : `_${arg}`));
+        whenLines.push(`function ${commitGuard}(${parameters.join(', ')}): boolean {`, `    return ${guard};`, '}');
+    }
+    const name = ruleDescriptorName(element, clause.form);
     const descriptorDoc = env.jsdoc([`Binding and scenario metadata for rule ${element.id}.`], element.location);
     return {
         lines: [
@@ -380,15 +445,16 @@ export function emitRule(env: CheckEnv, element: Rule, clause: GeneratedClause, 
             ...stepChecks,
             `    return ${property};`,
             '}',
+            ...whenLines,
             ...descriptorDoc,
-            `export const ${name} = { ...$ruleDescriptors.${name}, holds: ${predicate} } as const;`,
+            `export const ${name} = { ...$ruleDescriptors.${name}, ${clause.form === 'allow' ? 'while' : 'holds'}: ${predicate}${clause.form === 'never' ? `, when: ${when}` : ''}${guardTerms.length ? `, commitGuard: ${commitGuard}` : ''} } as const;`,
         ],
         data: [
             ...descriptorDoc,
             `export const ${name} = {`,
             ...Object.entries(descriptor).map(([key, value]) => `    ${key}: ${JSON.stringify(value)},`),
             '    "items": [',
-            ...items.map((item) => `        ${JSON.stringify(item)},`),
+            ...describedItems.map((item) => `        ${JSON.stringify(item)},`),
             '    ],',
             '} as const;',
         ].join('\n'),

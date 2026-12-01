@@ -2885,6 +2885,7 @@ on a `unique` reference.
 
 Call and await the observer at the commit or refusal boundary, before later work changes the evidence. A commit
 reports the command, outcome, instance and its prior record. A refusal reports the command, error and instance.
+Include the actual decision input on commits and refusals so the oracle can check requirements and proposed values.
 Use the invocation's attempt ID so the harness can compare the reported observation with the returned result.
 `snapshot` returns comparable plain data for the family's records, versions, events and other application effects.
 Keep delivery bookkeeping in `work`. Participant changes require matching commit observations. If an occurrence
@@ -2904,6 +2905,10 @@ target command. When an application-selected policy takes work outside the track
 
 - **Serial schedules** hold reactions until after the second command or drain the first command's family before
   the second attempt. A descriptor credited with refusal requires an observed refusal and an unchanged family.
+  Rules have no precedence. A refusal that names another rule earns credit for the scenario's clause when its
+  own guard or predicate holds at the decision, the command is available, and the named rule evaluates to true
+  or cannot be verified. The same check applies with or without reported input. A false claim about the named
+  rule fails the case. If the scenario's own guard or predicate is false or unverifiable, the case is unsupported.
   An answered outcome requiring success witnesses both declared outcomes. Zero-credit cases run the second command
   and check the rule at its observation points. Their names report `admission not asserted (no rule answers it)`.
   For a reaction emitter, the harness starts the path in the same family and drains the prefix while holding
@@ -2914,9 +2919,10 @@ target command. When an application-selected policy takes work outside the track
   matches and cardinality at quiescence. Passing serial cases establishes behavior for the tested ordering
   and delivery schedules. Concurrent admission under stale reads needs its own execution evidence.
 - **Controls and retry** run each command alone and on a fresh unrelated family while the primary family is
-  mid-scenario. The duplicate-delivery case replays the same occurrence and compares family snapshots after the
-  first delivery and the replay. If the second command emits the reaction and the rule requires that command to
-  be refused on the primary family, replay uses the successful unrelated-family control.
+  mid-scenario. Adapters must retry or absorb technical conflicts in these success controls so the invocation
+  reports a successful commit. The duplicate-delivery case replays the same occurrence and compares family
+  snapshots after the first delivery and the replay. If the second command emits the reaction and the rule
+  requires that command to be refused on the primary family, replay uses the successful unrelated-family control.
 - **Overlapping reads** use the session's `split` hook so both commands finish their initial decision reads
   before either commit continuation runs. A split that serializes the commands proves no overlapping behavior.
   A missing hook fails the overlapping case. Set `overlapping: { unsupported: "reason" }` to report an explicit

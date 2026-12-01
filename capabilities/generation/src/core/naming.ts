@@ -152,7 +152,9 @@ export const pairTypeName = (agg: Named, kind: Named | string, state: Named | st
 export const isKindName = (agg: Named, kind: Named | string): string => `is${kindTypeName(agg, kind)}`;
 export const commandsInterfaceName = (agg: Named): string => `${agg.name}Commands`;
 export const rulePredicateName = (rule: Named): string => `holds${pascal(rule.name)}`;
-export const ruleDescriptorName = (rule: Named): string => `${rule.name}RuleDescriptor`;
+export const ruleDescriptorName = (rule: Named, form?: string): string => `${rule.name}${form === 'allow' ? 'Allow' : ''}RuleDescriptor`;
+export const ruleWhenName = (rule: Named): string => `when${pascal(rule.name)}`;
+export const ruleWhileName = (rule: Named): string => `while${pascal(rule.name)}`;
 /** What a command decides, e.g. `ConfirmOrderDecision`: implemented by the user, turned into the command by `decide`. */
 export const decisionTypeName = (agg: Named, cmd: Named): string => `${commandStem(agg, cmd)}Decision`;
 export const ruleRefusalTypeName = (agg: Named, cmd: Named): string => `${commandStem(agg, cmd)}RuleRefusal`;
@@ -160,6 +162,7 @@ export const choiceChecksTypeName = (agg: Named, cmd: Named): string => `${comma
 export const choiceCheckName = (agg: Named, cmd: Named): string => `check${commandStem(agg, cmd)}Choice`;
 export const requiresCheckName = (stem: string): string => `check${stem}Requires`;
 export const requiresWithName = (stem: string): string => `${requiresCheckName(stem)}With`;
+export const proposedFieldName = (stem: string): string => `$proposed${stem}Field`;
 export const declaredRequiresName = (stem: string): string => `${stem}DeclaredRequires`;
 /** The check of the postconditions of a command, from its stem: `checkConfirmOrderEnsures` (ADR 0043). */
 export const ensuresName = (stem: string): string => `check${stem}Ensures`;
@@ -271,9 +274,11 @@ export function generatedNames(model: SourceModel, ctx: string, hasCorrelations:
             continue;
         }
         if (el.kind === 'rule') {
-            if (!el.clauses.some(({ form }) => form !== 'allow')) continue;
-            out.push({ name: rulePredicateName(el), origin: `the predicate of rule '${el.name}'`, at });
-            out.push({ name: ruleDescriptorName(el), origin: `the descriptor of rule '${el.name}'`, at });
+            for (const { form } of el.clauses) {
+                const names = form === 'allow' ? [ruleWhileName(el)] : [rulePredicateName(el), ...(form === 'never' ? [ruleWhenName(el)] : [])];
+                for (const name of names) out.push({ name, origin: `the predicate of rule '${el.name}'`, at });
+                out.push({ name: ruleDescriptorName(el, form), origin: `the descriptor of rule '${el.name}'`, at });
+            }
             continue;
         }
         if (el.kind !== 'aggregate') {

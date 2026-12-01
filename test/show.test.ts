@@ -408,7 +408,7 @@ describe('dt show generated TypeScript', () => {
 
     test('a context groups its own exports by module and counts the other exports', async () => {
         const text = tsText((await shop('Billing')).out);
-        expect(text).toMatch(/domain .+\/Billing\.ts \(49 other exports\)\n    type PersistentEvent :\d+/);
+        expect(text).toMatch(/domain .+\/Billing\.ts \(52 other exports\)\n    type PersistentEvent :\d+/);
         expect(text).toMatch(
             /    type DomainEvent :\d+\n    type Aggregate :\d+\n    interface BillingPolicyHandlers :\d+\n    interface BillingCorrelations :\d+\n    const commandErrors :\d+/,
         );
@@ -420,7 +420,7 @@ describe('dt show generated TypeScript', () => {
         expect(text).not.toContain('InvoiceModelSpec');
         const { ts } = await json(EXAMPLES, 'Billing');
         expect(ts.modules).toEqual([
-            { kind: 'domain', path: expect.stringMatching(/domain\/Billing\.ts$/), exportCount: 58, otherExportCount: 49 },
+            { kind: 'domain', path: expect.stringMatching(/domain\/Billing\.ts$/), exportCount: 61, otherExportCount: 52 },
             { kind: 'tests', path: expect.stringMatching(/tests\/Billing\.ts$/), exportCount: 14, otherExportCount: 1 },
         ]);
         expect(ts.exports.map(({ name }: { name: string }) => name)).toEqual([
@@ -600,7 +600,11 @@ test('show and check --explain put the rule reading beside the author’s label'
     expect(show.out.join('\n')).toContain('const NoPaymentOnWaivedInvoiceRuleDescriptor');
     const detail = JSON.parse(showJson.out.join('\n'));
     expect(detail.element.rule.clauses[0].reading).toBe(reading);
-    expect(detail.ts.exports.map(({ name }: { name: string }) => name)).toEqual(['holdsNoPaymentOnWaivedInvoice', 'NoPaymentOnWaivedInvoiceRuleDescriptor']);
+    expect(detail.ts.exports.map(({ name }: { name: string }) => name)).toEqual([
+        'holdsNoPaymentOnWaivedInvoice',
+        'whenNoPaymentOnWaivedInvoice',
+        'NoPaymentOnWaivedInvoiceRuleDescriptor',
+    ]);
 
     const plain = await run('-r', root, 'check');
     expect(plain.out[0]).toBe('2 file(s) checked: 0 error(s), 0 warning(s).');

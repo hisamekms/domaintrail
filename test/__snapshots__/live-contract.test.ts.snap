@@ -1,5 +1,21 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
+exports[`dt generate ts writes the same files with the same contents for the example 1`] = `
+{
+  "Billing.rules.ts": "4ce070c00625d77c02a104645c0686dd1c20bc9c5b2e0faf05e69dc3e061a341",
+  "Billing.ts": "d9c26eb07b78ab10d63cfac28cc4f28a28c0380c7501edbb57e6742bd8408ed1",
+  "Common.ts": "26466b4ef46ac4843d3b7c639acb150f236c440ca59ae5682a7188ffe2d07cdf",
+  "Sales.ts": "f7b020a376ec2ad7f4341239c9508c84a2ca1c9112e734221b37c50f13a4d9ae",
+  "_runtime.ts": "38b4dc9181788d771e8330f5a5ca5e5008dc3fee51889dacbe12b9db97e3221f",
+  "index.ts": "33a0464ca5422390b4c389d0ceb69a7fcb199cf7bcb1f6221dfbbd42d4eaecf4",
+  "tests/Billing.ts": "809a2e7e264ae946744353a338553ec95e034b4d02a2e1813cb01cbbecf92551",
+  "tests/Common.ts": "8691d4b52229a36b0f6d91290425c77257a9f4b0b42dc87b4d3ba4e67638bfe1",
+  "tests/Sales.ts": "f7dc87a278e74ee3a2e4cabcbac2cb7d8a58a252f52e0434e666f276919ad234",
+  "tests/_register.ts": "12148d883dee844f2917aa8a2ca78b5241d8bc43980de987b1fe3c0a3f9216d6",
+  "tests/index.ts": "1613702e388ac1b39f57bc7fa3163ac494d673b2ae4418274d1a1ca25303e005",
+}
+`;
+
 exports[`the Live View server pushes the same payload shape as /api/state, with the stormings 1`] = `
 [
   "aggregates",
@@ -45,20 +61,4 @@ exports[`the Live View server pushes the same payload shape as /api/state, with 
     ],
   ],
 ]
-`;
-
-exports[`dt generate ts writes the same files with the same contents for the example 1`] = `
-{
-  "Billing.rules.ts": "c1250a5b885f436227ba3e7d63c79d5e32a5ea33a7d2b27a150b925b806ed052",
-  "Billing.ts": "11c7eb99de7adc894850bcfb1c5532621f06e0a8abce98b17b9251fb56b3ba27",
-  "Common.ts": "26466b4ef46ac4843d3b7c639acb150f236c440ca59ae5682a7188ffe2d07cdf",
-  "Sales.ts": "42cd31bbe2288b97ca3808decea90fc197085dc4faf9dbbb64683f51e84fe638",
-  "_runtime.ts": "38b4dc9181788d771e8330f5a5ca5e5008dc3fee51889dacbe12b9db97e3221f",
-  "index.ts": "33a0464ca5422390b4c389d0ceb69a7fcb199cf7bcb1f6221dfbbd42d4eaecf4",
-  "tests/Billing.ts": "1699278ae0a174690b3199367ca8960b34ed267e866a97aa63e59c49833d5e2c",
-  "tests/Common.ts": "8691d4b52229a36b0f6d91290425c77257a9f4b0b42dc87b4d3ba4e67638bfe1",
-  "tests/Sales.ts": "f7dc87a278e74ee3a2e4cabcbac2cb7d8a58a252f52e0434e666f276919ad234",
-  "tests/_register.ts": "1fb55efe1c892c7846971a20f707df7a4fc96f420cadc5dd7a854d3c70a7eefd",
-  "tests/index.ts": "1613702e388ac1b39f57bc7fa3163ac494d673b2ae4418274d1a1ca25303e005",
-}
 `;

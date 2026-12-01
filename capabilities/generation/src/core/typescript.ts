@@ -54,7 +54,7 @@ import {
 } from './checks.js';
 import { emittedModule, type GeneratedExport } from './export-metadata.js';
 import { correlationLookups, factoryParameterNames } from './correlations.js';
-import { emitRule, generatedClause, ruleGeneration, ruleTagGuard, usesRuleTags } from './rules.js';
+import { emitRule, ruleGeneration, ruleTagGuard, usesRuleTags } from './rules.js';
 import { generateTests, type TestsOptions } from './tests.js';
 import {
     AGGREGATE_TYPE,
@@ -855,6 +855,7 @@ export function generateTypeScript(
                 (other) => moduleOf(dir, other),
                 policies[ctx] ?? 'optional',
                 !!tests,
+                !!tests?.ruleContexts?.length,
                 ir,
                 rules,
             ).emit();
@@ -1025,6 +1026,7 @@ class ContextEmitter {
         private readonly moduleOf: (ctx: string) => string,
         private readonly policies: PolicyMode,
         private readonly generatesTests: boolean,
+        private readonly scenarioChecks: boolean,
         private readonly ir: SemanticIR,
         private readonly rules: ReturnType<typeof ruleGeneration>,
     ) {
@@ -1070,8 +1072,7 @@ class ContextEmitter {
 
     emit(): ReturnType<typeof emittedModule> & { ruleData: string[] } {
         const elements = elementsIn(this.model, this.ctx);
-        if (elements.some((element) => element.kind === 'rule' && element.rule.clauses.some((clause) => clause.form !== 'allow' && usesRuleTags(clause.body))))
-            this.push(ruleTagGuard);
+        if (elements.some((element) => element.kind === 'rule' && element.rule.clauses.some((clause) => usesRuleTags(clause.body)))) this.push(ruleTagGuard);
         for (const el of elements)
             this.withElement(el.id, () => {
                 switch (el.kind) {
@@ -1123,11 +1124,17 @@ class ContextEmitter {
                         this.policy(el);
                         break;
                     case 'rule': {
-                        const clause = generatedClause(el);
-                        if (!clause) return;
-                        const { lines, data } = emitRule(this.checkEnv, el, clause, this.rules.items.get(ruleClauseId(el.id, clause.form)));
-                        this.push(lines);
-                        this.ruleData.push(data);
+                        for (const clause of el.rule.clauses) {
+                            const { lines, data } = emitRule(
+                                this.checkEnv,
+                                el,
+                                clause,
+                                this.rules.items.get(ruleClauseId(el.id, clause.form)),
+                                this.rules.refusals,
+                            );
+                            this.push(lines);
+                            this.ruleData.push(data);
+                        }
                         break;
                     }
                 }
@@ -1529,9 +1536,10 @@ class ContextEmitter {
                 if (c.legacy) this.command(agg, c);
                 else this.commandNamed(agg, c);
                 this.endDeclaration();
-                this.push(c.legacy ? this.requiresCheck(agg, c) : this.checks.namedRequirements(agg, c));
+                this.push(c.legacy ? this.requiresCheck(agg, c) : this.checks.namedRequirements(agg, c, this.scenarioChecks));
                 if (!c.legacy) this.push(this.checks.choices(agg, c));
                 this.push(this.checks.ensures(agg, c));
+                if (this.scenarioChecks) this.push(this.checks.proposedFields(agg, c));
                 this.boundDecision(agg, c);
                 this.out.push('');
                 if (this.rules.refusals.get(c.id)?.length) {
@@ -2478,7 +2486,7 @@ class ContextEmitter {
         const input = states.length ? sources.map((n) => stateTypeName(agg, n)).join(' | ') || 'never' : c.kind ? kindTypeName(agg, c.kind) : agg.name;
         const subject = c.factory ? undefined : { name: aggregateParamName(agg), type: input };
         const params = c.params.length ? { name: paramsArgName(agg), type: paramsTypeName(agg, c) } : undefined;
-        return this.checks.requires(agg, c, commandStem(agg, c), subject, params);
+        return this.checks.requires(agg, c, commandStem(agg, c), subject, params, this.scenarioChecks);
     }
 
     /** A command constructor with its generated checks and contract bound to this command. */

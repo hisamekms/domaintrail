@@ -2,10 +2,12 @@ import { rejects } from 'node:assert/strict';
 import { expect, test } from 'bun:test';
 import {
     cases,
-    ruleScenarioSuite,
-    UnsupportedRuleScope,
+    ruleScenarioSuite as generatedSuite,
+    ruleScenarioSummary,
+    type RuleCommandEligibility,
     type RuleInvocation,
     type RuleReaction,
+    type RuleRefusalReason,
     type RuleScenarioAdapter,
     type RuleScenarioItem,
 } from '../testing/index.js';
@@ -26,13 +28,14 @@ const item = {
     pathPolicies: [],
     pathCommands: [dispatch],
     targetCommand: recall,
-    credit: { kind: 'answered', decision: 'refused' },
+    credit: { kind: 'refusal', decision: 'refused' },
 } satisfies RuleScenarioItem;
 
 type Row = { id: string; state: string; order?: string };
 const holds = (order: Row, shipment?: Row) => order.state !== 'Cancelled' || shipment?.state !== 'Sent';
 const descriptor = {
-    id: 'Dispatch.CancelOrDispatch',
+    id: 'Dispatch.CancelOrDispatch#never',
+    rule: 'Dispatch.CancelOrDispatch',
     form: 'never',
     binding: {
         participants: [
@@ -44,6 +47,7 @@ const descriptor = {
     reactionSources: { [recall]: [{ state: 'Waiting' }, { state: 'Sent' }, { state: 'Recalled' }] },
     items: [item],
     holds,
+    when: (order: Row) => order.state === 'Cancelled',
 } as const;
 
 interface FixtureOptions {
@@ -64,6 +68,9 @@ interface FixtureOptions {
     mutateOnDelivery?: boolean;
     siblingDelivery?: 'observed' | 'with unobserved change';
     trace?: string[];
+    refusal?: RuleRefusalReason;
+    alwaysRefuse?: string;
+    input?: { note: string };
 }
 
 function fixture(options: FixtureOptions = {}): RuleScenarioAdapter {
@@ -94,17 +101,22 @@ function fixture(options: FixtureOptions = {}): RuleScenarioAdapter {
                 const isCancel = command === cancel;
                 const aggregate = isCancel ? 'Sales.Order' : 'Dispatch.Shipment';
                 const target = isCancel ? orders : shipments;
-                const refused = !isCancel && !options.settle && (cancelledAtRead || (recheck && cancelled(family)));
+                const refused = command === options.alwaysRefuse || (!isCancel && !options.settle && (cancelledAtRead || (recheck && cancelled(family))));
                 if (refused) {
-                    const error = { type: 'Blocked' };
+                    const error =
+                        target.get(id)?.state === 'Recalled'
+                            ? { type: 'CommandUnavailable' }
+                            : { type: 'RuleRefused', rule: descriptor.rule, root: family, clause: 'never', command: command.replace(':', '.') };
                     if (options.mutateOnRefusal) journal.set(family, 1);
-                    if (options.observeRefusal !== false) await observe({ at: 'refusedAttempt', command, family, id, attempt, aggregate, error });
-                    return { ok: false, error } as const;
+                    const reason = options.refusal ?? { kind: 'domain', error };
+                    if (options.observeRefusal !== false)
+                        await observe({ at: 'refusedAttempt', command, family, id, attempt, aggregate, input: options.input, reason });
+                    return { ok: false, error: reason.kind === 'domain' ? reason.error : reason.reason } as const;
                 }
                 const before = target.get(id);
                 const outcome = isCancel ? 'Cancelled' : 'Sent';
                 target.set(id, { id, state: outcome, ...(!isCancel && { order: family }) });
-                await observe({ at: 'commit', command, family, id, attempt, aggregate, before, outcome });
+                await observe({ at: 'commit', command, family, id, attempt, aggregate, before, outcome, input: options.input });
                 if (isCancel) pending.set(family, [{ id: `${attempt}-reaction`, policy, origin: attempt }]);
                 return { ok: true, outcome } as const;
             }
@@ -172,7 +184,7 @@ function fixture(options: FixtureOptions = {}): RuleScenarioAdapter {
                     if (options.mutateOnDelivery) events.set(family, ['unobserved effect']);
                     if (options.reportedDelivery === 'noop') return { kind: 'noop', id, reason: 'shipment already reconciled' } as const;
                     if (options.reportedDelivery === 'refused') {
-                        await observe({ ...target, at: 'refusedAttempt', error: { type: 'Unavailable' } });
+                        await observe({ ...target, at: 'refusedAttempt', reason: { kind: 'domain', error: { type: 'CommandUnavailable' } } });
                         return;
                     }
                     if (!before) return { kind: 'noop', id, reason: 'shipment missing' } as const;
@@ -214,7 +226,33 @@ function fixture(options: FixtureOptions = {}): RuleScenarioAdapter {
     };
 }
 
-const scenario = (name: string, adapter: RuleScenarioAdapter, rule: Parameters<typeof ruleScenarioSuite>[0] = descriptor) => {
+type TestDescriptor = Parameters<typeof generatedSuite>[0] & {
+    reactionSources?: Readonly<Record<string, readonly { state?: string; requires?: boolean }[]>>;
+};
+
+const ruleScenarioSuite = (rule: TestDescriptor, adapter: RuleScenarioAdapter, required: readonly string[]) => {
+    const recallSources = rule.reactionSources?.[recall] ?? [];
+    const eligibility = (sources: RuleCommandEligibility['sources'], command: Partial<RuleCommandEligibility> = {}): RuleCommandEligibility => ({
+        sources,
+        factory: false,
+        reaction: false,
+        requires: false,
+        outcomes: [],
+        errors: [],
+        competing: [],
+        requirements: [],
+        ...command,
+    });
+    return generatedSuite(rule, adapter, required, {
+        clauses: [],
+        commands: {
+            [dispatch]: eligibility([{ state: 'Waiting' }], { competing: [descriptor.rule], outcomes: [{ state: 'Waiting', to: 'Sent', outcome: 'Sent' }] }),
+            [recall]: eligibility(recallSources, { requires: recallSources.some(({ requires }) => requires) }),
+        },
+    });
+};
+
+const scenario = (name: string, adapter: RuleScenarioAdapter, rule: TestDescriptor = descriptor) => {
     const found = cases(ruleScenarioSuite(rule, adapter, [policy])).find((entry) => entry.name.endsWith(` > ${name}`));
     if (!found) throw new Error(`No scenario ${name}`);
     return found;
@@ -231,7 +269,11 @@ test('duplicates the same queued occurrence, and reports a causal escape as unsu
     const trace: string[] = [];
     await scenario('duplicate delivery', fixture({ trace })).run();
     expect(trace.filter((entry) => entry === 'deliver first-reaction')).toEqual(['deliver first-reaction', 'deliver first-reaction']);
-    await rejects(async () => scenario('pre-drain', fixture({ escape: true })).run(), /unsupported scope: policy selected an external target/);
+    const escaped = ruleScenarioSuite(descriptor, fixture({ escape: true }), [policy]);
+    await cases(escaped)
+        .find(({ name }) => name.endsWith(' > pre-drain'))!
+        .run();
+    expect(ruleScenarioSummary(escaped)[0]?.unsupported).toHaveProperty('unsupported scope: policy selected an external target');
     await rejects(async () => scenario('pre-drain', fixture({ unobservedDelivery: true })).run(), /changed without a matching participant commit/);
     await rejects(async () => scenario('pre-drain', fixture({ noopDelivery: true })).run(), /did not observe a commit or refusal of Dispatch\.Shipment:recall/);
 });
@@ -249,9 +291,12 @@ test('witnesses delivery through a refusal or an explicit no-op, and requires th
 
     const guarded = { ...descriptor, reactionSources: { [recall]: [{ state: 'Waiting', requires: true }] } };
     for (const reportedDelivery of ['noop', 'refused'] as const) {
-        await scenario('pre-drain', fixture({ reportedDelivery }), guarded).run();
+        if (reportedDelivery === 'noop') await scenario('pre-drain', fixture({ reportedDelivery }), guarded).run();
         await scenario('pre-drain', fixture({ reportedDelivery, create: true })).run();
-        await rejects(async () => scenario('pre-drain', fixture({ reportedDelivery })).run(), /expected a commit of Dispatch\.Shipment:recall/);
+        await rejects(
+            async () => scenario('pre-drain', fixture({ reportedDelivery })).run(),
+            /expected a commit of Dispatch\.Shipment:recall|reported unavailable in a source state/,
+        );
     }
 });
 
@@ -266,7 +311,7 @@ test('matches sibling commits to individual records outside the rule participant
 
 test('zero-credit items allow either admission result while keeping rule checks and positive controls', async () => {
     for (const question of ['admission', 'outcome'] as const) {
-        const open = { ...descriptor, items: [{ ...item, question, credit: { kind: 'zero' } }] };
+        const open = { ...descriptor, items: [{ ...item, question, credit: { kind: 'none' as const } }] };
         const permitsBoth = { ...open, holds: () => true };
         const admitted = scenario('pre-drain', fixture({ settle: true }), permitsBoth);
         expect(admitted.name).toContain('admission not asserted (no rule answers it)');
@@ -274,41 +319,44 @@ test('zero-credit items allow either admission result while keeping rule checks 
         await scenario('overlapping reads', fixture(), permitsBoth).run();
         await scenario('post-drain', fixture(), permitsBoth).run();
         await rejects(async () => scenario('pre-drain', fixture({ settle: true }), open).run(), /violated at commit of Dispatch\.Shipment:dispatch/);
-        await rejects(async () => scenario('post-drain', { ...fixture({ lastOrderGuard: true }), seed: 40 }, permitsBoth).run(), /must succeed on primary/);
+        await rejects(async () => scenario('post-drain', { ...fixture({ lastOrderGuard: true }), seed: 40 }, permitsBoth).run(), /refused in the name of /);
     }
 });
 
-test('the closure credit mapping keeps guarded expectations out of the legacy oracle', async () => {
-    for (const credit of [
-        { kind: 'conditionalRefusal', decision: 'refusedWhen', basis: 'stated' },
-        { kind: 'conditionalRefusal', decision: 'refusedOnChange', basis: 'stated' },
-        { kind: 'success', decision: 'accepted', basis: 'evaluated' },
-        { kind: 'bothSucceed', decision: 'required', basis: 'stated' },
-    ] as const) {
-        const rule = { ...descriptor, holds: () => true, items: [{ ...item, credit }] };
-        const admitted = scenario('pre-drain', fixture({ settle: true }), rule);
-        expect(admitted.name).toContain('admission not asserted');
-        await admitted.run();
-        await scenario('pre-drain', fixture(), rule).run();
-    }
-    const refused = { ...descriptor, holds: () => true, items: [{ ...item, credit: { kind: 'refusal', decision: 'refused', basis: 'evaluated' } as const }] };
-    await scenario('pre-drain', fixture(), refused).run();
-    await rejects(async () => scenario('pre-drain', fixture({ settle: true }), refused).run(), /must be refused/);
+test('conditional refusal requires independent evidence of the named rule', async () => {
+    const rule = {
+        ...descriptor,
+        holds: () => true,
+        items: [{ ...item, credit: { kind: 'conditionalRefusal', decision: 'refusedWhen', basis: 'stated' } }],
+    } as const;
+    const suite = ruleScenarioSuite(rule, fixture(), [policy]);
+    await cases(suite)
+        .find(({ name }) => name.endsWith(' > pre-drain'))!
+        .run();
+    expect(ruleScenarioSummary(suite)[0]?.exercised).toBe(1);
+    await scenario('pre-drain', fixture({ settle: true }), rule).run();
+    await rejects(async () => scenario('pre-drain', fixture(), { ...rule, when: () => false }).run(), /refused in the name of .* does not apply/);
+    await rejects(async () => scenario('pre-drain', fixture({ settle: true }), { ...descriptor, holds: () => true }).run(), /must be refused/);
 });
 
 test('required outcomes omit the zero-credit label', () => {
-    const rule = { ...descriptor, items: [{ ...item, question: 'outcome', credit: { kind: 'answered', decision: 'required' } }] } as const;
+    const rule = {
+        ...descriptor,
+        items: [{ ...item, question: 'outcome', credit: { kind: 'bothSucceed', decision: 'required', basis: 'evaluated' } }],
+    } as const;
     expect(scenario('pre-drain', fixture(), rule).name).not.toContain('admission not asserted');
 });
 
 test('requires scenarios unless the unmatched rule explicitly opts out', async () => {
     const rule = { ...descriptor, items: [] };
-    await rejects(async () => scenario('no matched scenarios', fixture(), rule).run(), /rule Dispatch\.CancelOrDispatch has no matched scenarios/);
+    await rejects(async () => scenario('clause was exercised', fixture(), rule).run(), /rule Dispatch\.CancelOrDispatch#never was never exercised/);
     const adapter = { ...fixture(), unmatched: { [rule.id]: { unsupported: 'no policy path' } } };
-    expect(cases(ruleScenarioSuite(rule, adapter, [policy]))[0]).toMatchObject({
+    const entries = cases(ruleScenarioSuite(rule, adapter, [policy]));
+    expect(entries[0]).toMatchObject({
         skip: 'no policy path',
         name: expect.stringContaining('skipped: no policy path'),
     });
+    await rejects(async () => entries[1]!.run(), /never exercised: no policy path/);
 });
 
 test('reports a skipped path without opening a scenario', () => {
@@ -339,7 +387,7 @@ test('N1: serial schedules run the two-edge prefix in pending-delivery order', a
             pathPolicies: [prepare, route],
             pathCommands: [dispatch, prepareCommand, cancel],
             emitterDelivery: { side: emitterFirst ? 'first' : 'second', policy: route } as const,
-            credit: { kind: 'zero' },
+            credit: { kind: 'none' as const },
         };
         const rule = { ...descriptor, items: [scenarioItem], holds: () => true };
         const trace: { family: string; step: string }[] = [];
@@ -396,7 +444,7 @@ test('N1: serial schedules run the two-edge prefix in pending-delivery order', a
                                 family,
                                 id: family,
                                 attempt: 'different attempt',
-                                error: 'Unavailable',
+                                reason: { kind: 'domain', error: { type: 'CommandUnavailable' } },
                             });
                         } else {
                             origins.set(reaction.id, reaction.origin);
@@ -409,11 +457,11 @@ test('N1: serial schedules run the two-edge prefix in pending-delivery order', a
         expect(scenarioItem.pathPolicies).toEqual([prepare, route]);
         const entries = cases(ruleScenarioSuite(rule, adapter, [policy, prepare, route]));
         expect(entries.find(({ skip }) => skip)?.name).toContain('overlapping reads');
-        expect(entries.filter(({ skip }) => !skip)).toHaveLength(5);
+        expect(entries.filter(({ skip }) => !skip)).toHaveLength(6);
         for (const entry of entries) {
             trace.length = 0;
             await entry.run();
-            if (entry.skip) continue;
+            if (entry.skip || entry.name.endsWith(' > clause was exercised')) continue;
             const steps = trace.filter(({ family }) => family === trace[0]?.family).map(({ step }) => step);
             const prefix = entry.name.endsWith('duplicate delivery') ? [dispatch, prepare, prepare, route, route] : [dispatch, prepare, route];
             expect(entry.name.endsWith(' alone') ? steps : steps.slice(0, prefix.length)).toEqual(prefix);
@@ -424,28 +472,32 @@ test('N1: serial schedules run the two-edge prefix in pending-delivery order', a
 
         mismatch = true;
         const alone = emitterFirst ? 'first alone' : 'second alone';
-        await rejects(async () => scenario(alone, adapter, rule).run(), UnsupportedRuleScope);
+        const mismatched = ruleScenarioSuite(rule, adapter, [policy]);
+        await cases(mismatched)
+            .find(({ name }) => name.endsWith(` > ${alone}`))!
+            .run();
+        expect(Object.keys(ruleScenarioSummary(mismatched)[0]!.unsupported)).toContainEqual(expect.stringContaining('did not observe one matching attempt'));
 
         const invalid = { ...rule, items: [{ ...scenarioItem, pathPolicies: [] }] };
         const skipped = cases(ruleScenarioSuite(invalid, adapter, [policy]));
-        expect(skipped).toHaveLength(6);
-        expect(skipped.filter(({ skip }) => skip?.includes('no path prefix'))).toHaveLength(5);
+        expect(skipped).toHaveLength(2);
+        expect(skipped[0]?.skip).toContain('no path prefix');
     }
 });
 
 test('runs a refusal only once when the matching outcome is not applicable', () => {
     const rule = {
         ...descriptor,
-        items: [item, { ...item, id: 'outcome', question: 'outcome', credit: { kind: 'answered', decision: 'notApplicable' } }],
+        items: [item, { ...item, id: 'outcome', question: 'outcome', credit: { kind: 'none', decision: 'notApplicable' } }],
     } as const;
-    expect(cases(ruleScenarioSuite(rule, fixture(), [policy]))).toHaveLength(6);
+    expect(cases(ruleScenarioSuite(rule, fixture(), [policy]))).toHaveLength(7);
 });
 
 test('checks the second command against an unrelated family and reports the seed', async () => {
     const adapter = fixture({ lastOrderGuard: true });
     const control = scenario('post-drain', { ...adapter, seed: 40 });
     expect(control.name).toContain('seed 40, primary fixture 2');
-    await rejects(async () => control.run(), /Dispatch\.Shipment:dispatch must succeed on primary/);
+    await rejects(async () => control.run(), /refused in the name of /);
     const reversed = scenario('post-drain', { ...adapter, seed: 43 });
     expect(reversed.name).toContain('seed 43, primary fixture 1');
     await rejects(async () => reversed.run(), /must be refused|violated at commit/);
@@ -453,7 +505,9 @@ test('checks the second command against an unrelated family and reports the seed
 
 test('overlapping reads complete before either commit and report independently of serial schedules', async () => {
     await rejects(async () => scenario('overlapping reads', fixture({ noSplit: true })).run(), /overlapping reads require a split hook/);
-    const skipped = cases(ruleScenarioSuite(descriptor, { ...fixture({ noSplit: true }), overlapping: { unsupported: 'single writer' } }, [policy])).at(-1);
+    const skipped = cases(ruleScenarioSuite(descriptor, { ...fixture({ noSplit: true }), overlapping: { unsupported: 'single writer' } }, [policy])).find(
+        ({ skip }) => skip,
+    );
     expect(skipped).toMatchObject({ skip: 'single writer', name: expect.stringContaining('skipped: single writer') });
     const trace: string[] = [];
     const overlap = scenario('overlapping reads', fixture({ trace }));
@@ -468,7 +522,7 @@ test('checks a settled outcome after the two commands and their causal work fini
         ...descriptor,
         form: 'settled',
         observationPoints: [{ at: 'familyQuiescence' }],
-        items: [{ ...item, question: 'outcome', credit: { kind: 'zero' } }],
+        items: [{ ...item, question: 'outcome', credit: { kind: 'none' as const } }],
     } as const;
     const trace: string[] = [];
     await scenario('pre-drain', fixture({ settle: true, trace }), settled).run();
@@ -506,4 +560,529 @@ test('checks state and step predicates at creation with the candidate binding', 
         holds: (order: Row, before: Row | undefined, after: Row) => before !== undefined || holds(order, after),
     } as const;
     await rejects(async () => scenario('pre-drain', adapter, step).run(), /binding creation of Dispatch\.Shipment:dispatch/);
+});
+
+const eligible = (state: string, to: string, overrides: Partial<RuleCommandEligibility> = {}): RuleCommandEligibility => ({
+    factory: false,
+    reaction: false,
+    sources: [{ state }],
+    outcomes: [{ state, to, outcome: to }],
+    requires: false,
+    errors: [],
+    competing: [],
+    requirements: [],
+    ...overrides,
+});
+
+const findCase = (suite: ReturnType<typeof generatedSuite>, name: string) => cases(suite).find((entry) => entry.name.endsWith(` > ${name}`))!;
+
+test.each([
+    [cancel, { kind: 'domain', error: { type: 'Ordering.Unknown' } }, 'first alone'],
+    [cancel, { kind: 'technical', reason: 'NotFound' }, 'pre-drain'],
+    [dispatch, { kind: 'technical', reason: 'NotFound' }, 'second alone'],
+    [dispatch, { kind: 'technical', reason: 'VersionConflict' }, 'post-drain'],
+    [dispatch, { kind: 'domain', error: { type: 'Dispatch.OrderNotOpen' } }, 'second alone'],
+] as const)('rejects an always-refused %s (%j) in %s', async (command, refusal, schedule) => {
+    const suite = generatedSuite(descriptor, fixture({ alwaysRefuse: command, refusal }), [policy], {
+        clauses: [],
+        commands: {
+            [dispatch]: eligible('Waiting', 'Sent', {
+                requires: true,
+                errors: ['Dispatch.OrderNotOpen'],
+                requirements: [{ key: 'open', error: 'Dispatch.OrderNotOpen', checkable: true }],
+                check: () => 'open',
+            }),
+        },
+    });
+    await rejects(async () => findCase(suite, schedule).run(), /must succeed.*refused for/);
+});
+
+test.each([
+    { kind: 'domain', error: { type: 'Dispatch.Unmodelled' } },
+    { kind: 'technical', reason: 'VersionConflict' },
+] as const)('requires both commits for an evaluated outcome with a %s refusal', async (refusal) => {
+    const rule = {
+        ...descriptor,
+        items: [{ ...item, question: 'outcome', credit: { kind: 'bothSucceed', decision: 'required', basis: 'evaluated' } }],
+    } as const;
+    await rejects(async () => scenario('pre-drain', fixture({ refusal }), rule).run(), /must succeed.*refused for/);
+});
+
+test('verifies a rule refusal using the proposed value of a written field', async () => {
+    const rule = {
+        ...descriptor,
+        when: (order: Row, shipment: Row) => shipment.state === 'Sent' && shipment.order !== order.id,
+    };
+    const make = (guard: typeof rule.when, input?: FixtureOptions['input'], proposed?: RuleCommandEligibility['proposed'], source = 'Waiting') =>
+        generatedSuite({ ...rule, when: guard }, fixture(input ? { input } : {}), [policy], {
+            clauses: [],
+            commands: {
+                [dispatch]: eligible(source, 'Sent', {
+                    competing: [rule.rule],
+                    outcomes: [{ state: 'Waiting', to: 'Sent', outcome: 'Sent', unknownFields: ['order'] }],
+                    ...(proposed && { proposed }),
+                }),
+            },
+        });
+    const proposed: NonNullable<RuleCommandEligibility['proposed']> = (_outcome, _field, _state, _kind, _pre, input) => (input as { note: string }).note;
+
+    for (const suite of [
+        make(rule.when, undefined, proposed),
+        make(rule.when, { note: 'another order' }),
+        make((order, shipment) => shipment.order !== order.id, undefined, proposed, 'Unavailable'),
+    ]) {
+        const entry = findCase(suite, 'pre-drain');
+        await entry.run();
+        expect(entry.unsupportedReason?.()).toContain('could not check');
+        expect(ruleScenarioSummary(suite)[0]?.exercised).toBe(0);
+    }
+
+    const verifiable = make(rule.when, { note: 'another order' }, proposed);
+    await findCase(verifiable, 'pre-drain').run();
+    expect(ruleScenarioSummary(verifiable)[0]?.exercised).toBe(1);
+
+    const claimFalse = /refused in the name of .* which does not apply/;
+    const stableFalse = make((order, shipment) => shipment.state === 'Waiting' && shipment.order !== order.id);
+    await rejects(async () => findCase(stableFalse, 'pre-drain').run(), claimFalse);
+    const proposedFalse = make((_order, shipment) => shipment.order === 'unreported', { note: 'another order' }, proposed);
+    await rejects(async () => findCase(proposedFalse, 'pre-drain').run(), claimFalse);
+});
+
+test.each([{ input: undefined }, { input: { note: 'reported' } }])('credits a refusal naming a competing rule with %j', async ({ input }) => {
+    const step = {
+        ...descriptor,
+        form: 'stepNever',
+        mover: 's',
+        enters: ['Sent'],
+        holds: () => true,
+    } as const;
+    const competing = { ...descriptor, id: 'Dispatch.Contents#never', rule: 'Dispatch.Contents', when: () => undefined };
+    const refusal = {
+        kind: 'domain',
+        error: { type: 'RuleRefused', rule: competing.rule, clause: 'never', command: dispatch.replace(':', '.'), root: 'primary' },
+    } as const;
+    const make = (rule: TestDescriptor, named: boolean | undefined) =>
+        generatedSuite(rule, { ...fixture({ refusal, input }), seed: 43 }, [policy], {
+            clauses: [{ ...competing, when: () => named }],
+            commands: { [dispatch]: eligible('Waiting', 'Sent', { competing: [step.rule, competing.rule] }) },
+        });
+
+    for (const rule of [step, descriptor]) {
+        for (const named of [true, undefined]) {
+            const exercised = make(rule, named);
+            await findCase(exercised, 'pre-drain').run();
+            expect(ruleScenarioSummary(exercised)[0]).toMatchObject({ exercised: 1, neverExercised: false });
+        }
+    }
+
+    await rejects(async () => findCase(make(step, false), 'pre-drain').run(), /refused in the name of Dispatch\.Contents, which does not apply/);
+
+    const unsupported = make({ ...step, when: () => false }, undefined);
+    const entry = findCase(unsupported, 'pre-drain');
+    await entry.run();
+    expect(entry.unsupportedReason?.()).toContain('could not check Dispatch.Contents');
+    await rejects(async () => findCase(unsupported, 'clause was exercised').run(), /never exercised/);
+});
+
+test('accepts a true rule-first refusal when the command source is already unavailable', async () => {
+    const rule = {
+        ...descriptor,
+        form: 'stepNever',
+        mover: 's',
+        enters: ['Sent'],
+        observationPoints: [{ at: 'participantCommit', participant: 's' }],
+        holds: () => true,
+    } as const;
+    const refusal = {
+        kind: 'domain',
+        error: { type: 'RuleRefused', rule: rule.rule, clause: 'never', command: dispatch.replace(':', '.'), root: 'primary' },
+    } as const;
+    const suite = generatedSuite(rule, { ...fixture({ refusal }), seed: 43 }, [policy], {
+        clauses: [],
+        commands: { [dispatch]: eligible('Waiting', 'Sent', { competing: [rule.rule] }) },
+    });
+    await findCase(suite, 'post-drain').run();
+    expect(ruleScenarioSummary(suite)[0]).toMatchObject({ exercised: 1, neverExercised: false });
+});
+
+test('N8: allow checks local and competing blockers and counts technical and unknown reasons', async () => {
+    const allow = {
+        ...descriptor,
+        id: 'Dispatch.AllowDispatch#allow',
+        rule: 'Dispatch.AllowDispatch',
+        form: 'allow',
+        command: dispatch,
+        mover: 's',
+        when: undefined,
+        while: (order: Row) => order.state === 'Cancelled',
+        items: [{ ...item, credit: { kind: 'success' } }],
+    } as const;
+    const competing = { ...descriptor, holds: () => true };
+    const note = {
+        requires: true,
+        inputRequired: true,
+        errors: ['Dispatch.NoteRequired'],
+        requirements: [{ key: 'note', error: 'Dispatch.NoteRequired', checkable: true }],
+        check: (_pre: unknown, input: unknown) => ((input as { note: string }).note ? undefined : 'note'),
+    } as const;
+    const local = { kind: 'domain', error: { type: 'Dispatch.NoteRequired' } } as const;
+    const make = (adapter: RuleScenarioAdapter, eligibility: RuleCommandEligibility, other?: TestDescriptor) =>
+        generatedSuite(allow, adapter, [policy], { commands: { [dispatch]: eligibility }, clauses: other ? [other] : [] });
+
+    const required = make(fixture({ refusal: local, input: { note: '' } }), eligible('Waiting', 'Sent', note));
+    await findCase(required, 'pre-drain').run();
+    expect(ruleScenarioSummary(required)[0]?.unsupported['refused for Dispatch.NoteRequired']).toBe(1);
+    const falseClaim = make(fixture({ refusal: local, input: { note: 'valid' } }), eligible('Waiting', 'Sent', note));
+    await rejects(async () => findCase(falseClaim, 'pre-drain').run(), /note holds for this input/);
+    const missingInput = make(fixture({ refusal: local }), eligible('Waiting', 'Sent', note));
+    await findCase(missingInput, 'pre-drain').run();
+    expect(findCase(missingInput, 'pre-drain').unsupportedReason?.()).toBe('allow unverifiable: no input reported');
+
+    const claimedAfterExternal = make(
+        fixture({ refusal: local, input: { note: 'valid' } }),
+        eligible('Waiting', 'Sent', {
+            ...note,
+            requirements: [{ key: 'external', error: 'Dispatch.External', checkable: false }, ...note.requirements],
+            check: (pre, input, only) => (only?.includes('note') ? note.check(pre, input) : 'external'),
+        }),
+    );
+    await rejects(async () => findCase(claimedAfterExternal, 'pre-drain').run(), /note holds for this input/);
+
+    const declared = make(fixture({ refusal: local }), eligible('Waiting', 'Sent', { errors: ['Dispatch.NoteRequired'] }));
+    await findCase(declared, 'pre-drain').run();
+    expect(findCase(declared, 'pre-drain').unsupportedReason?.()).toBe('refused for cannot verify declared error Dispatch.NoteRequired');
+
+    const overlap = generatedSuite(
+        { ...allow, while: (order: Row) => order.state === 'Open' },
+        fixture({ recheck: true, refusal: { kind: 'domain', error: { type: 'Dispatch.Unmodelled' } } }),
+        [policy],
+        { commands: { [dispatch]: eligible('Waiting', 'Sent') }, clauses: [] },
+    );
+    const overlapCase = findCase(overlap, 'overlapping reads');
+    await overlapCase.run();
+    expect(overlapCase.unsupportedReason?.()).toContain('while guard was false');
+
+    const otherRule = make(fixture(), eligible('Waiting', 'Sent', { competing: [competing.rule] }), competing);
+    await findCase(otherRule, 'pre-drain').run();
+    expect(ruleScenarioSummary(otherRule)[0]?.unsupported['refused for Dispatch.CancelOrDispatch']).toBe(1);
+
+    const unknown = { kind: 'domain', error: { type: 'Dispatch.Unmodelled' } } as const;
+    const overBlocked = make(fixture({ refusal: unknown, recheck: true }), eligible('Waiting', 'Sent'));
+    await rejects(async () => findCase(overBlocked, 'overlapping reads').run(), /refused while Dispatch.AllowDispatch allows it/);
+    expect(ruleScenarioSummary(overBlocked)[0]?.modelGaps['refused for a reason the model does not have: Dispatch.Unmodelled']).toBe(1);
+
+    const technical = make(fixture({ refusal: { kind: 'technical', reason: 'refused for timeout' }, recheck: true }), eligible('Waiting', 'Sent'));
+    for (const entry of cases(technical).slice(0, -1)) await entry.run();
+    await rejects(async () => findCase(technical, 'clause was exercised').run(), /never exercised: refused for timeout/);
+    expect(ruleScenarioSummary(technical)[0]).toMatchObject({ technical: 4, exercised: 0, neverExercised: true });
+});
+
+test('N8: an eligible refusal during drain fails using the standalone command as evidence', async () => {
+    const allow = {
+        ...descriptor,
+        form: 'allow',
+        command: recall,
+        mover: 's',
+        while: (order: Row) => order.state === 'Cancelled',
+        items: [{ ...item, credit: { kind: 'none' } }],
+    } as const;
+    const base = fixture({ settle: true });
+    const adapter: RuleScenarioAdapter = {
+        async open(request, observe) {
+            const session = await base.open(request, (event) => observe(event.command === recall ? { ...event, input: { note: 'valid' } } : event));
+            return {
+                ...session,
+                async deliver(family, reaction) {
+                    if (reaction.origin !== 'first') return session.deliver(family, reaction);
+                    await observe({
+                        at: 'refusedAttempt',
+                        family,
+                        attempt: reaction.id,
+                        command: recall,
+                        aggregate: 'Dispatch.Shipment',
+                        id: `${family}-shipment`,
+                        input: { note: 'valid' },
+                        reason: { kind: 'domain', error: { type: 'Dispatch.Unmodelled' } },
+                    });
+                },
+            };
+        },
+    };
+    const suite = generatedSuite(allow, adapter, [policy], {
+        clauses: [],
+        commands: {
+            [recall]: eligible('Waiting', 'Sent', {
+                requires: true,
+                inputRequired: true,
+                check: () => undefined,
+                sources: [{ state: 'Waiting' }, { state: 'Sent' }],
+                outcomes: [
+                    { state: 'Waiting', outcome: 'Waiting' },
+                    { state: 'Sent', outcome: 'Sent' },
+                ],
+            }),
+        },
+    });
+    await rejects(async () => findCase(suite, 'pre-drain').run(), /refused while .* allows it/);
+});
+
+test('N3: a settled item checks other never clauses of its family before drain', async () => {
+    const settled = {
+        ...descriptor,
+        id: 'Dispatch.Settled#settled',
+        rule: 'Dispatch.Settled',
+        form: 'settled',
+        holds: () => true,
+        observationPoints: [{ at: 'familyQuiescence' }],
+        items: [{ ...item, question: 'outcome', credit: { kind: 'bothSucceed', basis: 'stated' } }],
+    } as const;
+    const suite = generatedSuite(settled, fixture({ settle: true }), [policy], { clauses: [descriptor], commands: {} });
+    await rejects(async () => findCase(suite, 'pre-drain').run(), /Dispatch.CancelOrDispatch#never violated at pre-drain/);
+});
+
+test.each([
+    ['o', () => false, cancel],
+    ['s', (_order: Row, _before: Row, after: Row) => after.state !== 'Recalled', recall],
+] as const)('checks a sibling step-never rule for %s from the first commit through drain', async (participant, holds, command) => {
+    const sibling = {
+        ...descriptor,
+        form: 'stepNever',
+        observationPoints: [{ at: 'participantCommit', participant }],
+        holds,
+    } as const;
+    const rule = { ...descriptor, id: 'Dispatch.Other#never', holds: () => true, items: [{ ...item, credit: { kind: 'none' } }] } as const;
+    const suite = generatedSuite(rule, fixture(), [policy], { clauses: [sibling], commands: {} });
+    await rejects(async () => findCase(suite, 'pre-drain').run(), new RegExp(`violated at commit of ${command}`));
+});
+
+test('a commit check exercises a none-credit clause even when an effect witness is missing', async () => {
+    const rule = {
+        ...descriptor,
+        holds: () => true,
+        items: [{ ...item, credit: { kind: 'none' }, repeatedEffect: [{ policies: [policy, 'Dispatch.Other'], command: recall }] }],
+    } as const;
+    const suite = generatedSuite(rule, fixture({ settle: true }), [policy], { clauses: [], commands: {} });
+    await findCase(suite, 'first alone').run();
+    expect(ruleScenarioSummary(suite)[0]?.checkedAtCommit).toBe(0);
+    const entry = findCase(suite, 'pre-drain');
+    await entry.run();
+    expect(entry.unsupportedReason?.()).toContain('did not witness');
+    expect(ruleScenarioSummary(suite)[0]).toMatchObject({
+        checkedAtCommit: expect.any(Number),
+        netEffectComparisons: 0,
+        unsupported: {},
+        exercised: 0,
+    });
+    expect(ruleScenarioSummary(suite)[0]!.checkedAtCommit).toBeGreaterThan(0);
+    await findCase(suite, 'clause was exercised').run();
+
+    const unobserved = generatedSuite({ ...rule, observationPoints: [] }, fixture({ settle: true }), [policy], { clauses: [], commands: {} });
+    await findCase(unobserved, 'pre-drain').run();
+    await rejects(async () => findCase(unobserved, 'clause was exercised').run(), /never exercised: did not witness/);
+
+    const vacuous = generatedSuite({ ...rule, commitGuard: () => false }, fixture({ settle: true }), [policy], { clauses: [], commands: {} });
+    await findCase(vacuous, 'pre-drain').run();
+    expect(ruleScenarioSummary(vacuous)[0]).toMatchObject({ exercised: 0, checkedAtCommit: 0, neverExercised: true });
+
+    const incomplete = generatedSuite(rule, fixture({ create: true }), [policy], { clauses: [], commands: {} });
+    await findCase(incomplete, 'first alone').run();
+    expect(ruleScenarioSummary(incomplete)[0]).toMatchObject({ checkedAtCommit: 0, neverExercised: true });
+});
+
+test('N2: an equal-value commit is visible as unsupported and earns no refusal credit', async () => {
+    const rule = {
+        ...descriptor,
+        form: 'stepNever',
+        holds: () => true,
+        items: [{ ...item, equalValue: true, credit: { kind: 'conditionalRefusal' } }],
+    } as const;
+    const base = fixture({ settle: true });
+    const seen: unknown[] = [];
+    const adapter: RuleScenarioAdapter = {
+        ...base,
+        equalValueInput: () => ({ value: 'same' }),
+        async open(request, observe) {
+            const session = await base.open(request, observe);
+            return {
+                ...session,
+                run(call) {
+                    if (call.input) seen.push(call.input);
+                    return session.run(call);
+                },
+            };
+        },
+    };
+    const suite = generatedSuite(rule, adapter, [policy], { clauses: [], commands: {} });
+    await findCase(suite, 'equal value').run();
+    expect(seen).toEqual([{ value: 'same' }]);
+    expect(ruleScenarioSummary(suite)[0]).toMatchObject({
+        exercised: 0,
+        unsupported: { 'Dispatch.CancelOrDispatch not exercised: equal-value attempt committed': 1 },
+    });
+});
+
+test('N4: witnesses distinct delivery origins in both orders and compares each with a fresh post-drain baseline', async () => {
+    const right = 'Billing.RestoreRest';
+    const left = 'Billing.RestoreLine';
+    const restore = 'Billing.CreditLine:restore';
+    const pair = {
+        ...item,
+        credit: { kind: 'none' },
+        repeatedEffect: [{ policies: [left, right], command: restore }],
+    } as const;
+    const rule = { ...descriptor, holds: () => true, items: [pair] };
+    const base = fixture({ settle: true, omitRepair: true });
+    const opens: string[] = [];
+    const make = (mutate: boolean, withNetEffect = true): RuleScenarioAdapter => ({
+        async open(request, observe) {
+            opens.push(request.schedule);
+            const session = await base.open(request, observe);
+            const pending = new Map<string, RuleReaction[]>();
+            const delivered = new Set<string>();
+            const amount = new Map<string, number>();
+            return {
+                ...session,
+                async run(call) {
+                    const result = await session.run(call);
+                    if (result.ok) {
+                        const entry = { id: `${call.family}-${call.attempt}`, origin: call.attempt, policy: call.command === cancel ? left : right };
+                        pending.set(call.family, [...(pending.get(call.family) ?? []), entry]);
+                    }
+                    return result;
+                },
+                async work(family) {
+                    const work = await session.work(family);
+                    if ('unsupportedScope' in work) return work;
+                    return { ...work, pending: [...work.pending, ...(pending.get(family) ?? [])] };
+                },
+                deliver(family, reaction) {
+                    if (reaction.policy !== left && reaction.policy !== right) return session.deliver(family, reaction);
+                    const work = pending.get(family) ?? [];
+                    pending.set(
+                        family,
+                        work.filter(({ id }) => id !== reaction.id),
+                    );
+                    if (!delivered.has(reaction.id)) {
+                        delivered.add(reaction.id);
+                        amount.set(family, (amount.get(family) ?? 0) + (mutate && work.length > 1 ? 2 : 1));
+                    }
+                    return { kind: 'noop', id: family, reason: 'effects witnessed by netEffect' };
+                },
+                ...(withNetEffect && { netEffect: (family: string) => amount.get(family) }),
+            };
+        },
+    });
+    for (const order of ['forward', 'reverse'] as const) {
+        const correct = generatedSuite(rule, make(false), [policy], { clauses: [], commands: {} });
+        await findCase(correct, `delivery orders (${order})`).run();
+        expect(ruleScenarioSummary(correct)[0]).toMatchObject({ unsupported: {}, netEffectComparisons: 1 });
+        const mutant = generatedSuite(rule, make(true), [policy], { clauses: [], commands: {} });
+        await rejects(async () => findCase(mutant, `delivery orders (${order})`).run(), /net effect differs from post-drain baseline/);
+    }
+    const preDrain = generatedSuite(rule, make(true), [policy], { clauses: [], commands: {} });
+    await rejects(async () => findCase(preDrain, 'pre-drain').run(), /net effect differs from post-drain baseline/);
+    expect(opens).toEqual([
+        'delivery orders',
+        'post-drain',
+        'delivery orders',
+        'post-drain',
+        'delivery orders',
+        'post-drain',
+        'delivery orders',
+        'post-drain',
+        'pre-drain',
+        'post-drain',
+    ]);
+    const withoutNetEffect = generatedSuite(rule, make(false, false), [policy], { clauses: [], commands: {} });
+    const entry = findCase(withoutNetEffect, 'pre-drain');
+    await entry.run();
+    expect(entry.unsupportedReason?.()).toBe('netEffect hook is required for this comparison');
+    expect(ruleScenarioSummary(withoutNetEffect)[0]).toMatchObject({
+        exercised: 0,
+        neverExercised: false,
+        unsupported: {},
+        unsupportedComparisons: { 'netEffect hook is required for this comparison': 1 },
+        netEffectComparisons: 0,
+    });
+});
+
+test('checks a factory refusal against its reserved ID and input join key', async () => {
+    const create = {
+        ...descriptor,
+        when: (order: Row, candidate: Row) => order.state === 'Cancelled' && candidate.state === 'Sent' && candidate.order === order.id,
+        items: [{ ...item, second: { ...item.second, outcomes: [{ outcome: 'Sent', to: 'Sent' }] } }],
+    } as const;
+    const base = fixture({ create: true });
+    const suite = generatedSuite(
+        create,
+        {
+            open: (request, observe) =>
+                base.open(request, (event) => observe(event.at === 'refusedAttempt' ? { ...event, input: { order: event.family } } : event)),
+        },
+        [policy],
+        {
+            clauses: [],
+            commands: { [dispatch]: eligible('Waiting', 'Sent', { factory: true, outcomes: [{ outcome: 'Sent', to: 'Sent' }], competing: [descriptor.rule] }) },
+        },
+    );
+    await findCase(suite, 'pre-drain').run();
+    expect(ruleScenarioSummary(suite)[0]?.exercised).toBe(1);
+});
+
+test('reports a refused policy under its item and still checks the settled predicate', async () => {
+    const settled = {
+        ...descriptor,
+        id: 'Dispatch.Settled#settled',
+        rule: 'Dispatch.Settled',
+        form: 'settled',
+        observationPoints: [{ at: 'familyQuiescence' }],
+        holds: () => false,
+        items: [{ ...item, question: 'outcome', credit: { kind: 'bothSucceed', basis: 'stated' } }],
+    } as const;
+    const base = fixture({ settle: true, reportedDelivery: 'refused' });
+    const adapter: RuleScenarioAdapter = {
+        open: (request, observe) =>
+            base.open(request, (event) =>
+                observe(
+                    event.at === 'refusedAttempt' && event.command === recall
+                        ? {
+                              ...event,
+                              reason: {
+                                  kind: 'domain',
+                                  error: {
+                                      type: 'RuleRefused',
+                                      clause: 'never',
+                                      rule: descriptor.rule,
+                                      root: event.family,
+                                      command: recall.replace(':', '.'),
+                                  },
+                              },
+                          }
+                        : event,
+                ),
+            ),
+    };
+    const competing = { ...descriptor, holds: () => true };
+    const suite = generatedSuite(settled, adapter, [policy], {
+        clauses: [competing],
+        commands: {
+            [recall]: eligible('Sent', 'Recalled', {
+                competing: [competing.rule],
+                outcomes: [
+                    { state: 'Waiting', to: 'Recalled', outcome: 'Recalled' },
+                    { state: 'Sent', to: 'Recalled', outcome: 'Recalled' },
+                ],
+            }),
+        },
+    });
+    await rejects(async () => findCase(suite, 'pre-drain').run(), /Dispatch.Settled#settled violated at familyQuiescence/);
+    expect(ruleScenarioSummary(suite)[0]?.refusedDeliveries).toContainEqual({ item: item.id, policy, rule: competing.rule });
+
+    const unverifiable = generatedSuite({ ...settled, holds: () => true }, adapter, [policy], {
+        clauses: [{ ...competing, when: () => undefined }],
+        commands: { [recall]: eligible('Waiting', 'Recalled', { competing: [competing.rule] }) },
+    });
+    const entry = findCase(unverifiable, 'first alone');
+    await entry.run();
+    expect(entry.unsupportedReason?.()).toBe(`refused for could not check ${competing.rule}`);
 });

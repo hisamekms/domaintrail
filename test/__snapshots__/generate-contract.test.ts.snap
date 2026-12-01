@@ -33,19 +33,20 @@ exports[`dt generate ts of examples/shop the contents of each file: generated/do
  * @see billing/context.dt:13
  */
 export const CancelOrPayRuleDescriptor = {
-    id: "Billing.CancelOrPay",
+    id: "Billing.CancelOrPay#never",
+    rule: "Billing.CancelOrPay",
     form: "never",
     label: "取消済みの注文に支払いを記録できない",
     reading: "注文 is 取消済み and 請求書 is 支払済み cannot coexist for the same 注文",
     binding: {"familyKey":{"participant":"o","field":"id"},"participants":[{"name":"o","aggregate":"Sales.Order","optional":false,"cardinality":"one"},{"name":"i","aggregate":"Billing.Invoice","by":"order","optional":true,"cardinality":"one","referenceOptional":false}]},
     observationPoints: [{"at":"initialization"},{"at":"bindingCreation"},{"at":"participantCommit"}],
-    reactionSources: {"Billing.Invoice:void":[{"state":"Open"}]},
-    adapter: {"observations":{"independentOfCommandResult":true,"commit":["command","outcome","instanceIds"],"refusedAttempt":["command","error","instanceIds"]},"quiescence":{"scope":"family","track":["pending","inFlight"],"causality":["reactions","compensation"],"globalDrain":false,"applicationSelectedEscape":"unsupportedScope"},"correlations":"allMatches","cases":["preDrain","duplicateDelivery"],"optionalHook":"betweenReadAndCommit","reportSeparately":["serial","overlapping"]},
+    competing: {"Billing.Invoice:pay":[],"Sales.Order:cancel":[],"Billing.Invoice:void":[]},
+    adapter: {"observations":{"independentOfCommandResult":true,"commit":["command","outcome","instanceIds"],"refusedAttempt":["command","reason","input","instanceIds"]},"quiescence":{"scope":"family","track":["pending","inFlight"],"causality":["reactions","compensation"],"globalDrain":false,"applicationSelectedEscape":"unsupportedScope"},"correlations":"allMatches","cases":["preDrain","postDrain","duplicateDelivery","deliveryOrders","equalValue"],"optionalHook":"betweenReadAndCommit","reportSeparately":["serial","overlapping"]},
     "items": [
-        {"id":"f97d337027fe4f5c","groupId":"7483b6995f48d57a","topic":"Billing.Invoice.pay~Sales.Order.cancel","findingId":"6260f879732d4d3f","pathId":"69ed0d7ca1fcb8d7","policy":"Billing.VoidCancelledInvoice","pathPolicies":[],"pathCommands":["Billing.Invoice:pay"],"targetCommand":"Billing.Invoice:void","order":"pathFirst","question":"admission","first":{"command":"Billing.Invoice:pay","outcomes":[{"outcome":"Paid","from":"Open","to":"Paid"}]},"second":{"command":"Sales.Order:cancel","outcomes":[{"outcome":"Cancelled","from":"Draft","to":"Cancelled"},{"outcome":"Cancelled","from":"Confirmed","to":"Cancelled"}],"pathOutcomes":[{"outcome":"Cancelled","from":"Draft","to":"Cancelled"},{"outcome":"Cancelled","from":"Confirmed","to":"Cancelled"}]},"credit":{"kind":"refusal","decision":"refused","basis":"evaluated","reading":"注文 is 取消済み and 請求書 is 支払済み cannot coexist for the same 注文"},"observationPoints":["commit","refusedAttempt"],"positiveControls":{"alone":["Billing.Invoice:pay","Sales.Order:cancel"],"unrelatedFamilyMidScenario":["Billing.Invoice:pay","Sales.Order:cancel"],"inputs":"valid","expected":"success"},"bothSucceeded":{"kind":"staticApproximation","witness":"none","feasibleByBehaviour":true,"participants":[{"participant":"o","aggregate":"Sales.Order","optional":false,"states":[{"state":"Cancelled","facts":{}}]},{"participant":"i","aggregate":"Billing.Invoice","optional":true,"states":[{"state":"Paid","facts":{}}]}],"target":{"aggregate":"Billing.Invoice","states":[{"state":"Paid","facts":{}}]}}},
-        {"id":"e7d136a76aff2a75","groupId":"c125927394a6e5f7","topic":"Billing.Invoice.pay~Sales.Order.cancel","findingId":"6260f879732d4d3f","pathId":"69ed0d7ca1fcb8d7","policy":"Billing.VoidCancelledInvoice","pathPolicies":[],"pathCommands":["Billing.Invoice:pay"],"targetCommand":"Billing.Invoice:void","order":"pathFirst","question":"outcome","first":{"command":"Billing.Invoice:pay","outcomes":[{"outcome":"Paid","from":"Open","to":"Paid"}]},"second":{"command":"Sales.Order:cancel","outcomes":[{"outcome":"Cancelled","from":"Draft","to":"Cancelled"},{"outcome":"Cancelled","from":"Confirmed","to":"Cancelled"}],"pathOutcomes":[{"outcome":"Cancelled","from":"Draft","to":"Cancelled"},{"outcome":"Cancelled","from":"Confirmed","to":"Cancelled"}]},"credit":{"kind":"none","decision":"notApplicable","basis":"evaluated","reading":"not applicable because admission is refused"},"observationPoints":["commit"],"positiveControls":{"alone":["Billing.Invoice:pay","Sales.Order:cancel"],"unrelatedFamilyMidScenario":["Billing.Invoice:pay","Sales.Order:cancel"],"inputs":"valid","expected":"success"},"bothSucceeded":{"kind":"staticApproximation","witness":"none","feasibleByBehaviour":true,"participants":[{"participant":"o","aggregate":"Sales.Order","optional":false,"states":[{"state":"Cancelled","facts":{}}]},{"participant":"i","aggregate":"Billing.Invoice","optional":true,"states":[{"state":"Paid","facts":{}}]}],"target":{"aggregate":"Billing.Invoice","states":[{"state":"Paid","facts":{}}]}}},
-        {"id":"6d616b7534a777b5","groupId":"59776fce49ec522a","topic":"Billing.Invoice.pay~Sales.Order.cancel","findingId":"6260f879732d4d3f","pathId":"69ed0d7ca1fcb8d7","policy":"Billing.VoidCancelledInvoice","pathPolicies":[],"pathCommands":["Billing.Invoice:pay"],"targetCommand":"Billing.Invoice:void","order":"emitterFirst","question":"admission","first":{"command":"Sales.Order:cancel","outcomes":[{"outcome":"Cancelled","from":"Draft","to":"Cancelled"},{"outcome":"Cancelled","from":"Confirmed","to":"Cancelled"}]},"second":{"command":"Billing.Invoice:pay","outcomes":[{"outcome":"Paid","from":"Open","to":"Paid"}],"pathOutcomes":[{"outcome":"Paid","from":"Open","to":"Paid"}]},"credit":{"kind":"refusal","decision":"refused","basis":"evaluated","reading":"注文 is 取消済み and 請求書 is 支払済み cannot coexist for the same 注文"},"observationPoints":["commit","refusedAttempt"],"positiveControls":{"alone":["Sales.Order:cancel","Billing.Invoice:pay"],"unrelatedFamilyMidScenario":["Sales.Order:cancel","Billing.Invoice:pay"],"inputs":"valid","expected":"success"},"bothSucceeded":{"kind":"staticApproximation","witness":"none","feasibleByBehaviour":true,"participants":[{"participant":"o","aggregate":"Sales.Order","optional":false,"states":[{"state":"Cancelled","facts":{}}]},{"participant":"i","aggregate":"Billing.Invoice","optional":true,"states":[{"state":"Paid","facts":{}}]}],"target":{"aggregate":"Billing.Invoice","states":[{"state":"Paid","facts":{}}]}}},
-        {"id":"ce6bdf3ca2f9d9b8","groupId":"4c6d7ca546302327","topic":"Billing.Invoice.pay~Sales.Order.cancel","findingId":"6260f879732d4d3f","pathId":"69ed0d7ca1fcb8d7","policy":"Billing.VoidCancelledInvoice","pathPolicies":[],"pathCommands":["Billing.Invoice:pay"],"targetCommand":"Billing.Invoice:void","order":"emitterFirst","question":"outcome","first":{"command":"Sales.Order:cancel","outcomes":[{"outcome":"Cancelled","from":"Draft","to":"Cancelled"},{"outcome":"Cancelled","from":"Confirmed","to":"Cancelled"}]},"second":{"command":"Billing.Invoice:pay","outcomes":[{"outcome":"Paid","from":"Open","to":"Paid"}],"pathOutcomes":[{"outcome":"Paid","from":"Open","to":"Paid"}]},"credit":{"kind":"none","decision":"notApplicable","basis":"evaluated","reading":"not applicable because admission is refused"},"observationPoints":["commit"],"positiveControls":{"alone":["Sales.Order:cancel","Billing.Invoice:pay"],"unrelatedFamilyMidScenario":["Sales.Order:cancel","Billing.Invoice:pay"],"inputs":"valid","expected":"success"},"bothSucceeded":{"kind":"staticApproximation","witness":"none","feasibleByBehaviour":true,"participants":[{"participant":"o","aggregate":"Sales.Order","optional":false,"states":[{"state":"Cancelled","facts":{}}]},{"participant":"i","aggregate":"Billing.Invoice","optional":true,"states":[{"state":"Paid","facts":{}}]}],"target":{"aggregate":"Billing.Invoice","states":[{"state":"Paid","facts":{}}]}}},
+        {"id":"f97d337027fe4f5c","groupId":"7483b6995f48d57a","topic":"Billing.Invoice.pay~Sales.Order.cancel","findingId":"6260f879732d4d3f","pathId":"69ed0d7ca1fcb8d7","policy":"Billing.VoidCancelledInvoice","pathPolicies":[],"pathCommands":["Billing.Invoice:pay"],"targetCommand":"Billing.Invoice:void","order":"pathFirst","question":"admission","first":{"command":"Billing.Invoice:pay","outcomes":[{"outcome":"Paid","from":"Open","to":"Paid"}],"eligibility":{"sources":[{"state":"Open"}],"requires":false,"outcomes":[{"state":"Open","outcome":"Paid","to":"Paid","unknownFields":["paidAt"]}]}},"second":{"command":"Sales.Order:cancel","outcomes":[{"outcome":"Cancelled","from":"Draft","to":"Cancelled"},{"outcome":"Cancelled","from":"Confirmed","to":"Cancelled"}],"pathOutcomes":[{"outcome":"Cancelled","from":"Draft","to":"Cancelled"},{"outcome":"Cancelled","from":"Confirmed","to":"Cancelled"}],"eligibility":{"sources":[{"state":"Draft"},{"state":"Confirmed"}],"requires":true,"outcomes":[{"state":"Draft","outcome":"Cancelled","to":"Cancelled","unknownFields":["reason"]},{"state":"Confirmed","outcome":"Cancelled","to":"Cancelled","unknownFields":["reason"]}]}},"credit":{"kind":"refusal","decision":"refused","basis":"evaluated","reading":"注文 is 取消済み and 請求書 is 支払済み cannot coexist for the same 注文"},"observationPoints":["commit","refusedAttempt"],"positiveControls":{"alone":["Billing.Invoice:pay","Sales.Order:cancel"],"unrelatedFamilyMidScenario":["Billing.Invoice:pay","Sales.Order:cancel"],"inputs":"valid","expected":"success"},"bothSucceeded":{"kind":"staticApproximation","witness":"none","feasibleByBehaviour":true,"participants":[{"participant":"o","aggregate":"Sales.Order","optional":false,"states":[{"state":"Cancelled","facts":{}}]},{"participant":"i","aggregate":"Billing.Invoice","optional":true,"states":[{"state":"Paid","facts":{}}]}],"target":{"aggregate":"Billing.Invoice","states":[{"state":"Paid","facts":{}}]}}},
+        {"id":"e7d136a76aff2a75","groupId":"c125927394a6e5f7","topic":"Billing.Invoice.pay~Sales.Order.cancel","findingId":"6260f879732d4d3f","pathId":"69ed0d7ca1fcb8d7","policy":"Billing.VoidCancelledInvoice","pathPolicies":[],"pathCommands":["Billing.Invoice:pay"],"targetCommand":"Billing.Invoice:void","order":"pathFirst","question":"outcome","first":{"command":"Billing.Invoice:pay","outcomes":[{"outcome":"Paid","from":"Open","to":"Paid"}],"eligibility":{"sources":[{"state":"Open"}],"requires":false,"outcomes":[{"state":"Open","outcome":"Paid","to":"Paid","unknownFields":["paidAt"]}]}},"second":{"command":"Sales.Order:cancel","outcomes":[{"outcome":"Cancelled","from":"Draft","to":"Cancelled"},{"outcome":"Cancelled","from":"Confirmed","to":"Cancelled"}],"pathOutcomes":[{"outcome":"Cancelled","from":"Draft","to":"Cancelled"},{"outcome":"Cancelled","from":"Confirmed","to":"Cancelled"}],"eligibility":{"sources":[{"state":"Draft"},{"state":"Confirmed"}],"requires":true,"outcomes":[{"state":"Draft","outcome":"Cancelled","to":"Cancelled","unknownFields":["reason"]},{"state":"Confirmed","outcome":"Cancelled","to":"Cancelled","unknownFields":["reason"]}]}},"credit":{"kind":"none","decision":"notApplicable","basis":"evaluated","reading":"not applicable because admission is refused"},"observationPoints":["commit"],"positiveControls":{"alone":["Billing.Invoice:pay","Sales.Order:cancel"],"unrelatedFamilyMidScenario":["Billing.Invoice:pay","Sales.Order:cancel"],"inputs":"valid","expected":"success"},"bothSucceeded":{"kind":"staticApproximation","witness":"none","feasibleByBehaviour":true,"participants":[{"participant":"o","aggregate":"Sales.Order","optional":false,"states":[{"state":"Cancelled","facts":{}}]},{"participant":"i","aggregate":"Billing.Invoice","optional":true,"states":[{"state":"Paid","facts":{}}]}],"target":{"aggregate":"Billing.Invoice","states":[{"state":"Paid","facts":{}}]}}},
+        {"id":"6d616b7534a777b5","groupId":"59776fce49ec522a","topic":"Billing.Invoice.pay~Sales.Order.cancel","findingId":"6260f879732d4d3f","pathId":"69ed0d7ca1fcb8d7","policy":"Billing.VoidCancelledInvoice","pathPolicies":[],"pathCommands":["Billing.Invoice:pay"],"targetCommand":"Billing.Invoice:void","order":"emitterFirst","question":"admission","first":{"command":"Sales.Order:cancel","outcomes":[{"outcome":"Cancelled","from":"Draft","to":"Cancelled"},{"outcome":"Cancelled","from":"Confirmed","to":"Cancelled"}],"eligibility":{"sources":[{"state":"Draft"},{"state":"Confirmed"}],"requires":true,"outcomes":[{"state":"Draft","outcome":"Cancelled","to":"Cancelled","unknownFields":["reason"]},{"state":"Confirmed","outcome":"Cancelled","to":"Cancelled","unknownFields":["reason"]}]}},"second":{"command":"Billing.Invoice:pay","outcomes":[{"outcome":"Paid","from":"Open","to":"Paid"}],"pathOutcomes":[{"outcome":"Paid","from":"Open","to":"Paid"}],"eligibility":{"sources":[{"state":"Open"}],"requires":false,"outcomes":[{"state":"Open","outcome":"Paid","to":"Paid","unknownFields":["paidAt"]}]}},"credit":{"kind":"refusal","decision":"refused","basis":"evaluated","reading":"注文 is 取消済み and 請求書 is 支払済み cannot coexist for the same 注文"},"observationPoints":["commit","refusedAttempt"],"positiveControls":{"alone":["Sales.Order:cancel","Billing.Invoice:pay"],"unrelatedFamilyMidScenario":["Sales.Order:cancel","Billing.Invoice:pay"],"inputs":"valid","expected":"success"},"bothSucceeded":{"kind":"staticApproximation","witness":"none","feasibleByBehaviour":true,"participants":[{"participant":"o","aggregate":"Sales.Order","optional":false,"states":[{"state":"Cancelled","facts":{}}]},{"participant":"i","aggregate":"Billing.Invoice","optional":true,"states":[{"state":"Paid","facts":{}}]}],"target":{"aggregate":"Billing.Invoice","states":[{"state":"Paid","facts":{}}]}}},
+        {"id":"ce6bdf3ca2f9d9b8","groupId":"4c6d7ca546302327","topic":"Billing.Invoice.pay~Sales.Order.cancel","findingId":"6260f879732d4d3f","pathId":"69ed0d7ca1fcb8d7","policy":"Billing.VoidCancelledInvoice","pathPolicies":[],"pathCommands":["Billing.Invoice:pay"],"targetCommand":"Billing.Invoice:void","order":"emitterFirst","question":"outcome","first":{"command":"Sales.Order:cancel","outcomes":[{"outcome":"Cancelled","from":"Draft","to":"Cancelled"},{"outcome":"Cancelled","from":"Confirmed","to":"Cancelled"}],"eligibility":{"sources":[{"state":"Draft"},{"state":"Confirmed"}],"requires":true,"outcomes":[{"state":"Draft","outcome":"Cancelled","to":"Cancelled","unknownFields":["reason"]},{"state":"Confirmed","outcome":"Cancelled","to":"Cancelled","unknownFields":["reason"]}]}},"second":{"command":"Billing.Invoice:pay","outcomes":[{"outcome":"Paid","from":"Open","to":"Paid"}],"pathOutcomes":[{"outcome":"Paid","from":"Open","to":"Paid"}],"eligibility":{"sources":[{"state":"Open"}],"requires":false,"outcomes":[{"state":"Open","outcome":"Paid","to":"Paid","unknownFields":["paidAt"]}]}},"credit":{"kind":"none","decision":"notApplicable","basis":"evaluated","reading":"not applicable because admission is refused"},"observationPoints":["commit"],"positiveControls":{"alone":["Sales.Order:cancel","Billing.Invoice:pay"],"unrelatedFamilyMidScenario":["Sales.Order:cancel","Billing.Invoice:pay"],"inputs":"valid","expected":"success"},"bothSucceeded":{"kind":"staticApproximation","witness":"none","feasibleByBehaviour":true,"participants":[{"participant":"o","aggregate":"Sales.Order","optional":false,"states":[{"state":"Cancelled","facts":{}}]},{"participant":"i","aggregate":"Billing.Invoice","optional":true,"states":[{"state":"Paid","facts":{}}]}],"target":{"aggregate":"Billing.Invoice","states":[{"state":"Paid","facts":{}}]}}},
     ],
 } as const;
 "
@@ -119,11 +120,17 @@ export type VoidCancelledInvoicePolicy = (event: Sales.OrderCancelled) => Promis
 export function holdsCancelOrPay(_$o: Sales.Order, _$i: Invoice | undefined): boolean {
     return !(($ruleTag<'state', Sales.Order, 'Cancelled'>(_$o, 'state', 'Cancelled')) && ($ruleTag<'state', Invoice, 'Paid'>(_$i, 'state', 'Paid')));
 }
+export function whenCancelOrPay(_$o: Sales.Order, _$i: Invoice | undefined): boolean | undefined {
+    return !holdsCancelOrPay(_$o, _$i);
+}
+function whenCancelOrPayCommitGuard(_$o: Sales.Order, __$i: Invoice | undefined): boolean {
+    return (($ruleTag<'state', Sales.Order, 'Cancelled'>(_$o, 'state', 'Cancelled')));
+}
 /**
  * Binding and scenario metadata for rule Billing.CancelOrPay.
  * @see billing/context.dt:13
  */
-export const CancelOrPayRuleDescriptor = { ...$ruleDescriptors.CancelOrPayRuleDescriptor, holds: holdsCancelOrPay } as const;
+export const CancelOrPayRuleDescriptor = { ...$ruleDescriptors.CancelOrPayRuleDescriptor, holds: holdsCancelOrPay, when: whenCancelOrPay, commitGuard: whenCancelOrPayCommitGuard } as const;
 
 /**
  * 請求書ID
@@ -300,6 +307,13 @@ export function checkIssueInvoiceEnsures(params: IssueInvoiceParams, value: Succ
     }
     return undefined;
 }
+
+export function $proposedIssueInvoiceField($outcome: string, $field: string, $state: string | undefined, $kind: string | undefined, _pre: unknown, $input: unknown): unknown {
+    if ($outcome === 'Open' && $field === 'id' && $state === undefined && $kind === undefined) return ($input as IssueInvoiceParams).id;
+    if ($outcome === 'Open' && $field === 'order' && $state === undefined && $kind === undefined) return ($input as IssueInvoiceParams).order;
+    if ($outcome === 'Open' && $field === 'billedAmount' && $state === undefined && $kind === undefined) return ($input as IssueInvoiceParams).billedAmount;
+    throw new Error('No declared value for the proposed field');
+}
 /**
  * Build the Invoice.issue command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
@@ -444,6 +458,11 @@ export function checkPayInvoiceEnsures(invoice: OpenInvoice, params: PayInvoiceP
         if ($payload1 !== undefined && ($payload1.order === undefined || invoice.order === undefined || $payload1.order !== invoice.order)) return { id: 'Billing.Invoice:pay->Paid:emitter:Billing.InvoicePaid.order', outcome: 'Paid', kind: 'events', field: 'order', source: 'emitted Billing.InvoicePaid.order must equal before.order' };
     }
     return undefined;
+}
+
+export function $proposedPayInvoiceField($outcome: string, $field: string, $state: string | undefined, $kind: string | undefined, _pre: unknown, $input: unknown): unknown {
+    if ($outcome === 'Paid' && $field === 'paidAt' && $state === 'Open' && $kind === undefined) return ($input as PayInvoiceParams).paidAt;
+    throw new Error('No declared value for the proposed field');
 }
 /**
  * Build the Invoice.pay command with its generated checks bound.
@@ -973,6 +992,13 @@ export function checkRegisterCustomerEnsures(params: RegisterCustomerParams, val
         if (value.Customer.aggregate.email !== params.email) return { id: 'Sales.Customer:register.changes.email', outcome: 'Customer', kind: 'changes', field: 'email', source: 'email = email' };
     }
     return undefined;
+}
+
+export function $proposedRegisterCustomerField($outcome: string, $field: string, $state: string | undefined, $kind: string | undefined, _pre: unknown, $input: unknown): unknown {
+    if ($outcome === 'Customer' && $field === 'id' && $state === undefined && $kind === undefined) return ($input as RegisterCustomerParams).id;
+    if ($outcome === 'Customer' && $field === 'name' && $state === undefined && $kind === undefined) return ($input as RegisterCustomerParams).name;
+    if ($outcome === 'Customer' && $field === 'email' && $state === undefined && $kind === undefined) return ($input as RegisterCustomerParams).email;
+    throw new Error('No declared value for the proposed field');
 }
 /**
  * Build the Customer.register command with its generated checks bound.
@@ -1601,6 +1627,13 @@ export function checkPlaceOrderEnsures(params: PlaceOrderParams, value: SuccessO
     }
     return undefined;
 }
+
+export function $proposedPlaceOrderField($outcome: string, $field: string, $state: string | undefined, $kind: string | undefined, _pre: unknown, $input: unknown): unknown {
+    if ($outcome === 'Draft' && $field === 'id' && $state === undefined && $kind === undefined) return ($input as PlaceOrderParams).id;
+    if ($outcome === 'Draft' && $field === 'items' && $state === undefined && $kind === undefined) return [];
+    if ($outcome === 'Draft' && $field === 'customer' && $state === undefined && $kind === undefined) return ($input as PlaceOrderParams).customer;
+    throw new Error('No declared value for the proposed field');
+}
 /**
  * Build the Order.place command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
@@ -1670,9 +1703,9 @@ export type AddItemOrderDecision = {
  * The first requirement of Order.addItem that does not hold, in declaration order; \`undefined\` when all hold.
  * @see sales/order.dt:44
  */
-export function checkAddItemOrderRequires(order: DraftOrder, params: AddItemOrderParams): 'newSku' | 'sameCurrency' | undefined {
-    if (!(order.items.every((i) => !(i.sku === params.item.sku)))) return 'newSku';
-    if (!(order.items.every((i) => i.unitPrice.currency === params.item.unitPrice.currency))) return 'sameCurrency';
+export function checkAddItemOrderRequires(order: DraftOrder, params: AddItemOrderParams, $onlyRequirements?: readonly string[]): 'newSku' | 'sameCurrency' | undefined {
+    if ((!$onlyRequirements || $onlyRequirements.includes('newSku')) && (!(order.items.every((i) => !(i.sku === params.item.sku))))) return 'newSku';
+    if ((!$onlyRequirements || $onlyRequirements.includes('sameCurrency')) && (!(order.items.every((i) => i.unitPrice.currency === params.item.unitPrice.currency)))) return 'sameCurrency';
     return undefined;
 }
 
@@ -1689,6 +1722,11 @@ export function checkAddItemOrderEnsures(order: DraftOrder, params: AddItemOrder
         if (value.Draft.aggregate.note !== order.note) return { id: 'Sales.Order:addItem->Draft.unchanged.note', outcome: 'Draft', kind: 'unchanged', field: 'note', source: 'after.note == before.note' };
     }
     return undefined;
+}
+
+export function $proposedAddItemOrderField($outcome: string, $field: string, $state: string | undefined, $kind: string | undefined, $pre: unknown, $input: unknown): unknown {
+    if ($outcome === 'Draft' && $field === 'items' && $state === 'Draft' && $kind === undefined) return [...($pre as DraftOrder).items, ($input as AddItemOrderParams).item];
+    throw new Error('No declared value for the proposed field');
 }
 /**
  * Build the Order.addItem command with its generated checks bound.
@@ -1797,6 +1835,11 @@ export function checkConfirmOrderEnsures(order: DraftOrder, params: ConfirmOrder
         if ($payload1 !== undefined && ($payload1.orderId === undefined || order.id === undefined || $payload1.orderId !== order.id)) return { id: 'Sales.Order:confirm->Confirmed:emitter:Sales.OrderConfirmed.orderId', outcome: 'Confirmed', kind: 'events', field: 'orderId', source: 'emitted Sales.OrderConfirmed.orderId must equal before.id' };
     }
     return undefined;
+}
+
+export function $proposedConfirmOrderField($outcome: string, $field: string, $state: string | undefined, $kind: string | undefined, _pre: unknown, $input: unknown): unknown {
+    if ($outcome === 'Confirmed' && $field === 'confirmedAt' && $state === 'Draft' && $kind === undefined) return ($input as ConfirmOrderParams).at;
+    throw new Error('No declared value for the proposed field');
 }
 /**
  * Build the Order.confirm command with its generated checks bound.
@@ -1948,6 +1991,12 @@ export function checkCancelOrderEnsures(order: DraftOrder | ConfirmedOrder, para
     }
     return undefined;
 }
+
+export function $proposedCancelOrderField($outcome: string, $field: string, $state: string | undefined, $kind: string | undefined, _pre: unknown, $input: unknown): unknown {
+    if ($outcome === 'Cancelled' && $field === 'reason' && $state === 'Draft' && $kind === undefined) return ($input as CancelOrderParams).reason;
+    if ($outcome === 'Cancelled' && $field === 'reason' && $state === 'Confirmed' && $kind === undefined) return ($input as CancelOrderParams).reason;
+    throw new Error('No declared value for the proposed field');
+}
 /**
  * Build the Order.cancel command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
@@ -2070,6 +2119,12 @@ export function checkChangeNoteOrderEnsures(order: DraftOrder | ConfirmedOrder, 
         if ($payload1 !== undefined && ($payload1.orderId === undefined || order.id === undefined || $payload1.orderId !== order.id)) return { id: 'Sales.Order:changeNote->Confirmed:emitter:Sales.NoteChanged.orderId', outcome: 'Confirmed', kind: 'events', field: 'orderId', source: 'emitted Sales.NoteChanged.orderId must equal before.id' };
     }
     return undefined;
+}
+
+export function $proposedChangeNoteOrderField($outcome: string, $field: string, $state: string | undefined, $kind: string | undefined, _pre: unknown, $input: unknown): unknown {
+    if ($outcome === 'Draft' && $field === 'note' && $state === 'Draft' && $kind === undefined) return ($input as ChangeNoteOrderParams).note;
+    if ($outcome === 'Confirmed' && $field === 'note' && $state === 'Confirmed' && $kind === undefined) return ($input as ChangeNoteOrderParams).note;
+    throw new Error('No declared value for the proposed field');
 }
 /**
  * Build the Order.changeNote command with its generated checks bound.
@@ -3619,6 +3674,39 @@ export function contract(impl: Implementation, options: Options = {}): testing.S
 }
 
 const $ruleScenarios = [Billing.CancelOrPayRuleDescriptor] as const;
+const $familyClauses = [Billing.CancelOrPayRuleDescriptor] as const;
+const $scenarioCommands = {
+    'Billing.Invoice:pay': {
+        factory: false, reaction: false,
+        sources: [{"state":"Open"}],
+        outcomes: [{"state":"Open","outcome":"Paid","to":"Paid","unknownFields":["paidAt"]}],
+        requires: false, inputRequired: true,
+        requirements: [],
+        errors: Billing.commandErrors['Invoice.pay'], competing: Billing.commandRuleRefusals['Invoice.pay'],
+        proposed: Billing.$proposedPayInvoiceField,
+    },
+    'Sales.Order:cancel': {
+        factory: false, reaction: false,
+        sources: [{"state":"Draft"},{"state":"Confirmed"}],
+        outcomes: [{"state":"Draft","outcome":"Cancelled","to":"Cancelled","unknownFields":["reason"]},{"state":"Confirmed","outcome":"Cancelled","to":"Cancelled","unknownFields":["reason"]}],
+        requires: true, inputRequired: true,
+        requirements: [{"key":"noteForOther","error":"Sales.NoteRequired","checkable":true}],
+        errors: Sales.commandErrors['Order.cancel'], competing: Sales.commandRuleRefusals['Order.cancel'],
+        proposed: Sales.$proposedCancelOrderField,
+        check: (pre, input) => {
+            const check = Sales.checkCancelOrderRequires;
+            return check(pre as Parameters<typeof check>[0], input as Parameters<typeof check>[1]);
+        },
+    },
+    'Billing.Invoice:void': {
+        factory: false, reaction: false,
+        sources: [{"state":"Open"}],
+        outcomes: [{"state":"Open","outcome":"Voided","to":"Voided"}],
+        requires: false, inputRequired: false,
+        requirements: [],
+        errors: Billing.commandErrors['Invoice.void'], competing: Billing.commandRuleRefusals['Invoice.void'],
+    },
+} satisfies Readonly<Record<string, testing.RuleCommandEligibility>>;
 export type ScenarioItem = (typeof $ruleScenarios)[number]['items'][number];
 export type ScenarioCommand = 'Billing.Invoice:pay' | 'Sales.Order:cancel';
 export type ScenarioAggregate = 'Sales.Order' | 'Billing.Invoice';
@@ -3628,7 +3716,7 @@ export interface ScenarioAdapter extends testing.RuleScenarioAdapter<ScenarioIte
 
 /** Rule scenario tests as a runner-agnostic suite. Pass it to the same register function as contract tests. */
 export function scenarios(adapter: ScenarioAdapter): testing.Suite {
-    return testing.suite('Billing rule scenarios', $ruleScenarios.map((rule) => testing.ruleScenarioSuite<ScenarioItem, ScenarioCommand, ScenarioAggregate>(rule, adapter, ["Billing.VoidCancelledInvoice"])));
+    return testing.suite('Billing rule scenarios', $ruleScenarios.map((rule) => testing.ruleScenarioSuite<ScenarioItem, ScenarioCommand, ScenarioAggregate>(rule, adapter, ["Billing.VoidCancelledInvoice"], { clauses: $familyClauses, commands: $scenarioCommands, policies: {} })));
 }
 "
 `;
@@ -4058,11 +4146,20 @@ import { isSuite, type Suite } from 'domaintrail/testing';
 
 /** Registers the cases of a generated suite with bun: a \`describe\` per suite, a test per case. */
 export function register(suite: Suite): void {
+    registerSuite(suite, suite.name);
+}
+
+function registerSuite(suite: Suite, name: string): void {
     describe(suite.name, () => {
         for (const c of suite.children) {
-            if (isSuite(c)) register(c);
+            if (isSuite(c)) registerSuite(c, name + ' > ' + c.name);
             else if (c.skip) test.skip(c.name, () => c.run());
             else if (c.todo) test.todo(c.name);
+            else if (c.unsupportedReason) test(c.name, async () => {
+                await c.run();
+                const reason = c.unsupportedReason?.();
+                if (reason) console.warn('[unsupported] ' + name + ' > ' + c.name + ': ' + reason);
+            });
             else test(c.name, () => c.run());
         }
     });

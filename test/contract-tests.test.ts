@@ -509,8 +509,8 @@ describe('the shop example', () => {
         expect(original).toContain(originalGuard);
         for (const [condition, message] of [
             ['false', 'violated at commit of Billing.Invoice:pay'],
-            ['true', 'Billing.Invoice:pay must succeed on'],
-            ["(await orders.findAll(() => true)).at(-1)?.aggregate.state === 'Cancelled'", 'Billing.Invoice:pay must succeed on'],
+            ['true', 'which does not apply here'],
+            ["(await orders.findAll(() => true)).at(-1)?.aggregate.state === 'Cancelled'", 'which does not apply here'],
         ] as const) {
             await writeFile(useCases, original.replace(originalGuard, condition));
             const mutant = Bun.spawnSync([process.execPath, 'test', 'src/rule-scenarios.test.ts', '-t', 'Billing rule scenarios'], { cwd: shop });

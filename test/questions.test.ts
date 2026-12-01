@@ -3034,10 +3034,10 @@ test('a reaction emitter retains static answers and reports the missing scenario
         const { model: typed, sourceModel } = await analyzeDomain([{ path: 'model.dt', text: model }]);
         const items = ruleObservations(typed!, sourceModel!).get('Shipping.CancelOrDispatch#never')!;
         expect(items.filter(({ topic: id }) => id === topic)).toMatchObject([
-            { skip: reason, credit: { kind: 'zero', reason } },
-            { skip: reason, credit: { kind: 'zero', reason } },
-            { skip: reason, credit: { kind: 'zero', reason } },
-            { skip: reason, credit: { kind: 'zero', reason } },
+            { skip: reason, credit: { kind: 'none' } },
+            { skip: reason, credit: { kind: 'none' } },
+            { skip: reason, credit: { kind: 'none' } },
+            { skip: reason, credit: { kind: 'none' } },
         ]);
     });
 });

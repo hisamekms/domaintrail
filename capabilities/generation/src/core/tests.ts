@@ -27,7 +27,7 @@ import {
     outcomesOfCommand,
     validStatesFor,
 } from '@domaintrail/modeling';
-import { hasEnsuresCheck, postconditionIds, postconditionIdsByOutcome, type DomainPrimitive } from './checks.js';
+import { hasEnsuresCheck, hasProposedFields, postconditionIds, postconditionIdsByOutcome, type DomainPrimitive } from './checks.js';
 import { correlationLookups, factoryParameterNames, type CorrelationLookup } from './correlations.js';
 import {
     aggregateInvariants,
@@ -61,9 +61,10 @@ import {
     correlationsName,
     stateTypeName,
     ruleDescriptorName,
+    proposedFieldName,
 } from './naming.js';
 import { emittedModule, type ModuleChunk } from './export-metadata.js';
-import { generatedClause, type ruleGeneration } from './rules.js';
+import { allowCommand, generatedRules, scenarioCommandSources, type ruleGeneration } from './rules.js';
 import type { PolicyMode, GeneratedFile } from './typescript.js';
 // the version of domaintrail, which the generated tests state (outside the package: the root package is domaintrail)
 import { version as VERSION } from '../../../../package.json' with { type: 'json' };
@@ -113,11 +114,20 @@ ${imports.join('\n')}
 
 /** Registers the cases of a generated suite with ${runner === 'node' ? 'node:test' : runner}: a \`describe\` per suite, a test per case. */
 export function register(suite: Suite): void {
+    registerSuite(suite, suite.name);
+}
+
+function registerSuite(suite: Suite, name: string): void {
     describe(suite.name, () => {
         for (const c of suite.children) {
-            if (isSuite(c)) register(c);
+            if (isSuite(c)) registerSuite(c, name + ' > ' + c.name);
             else if (c.skip) test.skip(c.name, () => c.run());
             else if (c.todo) ${todo};
+            else if (c.unsupportedReason) test(c.name, async () => {
+                await c.run();
+                const reason = c.unsupportedReason?.();
+                if (reason) console.warn('[unsupported] ' + name + ' > ' + c.name + ': ' + reason);
+            });
             else test(c.name, () => c.run());
         }
     });
@@ -236,31 +246,64 @@ export function generateTests(
 
 /** Builds the context-specific adapter interface and wires the rule descriptors to the shared runner. */
 function ruleScenarios(model: DomainModel, ctx: string, items: ReturnType<typeof ruleGeneration>['items'], policies: TestsOptions['policies']): string[] {
-    const rules = elementsIn(model, ctx).flatMap((element) => {
-        if (element.kind !== 'rule') return [];
-        const clause = generatedClause(element);
-        return clause ? [{ element, clause }] : [];
-    });
+    const allRules = generatedRules(model);
+    const rules = allRules.filter(({ rule }) => rule.context === ctx);
     if (!rules.length) return [];
-    const descriptors = rules.map(({ element }) => `${ctx}.${ruleDescriptorName(element)}`);
+    const context = (id: string) => id.slice(0, id.indexOf('.'));
+    const reference = ({ rule, clause }: (typeof allRules)[number]) => `${context(rule.id)}.${ruleDescriptorName(rule, clause.form)}`;
+    const descriptors = rules.map(reference);
+    const familyRoots = new Set(rules.map(({ rule }) => rule.rule.participants[0]?.aggregate));
+    const related = allRules.filter(({ rule, clause }) => clause.form !== 'settled' && familyRoots.has(rule.rule.participants[0]?.aggregate));
+    const reachable = new Set<string>();
     const commands = new Set<string>();
-    const aggregates = new Set(rules.flatMap(({ element }) => element.rule.participants.map(({ aggregate }) => String(aggregate))));
+    const aggregates = new Set(rules.flatMap(({ rule }) => rule.rule.participants.map(({ aggregate }) => String(aggregate))));
+    for (const { rule } of related) rule.rule.participants.forEach(({ aggregate }) => aggregates.add(aggregate));
     const scenarioPolicies = new Set<string>();
-    for (const { element, clause } of rules) {
-        for (const item of items.get(ruleClauseId(element.id, clause.form)) ?? []) {
+    for (const { rule, clause } of rules) {
+        for (const item of items.get(ruleClauseId(rule.id, clause.form)) ?? []) {
             for (const { command } of [item.first, item.second]) {
                 commands.add(command);
             }
-            for (const command of [item.first.command, item.second.command, item.targetCommand, ...item.pathCommands.slice(1)]) {
+            for (const command of [
+                item.first.command,
+                item.second.command,
+                item.targetCommand,
+                ...item.pathCommands.slice(1),
+                ...(item.repeatedEffect?.map(({ command }) => command) ?? []),
+            ]) {
+                reachable.add(command);
                 aggregates.add(command.slice(0, command.lastIndexOf(':')));
             }
-            [item.policy, ...item.pathPolicies].forEach((policy) => scenarioPolicies.add(policy));
+            [item.policy, ...item.pathPolicies, ...(item.repeatedEffect ?? []).flatMap(({ policies }) => policies)].forEach((policy) =>
+                scenarioPolicies.add(policy),
+            );
         }
     }
+    const allows = new Set(related.map(({ rule, clause }) => allowCommand(rule, clause)));
+    const policyTargets = Object.fromEntries(
+        model.elements.flatMap((element) => {
+            if (element.kind !== 'policy') return [];
+            const target = `${element.policy.aggregate}:${element.policy.command}`;
+            if (!allows.has(target)) return [];
+            reachable.add(target);
+            aggregates.add(element.policy.aggregate);
+            return [[element.id, target]];
+        }),
+    );
+    const catalog = [...reachable].flatMap((id) => {
+        const aggregate = elementOf(model, id.slice(0, id.lastIndexOf(':')));
+        if (aggregate?.kind !== 'aggregate') return [];
+        const command = aggregate.commands.find((candidate) => candidate.id === id);
+        return command ? [scenarioEligibility(aggregate, command, context(id))] : [];
+    });
     const required = [...scenarioPolicies].filter((policy) => policies?.[policy.slice(0, policy.indexOf('.'))] === 'required');
     const union = (names: Set<string>) => [...names].map(quote).join(' | ') || 'never';
     return [
         `const $ruleScenarios = [${descriptors.join(', ')}] as const;`,
+        `const $familyClauses = [${related.map(reference).join(', ')}] as const;`,
+        'const $scenarioCommands = {',
+        ...catalog,
+        '} satisfies Readonly<Record<string, testing.RuleCommandEligibility>>;',
         `export type ScenarioItem = (typeof $ruleScenarios)[number]['items'][number];`,
         `export type ScenarioCommand = ${union(commands)};`,
         `export type ScenarioAggregate = ${union(aggregates)};`,
@@ -270,10 +313,49 @@ function ruleScenarios(model: DomainModel, ctx: string, items: ReturnType<typeof
         '',
         `/** Rule scenario tests as a runner-agnostic suite. Pass it to the same register function as contract tests. */`,
         `export function scenarios(adapter: ScenarioAdapter): testing.Suite {`,
-        `    return testing.suite('${ctx} rule scenarios', $ruleScenarios.map((rule) => testing.ruleScenarioSuite<ScenarioItem, ScenarioCommand, ScenarioAggregate>(rule, adapter, ${JSON.stringify(required)})));`,
+        `    return testing.suite('${ctx} rule scenarios', $ruleScenarios.map((rule) => testing.ruleScenarioSuite<ScenarioItem, ScenarioCommand, ScenarioAggregate>(rule, adapter, ${JSON.stringify(required)}, { clauses: $familyClauses, commands: $scenarioCommands, policies: ${JSON.stringify(policyTargets)} })));`,
         '}',
         '',
     ];
+}
+
+function scenarioEligibility(aggregate: AggregateModel, command: CommandModel, ctx: string) {
+    const { sources, requires, outcomes } = scenarioCommandSources(aggregate, command);
+    const requirements = [
+        ...command.requires.map((requirement) => ({ requirement, key: requirement.name })),
+        ...(!command.legacy
+            ? aggregate.kinds.flatMap(({ name: kind }) =>
+                  (kindCase(aggregate, kind, command.name)?.requires ?? []).map((requirement) => ({ requirement, key: `${kind}_${requirement.name}` })),
+              )
+            : []),
+    ];
+    const external = requirements.filter(({ requirement }) => !requirement.expr);
+    const stem = commandStem(aggregate, command);
+    // The first external requirement reached is unverifiable in the scenario.
+    const check = external.length
+        ? `${ctx}.${requiresWithName(stem)}({ ${external.map(({ key }) => `${key}: () => false`).join(', ')} })`
+        : `${ctx}.${requiresCheckName(stem)}`;
+    const args = [...(!command.factory ? ['pre'] : []), ...(command.params.length ? ['input'] : [])];
+    const key = quote(`${aggregate.name}.${command.name}`);
+    return [
+        `    ${quote(command.id)}: {`,
+        `        factory: ${command.factory}, reaction: ${!!command.reaction},`,
+        `        sources: ${JSON.stringify(sources)},`,
+        `        outcomes: ${JSON.stringify(outcomes)},`,
+        `        requires: ${requires}, inputRequired: ${command.params.length > 0},`,
+        `        requirements: ${JSON.stringify(requirements.map(({ key, requirement }) => ({ key, error: requirement.error, checkable: !!requirement.expr })))},`,
+        `        errors: ${ctx}.commandErrors[${key}], competing: ${ctx}.commandRuleRefusals[${key}],`,
+        ...(hasProposedFields(aggregate, command) ? [`        proposed: ${ctx}.${proposedFieldName(stem)},`] : []),
+        ...(requirements.length
+            ? [
+                  `        check: (${args.includes('pre') ? 'pre' : '_pre'}, ${args.includes('input') ? 'input' : '_input'}${requirements.length > 1 ? ', only' : ''}) => {`,
+                  `            const check = ${check};`,
+                  `            return check(${[...args.map((arg, i) => `${arg} as Parameters<typeof check>[${i}]`), ...(requirements.length > 1 ? ['only'] : [])].join(', ')});`,
+                  '        },',
+              ]
+            : []),
+        '    },',
+    ].join('\n');
 }
 
 /** Bounds read from the invariants of a domain primitive (`value in 1..999`, `length(value) <= 8`, `matches`). */
@@ -1192,7 +1274,8 @@ class TestsEmitter {
         // modules used only for types are imported as types
         const used = (prefix: string): boolean => text.includes(prefix);
         // other contexts whose checks the policy cases call
-        const checked = contextNames(this.model).filter((c) => c !== ctx && this.checked.has(c));
+        const scenarioUses = (c: string) => this.scenarios.some((line) => line.includes(`${c}.`));
+        const checked = contextNames(this.model).filter((c) => c !== ctx && (this.checked.has(c) || scenarioUses(c)));
         const runtimeValues = [
             ...(text.includes('eventCheck: eventContractViolations') ? ['eventContractViolations'] : []),
             ...(text.includes('valueKey: decimalKey') ? ['decimalKey'] : []),
@@ -1204,7 +1287,7 @@ class TestsEmitter {
             ...(runtimeValues.length ? [`import { ${runtimeValues.join(', ')} } from '${this.moduleOf(ctx).replace(/[^/]+\.js$/, '_runtime.js')}';`] : []),
             `import * as testing from '${TESTING}';`,
             `import ${this.scenarios.length || used(`${ctx}.check`) ? '' : 'type '}* as ${ctx} from '${this.moduleOf(ctx)}';`,
-            ...checked.map((c) => `import ${used(`${c}.check`) ? '' : 'type '}* as ${c} from '${this.moduleOf(c)}';`),
+            ...checked.map((c) => `import ${used(`${c}.check`) || scenarioUses(c) ? '' : 'type '}* as ${c} from '${this.moduleOf(c)}';`),
             ...all.filter((c) => c !== ctx).map((c) => `import ${used(`${c}Tests.arbitraries(`) ? '' : 'type '}* as ${c}Tests from '${this.testsOf(c)}';`),
             '',
         ];
