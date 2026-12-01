@@ -258,6 +258,20 @@ describe("the agent's dt (agent.run.dt)", () => {
         expect(ran.args).toEqual(['-r', root, 'check']);
     });
 
+    test('check counts static errors as a completed run while fmt keeps its own exit codes', async () => {
+        const root = await scratch();
+        const tools = await scratch();
+        const script = path.join(tools, 'exit.mjs');
+        const logs: string[] = [];
+        for (const code of [1, 2, 3]) {
+            await writeFile(script, `process.exit(${code});\n`);
+            const dtTools = createDtTools({ dt: { command: node, args: [script] }, root, log: (line) => logs.push(line) });
+            expect(await dtTools.check()).toBe(code <= 2);
+            expect(await dtTools.format()).toBe(code === 1);
+        }
+        expect(logs).toEqual(['dt fmt did not run (exit 2)', 'dt check did not run (exit 3)', 'dt fmt did not run (exit 3)']);
+    });
+
     test('the launcher of dt mcp: the pinned dt with -r (and -c) and mcp --without-retired, from a private directory outside the workspace', async () => {
         expect(knowledgeMcpLauncher({ runtime: '/usr/bin/node', script: "/opt/it's/dt.js" }, '/w', '/tmp/p', '/c/team.jsonc', 'darwin')).toEqual({
             file: 'dt-mcp',

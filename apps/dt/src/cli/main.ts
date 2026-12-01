@@ -3,7 +3,7 @@ import { readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { Command, InvalidArgumentError, Option } from 'commander';
+import { Command, type CommanderError, InvalidArgumentError, Option } from 'commander';
 import {
     ruleReading,
     analyzeDomain,
@@ -30,7 +30,7 @@ import {
     testsWarnings,
 } from '@domaintrail/generation';
 import { type Analysis, analyze, sourceMatcher } from '@domaintrail/analysis';
-import { compareDiagnostics, formatDiagnostic, jsonDiagnostic, type JsonDiagnostic } from '@domaintrail/kernel';
+import { compareDiagnostics, formatDiagnostic, jsonDiagnostic, type JsonDiagnostic, type SourceFile } from '@domaintrail/kernel';
 import { JOURNEY_FILE, journeyDiagnostics, journeyNames } from '@domaintrail/collaboration';
 import { KNOWLEDGE_DIR, knowledgeDiagnostics, readKnowledgeFiles } from '@domaintrail/knowledge';
 import { checkRuleContexts, checkTestsTypes, checkTsContexts, ConfigError, type ResolvedConfig, ruleLevel, withLanguage } from '../config/config.js';
@@ -50,8 +50,8 @@ import {
     TunnelError,
 } from './ports.js';
 import { checkSvgOptions, exportSvg, SvgExportError, type SvgExportOptions } from './export-svg.js';
-import { questionReport, questionSheet, questionText, sheetText, type QuestionOptions } from './questions.js';
-import { isModelSource, questionBaseline, QuestionBaselineError } from './question-baseline.js';
+import { decisions, decisionSummary, emptyDecisions, questionSheet, sheetText, topicText, type DecisionOptions } from './decisions.js';
+import { isModelSource, questionBaseline, QuestionBaselineError, resolveQuestionBase } from './question-baseline.js';
 import { lookup, showJson, showText } from './show.js';
 import { showTypeScript, showTypeScriptText } from './show-typescript.js';
 import {
@@ -96,11 +96,20 @@ class CliError extends Error {
 
 type Format = 'text' | 'json';
 
+const baseOption = () => new Option('--base <ref>', 'review decisions, rules and bindings against a Git revision');
+const langOption = () => new Option('--lang <lang>', 'language of decision details (default: en)').choices(['ja', 'en']);
+
+function usageErrorWithExitThree(error: CommanderError): never {
+    if (error.exitCode !== 0) error.exitCode = 3;
+    throw error;
+}
+
 const formatOption = () => new Option('--format <format>', 'output format').choices(['text', 'json']).default('text');
 
 /** What `--format json` prints: one JSON document on stdout (see schema/diagnostics.schema.json). */
 interface JsonReport {
     diagnostics?: JsonDiagnostic[];
+    decisions?: ReturnType<typeof decisions>;
     rules?: { id: string; label?: string; reading: string }[];
     summary?: { files: number; errors: number; warnings: number; infos?: number };
     /** Output directories written by `generate ts`, relative to the working directory. */
@@ -167,6 +176,10 @@ async function knowledgeCheck(root: string, analysis: Analysis): Promise<Analysi
     };
 }
 
+async function loadCheckSources(cfg: ResolvedConfig, deps: CliDeps) {
+    return (await deps.loadWorkspace(cfg.root, cfg.sources, cfg.respectGitignore)).filter((source) => isModelSource(source) || isStormingFile(source.path));
+}
+
 async function runCheck(
     config: ResolvedConfig,
     io: CliIO,
@@ -179,10 +192,11 @@ async function runCheck(
         scope?: 'dtes';
         noKnowledge?: boolean;
         explain?: boolean;
+        sources?: SourceFile[];
     } = {},
 ): Promise<Analysis> {
     const root = config.root;
-    const sources = await deps.loadWorkspace(root, config.sources, config.respectGitignore);
+    const sources = options.sources ?? (await loadCheckSources(config, deps));
     const analyzed = await analyze(sources, config);
     const gateDiagnostics = [
         ...(options.forGeneration && analyzed.sourceModel ? generationGateDiagnostics(analyzed.sourceModel) : []),
@@ -254,12 +268,14 @@ async function runCheck(
 /** Runs the CLI and returns the process exit code; `deps` are wired by `main.ts` (`cliDeps`). */
 export async function runCli(argv: readonly string[], io: CliIO, deps: CliDeps): Promise<number> {
     let exitCode = 0;
+    let operationalErrorCode: 3 | undefined;
     /** Set by commands run with `--format json`; printed once at the end, failures included. */
     let report: JsonReport | undefined;
     const fail = (message: string, code: number): void => {
         if (report) report.error = message;
         else io.err(message);
-        exitCode = code;
+        // A decision review can fail after check has already reported static errors.
+        if (exitCode !== 2 || code !== 3) exitCode = code;
     };
     const program = new Command()
         .name('dt')
@@ -286,7 +302,8 @@ Examples:
   dt mcp                        MCP server over stdio: the project's knowledge for Claude Code (read-only)
   dt knowledge list             search and page through knowledge items (read-only)
   dt knowledge show kn_...      show an item and optionally its history
-  dt questions                  report state-transition conflicts in policies
+  dt ask                        prepare the requester sheet for open decisions
+  dt show <topic>                inspect the findings and evidence for a decision topic
   dt show Sales.Order           one element resolved (field sets, labels, commands, used by), instead of reading files
   dt export sources             the .dt and .dtes files and the config as <workspace>-sources.zip, to share without git
   dt export svg --storming S -o s.svg   a diagram as the Live View's 書き出し → SVG saves it, without a browser
@@ -346,7 +363,11 @@ Examples:
 
     program
         .command('check')
-        .description('Validate syntax, references, types and DDD rules.')
+        .description('Validate the workspace and summarize open decisions.')
+        .exitOverride(usageErrorWithExitThree)
+        .addOption(baseOption())
+        .addOption(langOption())
+        .option('--json', 'alias for --format json')
         .option('--for-generation', 'also reject decisions that code generation cannot enforce')
         .option('--no-knowledge', 'skip checks of the files knowledge store')
         .addOption(new Option('--scope <scope>', 'report diagnostics only for this source scope').choices(['all', 'dtes']).default('all'))
@@ -355,7 +376,8 @@ Examples:
             `
 Prints \`file:line:col - error CODE: message\` per problem (errors on stderr, warnings on stdout), followed by an
 indented \`hint:\` line when there is a suggested fix, then a summary line. With --format json, prints one JSON document
-on stdout instead: {"diagnostics": [...], "summary": {...}}, or {"error": "..."} when the check could not run.
+on stdout instead: {"diagnostics": [...], "summary": {...}, "decisions": {...}}, or {"error": "..."} when the check could not run.
+Use --base <ref> to review this change, dt ask for the requester sheet, and dt show <topic> for evidence.
 Checks the Event Storming files (.dtes) too, their \`ref\`s against the .dt model; their rules start with S. An info
 (on stdout) only informs; the gaps of a storming that open hotspots keep undecided are listed before the summary.
 Checks the knowledge items' files (knowledge/kn_*.md) when there are any and the knowledge store is \`files\`; their
@@ -363,12 +385,13 @@ rules start with K.
 \`--no-knowledge\` skips only knowledge file diagnostics; model, storming and journey checks still run.
 \`--scope dtes\` checks only .dtes files, using .dt files to resolve their refs. It omits journey and knowledge
 diagnostics (so \`--no-knowledge\` adds nothing), and fails if no .dtes file is found or a broken .dt model prevents
-the ref check. \`--for-generation\` cannot be combined with \`--scope dtes\`.
-Exits 0 when there are no errors, 1 on errors or when no .dt or .dtes file is found, 2 on an invalid config.
+the ref check. Use \`--base\` and \`--for-generation\` with the default scope.
+The compact decisions block follows the diagnostics. Exits 0 when checks pass, 1 for open decisions configured to fail, 2 for static errors, and 3 for configuration,
+I/O or usage errors. See \`dt guide decisions\`.
 
 Examples:
   dt check
-  dt check --format json
+  dt check --base HEAD --json
   dt check --for-generation
   dt check --no-knowledge
   dt check --scope dtes --format json
@@ -384,6 +407,9 @@ Examples:
         .action(
             async (opts: {
                 format: Format;
+                json?: boolean;
+                base?: string;
+                lang?: DecisionOptions['lang'];
                 forGeneration?: boolean;
                 explain?: boolean;
                 knowledge?: boolean;
@@ -392,22 +418,43 @@ Examples:
                 storming?: string;
                 timeline?: string;
             }) => {
-                if (opts.format === 'json') report = {};
-                if (opts.scope === 'dtes' && opts.forGeneration) throw new CliError('--for-generation cannot be combined with --scope dtes.', 2);
+                operationalErrorCode = 3;
+                if (opts.json || opts.format === 'json') report = {};
+                if (opts.scope === 'dtes' && opts.forGeneration) throw new CliError('--for-generation cannot be combined with --scope dtes.', 3);
+                if (opts.scope === 'dtes' && opts.base !== undefined) throw new CliError('--base cannot be combined with --scope dtes.', 3);
                 if ((opts.storming || opts.timeline) && !opts.stormingLevel)
-                    throw new CliError('--storming and --timeline require --storming-level design-level.', 2);
-                if (opts.timeline && !opts.storming) throw new CliError('--timeline requires --storming <id>.', 2);
+                    throw new CliError('--storming and --timeline require --storming-level design-level.', 3);
+                if (opts.timeline && !opts.storming) throw new CliError('--timeline requires --storming <id>.', 3);
                 const cfg = await config();
                 const candidateMessage = configCandidateMessage(cfg, 'check');
                 if (candidateMessage) io.err(`Warning: ${candidateMessage}`);
+                const sources = await loadCheckSources(cfg, deps);
+                if (!sources.length && opts.scope === 'all') {
+                    if (report) {
+                        if (opts.explain) report.rules = [];
+                        report.diagnostics = [];
+                        report.summary = { files: 0, errors: 0, warnings: 0 };
+                    }
+                    fail(noSourcesMessage(cfg), 3);
+                    return;
+                }
+                // Resolve the ref first, but report current static errors even when the ref is unusable.
+                const [base] = opts.base === undefined ? [] : await Promise.allSettled([resolveQuestionBase(cfg, opts.base)]);
                 const a = await runCheck(cfg, io, deps, report, {
+                    sources,
                     forGeneration: opts.forGeneration,
                     explain: opts.explain,
                     noKnowledge: opts.knowledge === false,
                     scope: opts.scope === 'dtes' ? 'dtes' : undefined,
                     advice: opts.stormingLevel ? { storming: opts.storming, timeline: opts.timeline } : undefined,
                 });
-                exitCode = a.ok && a.files.length > 0 ? 0 : 1;
+                exitCode = a.files.length === 0 ? 3 : a.ok ? 0 : 2;
+                if (opts.scope === 'dtes') return;
+                if (base?.status === 'rejected') throw base.reason;
+                const result = a.model ? await decisionReport(cfg, a, a.model, opts, base?.value) : emptyDecisions;
+                if (report) report.decisions = result;
+                else for (const line of decisionSummary(result, !a.ok, opts.lang)) io.out(line);
+                if (exitCode === 0 && result.categories.failing) exitCode = 1;
             },
         );
 
@@ -446,17 +493,18 @@ Examples:
     program
         .command('generate')
         .description('Generate code from a valid model.')
+        .exitOverride(usageErrorWithExitThree)
         .argument('<target>', 'generation target (ts)')
         .option('-o, --out <dir>', 'output directory relative to the root (default: generate.ts.out, else generated/domain)')
         .addOption(formatOption())
         .addHelpText(
             'after',
             `
-Runs check --for-generation first and writes nothing if the model has errors (exit 1). Errors in .dtes files are reported but do not
+Runs the static and generation checks first and writes nothing if the model has errors (exit 2). Errors in .dtes files are reported but do not
 block generation, which reads the .dt files only. Files generated before are replaced, and those
 left over from earlier runs (a moved output directory, a removed context) are deleted; other files are never touched.
 --out replaces generate.ts.out only: contexts listed in generate.ts.contexts keep their own directories. Like the
-directories in the config, it must stay inside the root (exit 2 otherwise) and not lead through a symlink.
+directories in the config, it must stay inside the root (exit 3 otherwise) and not lead through a symlink.
 A context with generate.ts.contexts.<Context>.module is imported from that module by the code of other directories,
 and its contract tests are written into <its out>/tests.
 With generate.ts.tests in the config, also writes the contract tests (fast-check arbitraries and a suite per
@@ -476,16 +524,17 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
 \`generate.ts.out\` and ignores \`--out\`; extend it from your oxlint config and run \`dt generate ts\` before linting.`,
         )
         .action(async (target: string, opts: { out?: string; format: Format }) => {
+            operationalErrorCode = 3;
             if (opts.format === 'json') report = {};
             if (target !== 'ts') {
-                fail(`Unknown target '${target}'. Supported: ts`, 2);
+                fail(`Unknown target '${target}'. Supported: ts`, 3);
                 return;
             }
             const cfg = await config();
             const candidateMessage = configCandidateMessage(cfg, 'generate ts');
             if (candidateMessage) {
                 if (program.getOptionValueSource('root') === 'default') {
-                    fail(candidateMessage, 2);
+                    fail(candidateMessage, 3);
                     return;
                 }
                 io.err(`Warning: ${candidateMessage}`);
@@ -495,25 +544,25 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
             }
             const a = await runCheck(cfg, io, deps, report, { forGeneration: true, target: 'ts' });
             if (a.files.length === 0) {
-                exitCode = 1; // reported by runCheck
-                return;
-            }
-            if (a.documents.length === 0) {
-                fail(`Generation skipped: no .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`, 1);
+                exitCode = 3; // reported by runCheck
                 return;
             }
             // a storming is exploration: its errors are reported but never block generation (ADR 0024)
             // nor do the journey file's: generation reads the .dt files only
             const modelErrors = a.diagnostics.some((d) => d.severity === 'error' && !isStormingFile(d.file) && d.file !== JOURNEY_FILE);
-            if (modelErrors || !a.model) {
-                fail('Generation skipped because the model has errors.', 1);
+            if (modelErrors) {
+                fail('Generation skipped because the model has errors.', 2);
+                return;
+            }
+            if (a.documents.length === 0 || !a.model) {
+                fail(`Generation skipped: no .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`, 3);
                 return;
             }
             checkTsContexts(cfg, contextNames(a.model));
             checkRuleContexts(cfg, contextNames(a.model));
             const { defaultOut, testsOut, dirs, tests } = tsOutputs(cfg, a.model, opts.out);
             if (hasExternalObligations(a.model) && !tests) {
-                fail('Generation skipped: external checks require generate.ts.tests so contract tests are emitted.', 1);
+                fail('Generation skipped: external checks require generate.ts.tests so contract tests are emitted.', 3);
                 return;
             }
             checkTestsTypes(
@@ -524,7 +573,7 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
             for (const dir of new Set([defaultOut, ...Object.values(cfg.tsContexts).map((d) => path.resolve(cfg.root, d)), ...(testsOut ? [testsOut] : [])])) {
                 const linked = await deps.generatedOutput.symlinkOnPath(cfg.root, dir);
                 if (linked) {
-                    fail(`Generation skipped: ${linked} is a symlink; an output directory must be a plain directory inside ${cfg.root}.`, 1);
+                    fail(`Generation skipped: ${linked} is a symlink; an output directory must be a plain directory inside ${cfg.root}.`, 3);
                     return;
                 }
             }
@@ -557,14 +606,14 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
             for (const dir of new Set(files.map((f) => path.dirname(f.file)))) {
                 const linked = await deps.generatedOutput.symlinkOnPath(cfg.root, dir);
                 if (linked) {
-                    fail(`Generation skipped: ${linked} is a symlink; an output directory must be a plain directory inside ${cfg.root}.`, 1);
+                    fail(`Generation skipped: ${linked} is a symlink; an output directory must be a plain directory inside ${cfg.root}.`, 3);
                     return;
                 }
             }
             const foreign = await deps.generatedOutput.foreignFiles(files.map((f) => f.file));
             if (foreign.length) {
                 const names = foreign.map((f) => path.relative(process.cwd(), f) || f);
-                fail(`Generation skipped: ${names.join(', ')} ${foreign.length > 1 ? 'are' : 'is'} not generated by domaintrail and would be overwritten.`, 1);
+                fail(`Generation skipped: ${names.join(', ')} ${foreign.length > 1 ? 'are' : 'is'} not generated by domaintrail and would be overwritten.`, 3);
                 return;
             }
             const outDirs = [...new Set(files.map((f) => path.dirname(f.file)))];
@@ -1462,66 +1511,38 @@ Examples:
     };
 
     program
-        .command('questions')
-        .description('Report state-transition conflicts and the business questions they raise.')
-        .exitOverride((error) => {
-            if (error.exitCode !== 0) error.exitCode = 2;
-            throw error;
-        })
-        .option('--ask', 'print a sheet for the person making the decisions')
-        .addOption(new Option('--lang <lang>', 'language of the questions and ask sheet (default: en)').choices(['ja', 'en']))
-        .option('--base <ref>', 'review changes to rules, bindings and policy questions against a Git revision')
-        .option('--fail-on-topics', 'exit 1 when any topic in scope has an open item')
-        .option('--json', 'print one JSON document')
+        .command('ask')
+        .description('Prepare the requester sheet for open decisions.')
+        .exitOverride(usageErrorWithExitThree)
+        .addOption(baseOption())
+        .addOption(langOption())
+        .option('--json', 'print the requester sheet as JSON')
         .addHelpText(
             'after',
-            '\nFindings are grouped by topic. Topics with only off-level target and emitter contexts are omitted. See `dt guide questions`.\nExit codes: 0 on success, 1 for open topics in scope with --fail-on-topics, 2 for errors.',
+            '\nOutputs Markdown for the requester or a PR description. See `dt guide decisions`.\nExit codes: 0 when the sheet was produced, 2 for model or storming errors, 3 for configuration, I/O or usage errors.',
         )
-        .action(async (options: QuestionOptions) => {
-            try {
-                const cfg = await config();
-                const baseline = options.base === undefined ? undefined : await questionBaseline(cfg, options.base, program.opts().root, program.opts().config);
-                const { analysis, model, errors } = await analyzeModel(cfg, baseline !== undefined);
-                if (analysis.diagnostics.some(({ code }) => code === 'SYNTAX')) {
-                    throw new CliError('The model has syntax errors; run `dt check` and fix them first.');
-                }
-                checkRuleContexts(cfg, contextNames(model));
-                const report = questionReport({ ...analysis, model }, options, baseline, cfg.rules);
-                if (options.ask) {
-                    const sheet = questionSheet(model, report, options.lang);
-                    if (options.json) io.out(JSON.stringify(sheet, null, 2));
-                    else for (const line of sheetText(sheet, options)) io.out(line);
-                } else if (options.json) {
-                    io.out(JSON.stringify(report, null, 2));
-                } else {
-                    for (const line of questionText(model, report, options)) io.out(line);
-                }
-                if (baseline && !isDeepStrictEqual(baseline.rules, cfg.rules)) {
-                    io.err(`note: rules configuration at '${options.base}' differs from the working tree.`);
-                }
-                if (report.omittedTopics) {
-                    const { count } = report.omittedTopics;
-                    io.err(`note: omitted ${count} ${count === 1 ? 'topic' : 'topics'} at rule level off.`);
-                }
-                if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
-                if (options.failOnTopics) {
-                    const open = report.review
-                        ? report.findingGroups.some(({ status }) => status === 'open')
-                        : report.topicResults.some(({ openItems }) => openItems);
-                    if (open) exitCode = 1;
-                }
-            } catch (error) {
-                if (error instanceof QuestionBaselineError || error instanceof CliError || (error instanceof Error && errorCode(error))) {
-                    throw new CliError(error.message, 2);
-                }
-                throw error;
-            }
+        .action(async (opts: DecisionOptions & { json?: boolean }) => {
+            operationalErrorCode = 3;
+            const cfg = await config();
+            const sources = await loadCheckSources(cfg, deps);
+            if (sources.length === 0 && opts.base === undefined) throw new CliError(noSourcesMessage(cfg), 3);
+            const analysis = await analyze(sources, cfg);
+            if (!analysis.ok || !analysis.model) throw new CliError('The model or storming has errors; run `dt check` and fix them first.', 2);
+            const base = opts.base === undefined ? undefined : await resolveQuestionBase(cfg, opts.base);
+            const result = await decisionReport(cfg, analysis, analysis.model, { ...opts, ask: true }, base);
+            const sheet = questionSheet(analysis.model, result, opts.lang);
+            if (opts.json) io.out(JSON.stringify(sheet, null, 2));
+            else for (const line of sheetText(sheet, opts)) io.out(line);
         });
 
     program
         .command('show')
         .description('Print the resolved model of one element, state, command, function or context (all contexts without a name).')
-        .argument('[name]', 'Sales.Order, Order, Sales, Sales.Order.confirm (command), Sales.Order.Confirmed (state), Sales.isBulk (function)')
+        .argument('[name]', 'element, command, state, function, context or decision topic ID')
+        .exitOverride(usageErrorWithExitThree)
+        .addOption(baseOption())
+        .addOption(langOption())
+        .option('--json', 'alias for --format json')
         .addOption(formatOption())
         .addHelpText(
             'after',
@@ -1544,6 +1565,9 @@ JSON adds ts.upToDate, ts.modules (kind, path, exportCount and, for a context, o
 ts.exports (kind, name, path, line, element) and, for command contracts, ts.declarations (name, text).
 Line numbers start at 1 and refer to the output from the current model, even when regeneration is needed.
 If errors prevent the TypeScript lookup, JSON includes tsOmittedReason in place of ts.
+A decision topic ID contains ~. It shows findings, answered and open items, and rule evidence.
+Use --base <ref> to include changes for that topic, or --lang ja for Japanese decision wording.
+An unknown or hidden topic exits 1. Invalid model syntax exits 2 for a topic lookup.
 
 Examples:
   dt show
@@ -1552,8 +1576,30 @@ Examples:
   dt show Order.confirm --format json
   dt -r domain show Sales`,
         )
-        .action(async (name: string | undefined, opts: { format: Format }) => {
-            const json = opts.format === 'json';
+        .action(async (name: string | undefined, opts: DecisionOptions & { format: Format; json?: boolean }) => {
+            const json = opts.json || opts.format === 'json';
+            if (name?.includes('~')) {
+                operationalErrorCode = 3;
+                const cfg = await config();
+                const { analysis, model, errors } = await analyzeModel(cfg, opts.base !== undefined);
+                const base = opts.base === undefined ? undefined : await resolveQuestionBase(cfg, opts.base);
+                const result = await decisionReport(cfg, analysis, model, { ...opts, topic: name }, base);
+                if (!result.totals.topics && !result.gone?.length) {
+                    const hidden = result.omittedTopics?.ids.includes(name);
+                    const error = hidden
+                        ? `Decision topic '${name}' is hidden by the rule level (off).`
+                        : `Unknown decision topic '${name}'. See \`dt check\` for topic IDs.`;
+                    if (json) io.out(JSON.stringify({ error }, null, 2));
+                    else io.err(error);
+                    exitCode = 1;
+                    return;
+                }
+                if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
+                if (json) io.out(JSON.stringify(result, null, 2));
+                else for (const line of topicText(model, result, opts)) io.out(line);
+                return;
+            }
+            if (opts.base !== undefined || opts.lang !== undefined) throw new CliError('--base and --lang require a decision topic ID.', 3);
             const cfg = await config();
             const { analysis: a, model, errors } = await analyzeModel(cfg);
             const found = name === undefined ? undefined : lookup(model, name);
@@ -1758,17 +1804,38 @@ Examples:
     const config = async () => {
         const start = path.resolve(program.opts().root);
         const info = await stat(start).catch(() => undefined);
-        if (!info) throw new CliError(`Root directory not found: ${program.opts().root}`);
-        if (!info.isDirectory()) throw new CliError(`Root is not a directory: ${program.opts().root}`);
+        if (!info) throw new CliError(`Root directory not found: ${program.opts().root}`, operationalErrorCode);
+        if (!info.isDirectory()) throw new CliError(`Root is not a directory: ${program.opts().root}`, operationalErrorCode);
         return deps.loadConfig({ start, configPath: program.opts().config });
     };
 
     const analyzeModel = async (cfg: ResolvedConfig, allowEmpty = false) => {
         const sources = (await deps.loadWorkspace(cfg.root, cfg.sources, cfg.respectGitignore)).filter(isModelSource);
-        if (!allowEmpty && sources.length === 0) throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`);
+        if (!allowEmpty && sources.length === 0)
+            throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`, operationalErrorCode);
         const analysis = await analyze(sources, cfg);
-        if (!analysis.model) throw new CliError('The model has syntax errors; run `dt check` and fix them first.');
+        if (!analysis.model) throw new CliError('The model has syntax errors; run `dt check` and fix them first.', operationalErrorCode === 3 ? 2 : 1);
         return { analysis, model: analysis.model, errors: analysis.diagnostics.filter((d) => d.severity === 'error').length };
+    };
+
+    const decisionReport = async (
+        cfg: ResolvedConfig,
+        analysis: Analysis,
+        model: DomainModel,
+        opts: DecisionOptions,
+        base: Awaited<ReturnType<typeof resolveQuestionBase>> | undefined,
+    ) => {
+        if (analysis.syntaxOk) checkRuleContexts(cfg, contextNames(model));
+        const baseline = base && (await questionBaseline(cfg, base, program.opts().root, program.opts().config));
+        const result = decisions({ ...analysis, model }, opts, baseline, cfg.rules);
+        if (baseline && !isDeepStrictEqual(baseline.rules, cfg.rules)) {
+            io.err(`note: rules configuration at '${opts.base}' differs from the working tree.`);
+        }
+        if (result.omittedTopics) {
+            const { count } = result.omittedTopics;
+            io.err(`note: omitted ${count} ${count === 1 ? 'topic' : 'topics'} at rule level off.`);
+        }
+        return result;
     };
 
     registerKnowledgeCommand(program, { config, deps, io, setExitCode: (code) => (exitCode = code) });
@@ -1776,11 +1843,12 @@ Examples:
     try {
         await program.parseAsync([...argv], { from: 'user' });
     } catch (e) {
-        if (e instanceof ConfigError) fail(e.message, 2);
+        if (e instanceof ConfigError) fail(e.message, operationalErrorCode ?? 2);
+        else if (e instanceof QuestionBaselineError) fail(e.message, e.exitCode);
         else if (e instanceof CliError) fail(e.message, e.exitCode);
         else if (e instanceof StateError) fail(e.message, 1);
         // File system and network failures (unreadable directories, permissions…) are reported, not thrown.
-        else if (errorCode(e)) fail(e instanceof Error ? e.message : String(e), 1);
+        else if (errorCode(e)) fail(e instanceof Error ? e.message : String(e), operationalErrorCode ?? 1);
         else {
             const code = typeof e === 'object' && e !== null && 'exitCode' in e ? e.exitCode : undefined;
             if (typeof code === 'number') return code;

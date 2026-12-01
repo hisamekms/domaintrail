@@ -10,7 +10,7 @@ In a terminal, `dt guide` prints the change loop and topic names. Read a section
 
 The syntax cheat sheet for `.dt` models and the CLI commands used with them.
 
-**The loop.** Edit `.dt` files → `dt fmt` → `dt check` until it exits 0 → `dt generate ts` → implement each command
+**The loop.** Edit `.dt` files → `dt fmt` → `dt check` to fix errors and review decisions → `dt generate ts` → implement each command
 with `decide` against its generated `<Command><Aggregate>Decision` type → type-check your code (`tsc --noEmit` or
 `bun check`) → run the generated contract tests. Never edit generated files; change the `.dt` sources and generate
 again.
@@ -97,7 +97,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `policy P when E -> A.c` — when event `E` happens, command `A.c` eventually runs (`dt guide reactions`).
   Use `by id` or `by ref` to choose the target key, `= f` to select an event field, `all` for fan-out,
   or `by application` to leave target selection to the handler.
-  Use `dt questions --ask` to review ordering conflicts with the requester (`dt guide questions`).
+  Use `dt check` to find open decisions and `dt ask` to review them with the requester (`dt guide decisions`).
 
 **The commands:**
 
@@ -110,13 +110,15 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `dt migrate domain` — rewrite `.dt` files to the current language, keeping their meaning (`--dry-run` lists): the
   TS-like syntax, `changes` completion, and once per workspace the steps newer than its `"language"` version (1:
   entity comparisons → `id` forms), then records that version.
-- `dt check` — check model, stormings, journey and file knowledge (`--format json` for JSON). `--no-knowledge` skips knowledge;
-  `--scope dtes` reports only stormings, reads `.dt` for refs, skips journey/knowledge and fails if `.dt` cannot parse. Combining flags adds nothing.
+- `dt check` — check the model, stormings, journey and file knowledge and summarize decisions. Use `--base <ref>`
+  to review a change and `--json` for structured output. `--no-knowledge` skips knowledge.
+  `--scope dtes` reports only storming diagnostics, uses `.dt` for refs and skips journey and knowledge checks.
 - `dt verify` — run static checks and report verification status for rules in contexts at the `verify` level.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
-- `dt questions` — policy ordering topics and findings. Use `--ask` for a question sheet, `--lang ja` for Japanese,
-  `--base <ref>` to review introduced and affected topics, and `--json` for structured output.
-- `dt show <name>` — one element, command or state resolved, with who uses it; read it instead of the `.dt` files.
+- `dt ask` — a Markdown sheet for the requester. Use `--base <ref>` for questions about a change, `--lang ja` for
+  Japanese or `--json` for structured output.
+- `dt show <name>` — one resolved model element, command or state with its usages. For a decision topic ID from
+  `dt check`, it shows the findings, rule evidence and, with `--base <ref>`, the topic's review.
 - `dt lsp` — language server over stdio: the diagnostics of `dt check`, definitions, references, hover, rename.
 - `dt knowledge` — list, show and manage items (`dt guide knowledge`); `dt mcp` — read-only knowledge over stdio (`dt guide mcp`).
 - `dt publish` — the stormings to the knowledge store's Worker, for its read-only page; run by CI (`dt guide publish`).
@@ -135,8 +137,10 @@ change the DSL, not the implementation: never emit an event or set a field only 
 
 1. Write or edit `.dt` files (see [DSL](#dsl) and [File layout](#file-layout-recommended)).
 2. Run `dt fmt` to put them in the canonical layout (see [Formatting](#formatting)).
-3. Run `dt check` and fix every reported problem until it exits 0.
-4. Run `dt generate ts` to write the TypeScript (it runs `check` first and writes nothing on errors).
+3. Run `dt check` and fix errors first. Send open decisions to the requester using `dt ask`. Quote reported lines in
+   the requester's words in your final report. The current analysis counts answered items as stated and leaves the
+   reported category empty. Use `dt check --base <ref>` and `dt ask --base <ref>` for an existing model.
+4. Run `dt generate ts` to write the TypeScript (it runs the static and generation checks first and writes nothing on model errors).
 5. Implement the generated contracts in your own code — each command as a decision with `decide` (see
    [Bound command constructors](#bound-command-constructors)) — and type-check that code with your own TypeScript setup
    (e.g. `tsc --noEmit`, or `bun check` with Bun). `dt` does not run the TypeScript compiler.
@@ -160,7 +164,9 @@ in one example, `dt guide dtes-quick` the `.dtes` syntax.
 
 ```bash
 dt fmt                          # format every *.dt and *.dtes file below the current directory in place
-dt check                        # every *.dt and *.dtes file below the current directory
+dt check                        # diagnostics and decision counts
+dt check --base HEAD            # review a change against its starting commit
+dt ask --base HEAD --lang ja    # requester sheet for the change
 dt -r domain check              # below domain/ (or as configured by a domaintrail.jsonc found there or above)
 dt generate ts                  # into <root>/generated/domain
 dt generate ts --out src/domain/generated
@@ -1658,7 +1664,7 @@ context Billing {
 - Use `reaction command` or `reaction create command` when only policies run the command. At least one policy must
   target it (M048). Without the modifier, the command can also be started directly.
 - **Reaction.** Your application computes the command's arguments and arranges delivery. Use
-  [ordering questions](#policy-ordering-questions) to review when a competing command can block the reaction.
+  [open decisions](#open-decisions) to review when a competing command can block the reaction.
 - **"Eventually", by any mechanism.** The rule holds whether the command runs in the same use case, through an event
   bus, from a queue or by a nightly batch. Nothing in the generated code chooses or forces a mechanism.
 - Declaring a reaction is optional. Declare the ones across contexts at least: they are the dependencies of the
@@ -1868,17 +1874,17 @@ Positive controls expect valid commands to succeed on their own and on an unrela
 family is mid-scenario. Opt into [generated rule scenario tests](#rule-scenario-tests) to execute these items
 against your application. The generated predicate checks the records observed by your adapter.
 
-Use `dt questions --base <ref>` to review edits to the rule's label, participants, form and body alongside
+Use `dt check --base <ref> --json` to review edits to the rule's label, participants, form and body alongside
 changes in which decisions the rule answers. Added and edited rules appear even when no finding matches.
 DomainTrail checks declarations and generates readings.
 
-<!-- topic: questions -->
-### Policy ordering questions
+<!-- topic: decisions -->
+### Open decisions
 
-For a policy `P when E -> Y.T`, `dt questions` detects when a competing command `K` can move an instance
-of `Y` out of a state where `T` can run. The report groups these conflicts into topics. `--ask` gives the
-requester a numbered list with up to one business question per order in each topic. Each question
-uses the topic's initiating and emitting commands. When no command emits the event, the sheet uses
+For a policy `P when E -> Y.T`, `dt check` detects when a competing command `K` can move an instance
+of `Y` out of a state where `T` can run. The compact block groups open items by topic ID, and `dt show <topic>`
+prints the findings, orders and their evidence. `dt ask` gives the requester up to one numbered business question
+per order in each topic. Each question uses the topic's initiating and emitting commands. When no command emits the event, the sheet uses
 the event. A separate line lists any alternative steps covered when run directly, and follow-up steps
 appear once per topic. The sheet skips answered decisions and briefly states what is already decided
 when an order still has an open decision.
@@ -1886,7 +1892,7 @@ when an order still has an open decision.
 [Rule levels](#configuration) control which topics appear. A topic is hidden when both its target and emitter
 contexts are `off`. When the event has no modeled emitter, its context takes the emitter's place. The `questions`,
 `tests` and `verify` levels all allow topics to appear. When topics are hidden, the command prints a note on stderr,
-and `--json` and `--ask --json` include their count and IDs in `omittedTopics`.
+and `dt check --json` and `dt ask --json` include their count and IDs in `omittedTopics`.
 
 A topic pairs the event's emitting command with the traced initiator of the competing command. The topic ID
 joins their qualified names in lexical order with `~`, as in
@@ -1895,37 +1901,42 @@ Tracing stops when a command has zero or multiple triggering policies, when a tr
 modeled emitting commands, or before revisiting a command. Related topics link conflicts across these boundaries.
 For `B -> P1 -> M -> P2 -> K`, the paths are from `B`, directly via `M` with `P2 -> K`, and directly via `K`.
 
-Run `npx dt questions --base <base> --ask` and ask the requester about every numbered topic, including
-existing affected topics.
+Run `npx dt check --base <base>` and fix errors first. Then run `npx dt ask --base <base>` and put every numbered
+question to the requester, including existing affected topics. If nobody is reachable, paste the sheet into the PR
+description and wait for answers before recording them.
 **Admission** asks whether the second action may succeed after the first. **Outcome** asks what should hold if both
 succeed. Record each answer as behaviour when one aggregate can express it, or as a [cross-aggregate rule](#cross-aggregate-rules).
-Use `never` for coexistence, step `never` (`becomes` or `changes`) for a refused transition, and `settled` for the
-final outcome after both actions succeed. Write a rule only for what the requester answered.
-Leave an answer the DSL cannot express, such as “it may succeed”, open and report the requester's words.
-Implement and test each rule. Before finishing, run `npx dt questions --base <base>` and report the open items
-and the rules and bindings you changed. Use `--lang ja` for Japanese questions or `--lang en` for English, the default.
+Use `never` for a refusal, and `becomes` or `changes` for a refused transition. To record acceptance, use
+`allow p.command while …` with the condition left by the first action. Use `settled` for the final outcome
+and a state `never` for what must hold at commit. Write a rule only for what the requester answered.
+Leave an item open if the current analysis cannot credit it and report the requester's words.
+Implement and test each rule. Before finishing, run `npx dt check --base <base>` again and report the
+remaining open decisions and the rules, reaction markers and bindings you changed. Use `dt ask --lang ja` for
+Japanese questions or `dt ask --lang en` for English, the default.
 
 `--base <ref>` resolves the working model and the model at the Git revision on each run. Each uses the `rules`
 settings from its own revision, and the command prints a note on stderr when those settings differ. Newly enabled
-topics appear as introduced and newly hidden topics as removed. The report and
-JSON show rule additions, removals and edits with their labels and generated readings. They also show changes
-to reference cardinality, event roles, policy bindings, available routes and the equalities each path establishes.
+topics appear as introduced and newly hidden topics as removed. The compact `changed:` block lists up to five IDs per line. The JSON
+shows rule additions, removals and edits with their labels and readings. It shows changes to reference cardinality,
+event roles, policy bindings, available routes and the equalities each path establishes.
 Adding a role can make a policy bind automatically even when its declaration is untouched.
 
 Each review topic groups its binding and decision changes. Admission and outcome evidence appears by
 command order and references rules by ID. A rule can gain or lose coverage when a command, transition or
 binding changes. A matching rule that earns no static credit appears with the decision. Rules without a
-matching finding appear with their declaration changes. Both `--json` and `--ask --json` expose the same
-comparison in `review` and `bindingChanges`.
+matching finding appear with their declaration changes. `dt check --json` (under `decisions`) and `dt ask --json`
+expose the comparison in `review` and `bindingChanges`.
 
 Introduced topics precede affected topics. Changes to scenario commands, policies or resolved bindings are
 strong touches. Changes elsewhere in a target or emitting aggregate are weak touches. The ask sheet tags
 topics as new or existing and affected. When the change touches an open decision in a topic, the sheet covers
 the topic's open decisions across its paths. The developer section at the end of the sheet lists each
 distinct missing correlation or role and counts the persistent open items outside the change.
-The report gives the full details and links topic IDs that changed.
-`--fail-on-topics` ignores hidden topics and exits 1 when a visible topic in scope has an open item. The command otherwise exits 0 on success and
-2 for errors such as invalid syntax or an unknown base revision.
+Use `dt show <topic> --base <ref>` for details on one topic. `dt check` counts persistent open items outside the change.
+A visible open item fails `dt check` when a target or emitter context has `open: "fail"`. With `--base`, only open
+items introduced or affected by the change count toward failure. The summary marks failing rows with `[fail]`
+and lists unmatched rules with a `dt show <Rule>` command.
+See [Output and exit codes](#output-and-exit-codes).
 
 The report recomputes answers from the model on each run. A path must prove the relevant instances share a
 binding before a rule can answer. A direct call and a policy path each need their own evidence. The immediate
@@ -1952,10 +1963,9 @@ For the same instance, the both-succeeded region composes the two transitions in
 states. The result is a static approximation of possible behaviour.
 
 An answered item is **stated, not tested**. Outcome readings have no execution witness. The report
-summarizes a topic as closed only when all its items are answered. Rules that match no finding are
-listed separately.
+summarizes a topic as closed only when all its items are answered. The decision JSON lists rules that match no finding separately.
 
-`--json` includes the emitter outcomes and kinds, competing transitions, and policy paths in `questions`.
+`dt check --json` includes the emitter outcomes and kinds, competing transitions, and policy paths in `questions`.
 A policy edge records the event field, target field and resolved binding. A `from emitter` role ties the
 event field to the emitter's ID or reference (M039). A policy using `by application` leaves target selection
 to the application (M040). When the emitter and initiator carry the same root key, a path can establish
@@ -1970,11 +1980,11 @@ matching finding. With `--base`, `findingGroups` contains affected items with th
 `review.topics` links item evidence to `review.evaluations`. Route changes link finding and path IDs to the
 before and after entries in `review.routes`, whose edge IDs resolve in `review.edges`. Rule IDs resolve in
 `review.rules` or `review.ruleChanges`. The report also includes `affectedItemIds`, `removedItems`,
-`bindingChanges`, `persistent`, `gone`, and `topicChanges`. `--ask --json` gives each requester question
+`bindingChanges`, `persistent`, `gone`, and `topicChanges`. `dt ask --json` gives each requester question
 as an object with its rendered `text` and covered `itemIds`. The topic's `followUps` supplies the shared context,
 `directSteps` lists alternatives covered when run directly, and `developer` gives the sheet's
 missing facts and persistent count. The `paths`, `details` and `persistent` fields provide further
-detail. See `schema/questions.schema.json` in the package.
+detail. See `schema/decisions.schema.json` in the package.
 
 <!-- topic: modeling-practice -->
 ### Modeling with DomainTrail
@@ -4554,8 +4564,8 @@ storming](#diagnostics-of-a-storming).
 | M032 | a function's body has its declared type; a call names a function of its context or of a shared context, with arguments of the parameters' types (for an aggregate parameter, that aggregate itself: `this`, `before`, `after` or such a parameter); an aggregate parameter is one aggregate of the function's context, and no function returns an aggregate; no function calls itself, directly or through others |
 | M038 | `unique` requires a single-valued reference to an aggregate, with optional references allowed. It warns when the reference cannot be a route because it is outside the common fields of an aggregate. Required policy contract tests report multiple matches on a unique route |
 | M039 | an event role holds one ID of the named aggregate. Each emitter supplies its own ID or the selected single-valued reference. A non-create outcome cannot write that reference while emitting the role. Create commands may assign it while emitting the role. The generated decision checks the actual payload for `from emitter` |
-| M040 | select a valid policy route, disambiguate multiple routes or roles, use `all` through a non-unique reference on a non-create command, and assign a bound factory reference from a parameter on every creation outcome. Using `all` through a unique reference warns because at most one instance can match. Unpinned application-selected policies get editor hints and guidance in `dt show <policy>`. Required policy contract tests check the resolved binding. `dt questions --base <ref>` shows resolved binding changes |
-| M041 | give a cross-aggregate rule a label, at least two distinct participants, an owning context and a required root. Join other participants through a single-valued reference to the root. Optional participants require a unique reference. `dt questions --base <ref>` shows changes to the participants and the rule's coverage |
+| M040 | select a valid policy route, disambiguate multiple routes or roles, use `all` through a non-unique reference on a non-create command, and assign a bound factory reference from a parameter on every creation outcome. Using `all` through a unique reference warns because at most one instance can match. Unpinned application-selected policies get editor hints and guidance in `dt show <policy>`. Required policy contract tests check the resolved binding. `dt check --base <ref> --json` shows resolved binding changes |
+| M041 | give a cross-aggregate rule a label, at least two distinct participants, an owning context and a required root. Join other participants through a single-valued reference to the root. Optional participants require a unique reference. `dt check --base <ref> --json` shows changes to the participants and the rule's coverage |
 | M042 | use a well-typed Bool rule expression and visible participants, fields and functions. Use at most one step atom, as a top-level conjunct of `never`. Keep join references stable on non-create commits |
 | M043 | give the rule a nonconstant condition that reads every participant, except a root used only for joining. The check leaves data terms unknown and evaluates up to 4096 bindings or step pairs |
 | M044 | warning for `settled` when a binding is always settled or a path can leave the family and return |
@@ -4656,6 +4666,11 @@ A name may leave out leading parts (`Order`, `Order.confirm`, `isBulk`) when it 
 are listed (exit 1); an unknown name gets `did you mean …?` (exit 1). It works on a model with semantic errors as far
 as it resolves (unresolved types are marked `(unresolved)`, and a note on stderr gives the number of errors): the exit
 code is 0 whenever the name was found, whatever the diagnostics. A model with syntax errors cannot be shown (exit 1).
+
+For a decision topic ID containing `~`, `dt show <topic>` prints the findings, admission and outcome decisions,
+related rules and evidence. Use `--base <ref>` to include changes for that topic, `--lang ja` for Japanese wording,
+or `--json` for structured output. An unknown topic or element exits 1. A topic hidden by rule level `off` also
+exits 1 with an explanation. Invalid model syntax exits 2 for a topic lookup.
 
 A named lookup also prints a `ts` section for a generatable model. It lists exports as `kind Name :line` under the
 generated domain and test module paths, relative to the working directory. A context lists its own exports and counts
@@ -4811,7 +4826,7 @@ Paths are relative to the root, lines and columns 1-based. Errors (and their hin
 Fix errors first; warnings do not fail the check. Other failures (missing root, invalid config, port in use, …) are one
 line on stderr.
 
-With `--format json` (`check` and `generate ts`), the output is one JSON document on stdout instead, with the same
+With `dt check --json` (also `--format json`) or `dt generate ts --format json`, the output is one JSON document on stdout instead, with the same
 order and exit codes (JSON Schema: `schema/diagnostics.schema.json` in the package):
 
 ```json
@@ -4820,24 +4835,34 @@ order and exit codes (JSON Schema: `schema/diagnostics.schema.json` in the packa
     { "file": "sales/order.dt", "line": 12, "column": 30, "endLine": 12, "endColumn": 38, "severity": "error",
       "code": "M006", "message": "Cannot resolve state 'Confirmd' in this aggregate.", "hint": "did you mean 'Confirmed'?" }
   ],
-  "summary": { "files": 6, "errors": 1, "warnings": 0 }
+  "summary": { "files": 6, "errors": 1, "warnings": 0 },
+  "decisions": {
+    "categories": { "open": [], "reported": [], "stated": 0, "failing": 0 },
+    "questions": [],
+    "findingGroups": [],
+    "totals": { "topics": 0, "scenarios": 0, "items": 0 },
+    "topicResults": [],
+    "unmatchedRules": []
+  }
 }
 ```
 
-`endLine` / `endColumn` point just past the problem. The optional `hint` string can contain line breaks. `generate ts` adds
+`check` adds the `decisions` object for the resolved model. `endLine` / `endColumn` point just past the problem. The optional `hint` string can contain line breaks. `generate ts` adds
 `written` (the output directories) and, when exports changed since the previous generation, `exports` (an array of
 objects with `context`, `added` and `removed`). Text output lists up to 20 names per changed context and gives separate
 counts for any remaining additions and removals. A failure other than the diagnostics (missing root, invalid config, no `.dt` or `.dtes` file,
 generation refused) is an `error` message in the document, e.g. `{ "error": "Root directory not found: domain" }`;
 `diagnostics` and `summary` are there whenever the check ran.
 
-| Exit code | Meaning |
-|---|---|
-| 0 | success (`check`: no errors; warnings are allowed) |
-| 1 | the model or a storming has errors, no `.dt` or `.dtes` file was found, generation was refused, `show` did not find the name (or it is ambiguous), `guide` got an unknown topic, `export svg` has no such diagram, or the root / a file could not be read |
-| 2 | invalid configuration (`domaintrail.jsonc` / `--config`, including a context name in `generate.ts.contexts` or a type in `generate.ts.tests.types` that the model does not have), an implicit `generate` root with config only below it, an unknown `generate` target, or `export svg` options that do not go together |
+| Exit code | `dt check` | `dt ask` | `dt generate ts` | Other commands |
+|---|---|---|---|---|
+| 0 | No errors or open decisions configured to fail | Sheet produced, even if empty | Generated successfully | Success |
+| 1 | In-scope open decisions in contexts configured to fail | | | `show` name or topic missing, hidden or ambiguous, `guide` topic unknown, `export svg` diagram missing, or unreadable root or file for commands with the default exit codes |
+| 2 | Static errors | Model or storming errors | Model errors | Invalid configuration for commands with the default exit codes, incompatible `export svg` options, or invalid model syntax for a `show` topic lookup |
+| 3 | Configuration, I/O or usage errors, including missing sources | Configuration, I/O or usage errors | Configuration, I/O or usage errors | `show` topic configuration, I/O or usage errors |
 
-See the rule levels in [Configuration](#configuration) for the exit codes of `dt verify`.
+Warnings and info can appear on a successful check. See [Configuration](#configuration) for `dt verify` and
+[Looking up one element](#looking-up-one-element) for `dt show`.
 
 <!-- topic: config -->
 ## Configuration
@@ -4847,7 +4872,7 @@ default `.`) and its parents, like `tsconfig.json`; `--config <file>` (`-c`) pic
 relative to the config file, and its directory becomes the root. Without a config file, the defaults apply with
 `--root` as the root. When config lookup finds nothing, `check` and `generate` search up to two directories below the
 root, skipping `node_modules`, `.git` and `generated`. If they find a candidate, `check` and `generate` with an explicit
-`-r` warn. With an implicit root, `generate` exits with code 2 before writing. The message gives commands relative to
+`-r` warn. With an implicit root, `generate` exits with code 3 before writing. The message gives commands relative to
 the working directory, such as `dt -r proj/packages/a generate ts`. To keep using the defaults at the root, create
 `domaintrail.jsonc` there containing `{}`. When there are no candidates, commands use the defaults. Every key is optional.
 
@@ -4887,7 +4912,7 @@ without your seeing it.
   // skip what .gitignore ignores when finding sources
   "respectGitignore": true,                                 // default: true
   // a context's level overrides the project default
-  "rules": { "default": "questions", "contexts": { "Billing": "tests" } },
+  "rules": { "default": "questions", "contexts": { "Billing": { "level": "tests", "open": "fail" } } },
   // print a hint on generate when no lint rule against casts to domain types is found (dt guide lint)
   "lintHint": true,                                         // default: true
   "generate": {
@@ -4926,16 +4951,19 @@ without your seeing it.
 | Level | What it enables |
 | --- | --- |
 | `off` | Suppresses question topics where all target and emitter contexts are `off`. Rules still parse and `dt check` still validates them. |
-| `questions` | Reports ordering findings in `dt questions`. |
+| `questions` | Includes ordering decisions in `dt check`, `dt ask` and `dt show <topic>`. |
 | `tests` | Also generates the context's rule scenario suite with `dt generate ts`. If `generate.ts.tests` is omitted, generating scenarios also emits the contract test modules in the default test directory. |
 | `verify` | Also selects the context's rules for `dt verify`. Cross-aggregate TLA+ verification is planned for Phase 7. |
 
 A topic spanning `off` and an enabled level stays visible. For a topic without a modeled emitter, the event's
-context takes the emitter's place. `dt questions` prints a single note on stderr when it omits topics, including
-with `--ask`, `--json`, and `--base`. With `--base`, the baseline reads `rules` from the config and any local override
-tracked at the Git revision. The omission count includes distinct topics hidden in either revision.
-`--fail-on-topics` counts only visible findings.
-`dt questions`, `dt generate ts`, and `dt verify` check the override names against the current model.
+context takes the emitter's place. The decision commands print a note on stderr when they omit topics. With
+`--base`, the baseline reads `rules` from the config and any local override tracked at that revision. The omission
+count includes distinct topics hidden in either revision.
+
+A context override can be a level string or an object with `level` and an optional `open` setting. The default
+`open: "report"` lists items without failing. `open: "fail"` makes `dt check` exit 1 for in-scope open items in a
+visible topic that touches the context as target or emitter. Reported lines never affect the exit code. The decision commands,
+`dt generate ts`, and `dt verify` check the override names against the current model.
 
 `dt verify` runs static checks first. It prints `not yet supported` for each rule in a `verify` context and exits 1
 when any such rule is found. It exits 0 if the static checks pass and no rules are selected. Static content errors

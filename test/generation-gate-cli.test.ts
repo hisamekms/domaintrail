@@ -38,12 +38,12 @@ describe('generation gate CLI', () => {
         expect(ordinary.code).toBe(0);
 
         const strict = await run(dir, 'check', '--for-generation');
-        expect(strict.code).toBe(1);
+        expect(strict.code).toBe(2);
         expect(strict.err.some((line) => line.includes('model.dt:') && line.includes('error'))).toBe(true);
         expect(strict.err.at(-1)).toContain('1 error(s)');
 
         const json = await run(dir, 'check', '--for-generation', '--format', 'json');
-        expect(json.code).toBe(1);
+        expect(json.code).toBe(2);
         expect(json.err).toEqual([]);
         const report = JSON.parse(json.out.join('\n'));
         expect(report.summary).toMatchObject({ files: 1, errors: 1 });
@@ -53,7 +53,7 @@ describe('generation gate CLI', () => {
     test('generate applies the same gate before writing files', async () => {
         const dir = await project(DECLARED);
         const result = await run(dir, 'generate', 'ts', '--format', 'json');
-        expect(result.code).toBe(1);
+        expect(result.code).toBe(2);
         expect(result.err).toEqual([]);
         const report = JSON.parse(result.out.join('\n'));
         expect(report.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ file: 'model.dt', severity: 'error' })]));
@@ -79,7 +79,7 @@ describe('generation gate CLI', () => {
         expect(JSON.parse(ordinary.out.join('\n')).diagnostics).toEqual([]);
 
         const strict = await run(dir, 'check', '--for-generation');
-        expect(strict.code).toBe(1);
+        expect(strict.code).toBe(2);
         expect(strict.err.filter((line) => line.includes('error M029:'))).toHaveLength(1);
         expect(strict.err.join('\n')).toContain(
             "hint: replace the command's transitions, requires, changes and emits with this body and replace each … with the condition for that outcome:",
@@ -92,7 +92,7 @@ describe('generation gate CLI', () => {
         await writeFile(path.join(dir, 'model.dt'), withPlaceholders);
 
         const copied = await run(dir, 'check', '--for-generation', '--format', 'json');
-        expect(copied.code).toBe(1);
+        expect(copied.code).toBe(2);
         expect(JSON.parse(copied.out.join('\n')).diagnostics).toContainEqual(expect.objectContaining({ code: 'SYNTAX', severity: 'error' }));
 
         await writeFile(path.join(dir, 'model.dt'), withPlaceholders.replace('…', '!shouldPlace').replace('…', 'shouldPlace'));
@@ -127,7 +127,7 @@ ${members}
       Placed -> Placed | Done`),
         );
         const result = await run(dir, 'check', '--for-generation', '--format', 'json');
-        expect(result.code).toBe(1);
+        expect(result.code).toBe(2);
         expect(JSON.parse(result.out.join('\n')).diagnostics).toEqual([
             expect.objectContaining({
                 code: 'M029',
@@ -276,7 +276,7 @@ ${members}
             const source = order(fixture.members);
             const dir = await project(source);
             const strict = await run(dir, 'check', '--for-generation', '--format', 'json');
-            expect(strict.code).toBe(1);
+            expect(strict.code).toBe(2);
             const report = JSON.parse(strict.out.join('\n'));
             const conversions = report.diagnostics.filter((d: { code: string }) => ['M029', 'M030'].includes(d.code));
             expect(conversions).toHaveLength(1);
@@ -332,7 +332,7 @@ ${members}
         expect(JSON.parse(ready.out.join('\n')).diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ severity: 'info' })]));
 
         const result = await run(dir, 'generate', 'ts', '--format', 'json');
-        expect(result.code).toBe(1);
+        expect(result.code).toBe(3);
         const report = JSON.parse(result.out.join('\n'));
         expect(report.error).toContain('external checks require generate.ts.tests');
         expect(report.written).toBeUndefined();
@@ -344,7 +344,7 @@ ${members}
         expect((await run(dir, 'check', '--for-generation')).code).toBe(0);
 
         const result = await run(dir, 'generate', 'ts', '--format', 'json');
-        expect(result.code).toBe(1);
+        expect(result.code).toBe(2);
         const report = JSON.parse(result.out.join('\n'));
         expect(report.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'G001', severity: 'error' })]));
         expect(report.written).toBeUndefined();

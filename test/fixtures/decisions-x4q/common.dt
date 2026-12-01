@@ -1,0 +1,17 @@
+/// どの Context からも名前だけで使う値の型。
+shared context Common "共通" {
+  /// 英大文字3桁-数字4桁の商品コード。
+  primitive Sku "商品コード": String {
+    invariant format "形式" { value.matches("^[A-Z]{3}-[0-9]{4}$") }
+  }
+
+  /// 1明細の数量。
+  primitive Quantity "数量": Int {
+    invariant range "1以上999以下" { value in 1..999 }
+  }
+
+  /// 円の金額。0以上の整数。
+  primitive Amount "金額": Int {
+    invariant nonNegative "0以上" { value >= 0 }
+  }
+}

@@ -187,12 +187,12 @@ describe('removed commands and sections', () => {
         expect(commands).toContain('session');
     });
 
-    test('a config with session or view is refused at load, by every command that reads it (exit 2)', async () => {
+    test('a config with session or view is refused at load by every command that reads it', async () => {
         const dir = await copy();
         await writeFile(path.join(dir, 'domaintrail.jsonc'), JSON.stringify({ session: { port: 5000, agent: { allowedTools: ['Read'] } } }));
         for (const args of [['check'], ['open'], ['collab'], ['agent', '--code', 'x']]) {
             const r = await run(cliDeps(), '-r', dir, ...args);
-            expect(r.code).toBe(2);
+            expect(r.code).toBe(args[0] === 'check' ? 3 : 2);
             expect(r.err).toEqual([
                 `${path.join(dir, 'domaintrail.jsonc')}: 'session' was renamed: move session.port to collab; session.agent.allowedTools to agent.run.allowedTools`,
             ]);

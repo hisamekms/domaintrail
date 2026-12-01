@@ -1,5 +1,5 @@
 import { elementOf, policyQuestions, questionAnswers, stableQuestionId, type DomainModel, type PolicyQuestion } from '@domaintrail/modeling';
-import { ruleLevel, type ResolvedConfig } from '../config/config.js';
+import { ruleLevel, ruleOpenPolicy, type ResolvedConfig } from '../config/config.js';
 import { evidenceKey, modelFindingGroups, topicFindings, type FindingGroup } from './question-items.js';
 import { bindingChangeText, compareBindings } from './question-bindings.js';
 import { compareQuestions, questionKey, type ReportQuestion, type TouchReason } from './question-baseline.js';
@@ -8,11 +8,10 @@ import { compactEvidence, compareReview } from './question-review.js';
 type QuestionModel = Parameters<typeof compareQuestions>[0] & {
     diagnostics?: readonly { severity: string; elementId?: string }[];
 };
-export interface QuestionOptions {
+export interface DecisionOptions {
     ask?: boolean;
-    json?: boolean;
     base?: string;
-    failOnTopics?: boolean;
+    topic?: string;
     lang?: 'ja' | 'en';
 }
 
@@ -39,7 +38,7 @@ function commandWording(model: DomainModel, { aggregate, command }: CommandRef, 
     return wording(target?.kind === 'aggregate' ? target.commands.find(({ name }) => name === command) : undefined, command, lang);
 }
 
-type Lang = NonNullable<QuestionOptions['lang']>;
+type Lang = NonNullable<DecisionOptions['lang']>;
 
 interface BusinessOrder {
     first: string;
@@ -246,9 +245,9 @@ function visibleQuestions(model: DomainModel, enabled: (id: string) => boolean, 
     });
 }
 
-export function questionReport(
+export function decisions(
     current: QuestionModel,
-    options: QuestionOptions,
+    options: DecisionOptions,
     baseline?: QuestionModel & { rules?: ResolvedConfig['rules'] },
     rules?: ResolvedConfig['rules'],
 ) {
@@ -302,7 +301,7 @@ export function questionReport(
             ...((renamedFrom || attributesChanged || reasons.length) && { affected: { tier, reasons } }),
         });
     }
-    const selected = comparison?.topicIds;
+    const selected = options.topic === undefined ? comparison?.topicIds : new Set([options.topic]);
     const inScope = all.filter(({ topics }) => !selected || topics.some(({ id }) => selected.has(id)));
     const questions = inScope.flatMap((question) =>
         question.topics
@@ -318,28 +317,30 @@ export function questionReport(
     const topics = groupTopics(questions);
     const allGroups = [...currentItems.values()];
     const groups = allGroups.filter(({ topic }) => !selected || selected.has(topic));
-    const affected = comparison ? scopedItems(groups, comparison.affectedEvidence) : groups;
+    const affected = comparison && options.topic === undefined ? scopedItems(groups, comparison.affectedEvidence) : groups;
     const openIds = new Set(affected.filter(({ status }) => status === 'open').map(({ id }) => id));
-    const persistent = comparison
-        ? allGroups.flatMap((group) => {
-              if (openIds.has(group.id)) return [];
-              const evidence = group.evidence.filter(({ result }) => !result?.answer);
-              return evidence.length ? [{ ...group, evidence }] : [];
-          })
-        : [];
+    const persistent =
+        comparison && options.topic === undefined
+            ? allGroups.flatMap((group) => {
+                  if (openIds.has(group.id)) return [];
+                  const evidence = group.evidence.filter(({ result }) => !result?.answer);
+                  return evidence.length ? [{ ...group, evidence }] : [];
+              })
+            : [];
     const bindingChanges = baseline && compareBindings(baseline.model, current.model);
-    const review = baseline && reviewDiff && bindingChanges && buildReview(baseline.model, topics, reviewDiff, bindingChanges, lang);
+    const review = baseline && reviewDiff && bindingChanges && buildReview(baseline.model, topics, reviewDiff, bindingChanges, lang, options.topic);
     const topicResults = topics.map(({ topic, findings }) => {
         const items = groups.filter((group) => group.topic === topic.id);
         const openItems = items.filter(({ status }) => status === 'open').length;
         return { topic: topic.id, label: topic.label, openItems, answeredItems: items.length - openItems, scenarios: findings.length };
     });
-    const findingGroups: FindingGroup[] = comparison
-        ? affected.map(({ evidence, ...group }) => ({
-              ...group,
-              evidence: evidence.map(({ findingId, pathId, order }) => ({ findingId, pathId, order })),
-          }))
-        : groups;
+    const findingGroups: FindingGroup[] =
+        comparison && options.topic === undefined
+            ? affected.map(({ evidence, ...group }) => ({
+                  ...group,
+                  evidence: evidence.map(({ findingId, pathId, order }) => ({ findingId, pathId, order })),
+              }))
+            : groups;
     const requesterItems = options.ask
         ? topics.flatMap(({ topic, findings }) => {
               const items = groups.filter((item) => item.topic === topic.id);
@@ -347,7 +348,41 @@ export function questionReport(
               return [requesterTopic(current.model, topic, findings, items, lang)];
           })
         : undefined;
+    const openByTopic = new Map<string, { topic: string; items: number; fail: boolean }>();
+    const failTopics = new Set(
+        rules
+            ? all.flatMap((question) =>
+                  question.topics.flatMap(({ id, emitter }) =>
+                      [question.aggregate, emitter?.aggregate ?? question.event].some((name) => ruleOpenPolicy(rules, name.split('.', 1)[0]) === 'fail')
+                          ? [id]
+                          : [],
+                  ),
+              )
+            : [],
+    );
+    let stated = 0;
+    for (const item of findingGroups) {
+        if (item.status === 'answered') {
+            stated++;
+            continue;
+        }
+        const row = openByTopic.get(item.topic) ?? { topic: item.topic, items: 0, fail: failTopics.has(item.topic) };
+        row.items++;
+        openByTopic.set(item.topic, row);
+    }
+    const open = [...openByTopic.values()].sort((a, b) => a.topic.localeCompare(b.topic));
+    const categories = {
+        open,
+        reported: [] as string[],
+        stated,
+        failing: open.reduce((count, row) => count + (row.fail ? row.items : 0), 0),
+    };
+    const selectedBindings =
+        options.topic === undefined ? bindingChanges : bindingChanges?.filter(({ id }) => review?.topics.some(({ bindingIds }) => bindingIds.includes(id)));
+    const removedItems = comparison?.removedItems.filter(({ topic }) => options.topic === undefined || topic === options.topic) ?? [];
     return {
+        categories,
+        ...(options.topic !== undefined && { topic: options.topic }),
         questions: topics.flatMap(({ findings }) => findings),
         findingGroups,
         totals: {
@@ -357,26 +392,28 @@ export function questionReport(
         },
         topicResults,
         ...(requesterItems && { requesterItems }),
-        unmatchedRules: coverage.unmatched().filter(({ id }) => enabled(id)),
+        unmatchedRules: options.topic === undefined ? coverage.unmatched().filter(({ id }) => enabled(id)) : [],
         ...(omittedIds.length > 0 && { omittedTopics: { count: omittedIds.length, ids: omittedIds } }),
         ...(baseline &&
             comparison &&
             review &&
-            bindingChanges &&
+            selectedBindings &&
             options.base !== undefined && {
                 base: options.base,
                 gone: comparison.gone.flatMap((question) =>
-                    question.topics.map((topic) => ({
-                        question: describeScenario(baseline.model, question, topic, lang),
-                        reason: currentOmitted.has(topic.id) ? ('rule-level-off' as const) : ('model-changed' as const),
-                    })),
+                    question.topics
+                        .filter(({ id }) => options.topic === undefined || id === options.topic)
+                        .map((topic) => ({
+                            question: describeScenario(baseline.model, question, topic, lang),
+                            reason: currentOmitted.has(topic.id) ? ('rule-level-off' as const) : ('model-changed' as const),
+                        })),
                 ),
-                topicChanges: comparison.topicChanges,
-                bindingChanges,
+                topicChanges: comparison.topicChanges.filter(({ from, to }) => options.topic === undefined || from === options.topic || to === options.topic),
+                bindingChanges: selectedBindings,
                 review,
-                affectedItemIds: [...comparison.affectedItems].sort(),
-                removedItems: withoutReview(comparison.removedItems),
-                removedFindings: referencedFindings(comparison.previous, comparison.removedItems),
+                affectedItemIds: [...comparison.affectedItems].filter((id) => options.topic === undefined || groups.some((group) => group.id === id)).sort(),
+                removedItems: withoutReview(removedItems),
+                removedFindings: referencedFindings(comparison.previous, removedItems),
                 persistent: withoutReview(persistent),
                 persistentFindings: referencedFindings(
                     all,
@@ -462,7 +499,14 @@ function orderGroups<T extends { first: string; second: string }>(items: T[]) {
     return [...orders.values()];
 }
 
-function buildReview(baseline: DomainModel, topics: ReturnType<typeof groupTopics>, diff: ReviewDiff, bindingChanges: BindingChanges, lang: Lang) {
+function buildReview(
+    baseline: DomainModel,
+    topics: ReturnType<typeof groupTopics>,
+    diff: ReviewDiff,
+    bindingChanges: BindingChanges,
+    lang: Lang,
+    selectedTopic?: string,
+) {
     const labels = new Map(topics.map(({ topic }) => [topic.id, topic.label]));
     const changedRules = new Set<string>(diff.ruleChanges.map(({ id }) => id));
     const rules = new Map<string, { id: string; clause: string; label: string; reading: string }>();
@@ -502,6 +546,7 @@ function buildReview(baseline: DomainModel, topics: ReturnType<typeof groupTopic
     const reviewTopics = [...topicIds]
         .sort((a, b) => a.localeCompare(b))
         .flatMap((id) => {
+            if (selectedTopic !== undefined && id !== selectedTopic) return [];
             const topic = diff.topics.get(id);
             const available = [...(diff.beforePaths.get(id)?.values() ?? []), ...(diff.afterPaths.get(id)?.values() ?? [])];
             const bindingIds = [...new Set(available.flatMap((entry) => bindingIdsFor(entry, bindingChanges)))].sort();
@@ -532,7 +577,7 @@ function buildReview(baseline: DomainModel, topics: ReturnType<typeof groupTopic
             ];
         });
     return {
-        ruleChanges: diff.ruleChanges,
+        ruleChanges: diff.ruleChanges.filter(({ id }) => selectedTopic === undefined || reviewTopics.some(({ ruleIds }) => ruleIds.includes(id))),
         rules: [...rules.values()].sort((a, b) => a.id.localeCompare(b.id)),
         topics: reviewTopics,
         edges: [...edges.values()],
@@ -877,21 +922,7 @@ function pathNotes(model: DomainModel, scenarios: Scenario[], lang: Lang): strin
     return [...paths.values()];
 }
 
-const noTopics = (lang: Lang) => (lang === 'ja' ? '確認が必要なトピックはありません。' : 'No topics to review.');
-
-function scopedSections<T extends { topic: Scenario['topic'] }>(items: T[], render: (item: T) => string[], lang: Lang): string[] {
-    if (!items.length) return [];
-    const headings = {
-        introduced: lang === 'ja' ? '今回の変更で新たに生じたトピック' : 'Introduced by this change',
-        existing: lang === 'ja' ? '今回の変更が影響する既存のトピック' : 'Existing topics this change affects',
-    };
-    return (['introduced', 'existing'] as const).flatMap((key) => {
-        const entries = items.filter(({ topic }) => topic.scope === key);
-        return entries.length ? [`## ${headings[key]}`, '', ...entries.flatMap((item) => [...render(item), ''])] : [];
-    });
-}
-
-export function questionSheet(model: DomainModel, report: ReturnType<typeof questionReport>, lang: Lang = 'en') {
+export function questionSheet(model: DomainModel, report: ReturnType<typeof decisions>, lang: Lang = 'en') {
     const items = report.requesterItems ?? [];
     const askedIds = new Set(items.flatMap(({ questions }) => questions.flatMap(({ itemIds }) => itemIds)));
     const persistentItems = (report.persistent ?? []).filter(({ id }) => !askedIds.has(id));
@@ -960,7 +991,7 @@ function bindingFact(model: DomainModel, { edge }: Finding, { targetRelation: re
         : `The model cannot tell which ${subject} the event ${event} concerns.`;
 }
 
-function persistentTopics(model: DomainModel, report: ReturnType<typeof questionReport>, lang: Lang, persistent = report.persistent ?? []) {
+function persistentTopics(model: DomainModel, report: ReturnType<typeof decisions>, lang: Lang, persistent = report.persistent ?? []) {
     const groups = new Map<string, FindingGroup[]>();
     const findings = new Map(
         [...report.questions.flatMap(({ findings }) => findings), ...(report.persistentFindings ?? [])].map((finding) => [finding.id, finding]),
@@ -990,23 +1021,6 @@ function persistentTopics(model: DomainModel, report: ReturnType<typeof question
         const [aggregate, command] = id.split(':');
         return command ? commandWording(model, { aggregate, command }, lang) : wording(elementOf(model, id), localName(id), lang);
     }
-}
-
-function persistentText(topics: ReturnType<typeof persistentTopics> = [], lang: Lang): string[] {
-    if (!topics.length) return [];
-    const decision = lang === 'ja' ? '未回答：判断が必要' : 'open: needs a decision';
-    const missing = (fact: string) => (lang === 'ja' ? `まだモデルに表せない（不足している事実：${fact}）` : `cannot be stated yet (missing fact: ${fact})`);
-    return [
-        '',
-        lang === 'ja' ? '## 引き続き未回答の項目' : '## Persistent open items',
-        ...topics.flatMap(({ label, orders }) => [
-            `  ${label}`,
-            ...orders.map(
-                ({ label, needsDecision, missingFacts }) =>
-                    `    ${label} · ${[...(needsDecision ? [decision] : []), ...(missingFacts ?? []).map(missing)].join(' · ')}`,
-            ),
-        ]),
-    ];
 }
 
 function markdownQuestion(question: string, indent: string, marker: string): string[] {
@@ -1041,7 +1055,7 @@ function countSection(heading: string, counts: ReturnType<typeof itemCounts>, la
     return ['', `## ${heading}`, ...counts.map(({ topic, count }) => `- ${topic} · ${count}${lang === 'ja' ? '件' : count === 1 ? ' item' : ' items'}`)];
 }
 
-export function sheetText({ items, base, developer }: ReturnType<typeof questionSheet>, { lang = 'en' }: QuestionOptions): string[] {
+export function sheetText({ items, base, developer }: ReturnType<typeof questionSheet>, { lang = 'en' }: DecisionOptions): string[] {
     const intro = items.length
         ? lang === 'ja'
             ? 'すべてのトピックを確認してください。'
@@ -1101,7 +1115,7 @@ export function sheetText({ items, base, developer }: ReturnType<typeof question
     return lines;
 }
 
-function goneText({ question, reason }: NonNullable<ReturnType<typeof questionReport>['gone']>[number]): string {
+function goneText({ question, reason }: NonNullable<ReturnType<typeof decisions>['gone']>[number]): string {
     const { policy, event, aggregate, command, after, file, line } = question;
     const detail = reason === 'rule-level-off' ? 'rule level off' : 'model changed';
     return `Gone (${detail}): ${policy} (when ${event} -> ${aggregate}.${command}, after ${after})  ${file}:${line}`;
@@ -1159,86 +1173,149 @@ function evidenceText(groups: FindingGroup[], bindingPaths: ReadonlySet<string>,
         for (const [id, details] of reasons) {
             entries.add(`Related rule ${id} · ${[...details].join('. ')}${status === 'open' ? ' · question open' : ''}`);
         }
-        return entries.size
-            ? [
-                  `  ${displayCommand(first)} → ${displayCommand(second)} · ${question} · ${status}`,
-                  ...[...entries].flatMap((entry) => entry.split('\n').map((line) => `    ${line}`)),
-              ]
-            : [];
+        return [
+            `  ${displayCommand(first)} → ${displayCommand(second)} · ${question} · ${status}`,
+            ...[...entries].flatMap((entry) => entry.split('\n').map((line) => `    ${line}`)),
+        ];
     });
 }
 
-export function questionText(model: DomainModel, report: ReturnType<typeof questionReport>, options: QuestionOptions): string[] {
-    const { questions, totals, topicResults, findingGroups, unmatchedRules, base, gone, topicChanges, bindingChanges, removedItems, review } = report;
+export function topicText(model: DomainModel, report: ReturnType<typeof decisions>, { lang = 'en' }: DecisionOptions): string[] {
+    const { questions, topicResults, findingGroups, base, gone, topicChanges, bindingChanges, removedItems, review } = report;
     const lines: string[] = [];
-    if (base !== undefined) lines.push(`State-transition conflicts against base ${base}:`, '');
-    const lang = options.lang ?? 'en';
-    const open = topicResults.filter(({ openItems }) => openItems);
-    const closed = topicResults.filter(({ openItems }) => !openItems);
-    const openItemCount = review ? findingGroups.filter(({ status }) => status === 'open').length : open.reduce((sum, row) => sum + row.openItems, 0);
+    const current = groupTopics(questions)[0];
+    const delta = review?.topics[0];
     const formatter = review && reviewText(review, bindingChanges ?? [], lang);
-    const reviewTopics = new Map(review?.topics.map((topic) => [topic.id, topic]));
-    const rules = new Map<string, (typeof unmatchedRules)[number]>();
-    const topics = groupTopics(questions).filter(({ topic }) => review || open.some((result) => result.topic === topic.id));
-    const render = ({ topic, findings }: (typeof topics)[number]) => {
+    const rules = new Map<string, { id: string; label: string; reading: string }>();
+    if (current) {
+        const { topic, findings } = current;
         const affected = affectedText(topic, lang);
-        const groups = findingGroups.filter((item) => item.topic === topic.id);
         const evidence = findings.flatMap(({ findings }) => findings);
-        const delta = reviewTopics.get(topic.id);
-        const { details, bindingPaths } = missingBindings(model, evidence, review && delta ? reviewedQuestions(review, delta.orders) : groups, lang);
-        reviewTopics.delete(topic.id);
-        return [
-            `${topic.label} [${topic.id}]${affected ? ` · ${affected}` : ''}`,
-            ...(review
-                ? [
-                      ...(delta && formatter ? formatter.renderTopic(delta, bindingPaths) : []),
-                      ...(details.length ? [`  ${details.join(' ')}`] : []),
-                      ...findings.filter(({ change, touchedBy }) => change === 'new' || touchedBy?.length).map((finding) => findingText(finding, lang)[0]),
-                  ]
-                : [
-                      ...(topic.related ?? []).map((id) => `  related: ${id}`),
-                      ...topicQuestions(model, evidence, groups, lang).flatMap((question, index) => markdownQuestion(question, '  ', `${index + 1}. `)),
-                      ...pathNotes(model, findings, lang).map((note) => `  ${note}`),
-                      ...details.map((detail) => `  ${detail}`),
-                      '  findings:',
-                      ...findings.flatMap((finding) => findingText(finding, lang)),
-                      ...evidenceText(groups, bindingPaths, rules),
-                  ]),
-        ];
-    };
-    lines.push(...(base === undefined ? topics.flatMap(render) : scopedSections(topics, render, lang)));
-    if (formatter) {
-        for (const topic of reviewTopics.values()) {
-            lines.push(`${topic.label} [${topic.id}]`, ...formatter.renderTopic(topic));
-        }
-    }
-    if (base !== undefined && !totals.topics && !review?.ruleChanges.length && !bindingChanges?.length) lines.push(noTopics(lang));
-    if (!totals.topics && base === undefined) lines.push('No finding detected.');
-    if (closed.length) {
+        const { details, bindingPaths } = missingBindings(model, evidence, findingGroups, lang);
         lines.push(
-            '',
-            '## Answered topics',
-            ...closed.map(({ topic, label, answeredItems }) => `- ${label} [${topic}] · ${answeredItems} answered items (stated, not tested)`),
+            `${topic.label} [${topic.id}]${affected ? ` · ${affected}` : ''}`,
+            ...(topic.related ?? []).map((id) => `  related: ${id}`),
+            ...topicQuestions(model, evidence, findingGroups, lang).flatMap((question, index) => markdownQuestion(question, '  ', `${index + 1}. `)),
+            ...pathNotes(model, findings, lang).map((note) => `  ${note}`),
+            ...details.map((detail) => `  ${detail}`),
+            '  findings:',
+            ...findings.flatMap((finding) => findingText(finding, lang)),
+            ...evidenceText(findingGroups, bindingPaths, rules),
         );
+        const { openItems, answeredItems } = topicResults[0];
+        lines.push(`${openItems} open, ${answeredItems} stated.`);
+    } else if (delta) {
+        lines.push(`${delta.label} [${delta.id}]`);
+    }
+    if (formatter) {
+        lines.push('', `## Changes against ${base}`);
+        if (delta) {
+            const evidence = questions.flatMap(({ findings }) => findings);
+            const { bindingPaths } = missingBindings(model, evidence, reviewedQuestions(review, delta.orders), lang);
+            lines.push(...formatter.renderTopic(delta, bindingPaths));
+        }
+        for (const { from, to } of topicChanges ?? []) lines.push(`Topic ID changed: ${from} → ${to}`);
+        for (const item of gone ?? []) lines.push(goneText(item));
+        lines.push(
+            ...countSection(lang === 'ja' ? '解消された項目' : 'Removed open items', itemCounts(removedItems?.filter(({ status }) => status === 'open')), lang),
+        );
+        for (const { id } of [...review.rules, ...review.ruleChanges]) rules.delete(id);
+        lines.push(...formatter.finish());
     }
     if (rules.size) {
         lines.push('', '## Rules', ...[...rules.values()].map(({ id, label, reading }) => `- ${id} “${label}” — ${reading}`));
     }
-    if (!review && unmatchedRules.length) {
-        lines.push('', '## Rules with no matching finding', ...unmatchedRules.map(({ id, label, reading }) => `- ${id} “${label}” — ${reading}`));
-    }
-    for (const { from, to } of topicChanges ?? []) lines.push(`Topic ID changed: ${from} → ${to}`);
-    for (const item of gone ?? []) lines.push(goneText(item));
-    if (formatter) lines.push(...formatter.finish());
-    lines.push(
-        ...countSection(lang === 'ja' ? '解消された項目' : 'Removed open items', itemCounts(removedItems?.filter(({ status }) => status === 'open')), lang),
-    );
-    if (review) lines.push(...persistentText(persistentTopics(model, report, lang), lang));
-    lines.push(
-        (review
-            ? `${totals.topics} ${totals.topics === 1 ? 'topic' : 'topics'} reviewed, `
-            : `${open.length} ${open.length === 1 ? 'topic' : 'topics'}${closed.length ? ` open, ${closed.length} closed` : ''}, `) +
-            `${totals.scenarios} ${totals.scenarios === 1 ? 'scenario' : 'scenarios'}, ${openItemCount} open items. State-transition conflicts only. See \`dt guide questions\`.`,
-    );
     return lines;
+}
+
+export const emptyDecisions: ReturnType<typeof decisions> = {
+    categories: { open: [], reported: [], stated: 0, failing: 0 },
+    questions: [],
+    findingGroups: [],
+    totals: { topics: 0, scenarios: 0, items: 0 },
+    topicResults: [],
+    unmatchedRules: [],
+};
+
+export function decisionSummary(report: ReturnType<typeof decisions>, errors: boolean, lang: Lang = 'en'): string[] {
+    const { open, reported, stated, failing } = report.categories;
+    const openCount = open.reduce((count, row) => count + row.items, 0);
+    const persistent = report.persistent?.length ?? 0;
+    const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+    const failNote = failing && !errors ? ` (${failing} fail this check)` : '';
+    const total =
+        lang === 'ja'
+            ? `decisions: 未解決 ${openCount + persistent} 件${failing && !errors ? ` (終了コード 1 の対象 ${failing} 件)` : ''}、報告 ${reported.length} 件、明記済み ${stated} 件。`
+            : `decisions: ${openCount + persistent} open${failNote}, ${reported.length} reported, ${stated} stated.`;
+    const lines = [
+        total,
+        ...open.map(({ topic, items, fail }) => `  open      ${topic}  ${lang === 'ja' ? `${items} 件` : count(items, 'item')}${fail ? ' [fail]' : ''}`),
+        ...reported.map((topic) => `  reported  ${topic}`),
+    ];
+    if (persistent) lines.push(lang === 'ja' ? `  open      変更範囲外に ${persistent} 件` : `  open      ${count(persistent, 'item')} outside this change`);
+    const changed = report.review && decisionReviewSummary(report, report.review);
+    if (changed?.lines.length) lines.push('changed:', ...changed.lines);
+    const unmatched = report.unmatchedRules.map(({ id }) => id).sort();
+    if (unmatched.length) {
+        lines.push(`unmatched rules ${unmatched.length} ${compactIds(unmatched)}`, `next: \`dt show ${unmatched[0]}\``);
+    }
+    const base = report.base === undefined ? '' : ` --base ${report.base}`;
+    if (errors) lines.push(lang === 'ja' ? 'next: 先にエラーを修正してください。' : 'next: fix errors first.');
+    else if (openCount) {
+        lines.push(lang === 'ja' ? `next: \`dt ask${base}\` で質問をまとめてください。` : `next: \`dt ask${base}\` for the open decisions.`);
+    } else if (changed?.lines.length) {
+        const command = changed.topic ? `dt show ${changed.topic}${base}` : `dt check${base} --json`;
+        lines.push(`next: \`${command}\``);
+    }
+    return lines;
+}
+
+function compactIds(ids: string[], limit = 5): string {
+    const visible = ids.slice(0, limit).join(', ');
+    return ids.length > limit ? `${visible} +${ids.length - limit} more` : visible;
+}
+
+function decisionReviewSummary(report: ReturnType<typeof decisions>, review: Review) {
+    const lines: string[] = [];
+    const add = (unit: string, ids: Iterable<string>, limit?: number) => {
+        const sorted = [...new Set(ids)].sort();
+        if (sorted.length) lines.push(`  ${sorted.length} ${unit}${sorted.length === 1 ? '' : 's'}  ${compactIds(sorted, limit)}`);
+    };
+    const resolve = reviewEvaluations(review);
+    const flips = review.topics.flatMap(({ id, orders }) =>
+        orders.flatMap(({ items }) =>
+            items.flatMap(({ before, after }) => {
+                if (!before || !after) return [];
+                if (before.status === 'answered' && after.status === 'open') return [id];
+                const previous = new Map(before.evidence.map(resolve).map((entry) => [evidenceKey(entry), entry.result?.answer?.decision]));
+                const changed = after.evidence.map(resolve).some((entry) => {
+                    const earlier = previous.get(evidenceKey(entry));
+                    const current = entry.result?.answer?.decision;
+                    return earlier && current && earlier !== current;
+                });
+                return changed ? [id] : [];
+            }),
+        ),
+    );
+    add('decision flip', flips);
+    const topics = [
+        ...report.questions.map(({ topic }) => topic.id),
+        ...review.topics.map(({ id }) => id),
+        ...(report.gone ?? []).map(({ question }) => question.topic.id),
+    ].sort();
+    add('topic', topics);
+    add(
+        'topic ID',
+        (report.topicChanges ?? []).map(({ from, to }) => `${from} → ${to}`),
+        2, // each rename displays two IDs
+    );
+    add(
+        'rule',
+        review.ruleChanges.map(({ id }) => id),
+    );
+    add(
+        'binding',
+        (report.bindingChanges ?? []).map(({ id }) => id),
+    );
+    return { lines, topic: topics[0] };
 }

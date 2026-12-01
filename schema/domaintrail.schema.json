@@ -34,7 +34,20 @@
         "contexts": {
           "description": "Overrides of rules.default, keyed by context name.",
           "type": "object",
-          "additionalProperties": { "$ref": "#/definitions/ruleLevel" }
+          "additionalProperties": {
+            "oneOf": [
+              { "$ref": "#/definitions/ruleLevel" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["level"],
+                "properties": {
+                  "level": { "$ref": "#/definitions/ruleLevel" },
+                  "open": { "enum": ["report", "fail"], "default": "report" }
+                }
+              }
+            ]
+          }
         }
       }
     },

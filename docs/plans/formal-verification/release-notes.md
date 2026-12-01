@@ -9,10 +9,14 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Changed
 
-- `dt questions --base <ref>` reviews the resolved Git base and working models. The report and JSON group binding
-  and decision changes by topic and use IDs to refer to shared evidence. Coverage includes unchanged rules that
-  gain or lose answers, matching rules with zero static credit, and edited rules without a matching finding.
-  The report and JSON identify missing facts, including for persistent items.
+- `dt check` includes compact decision counts alongside diagnostics. With `--base <ref>` it reviews the resolved
+  Git base and working models. `dt check --base <ref> --json` and `dt show <topic> --base <ref>` group binding and
+  decision changes by topic and use IDs to refer to shared evidence. Coverage includes unchanged rules that gain
+  or lose answers, matching rules with zero static credit, and edited rules without a matching finding.
+- `dt check` exits 0 when checks pass, 1 for configured open decisions in scope, 2 for static errors, and 3 for
+  configuration, I/O or usage errors. `dt generate ts` uses the same numbering for model and operational errors.
+  Set a context's `rules.contexts` entry to `{ "level": "tests", "open": "fail" }` to make its in-scope open
+  decisions fail the check. The default is `"report"`. With `--base`, persistent open items outside the change are counted separately.
 
 - Declare a cross-aggregate `rule` over instances that share a root. `never` can forbid coexistence, entry into
   a state, or a field value changing. `settled` states what must hold when pending work for that family is done.
@@ -208,12 +212,13 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Added
 
-- `dt questions --ask` asks up to two business questions per topic using its initiating and emitting commands.
+- `dt ask` asks up to two business questions per topic using its initiating and emitting commands.
   Follow-up steps and alternate direct steps appear separately, and partially answered orders summarize the
   decisions already made. With `--base`, new and existing affected topics share one numbered list.
   The developer section lists distinct missing facts and counts persistent open items outside the change.
-  `--ask --json` includes each question's text and covered item IDs. Use `--lang ja` for Japanese prompts.
-  `--fail-on-topics` exits 1 when a visible topic in scope has an open item. See `dt guide questions`.
+  `dt ask --json` includes each question's text and covered item IDs. Use `--lang ja` for Japanese prompts.
+- `dt show <topic>` displays findings, decisions, evidence and missing facts for one topic. See `dt guide decisions`
+  for the check, ask and show workflow and JSON output.
 
 - Opt-in generated domain purity lint (ADR 0047): set `generate.ts.domain`, run `dt generate ts`, then extend
   `<generate.ts.out>/oxlint.domain.json` from the project's oxlint config. It checks the selected files for effectful
@@ -267,6 +272,11 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   `cause`. It is a bug of the decision, not a domain error. The runtime also exports `SuccessOf<Command>`, the success
   value of a command.
 - The Semantic IR gives `before` and `after` a `frame` symbol (they have no IR type).
+
+## Removed
+
+- The standalone decision report and its command-line gate are now part of `dt check`, with requester sheets in
+  `dt ask` and topic details in `dt show <topic>`.
 
 ## Upgrading
 

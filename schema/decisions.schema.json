@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://domaintrail.dev/schema/questions.schema.json",
-  "title": "DomainTrail policy questions (dt questions --json)",
+  "$id": "https://domaintrail.dev/schema/decisions.schema.json",
+  "title": "DomainTrail decisions (dt check --json, dt show <topic> --json, dt ask --json)",
   "oneOf": [
     {
       "$ref": "#/definitions/report"
@@ -32,8 +32,37 @@
     "report": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["questions", "totals", "findingGroups", "topicResults", "unmatchedRules"],
+      "required": ["categories", "questions", "totals", "findingGroups", "topicResults", "unmatchedRules"],
       "properties": {
+        "categories": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["open", "reported", "stated", "failing"],
+          "properties": {
+            "open": {
+              "description": "Unanswered items by topic within the requested scope.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["topic", "items", "fail"],
+                "additionalProperties": false,
+                "properties": {
+                  "topic": { "type": "string" },
+                  "items": { "type": "integer", "minimum": 1 },
+                  "fail": { "type": "boolean" }
+                }
+              }
+            },
+            "reported": { "type": "array", "items": { "type": "string" } },
+            "stated": { "type": "integer", "minimum": 0 },
+            "failing": {
+              "description": "Open items in fail-configured contexts, including persistent open items outside a base review.",
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "topic": { "description": "The requested topic, for dt show only.", "type": "string" },
         "omittedTopics": { "$ref": "#/definitions/omittedTopics" },
         "questions": {
           "description": "Topic scenarios with structural findings, outcomes, bindings and paths.",
@@ -195,7 +224,8 @@
         "review": ["base"]
       },
       "if": {
-        "required": ["base"]
+        "required": ["base"],
+        "not": { "required": ["topic"] }
       },
       "then": {
         "properties": {

@@ -13,7 +13,11 @@ exports[`shop report and ask sheet group opposite findings: shop report 1`] = `
       “Dispatch shipment” [Dispatch.Shipment.dispatch] moves “Shipment” from “Requested” to “Dispatched” [Requested -> Dispatched] before “Order cancelled” [Ordering.OrderCancelled] is emitted, or between the event and the delivery of “Cancel shipment” [Dispatch.Shipment.cancel], which can then no longer run on that instance. Emitters: “Cancel order” [Ordering.Order.cancel].
     - “Mark the dispatched order shipped” [Ordering.ShipOrder]  ordering.dt:14  after cancel
       “Cancel order” [Ordering.Order.cancel] moves “Order” from “Placed” to “Cancelled” [Placed -> Cancelled] before “Shipment dispatched” [Dispatch.ShipmentDispatched] is emitted, or between the event and the delivery of “Mark order shipped” [Ordering.Order.ship], which can then no longer run on that instance. Emitters: “Dispatch shipment” [Dispatch.Shipment.dispatch].
-1 topic, 2 scenarios, 4 open items. State-transition conflicts only. See \`dt guide questions\`."
+  Dispatch.Shipment.dispatch → Ordering.Order.cancel · admission · open
+  Dispatch.Shipment.dispatch → Ordering.Order.cancel · outcome · open
+  Ordering.Order.cancel → Dispatch.Shipment.dispatch · admission · open
+  Ordering.Order.cancel → Dispatch.Shipment.dispatch · outcome · open
+4 open, 0 stated."
 `;
 
 exports[`shop report and ask sheet group opposite findings: ask sheet 1`] = `

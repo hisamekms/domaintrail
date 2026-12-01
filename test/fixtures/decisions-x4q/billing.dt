@@ -1,0 +1,200 @@
+/// 顧客ごとの与信枠と、注文の請求書を扱う。
+context Billing "与信・請求" {
+  id CreditLineId "与信枠ID": UUID
+  id InvoiceId "請求書ID": UUID
+
+  /// 請求書の明細: 注文明細と、その請求額（有償の数量 × 単価。無償の分は請求しない）。
+  value InvoiceLine "請求明細" {
+    sku: Sku
+    quantity: Quantity
+    unitPrice: Ordering.UnitPrice
+    freeQuantity: Ordering.FreeQuantity
+    amount: Amount
+    invariant charged "請求額は有償の数量 × 単価" { amount == quantity * unitPrice }
+  }
+
+  /// 顧客ごとの与信枠。使用額は枠を超えない。
+  aggregate CreditLine "与信枠" {
+    id: CreditLineId
+    references customer: Ordering.CustomerId -> Ordering.Customer
+    limit: Amount "与信額"
+    used: Amount "使用額"
+
+    invariant withinLimit "使用額は枠まで" { used <= limit }
+
+    create command open(id: CreditLineId, customer: Ordering.CustomerId, limit: Amount) "与信枠を開く"
+      changes id = id, customer = customer, limit = limit, used = 0
+      emits CreditLineOpened
+
+    command raiseLimit(newLimit: Amount) "与信枠を上げる"
+      requires higher "今の枠より大きい" { newLimit > limit } else LimitNotHigher
+      changes limit = newLimit
+
+    command charge(order: Ordering.OrderId, amount: Amount) "与信枠を使う"
+      requires enoughCredit "枠が足りる" { used + amount <= limit } else CreditLimitExceeded
+      changes used = before.used + amount
+      emits CreditCharged
+
+    command refuse(order: Ordering.OrderId, amount: Amount) "与信を断る"
+      requires overLimit "枠が足りない" { used + amount > limit } else CreditAvailable
+      emits CreditRefused
+
+    command restore(order: Ordering.OrderId, amount: Amount) "与信枠を戻す"
+      requires restorable "使用額の範囲" { amount <= used } else RestoreExceedsUsage
+      changes used = before.used - amount
+      emits CreditRestored
+  }
+
+  /// 引当と与信が済んだ注文の請求書。支払前に取り消せば無効に、支払後に取り消せば返金済みになる。
+  aggregate Invoice "請求書" {
+    id: InvoiceId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder unique
+    references customer: Ordering.CustomerId -> Ordering.Customer
+    lines: InvoiceLine[1..*]
+    amount: Amount
+    refunded: Amount "返金済額"
+    issuedAt: Timestamp
+
+    state Issued "発行済み"
+    state Voided "無効" {
+      voidedAt: Timestamp
+    }
+    state Paid "支払済み" {
+      paidAt: Timestamp
+    }
+    state Refunded "返金済み" {
+      paidAt: Timestamp
+      refundedAt: Timestamp
+    }
+
+    create command issue(id: InvoiceId, order: Ordering.OrderId, customer: Ordering.CustomerId, lines: InvoiceLine[1..*], at: Timestamp) "請求書を発行する"
+      -> Issued
+      changes id = id, order = order, customer = customer, lines = lines, amount = lines.sum(l => l.amount), refunded = 0, issuedAt = at
+      emits InvoiceIssued
+
+    command void(at: Timestamp) "請求書を無効にする"
+      Issued -> Voided
+      changes voidedAt = at
+      emits InvoiceVoided
+
+    command pay(at: Timestamp) "支払を記録する"
+      Issued -> Paid
+      changes paidAt = at
+      emits InvoicePaid
+
+    command removeIssuedLine(sku: Sku) "未払いの明細を取り消す"
+      Issued -> Issued
+      requires removable "取消後に他の請求明細が残る" {
+        lines.some(l => l.sku == sku) && lines.some(l => l.sku != sku)
+      } else InvoiceLineUnavailable
+      changes lines = before.lines.filter(l => l.sku != sku), amount = before.lines.filter(l => l.sku != sku).sum(l => l.amount)
+      emits IssuedInvoiceLineRemoved
+
+    command refundPaidLine(sku: Sku) "支払済みの明細を返金する"
+      Paid -> Paid
+      requires removable "返金後に他の請求明細が残る" {
+        lines.some(l => l.sku == sku) && lines.some(l => l.sku != sku)
+      } else InvoiceLineUnavailable
+      changes lines = before.lines.filter(l => l.sku != sku), amount = before.lines.filter(l => l.sku != sku).sum(l => l.amount), refunded = before.refunded + before.lines.filter(l => l.sku == sku).sum(l => l.amount)
+
+    command refund(at: Timestamp) "返金する"
+      Paid -> Refunded
+      changes refundedAt = at, refunded = before.refunded + before.amount
+      emits InvoiceRefunded
+  }
+
+  event CreditLineOpened "与信枠開設" {
+    creditLineId: CreditLineId
+    customer: Ordering.CustomerId
+  }
+
+  event CreditCharged "与信使用" {
+    creditLineId: CreditLineId
+    order: Ordering.OrderId
+    amount: Amount
+  }
+
+  event CreditRefused "与信不可" {
+    creditLineId: CreditLineId
+    order: Ordering.OrderId
+    amount: Amount
+  }
+
+  event CreditRestored "与信戻し" {
+    creditLineId: CreditLineId
+    order: Ordering.OrderId
+    amount: Amount
+  }
+
+  event InvoiceIssued "請求書発行" {
+    invoiceId: InvoiceId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder from emitter
+    amount: Amount
+  }
+
+  event InvoiceVoided "請求書無効" {
+    invoiceId: InvoiceId
+    order: Ordering.OrderId
+  }
+
+  event InvoicePaid "支払" {
+    invoiceId: InvoiceId
+    order: Ordering.OrderId
+    amount: Amount
+  }
+
+  event IssuedInvoiceLineRemoved "未払いの請求明細取消" {
+    invoiceId: InvoiceId
+    order: Ordering.OrderId
+    customer: Ordering.CustomerId
+    amount: Amount
+  }
+
+  event InvoiceRefunded "返金" {
+    invoiceId: InvoiceId
+    order: Ordering.OrderId
+  }
+
+  error InvoiceLineUnavailable "取り消せる請求明細がない"
+
+  error LimitNotHigher "枠が上がらない"
+  error CreditLimitExceeded "与信枠を超える"
+  error CreditAvailable "与信枠が足りる"
+  error RestoreExceedsUsage "使用額を超える戻し"
+
+  /// 区分の枠で始める: 一般は10万円、優良は50万円、ゴールドは200万円。
+  policy OpenCreditLineForNewCustomer "新しい顧客の与信枠を開く" when Ordering.CustomerRegistered -> CreditLine.open
+
+  /// 区分が上がったら、枠を新しい区分の枠に上げる。
+  policy RaiseCreditLimitOnPromotion "昇格した顧客の枠を上げる" when Ordering.CustomerPromoted -> CreditLine.raiseLimit
+
+  /// 引当が済んだ注文の合計で与信枠を使う（足りる場合）。
+  policy ChargeCreditForHeldStock "引当済みの注文に与信枠を使う" when Stock.AllocationHeld -> CreditLine.charge
+
+  /// 枠が足りなければ与信を断る。
+  policy RefuseCreditOverLimit "枠を超える注文の与信を断る" when Stock.AllocationHeld -> CreditLine.refuse
+
+  /// 与信枠を使った注文に、注文明細ごとの明細を付けた請求書を発行する。
+  policy InvoiceChargedOrder "与信済みの注文に請求書を発行する" when Stock.AllocationHeld -> Invoice.issue by order
+
+  /// 取り消した注文の未払いの請求書を無効にする。
+  policy VoidInvoiceOnOrderCancelled "取り消した注文の請求書を無効にする" when Ordering.OrderCancelled -> Invoice.void
+
+  /// 無効にした請求書の額を与信枠に戻す。
+  policy RestoreCreditOnOrderCancelled "取り消した注文の与信枠を戻す" when Ordering.OrderCancelled -> CreditLine.restore
+
+  /// 取り消した注文の支払済みの請求書は返金する。
+  policy RefundInvoiceOnOrderCancelled "取り消した注文の支払を返金する" when Ordering.OrderCancelled -> Invoice.refund
+
+  policy RemoveIssuedLineOnOrderLineCancelled "取り消した未払いの明細を外す"
+    when Ordering.OrderLineCancelled -> Invoice.removeIssuedLine
+
+  policy RefundPaidLineOnOrderLineCancelled "取り消した支払済みの明細を返金する"
+    when Ordering.OrderLineCancelled -> Invoice.refundPaidLine
+
+  policy RestoreCreditOnIssuedLineRemoved "取り消した未払い明細の与信枠を戻す"
+    when IssuedInvoiceLineRemoved -> CreditLine.restore
+
+  /// 支払われた請求書の額を与信枠に戻す。
+  policy SettleCreditOnPayment "支払われた額を与信枠に戻す" when InvoicePaid -> CreditLine.restore
+}

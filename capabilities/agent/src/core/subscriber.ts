@@ -119,7 +119,7 @@ export function changedPaths(before: ReadonlyMap<string, string>, after: Readonl
     return [...changed].sort();
 }
 
-/** A question may accompany an edit; publish it only after both workspace tools accept the edit. */
+/** A question may accompany an edit. Both workspace tools must run before publishing it. */
 export async function validateClarificationEdit(tools: DslTools): Promise<boolean> {
     if (!(await tools.format())) return false;
     return tools.check();

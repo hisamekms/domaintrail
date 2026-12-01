@@ -50,7 +50,7 @@ export function* pathItems(topic: string, finding: Finding, path: Path): Generat
     }
 }
 
-export const evidenceKey = ({ findingId, pathId, order }: Evidence): string => `${findingId}/${pathId}/${order}`;
+export const evidenceKey = ({ findingId, pathId, order }: Pick<Evidence, 'findingId' | 'pathId' | 'order'>): string => `${findingId}/${pathId}/${order}`;
 
 export function modelFindingGroups(questions: PolicyQuestion[], coverage?: ReturnType<typeof questionAnswers>, review = false) {
     const groups = new Map<string, FindingGroup>();

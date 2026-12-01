@@ -110,7 +110,10 @@ reach a session.
   report in a new turn of the same session, at most 5 times (the documented repair loop). First syntax and type-check
   success come from the check after turn 1; a repair cycle is a changed model after a report; turn 1's tokens are the
   first submission's, the later turns' the repairs'. Exhausted: errors remain after the last repair. Every model,
-  report and turn output is kept.
+  report and turn output is kept. The default check reports open decisions without failing the run. For a
+  requester-assisted change trial, use `dt check --base <ref>` to identify changes and `dt ask --base <ref>` to
+  collect the questions; use `dt show <topic> --base <ref>` to inspect evidence. The single-task harness above still
+  provides only the guide and runs its own static checks.
 - Models: Claude `claude-sonnet-5-5` (`claude -p`, project settings only, no MCP, tools `Read Write Edit Glob Grep`,
   `Bash(dt guide:*)`, `Bash(ls:*)`), Codex `gpt-6.2-sol` (`codex exec`, reasoning effort medium, workspace-write
   sandbox, user config and rules ignored). Maintainer decision (2026-11-28).

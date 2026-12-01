@@ -70,15 +70,15 @@ describe('dt check on domaintrail.journey.json', () => {
         ]);
     });
 
-    test('against its schema: an error where it is (exit 1), in JSON too; generation is not blocked by it', async () => {
+    test('against its schema: an error where it is (exit 2), in JSON too; generation is not blocked by it', async () => {
         const dir = await workspace({ 'b.dt': DT, 'i.dtes': DTES, 'domaintrail.journey.json': journey().replace('"invariants"', '"policies"') });
         const r = await run('-r', dir, 'check');
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(2);
         expect(r.err.find((l) => l.includes('J001'))).toMatch(
             /^domaintrail\.journey\.json:\d+:\d+ - error J001: modeling\[0\]\.goal: Expected one of commands, invariants\.$/,
         );
         const json: string[] = [];
-        expect(await runCli(['-r', dir, 'check', '--format', 'json'], { out: (l) => json.push(l), err: () => {} }, cliDeps())).toBe(1);
+        expect(await runCli(['-r', dir, 'check', '--format', 'json'], { out: (l) => json.push(l), err: () => {} }, cliDeps())).toBe(2);
         expect(JSON.parse(json.join('\n')).diagnostics).toMatchObject([{ file: 'domaintrail.journey.json', code: 'J001', severity: 'error' }]);
         expect((await run('-r', dir, 'generate', 'ts')).code).toBe(0);
     });

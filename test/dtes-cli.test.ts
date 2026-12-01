@@ -91,10 +91,10 @@ async function run(...args: string[]): Promise<{ code: number; out: string[]; er
 }
 
 describe('dt check', () => {
-    test('prints the .dtes diagnostics with the .dt ones and exits 1 on an error', async () => {
+    test('prints the .dtes diagnostics with the .dt ones and exits 2 on an error', async () => {
         const dir = await workspace({ 'domain.dt': DT, 'flow.dtes': FLOW });
         const r = await run('-r', dir, 'check');
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(2);
         expect(r.err).toContain("flow.dtes:5:16 - error S010: The event ref 'ShipmentGone' is not fully qualified: write 'Context.Event'.");
         expect(r.out.some((l) => l.startsWith('flow.dtes:15:5 - warning S013: '))).toBe(true);
         expect(r.err.at(-1)).toBe('2 file(s) checked: 2 error(s), 2 warning(s), 3 info(s).');
@@ -109,7 +109,7 @@ describe('dt check', () => {
         expect(r.code).toBe(0);
         expect(r.out).toContain('1 element(s) incomplete under open hotspots: Delivery/Cancel.');
         expect(r.out.some((l) => l.startsWith('flow.dtes:2:9 - info S029: '))).toBe(true);
-        expect(r.out.at(-1)).toBe('1 file(s) checked: 0 error(s), 0 warning(s), 1 info(s).');
+        expect(r.out).toContain('1 file(s) checked: 0 error(s), 0 warning(s), 1 info(s).');
         const json = await run('-r', dir, 'check', '--format', 'json');
         expect((JSON.parse(json.out.join('\n')) as { summary: object }).summary).toEqual({ files: 1, errors: 0, warnings: 0, infos: 1 });
     });
@@ -118,16 +118,16 @@ describe('dt check', () => {
         const warnings = await workspace({ 'domain.dt': DT, 'flow.dtes': FLOW.replace(/  event (Lost|Gone) .*\n/g, '') });
         const r = await run('-r', warnings, 'check');
         expect(r.code).toBe(0);
-        expect(r.out.at(-1)).toBe('2 file(s) checked: 0 error(s), 2 warning(s), 1 info(s).');
+        expect(r.out).toContain('2 file(s) checked: 0 error(s), 2 warning(s), 1 info(s).');
 
         const only = await workspace({ 'flow.dtes': 'storming Delivery {\n  event ShipmentCancelled\n}\n' });
-        expect((await run('-r', only, 'check')).out).toEqual(['1 file(s) checked: 0 error(s), 0 warning(s).']);
+        expect((await run('-r', only, 'check')).out).toEqual(['1 file(s) checked: 0 error(s), 0 warning(s).', 'decisions: 0 open, 0 reported, 0 stated.']);
     });
 
     test('--format json carries both, with codes the schema accepts', async () => {
         const dir = await workspace({ 'domain.dt': DT.replace('command assign()', 'command assign() emits Missing'), 'flow.dtes': FLOW });
         const r = await run('-r', dir, 'check', '--format', 'json');
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(2);
         const report = JSON.parse(r.out.join('\n')) as { diagnostics: { file: string; line: number; code: string }[]; summary: object };
         expect(report.diagnostics.filter((d) => d.code !== 'S029').map((d) => `${d.file}:${d.line} ${d.code}`)).toEqual([
             'domain.dt:16 M007',
@@ -168,7 +168,7 @@ describe('dt check', () => {
 `,
         });
         const r = await run('-r', dir, 'check', '--format', 'json');
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(2);
         const report = JSON.parse(r.out.join('\n')) as { diagnostics: { line: number; code: string; severity: string; hint?: string }[] };
         expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => `${d.line} ${d.severity} ${d.code}`)).toEqual([
             '9 error S030',
@@ -190,13 +190,13 @@ describe('dt check', () => {
 
         // a config that lists its sources sees .dtes files only through a glob of its own
         await writeFile(path.join(dir, 'domaintrail.jsonc'), JSON.stringify({ sources: ['**/*.dt'] }));
-        expect((await run('-r', dir, 'check')).out).toEqual(['1 file(s) checked: 0 error(s), 0 warning(s).']);
+        expect((await run('-r', dir, 'check')).out).toEqual(['1 file(s) checked: 0 error(s), 0 warning(s).', 'decisions: 0 open, 0 reported, 0 stated.']);
     });
 
     test('says that neither .dt nor .dtes files were found', async () => {
         const dir = await workspace({});
         const r = await run('-r', dir, 'check');
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(3);
         expect(r.err).toEqual([`No .dt or .dtes files found under ${dir} (sources: **/*.dt, **/*.dtes).`]);
     });
 });
@@ -250,12 +250,12 @@ describe('dt generate ts', () => {
     test('is blocked by .dt errors, and needs a .dt file', async () => {
         const broken = await workspace({ 'domain.dt': DT.replace('command assign()', 'command assign() emits Missing'), 'flow.dtes': VALID });
         const r = await run('-r', broken, 'generate', 'ts');
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(2);
         expect(r.err.at(-1)).toBe('Generation skipped because the model has errors.');
 
         const only = await workspace({ 'flow.dtes': 'storming Delivery {\n  event ShipmentCancelled\n}\n' });
         const o = await run('-r', only, 'generate', 'ts');
-        expect(o.code).toBe(1);
+        expect(o.code).toBe(3);
         expect(o.err.at(-1)).toBe(`Generation skipped: no .dt files found under ${only} (sources: **/*.dt, **/*.dtes).`);
     });
 });
