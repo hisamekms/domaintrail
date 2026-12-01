@@ -67,6 +67,15 @@
     }
   },
   "definitions": {
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["line", "column"],
+      "properties": {
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 1 }
+      }
+    },
     "diagnostic": {
       "type": "object",
       "additionalProperties": false,
@@ -79,7 +88,7 @@
         "endColumn": { "description": "1-based, exclusive.", "type": "integer", "minimum": 1 },
         "severity": { "enum": ["error", "warning", "info"] },
         "code": {
-          "description": "Rule ID (see the Rules section of `dt guide`; S for .dtes files, J for domaintrail.journey.json), or SYNTAX for lexer / parser errors. Correlation uses M038 (reference uniqueness), M039 (event roles), and M040 (policy bindings, including info hints).",
+          "description": "Rule ID (see the Rules section of `dt guide`; S for .dtes files, J for domaintrail.journey.json), or SYNTAX for lexer / parser errors. Correlation uses M038 (reference uniqueness), M039 (event roles), and M040 (policy bindings, including info hints). M049 reports policy delivery conflicts (error) or an unchecked or uncertain delivery (warning).",
           "type": "string",
           "pattern": "^(SYNTAX|[MLSJK]\\d{3})$"
         },
@@ -87,6 +96,18 @@
         "hint": {
           "description": "Optional guidance for fixing the problem, possibly spanning several lines.",
           "type": "string"
+        },
+        "related": {
+          "description": "Related declaration, such as the policy in an M049 diagnostic.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file", "start", "end", "message"],
+          "properties": {
+            "file": { "type": "string" },
+            "start": { "$ref": "#/definitions/position" },
+            "end": { "$ref": "#/definitions/position" },
+            "message": { "type": "string" }
+          }
         }
       }
     }

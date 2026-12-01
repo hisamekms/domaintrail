@@ -42,8 +42,28 @@ export function checkPosition(position: Position): readonly ('integer.line' | 'i
 }
 
 /**
- * What the analysis reports about a source.
+ * Another declaration relevant to a diagnostic.
  * @see shared/kernel/model/kernel.dt:17
+ */
+export interface RelatedDiagnostic {
+    readonly file: string;
+    readonly start: Position;
+    readonly end: Position;
+    readonly message: string;
+}
+
+/**
+ * Whether two RelatedDiagnostic values are equal: by all their fields (ADR 0016).
+ * @see shared/kernel/model/kernel.dt:17
+ */
+export function equalRelatedDiagnostic(a: RelatedDiagnostic, b: RelatedDiagnostic): boolean {
+    if (a === b) return true;
+    return a.file === b.file && equalPosition(a.start, b.start) && equalPosition(a.end, b.end) && a.message === b.message;
+}
+
+/**
+ * What the analysis reports about a source.
+ * @see shared/kernel/model/kernel.dt:25
  */
 export interface Diagnostic {
     /** File path as given to the analyzer (usually relative to the workspace root). */
@@ -58,15 +78,16 @@ export interface Diagnostic {
     readonly hint?: string;
     /** Stable ID of the nearest model element (e.g. `Sales.Order`), when known. */
     readonly elementId?: string;
+    readonly related?: RelatedDiagnostic;
 }
 
 /**
  * Whether two Diagnostic values are equal: by all their fields (ADR 0016).
- * @see shared/kernel/model/kernel.dt:17
+ * @see shared/kernel/model/kernel.dt:25
  */
 export function equalDiagnostic(a: Diagnostic, b: Diagnostic): boolean {
     if (a === b) return true;
-    return a.file === b.file && equalPosition(a.start, b.start) && equalPosition(a.end, b.end) && a.severity === b.severity && a.code === b.code && a.message === b.message && sameOptional(a.hint, b.hint, ($0: string, $1: string) => $0 === $1) && sameOptional(a.elementId, b.elementId, ($2: string, $3: string) => $2 === $3);
+    return a.file === b.file && equalPosition(a.start, b.start) && equalPosition(a.end, b.end) && a.severity === b.severity && a.code === b.code && a.message === b.message && sameOptional(a.hint, b.hint, ($0: string, $1: string) => $0 === $1) && sameOptional(a.elementId, b.elementId, ($2: string, $3: string) => $2 === $3) && sameOptional(a.related, b.related, equalRelatedDiagnostic);
 }
 
 /**
@@ -75,7 +96,7 @@ export function equalDiagnostic(a: Diagnostic, b: Diagnostic): boolean {
  * @invariant integer.column: column contains only integers
  * @invariant integer.endLine: endLine contains only integers
  * @invariant integer.endColumn: endColumn contains only integers
- * @see shared/kernel/model/kernel.dt:34
+ * @see shared/kernel/model/kernel.dt:43
  */
 export interface JsonDiagnostic {
     readonly file: string;
@@ -87,20 +108,21 @@ export interface JsonDiagnostic {
     readonly code: string;
     readonly message: string;
     readonly hint?: string;
+    readonly related?: RelatedDiagnostic;
 }
 
 /**
  * Whether two JsonDiagnostic values are equal: by all their fields (ADR 0016).
- * @see shared/kernel/model/kernel.dt:34
+ * @see shared/kernel/model/kernel.dt:43
  */
 export function equalJsonDiagnostic(a: JsonDiagnostic, b: JsonDiagnostic): boolean {
     if (a === b) return true;
-    return a.file === b.file && a.line === b.line && a.column === b.column && a.endLine === b.endLine && a.endColumn === b.endColumn && a.severity === b.severity && a.code === b.code && a.message === b.message && sameOptional(a.hint, b.hint, ($4: string, $5: string) => $4 === $5);
+    return a.file === b.file && a.line === b.line && a.column === b.column && a.endLine === b.endLine && a.endColumn === b.endColumn && a.severity === b.severity && a.code === b.code && a.message === b.message && sameOptional(a.hint, b.hint, ($4: string, $5: string) => $4 === $5) && sameOptional(a.related, b.related, equalRelatedDiagnostic);
 }
 
 /**
  * The invariants of JsonDiagnostic that a value violates, in declaration order; empty when it holds them all.
- * @see shared/kernel/model/kernel.dt:34
+ * @see shared/kernel/model/kernel.dt:43
  */
 export function checkJsonDiagnostic(jsonDiagnostic: JsonDiagnostic): readonly ('integer.line' | 'integer.column' | 'integer.endLine' | 'integer.endColumn')[] {
     const violated: ('integer.line' | 'integer.column' | 'integer.endLine' | 'integer.endColumn')[] = [];
@@ -113,7 +135,7 @@ export function checkJsonDiagnostic(jsonDiagnostic: JsonDiagnostic): readonly ('
 
 /**
  * A name that could have been meant: `name` is what to write, `key` what the unresolved name is compared with.
- * @see shared/kernel/model/kernel.dt:47
+ * @see shared/kernel/model/kernel.dt:57
  */
 export interface Candidate {
     readonly name: string;
@@ -122,7 +144,7 @@ export interface Candidate {
 
 /**
  * Whether two Candidate values are equal: by all their fields (ADR 0016).
- * @see shared/kernel/model/kernel.dt:47
+ * @see shared/kernel/model/kernel.dt:57
  */
 export function equalCandidate(a: Candidate, b: Candidate): boolean {
     if (a === b) return true;
@@ -131,7 +153,7 @@ export function equalCandidate(a: Candidate, b: Candidate): boolean {
 
 /**
  * A source handed to the analysis: a `.dt` or `.dtes` file and its text.
- * @see shared/kernel/model/kernel.dt:53
+ * @see shared/kernel/model/kernel.dt:63
  */
 export interface SourceFile {
     /** Path used in diagnostics (typically relative to the workspace root). */
@@ -141,7 +163,7 @@ export interface SourceFile {
 
 /**
  * Whether two SourceFile values are equal: by all their fields (ADR 0016).
- * @see shared/kernel/model/kernel.dt:53
+ * @see shared/kernel/model/kernel.dt:63
  */
 export function equalSourceFile(a: SourceFile, b: SourceFile): boolean {
     if (a === b) return true;
@@ -152,7 +174,7 @@ export function equalSourceFile(a: SourceFile, b: SourceFile): boolean {
  * Where a declaration is in its source.
  * @invariant integer.line: line contains only integers
  * @invariant integer.endLine: endLine contains only integers
- * @see shared/kernel/model/kernel.dt:60
+ * @see shared/kernel/model/kernel.dt:70
  */
 export interface Location {
     /** Path as given to the analysis (usually relative to the workspace root). */
@@ -165,7 +187,7 @@ export interface Location {
 
 /**
  * Whether two Location values are equal: by all their fields (ADR 0016).
- * @see shared/kernel/model/kernel.dt:60
+ * @see shared/kernel/model/kernel.dt:70
  */
 export function equalLocation(a: Location, b: Location): boolean {
     if (a === b) return true;
@@ -174,7 +196,7 @@ export function equalLocation(a: Location, b: Location): boolean {
 
 /**
  * The invariants of Location that a value violates, in declaration order; empty when it holds them all.
- * @see shared/kernel/model/kernel.dt:60
+ * @see shared/kernel/model/kernel.dt:70
  */
 export function checkLocation(location: Location): readonly ('integer.line' | 'integer.endLine')[] {
     const violated: ('integer.line' | 'integer.endLine')[] = [];

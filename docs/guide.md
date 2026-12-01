@@ -1700,6 +1700,11 @@ up an existing instance. `by id` and `all` are invalid for creation (M040).
 `replacementFor` can identify a different order from the one that emitted the event. The generated handler's
 JSDoc gives the resolved binding and the contract it follows.
 
+M049 checks whether a policy with a provable route through a `never` rule's family can deliver. The event can stay
+queued while other commands commit. For example, an invoice might become eligible for a refund after the order
+emits its cancellation event. The check uses the outcomes that emit the event and skips events with a known external
+or unmodeled origin.
+
 For each policy, `dt generate ts` writes the type of its **handler**, from the event to what the application needs to
 run the command, the command's **input**: its parameters by name, after the ID of the aggregate to run it on (named
 like the aggregate) unless it is a `create command`. A `by ref all` handler returns `Promise<readonly Input[]>`
@@ -1858,6 +1863,13 @@ M045 checks the clause combination, target and guard. M046 reports a provably un
 that forbids every success under an `allow`. M047 warns when the overlap is uncertain, the state grid is too large,
 or the paired `settled` has no reachable satisfying state.
 
+M049 reports a policy that cannot deliver when a path would exist without the `never` rules and those rules
+eliminate every path from emission to a successful routed command. The diagnostic shows a witness without the
+rules and the steps each rule refuses. A warning can identify a rule conflict whose proof depends on unresolved
+data or routing, or an analysis that exceeds the search limits. A path that the rules let through keeps M049
+silent even when its data feasibility is unresolved. Ask the requester what outcome they require and record
+their answer. M049 gives no closure credit.
+
 Compare the label with the generated reading in `dt show NoPaymentAfterCancellation` or `dt check --explain`.
 For `never` and `settled` clauses, `dt generate ts` exports a pure predicate such as `holdsNoPaymentAfterCancellation` and a companion
 `NoPaymentAfterCancellationRuleDescriptor`. Pass the records of one binding in declaration order. Pass
@@ -1956,6 +1968,11 @@ topics appear as introduced and newly hidden topics as removed. The compact `cha
 shows rule additions, removals and edits with their labels and readings. It shows changes to reference cardinality,
 event roles, policy bindings, available routes and the equalities each path establishes.
 Adding a role can make a policy bind automatically even when its declaration is untouched.
+
+When a policy still has a viable delivery, `dt check --base <ref>` can report emitting outcomes and starting
+bindings that previously delivered and are now blocked by `never` rules. JSON carries these rows and rules
+under `decisions.policyNarrowing`. These review lines exit 0 on their own, including under `open: "fail"`.
+A proven M049 error exits 2.
 
 The review leads with acceptance and refusal flips, lost answers, and renamed or removed refusal reasons. It
 identifies the commands affected by refusal catalog changes. A rule ID change can affect an application's error
@@ -4690,6 +4707,7 @@ storming](#diagnostics-of-a-storming).
 | M046 | (error) an `allow` guard cannot hold in a source state or kind, or a matching `never` forbids every success in an allowed binding |
 | M047 | (warning) a possible `allow` and `never` overlap, a grid too large to check, or a paired `settled` condition with no reachable satisfying state after an allowed success |
 | M048 | reaction command without a targeting policy |
+| M049 | `never` rules make a policy reaction undeliverable (error), or delivery could not be established (warning) |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |

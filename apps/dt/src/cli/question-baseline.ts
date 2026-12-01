@@ -1,10 +1,11 @@
 import { realpath } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { SourceFile } from '@domaintrail/kernel';
-import { analyzeDomain, commandId, written, type DomainAnalysis, type DomainModel, type PolicyQuestion, type Site } from '@domaintrail/modeling';
+import { analyze } from '@domaintrail/analysis';
+import { commandId, written, type DomainAnalysis, type DomainModel, type PolicyQuestion, type Site } from '@domaintrail/modeling';
 import { createGitRevisions, filesAt, gitRoot, UnknownRevisionError } from '@domaintrail/visualization';
 import { findConfigFiles } from '@domaintrail/workspace';
-import { analyzeStormings, isStormingFile } from '@domaintrail/storming';
+import { isStormingFile } from '@domaintrail/storming';
 import { CstUtils, isLeafCstNode } from 'langium';
 import { evidenceKey, pathItems, topicFindings, type FindingGroup } from './question-items.js';
 import { CONFIG_FILE_FORMAT, resolveRuleFiles, type ResolvedConfig } from '../config/config.js';
@@ -70,15 +71,15 @@ export async function questionBaseline(
         const message = error instanceof Error ? error.message : String(error);
         throw new QuestionBaselineError(`Could not read the model at '${ref}': ${message}`);
     });
-    const analysis = await analyzeDomain(sources.filter(isModelSource));
-    if (!analysis.model || analysis.diagnostics.some(({ code }) => code === 'SYNTAX')) {
+    const analysis = await analyze(
+        sources.filter((source) => isModelSource(source) || isStormingFile(source.path)),
+        undefined,
+        { reviewPolicyDeliveries: true },
+    );
+    if (!analysis.model || !analysis.syntaxOk) {
         throw new QuestionBaselineError(`The model at '${ref}' has syntax errors and cannot be compared.`, 2);
     }
-    const stormings = await analyzeStormings(
-        sources.filter(({ path }) => isStormingFile(path)),
-        analysis.model,
-    );
-    return { ...analysis, model: analysis.model, rules, stormings };
+    return { ...analysis, model: analysis.model, rules };
 }
 
 type QuestionModel = Pick<DomainAnalysis, 'documents' | 'resolveFile' | 'sourceModel' | 'expressionFacts'> & { model: DomainModel };

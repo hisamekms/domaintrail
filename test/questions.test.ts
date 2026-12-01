@@ -3456,3 +3456,114 @@ test('show suggests a boundary change only for a pair in the same context and pr
         await rm(root, { recursive: true, force: true });
     }
 });
+
+const refundPolicyModel = `context Sales {
+  id OrderId: UUID
+  id InvoiceId: UUID
+  aggregate Order {
+    id: OrderId
+    state Open
+    state Cancelled
+    initial Open
+    command cancel() Open -> Cancelled emits OrderCancelled
+  }
+  event OrderCancelled { references orderId: OrderId -> Order from emitter }
+  aggregate Invoice {
+    id: InvoiceId
+    references order: OrderId -> Order unique
+    state Issued
+    state Paid
+    state Refunded
+    initial Issued
+    command pay() Issued -> Paid
+    reaction command refund() Paid -> Refunded
+  }
+  policy RefundOnCancel when OrderCancelled -> Invoice.refund
+}`;
+
+const refundRule = (body: string) =>
+    refundPolicyModel.replace(
+        /}$/,
+        `
+  rule NoCancelledPaid "Refund eligibility" {
+    for o: Order, i: Invoice by order
+    never (${body})
+  }
+}`,
+    );
+
+test.each([
+    ['a plain field', (source: string) => source],
+    [
+        'a constrained primitive',
+        (source: string) =>
+            source
+                .replace('  aggregate Order', '  primitive Qty: Int { value >= 1 }\n  aggregate Order')
+                .replace('    id: OrderId', '    id: OrderId\n    qty: Qty'),
+    ],
+])('base review reports policy narrowing alongside reaction-assumption changes with %s', async (_name, constrain) => {
+    const before = constrain(refundPolicyModel.replace('reaction command refund', 'command refund'));
+    const after = constrain(refundRule('i is Paid && o becomes Cancelled'));
+    await reviewModel(
+        before,
+        after,
+        (report, _review, [, , check]) => {
+            expect(report.reactionChanges).toMatchObject([{ command: 'Sales.Invoice:refund' }]);
+            expect(report.policyNarrowing).toEqual([
+                {
+                    policy: 'Sales.RefundOnCancel',
+                    target: 'Sales.Invoice:refund',
+                    event: 'Sales.OrderCancelled',
+                    rows: [expect.stringContaining('Invoice Paid')],
+                    rules: ['Sales.NoCancelledPaid'],
+                },
+            ]);
+            expect(report.categories.failing).toBe(0);
+            expect(check).toContain('Policy Sales.RefundOnCancel delivery narrowed');
+            expect(check).not.toContain('M049');
+        },
+        0,
+        true,
+    );
+});
+
+test('proven M049 exits 2 and an externally sourced event skips M049', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-reaction-conflicts-'));
+    try {
+        const args = ['-r', root, 'check', '--json'];
+        await writeFile(join(root, 'model.dt'), refundPolicyModel);
+        const { git } = commitBaseline(root);
+        const ref = git('rev-parse', 'HEAD');
+        const source = refundRule('o is Cancelled && i is Paid');
+        await writeFile(join(root, 'model.dt'), source);
+        const result = await run(...args, '--base', ref);
+        expect(result.code).toBe(2);
+        const standalone = await run(...args);
+        expect(standalone.code).toBe(2);
+        const report = JSON.parse(result.out[0]!);
+        expect(report.diagnostics).toContainEqual(
+            expect.objectContaining({
+                code: 'M049',
+                severity: 'error',
+                message: expect.stringContaining('cannot deliver'),
+                related: expect.objectContaining({ message: "Policy 'Sales.RefundOnCancel'" }),
+            }),
+        );
+        expect(JSON.parse(standalone.out[0]!).diagnostics).toEqual(report.diagnostics);
+        const schema = new Ajv({ strict: false })
+            .addSchema(await Bun.file(join(import.meta.dir, '../schema/decisions.schema.json')).json())
+            .compile(await Bun.file(join(import.meta.dir, '../schema/diagnostics.schema.json')).json());
+        expect(schema(report)).toBe(true);
+        await writeFile(
+            join(root, 'external.dtes'),
+            `storming Cancellation {
+          external Gateway
+          event Cancelled { ref Sales.OrderCancelled from Gateway }
+        }`,
+        );
+        const external = JSON.parse((await run(...args)).out[0]!);
+        expect(external.diagnostics.some(({ code }: { code: string }) => code === 'M049')).toBe(false);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});

@@ -145,6 +145,8 @@ export interface StormingAnalysis {
     /** True when every `.dtes` file parsed. */
     syntaxOk: boolean;
     commandIssuance: CommandIssuance;
+    /** Linked events with an external or unmodeled origin in a storming. */
+    externalEvents?: ReadonlySet<string>;
 }
 
 export interface CommandIssuance {

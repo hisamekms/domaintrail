@@ -695,7 +695,7 @@ test('a peer that can only leave a step guard does not require coordination', as
 
 test('creating an optional participant can violate a presence test but not an absence test', async () => {
     const analysis = await check({
-        'core.dt': core,
+        'core.dt': core.replace('  policy VoidInvoice when Ordering.OrderCancelled -> Invoice.void\n', ''),
         'presence.dt': `context Billing {
           rule CancelledWithInvoice "Cancelled orders cannot have invoices" {
             for o: Ordering.PurchaseOrder, i: Invoice? by order

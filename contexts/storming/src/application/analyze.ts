@@ -18,5 +18,12 @@ export async function analyzeStormings(sources: readonly SourceFile[], model: Do
     const links = analyzeStormingLinks(parsed.stormings, model);
     const diagnostics = [...parsed.diagnostics, ...validateStormings(parsed.stormings), ...links.diagnostics];
     diagnostics.sort(compareDiagnostics);
-    return { files: sources.map((s) => s.path), stormings: parsed.stormings, diagnostics, syntaxOk: parsed.syntaxOk, commandIssuance: links.commandIssuance };
+    return {
+        files: sources.map((s) => s.path),
+        stormings: parsed.stormings,
+        diagnostics,
+        syntaxOk: parsed.syntaxOk,
+        commandIssuance: links.commandIssuance,
+        externalEvents: links.externalEvents,
+    };
 }
