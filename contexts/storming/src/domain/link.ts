@@ -119,7 +119,7 @@ export function linkStormings(stormings: readonly Storming[], model: DomainModel
 
 export function analyzeStormingLinks(stormings: readonly Storming[], model: DomainModel | undefined) {
     const diagnostics: Diagnostic[] = [];
-    if (!model) return { diagnostics, commandIssuance: { contradicted: new Set<string>(), actors: new Map<string, string>() } };
+    if (!model) return { diagnostics, commandIssuance: { contradicted: new Set<string>(), actors: new Map<string, string>(), reactionConflicts: [] } };
     const linked = new Map<Storming, ReadonlyMap<NodeElement, string>>();
     for (const storming of stormings) {
         const nodes = nodeElements(storming);

@@ -1,5 +1,6 @@
 import {
     commandId,
+    commandsOf,
     elementOf,
     policiesRunning,
     policyQuestions,
@@ -11,10 +12,19 @@ import {
 } from '@domaintrail/modeling';
 import type { StormingAnalysis } from '@domaintrail/storming';
 import { ruleLevel, ruleOpenPolicy, type ResolvedConfig } from '../config/config.js';
-import { directAlternative, evidenceAnswered, evidenceKey, groupObligations, modelFindingGroups, topicFindings, type FindingGroup } from './question-items.js';
-import { bindingChangeText, compareBindings } from './question-bindings.js';
+import {
+    decisionRow,
+    directAlternative,
+    evidenceAnswered,
+    evidenceKey,
+    groupObligations,
+    modelFindingGroups,
+    topicFindings,
+    type FindingGroup,
+} from './question-items.js';
+import { bindingChangeText, bindingStatusText, compareBindings } from './question-bindings.js';
 import { compareQuestions, questionKey, type ReportQuestion, type TouchReason } from './question-baseline.js';
-import { compactEvidence, compareReview } from './question-review.js';
+import { compactEvidence, compareReview, obligationChanges, refusalChanges } from './question-review.js';
 
 type QuestionModel = Parameters<typeof compareQuestions>[0] & {
     diagnostics?: readonly { severity: string; elementId?: string }[];
@@ -46,6 +56,8 @@ const label = (item: { label?: string; name: string } | undefined, fallback: str
 const quote = (text: string, lang: Lang): string => (lang === 'ja' ? `「${text}」` : `“${text}”`);
 const wording = (item: { label?: string; name: string } | undefined, fallback: string, lang: Lang): string => quote(label(item, fallback), lang);
 const localName = (name: string): string => name.split('.').at(-1) ?? name;
+const identifier = (name: string, lang: Lang): string => (lang === 'ja' ? quote(name, lang) : name);
+const shortId = (name: string): string => name.split(/[:.]/).at(-1)!;
 
 function commandWording(model: DomainModel, { aggregate, command }: CommandRef, lang: Lang): string {
     const target = elementOf(model, aggregate);
@@ -137,7 +149,9 @@ function describeOrder(
 }
 
 function emitterWording(model: DomainModel, { emittedBy }: PolicyQuestion, lang: Lang) {
-    return emittedBy.map((emitter) => `${commandWording(model, emitter, lang)} [${commandName(emitter)}]`).join(' or ');
+    return emittedBy
+        .map((emitter) => `${commandWording(model, emitter, lang)} [${identifier(commandName(emitter), lang)}]`)
+        .join(lang === 'ja' ? '、または' : ' or ');
 }
 
 function describeScenario(
@@ -157,7 +171,11 @@ function describeScenario(
     const competing = commandWording(model, { aggregate, command: after }, lang);
     const delivered = commandWording(model, finding, lang);
     const state = (name: string) => wording(target?.kind === 'aggregate' ? target.states.find((s) => s.name === name) : undefined, name, lang);
-    const transitions = [...new Set(pairs.map(({ from, to }) => `from ${state(from)} to ${state(to)} [${from} -> ${to}]`))];
+    const transitions = [
+        ...new Set(
+            pairs.map(({ from, to }) => (lang === 'ja' ? `${state(from)}から${state(to)}へ` : `from ${state(from)} to ${state(to)} [${from} -> ${to}]`)),
+        ),
+    ];
     const eventLabel = wording(elementOf(model, event), event, lang);
     const emitters = emitterWording(model, question, lang);
     const issuers = runByPolicies.length ? `; run by ${runByPolicies.join(', ')}` : '';
@@ -176,8 +194,10 @@ function describeScenario(
         initiators,
         policyLabel: label(elementOf(model, policy), policy),
         scenario:
-            `${competing} [${aggregate}.${after}${issuers}] moves ${wording(target, aggregate, lang)} ${transitions.join(' or ')} before ${eventLabel} [${event}] is emitted, or between the event and the delivery of ${delivery}, which can then no longer run on that instance. ` +
-            `${emitters ? `Emitters: ${emitters}.` : 'No modeled emitter.'}`,
+            lang === 'ja'
+                ? `${competing}が${wording(target, aggregate, lang)}を${transitions.join('、または')}移します。${eventLabel}の発生前、または発生後から${delivered}の実行前までに移った場合、同じ対象で後続処理を実行できません。${emitters ? `発行元: ${emitters}。` : '発行元のモデル定義がありません。'}`
+                : `${competing} [${aggregate}.${after}${issuers}] moves ${wording(target, aggregate, lang)} ${transitions.join(' or ')} before ${eventLabel} [${event}] is emitted, or between the event and the delivery of ${delivery}, which can then no longer run on that instance. ` +
+                  `${emitters ? `Emitters: ${emitters}.` : 'No modeled emitter.'}`,
     };
 }
 
@@ -279,10 +299,31 @@ function distinctPathCount(paths: readonly Pick<PrunedPath, 'pathId'>[]) {
     return new Set(paths.map(({ pathId }) => pathId)).size;
 }
 
-function assumptionChanges(previousModel: DomainModel, currentModel: DomainModel, previous: ReactionAssumption[], current: ReactionAssumption[]) {
-    const previousPaths = new Map(previous.map((entry) => [entry.command, entry.paths]));
-    const currentPaths = new Map(current.map((entry) => [entry.command, entry.paths]));
-    return [...new Set([...previousPaths.keys(), ...currentPaths.keys()])].sort().flatMap((command) => {
+function assumptionChanges(
+    previousModel: DomainModel,
+    currentModel: DomainModel,
+    previous: ReactionAssumption[],
+    current: ReactionAssumption[],
+    previousRoutes: ReviewPath[],
+    currentRoutes: ReviewPath[],
+    scopedCommands?: ReadonlySet<string>,
+) {
+    const comparablePaths = (assumptions: ReactionAssumption[], otherRoutes: ReviewPath[]) => {
+        const directRoutes = new Set(
+            otherRoutes.flatMap(({ finding, path }) => (path.kind === 'direct' && !path.unresolved ? [`${finding.id}/${path.id}`] : [])),
+        );
+        return new Map(assumptions.map(({ command, paths }) => [command, paths.filter(({ findingId, pathId }) => directRoutes.has(`${findingId}/${pathId}`))]));
+    };
+    const previousPaths = comparablePaths(previous, currentRoutes);
+    const currentPaths = comparablePaths(current, previousRoutes);
+    const marked = (model: DomainModel): string[] =>
+        model.elements.flatMap((element) =>
+            commandsOf(element)
+                .filter(({ reaction }) => reaction)
+                .map(({ id }) => id),
+        );
+    return [...new Set([...marked(previousModel), ...marked(currentModel)])].sort().flatMap((command) => {
+        if (scopedCommands && !scopedCommands.has(command)) return [];
         const [aggregate, name] = command.split(':');
         const assumption = (model: DomainModel, paths: ReactionAssumption['paths'] = []): ReactionAssumption | undefined => {
             const element = elementOf(model, aggregate);
@@ -297,8 +338,19 @@ function assumptionChanges(previousModel: DomainModel, currentModel: DomainModel
         };
         const before = assumption(previousModel, previousPaths.get(command));
         const after = assumption(currentModel, currentPaths.get(command));
-        return JSON.stringify(before?.policies) === JSON.stringify(after?.policies) ? [] : [{ command, before, after }];
+        if (!before && !after) return [];
+        if (before && after && JSON.stringify(before.policies) === JSON.stringify(after.policies)) return [];
+        return [{ command, before, after }];
     });
+}
+
+function reviewCommands(paths: Iterable<ReviewPath>) {
+    return [...paths].flatMap(({ finding, path }) => [
+        finding.competing.id,
+        path.initiator.id,
+        ...(finding.prunedPaths?.map(({ command }) => command) ?? []),
+        ...[finding.edge, ...path.edges].flatMap(({ emitter, target }) => (emitter ? [emitter.id, target.id] : [target.id])),
+    ]);
 }
 
 export function decisions(
@@ -383,7 +435,17 @@ export function decisions(
                 ),
             ),
         );
-    const reactionChanges = baseline && previous && assumptionChanges(baseline.model, current.model, allAssumptions(previous), allAssumptions(all));
+    const reviewPaths = (paths: ReviewDiff['beforePaths'] | undefined) =>
+        options.topic === undefined
+            ? [...(paths?.values() ?? [])].flatMap((entries) => [...entries.values()])
+            : [...(paths?.get(options.topic)?.values() ?? [])];
+    const previousRoutes = reviewPaths(reviewDiff?.beforePaths);
+    const currentRoutes = reviewPaths(reviewDiff?.afterPaths);
+    const selectedCommands = options.topic === undefined ? undefined : new Set([...reviewCommands(previousRoutes), ...reviewCommands(currentRoutes)]);
+    const reactionChanges =
+        baseline &&
+        previous &&
+        assumptionChanges(baseline.model, current.model, allAssumptions(previous), allAssumptions(all), previousRoutes, currentRoutes, selectedCommands);
     const allGroups = [...currentItems.values()];
     const groups = allGroups.filter(({ topic }) => !selected || selected.has(topic));
     const affected = comparison && options.topic === undefined ? scopedItems(groups, comparison.affectedEvidence) : groups;
@@ -398,7 +460,26 @@ export function decisions(
               })
             : [];
     const bindingChanges = baseline && compareBindings(baseline.model, current.model);
-    const review = baseline && reviewDiff && bindingChanges && buildReview(baseline.model, topics, reviewDiff, bindingChanges, lang, options.topic);
+    const visibleExternal = (entries: ReturnType<Coverage['externalReactions']>, enabled: (id: string) => boolean) =>
+        entries.filter(
+            ({ topic, event, obligation }) =>
+                (options.topic === undefined || options.topic === topic) && (enabled(event) || enabled(obligation.subject.aggregate)),
+        );
+    const currentExternal = visibleExternal(coverage.externalReactions(), enabled);
+    const externalChanges =
+        baseline && previousCoverage
+            ? externalObligationChanges(visibleExternal(previousCoverage.externalReactions(), enabledBy(baseline.rules ?? rules)), currentExternal)
+            : [];
+    const externalReactions =
+        baseline && options.topic === undefined
+            ? currentExternal.filter(({ topic, policy, obligation }) =>
+                  externalChanges.some((change) => change.topic === topic && change.policy === policy && change.after === obligation),
+              )
+            : currentExternal;
+    const changes =
+        baseline && reviewDiff && orderedReviewChanges(current, baseline, reviewDiff, reactionChanges ?? [], externalChanges, selectedCommands, options.topic);
+    const review =
+        baseline && reviewDiff && bindingChanges && changes && buildReview(baseline.model, topics, reviewDiff, bindingChanges, changes, lang, options.topic);
     const topicResults = topics.map(({ topic, findings }) => {
         const items = groups.filter((group) => group.topic === topic.id);
         const openItems = items.filter(({ status }) => status === 'open').length;
@@ -424,7 +505,18 @@ export function decisions(
                   ...group,
                   evidence: evidence.map(({ findingId, pathId, order }) => ({ findingId, pathId, order })),
               }))
-            : groups;
+            : groups.map((group) => ({
+                  ...group,
+                  evidence: group.evidence.map(({ review, ...entry }) => ({
+                      ...entry,
+                      review: review && {
+                          region: review.region,
+                          immediate: review.immediate,
+                          rules: review.rules.map(({ rule, result }) => ({ rule, result })),
+                      },
+                      row: entry.result || review ? decisionRow({ first: group.first, second: group.second }, group.question, entry.result) : undefined,
+                  })),
+              }));
     const requesterItems = options.ask
         ? topics.flatMap(({ topic, findings }) => {
               const items = affected.filter((item) => item.topic === topic.id);
@@ -454,12 +546,6 @@ export function decisions(
               )
             : [],
     );
-    const externalReactions = coverage
-        .externalReactions()
-        .filter(
-            ({ topic, event, obligation }) =>
-                (options.topic === undefined || options.topic === topic) && (enabled(event) || enabled(obligation.subject.aggregate)),
-        );
     for (const { topic, obligation } of externalReactions) {
         if (!obligation.dischargedBy) reportLines(topic, 1);
     }
@@ -576,6 +662,57 @@ type ReviewDiff = ReturnType<typeof compareReview>;
 type ReviewPath = { finding: Finding; path: Path };
 type BindingChanges = ReturnType<typeof compareBindings>;
 type Evidence = FindingGroup['evidence'][number];
+type Coverage = ReturnType<typeof questionAnswers>;
+
+function externalObligationChanges(before: ReturnType<Coverage['externalReactions']>, after: ReturnType<Coverage['externalReactions']>) {
+    const topics = new Map([...before, ...after].map(({ topic, policy }) => [JSON.stringify([topic, policy]), { topic, policy }]));
+    return [...topics.values()].flatMap(({ topic, policy }) => {
+        const obligations = (entries: typeof before) =>
+            entries.filter((entry) => entry.topic === topic && entry.policy === policy).map(({ obligation }) => obligation);
+        return obligationChanges(obligations(before), obligations(after)).map((change) => ({ ...change, topic, policy }));
+    });
+}
+
+function orderedReviewChanges(
+    current: QuestionModel,
+    baseline: QuestionModel,
+    diff: ReviewDiff,
+    reactions: ReturnType<typeof assumptionChanges>,
+    external: ReturnType<typeof externalObligationChanges>,
+    selectedCommands?: ReadonlySet<string>,
+    selectedTopic?: string,
+) {
+    const relevant = ({ topic }: { topic: string }) => selectedTopic === undefined || topic === selectedTopic;
+    const entries = diff.changes.filter(relevant);
+    const refusals = refusalChanges(current, baseline, diff.ruleChanges).filter(
+        (entry) =>
+            !selectedCommands ||
+            (entry.kind === 'refusalIdentity' ? entry.commands.some((command) => selectedCommands.has(command)) : selectedCommands.has(entry.command)),
+    );
+    const stormingErrors = (analysis: QuestionModel) => analysis.stormings?.commandIssuance.reactionConflicts ?? [];
+    const diagnosticKey = ({ command, issuer, diagnostic }: ReturnType<typeof stormingErrors>[number]) =>
+        JSON.stringify([diagnostic.elementId, command, issuer]);
+    const oldErrors = new Set(stormingErrors(baseline).map(diagnosticKey));
+    const storming = stormingErrors(current).flatMap((entry) => {
+        const {
+            command,
+            diagnostic: { elementId, message },
+        } = entry;
+        if (oldErrors.has(diagnosticKey(entry)) || (selectedCommands && !selectedCommands.has(command))) return [];
+        return [{ kind: 'stormingConflict' as const, command, elementId, message }];
+    });
+    return [
+        ...entries.filter((entry) => entry.kind === 'decision' && entry.before !== 'open'),
+        ...entries.filter((entry) => entry.kind === 'decision' && entry.before === 'open'),
+        ...refusals,
+        ...entries.filter((entry) => entry.kind === 'obligation'),
+        ...external,
+        ...reactions.map((entry) => ({ kind: 'reactionMarker' as const, ...entry })),
+        ...diff.unresolved.filter(relevant),
+        ...storming,
+        ...entries.filter((entry) => entry.kind === 'coverage'),
+    ];
+}
 
 function routeChange(entry: ReviewPath) {
     const { finding, path } = entry;
@@ -636,6 +773,7 @@ function buildReview(
     topics: ReturnType<typeof groupTopics>,
     diff: ReviewDiff,
     bindingChanges: BindingChanges,
+    changes: ReturnType<typeof orderedReviewChanges>,
     lang: Lang,
     selectedTopic?: string,
 ) {
@@ -657,8 +795,8 @@ function buildReview(
         routes[phase].set(`${findingId}/${pathId}`, { ...route, edgeIds });
         return { findingId, pathId };
     };
-    const evaluations = new Map<string, { id: string } & Pick<ReturnType<typeof compactEvidence>, 'result' | 'review'>>();
-    const evidenceFor = (group: FindingGroup | undefined) =>
+    const evaluations = new Map<string, { id: string; row: ReturnType<typeof decisionRow> } & Pick<ReturnType<typeof compactEvidence>, 'result' | 'review'>>();
+    const evidenceFor = (group: FindingGroup | undefined, phase: keyof typeof routes) =>
         group && {
             status: group.status,
             evidence: group.evidence.map((entry) => {
@@ -666,15 +804,28 @@ function buildReview(
                 for (const rule of references) {
                     if (rule && !changedRules.has(rule.id)) rules.set(rule.id, { id: rule.id, clause: rule.clause, label: rule.label, reading: rule.reading });
                 }
-                const { result, review, ...reference } = compactEvidence(entry);
+                const { result: compact, review, ...reference } = compactEvidence(entry, false);
+                const paths = phase === 'before' ? diff.beforePaths : diff.afterPaths;
+                const path = paths.get(group.topic)?.get(`${reference.findingId}/${reference.pathId}`)?.path;
+                // An unknown target is already recorded on the path and explained in the binding notes.
+                const result =
+                    path?.targetRelation.kind === 'unknown' &&
+                    compact?.testCredit === 'none' &&
+                    !compact.answer &&
+                    !entry.result?.obligations?.length &&
+                    !compact.relatedRules?.length
+                        ? undefined
+                        : compact;
                 if (!result && !review) return { ...reference, evaluationId: undefined };
-                const evaluationId = stableQuestionId([result, review]);
-                evaluations.set(evaluationId, { id: evaluationId, result, review });
+                const row = decisionRow({ first: group.first, second: group.second }, group.question, entry.result);
+                const evaluationId = stableQuestionId([row, result, review]);
+                evaluations.set(evaluationId, { id: evaluationId, row, result, review });
                 return { ...reference, evaluationId };
             }),
         };
 
-    const topicIds = new Set([...diff.topics.keys(), ...diff.beforePaths.keys(), ...diff.afterPaths.keys()]);
+    const changedTopics = new Set(changes.flatMap((change) => ('topic' in change ? [change.topic] : [])));
+    const topicIds = new Set([...diff.topics.keys(), ...diff.beforePaths.keys(), ...diff.afterPaths.keys(), ...changedTopics]);
     const reviewTopics = [...topicIds]
         .sort((a, b) => a.localeCompare(b))
         .flatMap((id) => {
@@ -682,7 +833,7 @@ function buildReview(
             const topic = diff.topics.get(id);
             const available = [...(diff.beforePaths.get(id)?.values() ?? []), ...(diff.afterPaths.get(id)?.values() ?? [])];
             const bindingIds = [...new Set(available.flatMap((entry) => bindingIdsFor(entry, bindingChanges)))].sort();
-            if (!topic && !bindingIds.length) return [];
+            if (!topic && !bindingIds.length && !changedTopics.has(id)) return [];
             const { items, paths, ruleIds } = topic ?? { items: [], paths: [], ruleIds: [] };
             return [
                 {
@@ -698,7 +849,7 @@ function buildReview(
                     orders: orderGroups(
                         items.map(({ before, after, ...item }) => {
                             const { first, second } = (after ?? before)!;
-                            return { ...item, first, second, before: evidenceFor(before), after: evidenceFor(after) };
+                            return { ...item, first, second, before: evidenceFor(before, 'before'), after: evidenceFor(after, 'after') };
                         }),
                     ).map(({ first, second, items }) => ({
                         first,
@@ -708,8 +859,15 @@ function buildReview(
                 },
             ];
         });
+    const refusalRules = changes.flatMap((change) => {
+        if (change.kind === 'refusalIdentity') return change.renamedTo ? [change.rule, change.renamedTo] : [change.rule];
+        if (change.kind === 'refusalReplacement') return [change.before, change.after];
+        return change.kind === 'refusalCatalog' ? [change.rule] : [];
+    });
+    const relevantRules = new Set([...refusalRules, ...reviewTopics.flatMap(({ ruleIds }) => ruleIds)]);
     return {
-        ruleChanges: diff.ruleChanges.filter(({ id }) => selectedTopic === undefined || reviewTopics.some(({ ruleIds }) => ruleIds.includes(id))),
+        changes,
+        ruleChanges: diff.ruleChanges.filter(({ id }) => selectedTopic === undefined || relevantRules.has(id)),
         rules: [...rules.values()].sort((a, b) => a.id.localeCompare(b.id)),
         topics: reviewTopics,
         edges: [...edges.values()],
@@ -720,37 +878,75 @@ function buildReview(
 
 type Review = ReturnType<typeof buildReview>;
 
-function ruleChangeText({ id, change, before, after, fields }: Review['ruleChanges'][number]): string[] {
+function ruleChangeText({ id, change, before, after, fields, clauses }: Review['ruleChanges'][number], lang: Lang): string[] {
+    if (lang === 'ja') {
+        const names = { label: '表示名', participants: '参加者', form: '節の種類', body: '条件式' };
+        const details = (phase: string, rule: NonNullable<typeof before>) => [
+            `    ${phase} ${quote(rule.label, lang)}${rule.unmatched ? '（対応する検出項目なし）' : ''}`,
+            `      参加者 ${rule.participants
+                .map(
+                    ({ name, aggregate, reference, optional, unique }) =>
+                        `${quote(`${name} · ${aggregate}${reference ? ` · ${reference}` : ''}`, lang)}${optional ? '（省略可）' : ''}${unique ? '（一意）' : ''}`,
+                )
+                .join('、')}`,
+        ];
+        return [
+            `  ルール ${quote(id, lang)} · ${changeLabel(change, lang)}${fields.length ? `（${fields.map((field) => names[field]).join('、')}）` : ''}`,
+            ...(before ? details('基準', before) : []),
+            ...(after ? details('現在', after) : []),
+            ...clauses.flatMap(({ form, change, before, after }) => [
+                `    ${clauseLabel(form, lang)}節 · ${changeLabel(change, lang)}`,
+                ...(before ? [`      基準 ${quote(onOneLine(before.source), lang)}`] : []),
+                ...(after ? [`      現在 ${quote(onOneLine(after.source), lang)}`] : []),
+            ]),
+        ];
+    }
     const details = (phase: string, rule: NonNullable<typeof before>) => [
         `    ${phase} “${rule.label}” — ${rule.reading}${rule.unmatched ? ' (no matching finding)' : ''}`,
-        ...rule.clauses.map(({ form, source }) => `      ${form} ${onOneLine(source)}`),
         `      Participants ${rule.participants.map(({ name, aggregate, reference, optional, unique }) => `${name} ${aggregate}${reference ? ` by ${reference}` : ''}${optional ? ' optional' : ''}${unique ? ' unique' : ''}`).join(', ')}`,
     ];
     return [
         `  Rule ${id} · ${change === 'matchingChanged' ? 'matching changed' : change}${change === 'changed' ? ` (${fields.join(', ')})` : ''}`,
         ...(before ? details('Base', before) : []),
         ...(after ? details('Current', after) : []),
+        ...clauses.flatMap(({ form, change, before, after }) => [
+            `    Clause ${form} · ${change}`,
+            ...(before ? [`      Base ${onOneLine(before.source)} · ${before.reading}`] : []),
+            ...(after ? [`      Current ${onOneLine(after.source)} · ${after.reading}`] : []),
+        ]),
     ];
 }
 
-function routeText({ bindings }: Pick<ReturnType<typeof routeChange>, 'bindings'>): string[] {
+const clauseLabel = (form: string, lang: Lang) =>
+    lang === 'en' ? form : (({ never: '禁止', allow: '許可', settled: '確定結果' } as Record<string, string>)[form] ?? form);
+
+function routeText({ bindings }: Pick<ReturnType<typeof routeChange>, 'bindings'>, lang: Lang): string[] {
     return bindings.map(({ policy, event, emitter, target, binding: { route, status } }) => {
         const equality = route
-            ? ` · ${target.slice(0, target.lastIndexOf('.'))}.${route.targetField} = ${event}.${route.eventField}${route.emitterField && emitter ? ` = ${emitter.slice(0, emitter.lastIndexOf('.'))}.${route.emitterField}` : ''}${route.unique ? ' (to one)' : ''}`
+            ? ` · ${target.slice(0, target.lastIndexOf('.'))}.${route.targetField} = ${event}.${route.eventField}${route.emitterField && emitter ? ` = ${emitter.slice(0, emitter.lastIndexOf('.'))}.${route.emitterField}` : ''}${route.unique ? (lang === 'ja' ? '（対象は1件）' : ' (to one)') : ''}`
             : '';
-        return `${policy} → ${target} · ${status}${equality}`;
+        return lang === 'ja'
+            ? `${quote(policy, lang)} → ${quote(target, lang)} · ${bindingStatusText(status, lang)}${equality ? quote(equality, lang) : ''}`
+            : `${policy} → ${target} · ${status}${equality}`;
     });
 }
 
 const displayCommand = (id: string) => id.replace(':', '.');
 
 function decisionReading(
-    answer: Pick<NonNullable<NonNullable<Evidence['result']>['answer']>, 'decision' | 'assurance' | 'witness' | 'basis' | 'unknownTerms'> & {
+    answer: Pick<NonNullable<NonNullable<Evidence['result']>['answer']>, 'decision' | 'assurance' | 'witness' | 'basis' | 'unknownTerms' | 'reach'> & {
         ruleId?: string;
         reading?: string;
     },
+    lang: Lang,
 ) {
     const { ruleId, reading } = answer;
+    if (lang === 'ja') {
+        const basis = answer.basis === 'evaluated' ? '静的に評価' : 'ルールに明記';
+        const unknown = answer.unknownTerms?.map((term) => quote(term, lang)).join('、');
+        const reach = answer.reach?.map((state) => quote(state, lang)).join('、');
+        return `${decisionLabel(answer.decision, lang)}${ruleId ? ` · ルール ${quote(ruleId, lang)}` : ''}（${basis}、テスト未実施${answer.witness ? '、実行例なし' : ''}）${unknown ? ` · 未評価の条件 ${unknown}` : ''}${reach ? ` · 到達可能な状態 ${reach}` : ''}`;
+    }
     const decision = {
         refused: 'refused',
         refusedWhen: 'conditional refusal',
@@ -773,35 +969,117 @@ function reviewEvaluations(review: Review) {
     return ({ evaluationId, ...reference }: ReviewEvidence) => ({ ...reference, ...map.get(evaluationId ?? '') });
 }
 
-function decisionText({ status, evidence }: ReviewResult, resolve: ReturnType<typeof reviewEvaluations>, bindingPaths?: ReadonlySet<string>): string {
+function obligationStatus({ closable, dischargedBy }: Obligation, lang: Lang) {
+    return lang === 'ja'
+        ? dischargedBy
+            ? `ルール${quote(dischargedBy.id, lang)}で解決`
+            : closable
+              ? '未解決'
+              : '報告対象'
+        : dischargedBy
+          ? `discharged by ${dischargedBy.id}`
+          : closable
+            ? 'open'
+            : 'reported';
+}
+
+function obligationText(line: Obligation, lang: Lang, compact = false) {
+    const { kind, detail, subject } = line;
+    const name =
+        lang === 'en'
+            ? kind
+            : {
+                  equalValue: '値が変わらない場合',
+                  commitTime: '確定時点',
+                  skippedEffect: '実行を省いた場合',
+                  repeatedEffect: '繰り返し実行時',
+                  lostReaction: '後続処理の拒否',
+              }[kind];
+    const subjects = [subject.aggregate, ...(subject.fields ?? []), ...(subject.events ?? []), ...(subject.commands ?? [])];
+    const description = lang === 'ja' ? subjects.map((name) => quote(name, lang)).join('、') : compact ? subjects.map(shortId).join(', ') : detail;
+    return `${name} · ${obligationStatus(line, lang)} · ${description}`;
+}
+
+function relatedRuleText({ id, kind, detail, term }: { id: string; kind: string; detail: string; term?: string }, lang: Lang) {
+    if (lang === 'en') return `Related rule ${id} · ${detail}`;
+    const reason = (
+        {
+            contradiction: '到達可能な実行結果と矛盾',
+            restatement: '既存の動作と同じ',
+            unknownTerm: '静的に評価できない条件',
+            partial: '一部のケースにのみ適用',
+            siblingExclusion: '関連する状態の組み合わせを一部除外',
+            evaluationLimit: '静的評価の上限を超過',
+            noProjection: '対象の状態や変更を絞り込めません',
+        } as Record<string, string>
+    )[kind];
+    return `関連ルール ${quote(id, lang)} · ${reason}${term ? ` ${quote(term, lang)}` : ''}`;
+}
+
+function openReasonText(reason: string, lang: Lang) {
+    if (lang === 'en') return reason;
+    if (reason.includes('はリアクションコマンド')) return reason;
+    if (reason.startsWith('The model cannot identify which')) return 'この実行順序では、イベントの対象となるレコードを特定できません。';
+    if (reason.includes('both-succeeded')) return '両方の操作が成功する条件を確定できません。';
+    return 'モデルからこの順序での判断を確定できません。';
+}
+
+function decisionText(
+    { status, evidence }: ReviewResult,
+    resolve: ReturnType<typeof reviewEvaluations>,
+    lang: Lang,
+    bindingPaths?: ReadonlySet<string>,
+): string {
     const details = new Set<string>();
     const related = new Set<string>();
     const immediate = new Set<string>();
     const region = new Set<string>();
-    for (const { findingId, pathId, result, review } of evidence.map(resolve)) {
-        if (result?.answer) details.add(decisionReading(result.answer));
-        if (result?.openReason && !bindingPaths?.has(`${findingId}/${pathId}`)) details.add(onOneLine(result.openReason));
+    for (const { findingId, pathId, result, review, row } of evidence.map(resolve)) {
+        if (result?.answer && row?.basis && row.decision !== 'open') {
+            details.add(
+                decisionReading(
+                    {
+                        ...result.answer,
+                        decision: row.decision,
+                        basis: row.basis,
+                        unknownTerms: row.guard,
+                        reading: row.requiredEffect ?? result.answer.reading,
+                    },
+                    lang,
+                ),
+            );
+        }
+        for (const line of row?.obligations ?? []) details.add(obligationText(line, lang));
+        if (result?.openReason && !bindingPaths?.has(`${findingId}/${pathId}`)) details.add(onOneLine(openReasonText(result.openReason, lang)));
         const addReasons = (candidate: typeof result) => {
-            for (const { id, detail } of candidate?.relatedRules ?? []) related.add(`Related rule ${id} · ${detail}`);
+            for (const reason of candidate?.relatedRules ?? []) related.add(relatedRuleText(reason, lang));
         };
         addReasons(result);
         for (const { ruleId, result: candidate } of review?.rules ?? []) {
             if (candidate?.answer && ruleId === result?.answer?.ruleId) continue;
-            if (candidate?.answer) details.add(decisionReading(candidate.answer));
+            if (candidate?.answer) details.add(decisionReading(candidate.answer, lang));
             else if (candidate?.relatedRules?.length) addReasons(candidate);
-            else related.add(`Related rule ${ruleId} · no static credit`);
+            else related.add(lang === 'ja' ? `関連ルール ${quote(ruleId, lang)} · 静的評価による判断なし` : `Related rule ${ruleId} · no static credit`);
         }
         if (review?.immediate?.length) immediate.add(review.immediate.join(', '));
         if (review?.region?.length) region.add(review.region.join(', '));
     }
     return (
         [
-            ...(status === 'open' ? ['open'] : []),
+            ...(status === 'open' ? [decisionLabel('open', lang)] : []),
             ...details,
-            ...(immediate.size ? [`Immediate states · ${[...immediate].join(' / ')}`] : []),
-            ...(region.size ? [`Reachable states · ${[...region].join(' / ')}`] : []),
+            ...(immediate.size
+                ? [
+                      `${lang === 'ja' ? '直後の状態' : 'Immediate states'} · ${[...immediate].map((state) => (lang === 'ja' ? quote(state, lang) : state)).join(' / ')}`,
+                  ]
+                : []),
+            ...(region.size
+                ? [
+                      `${lang === 'ja' ? '到達可能な状態' : 'Reachable states'} · ${[...region].map((state) => (lang === 'ja' ? quote(state, lang) : state)).join(' / ')}`,
+                  ]
+                : []),
             ...related,
-        ].join(' · ') || status
+        ].join(' · ') || (lang === 'ja' ? '回答済み' : status)
     );
 }
 
@@ -814,9 +1092,12 @@ function reviewText(review: Review, bindingChanges: BindingChanges, lang: Lang) 
     const afterRoutes = new Map(review.routes.after.map((route) => [routeKey(route), route]));
     const edges = new Map(review.edges.map((edge) => [edge.id, edge]));
     const describeRoute = ({ edgeIds }: Review['routes']['before'][number]) =>
-        routeText({
-            bindings: edgeIds.map((id) => edges.get(id)!),
-        });
+        routeText(
+            {
+                bindings: edgeIds.map((id) => edges.get(id)!),
+            },
+            lang,
+        );
     const renderedRoutes = new Set<string>();
     const renderTopic = ({ ruleIds, bindingIds, routeChanges, orders }: Review['topics'][number], bindingPaths?: ReadonlySet<string>) => {
         const routes = new Set<string>();
@@ -828,9 +1109,21 @@ function reviewText(review: Review, bindingChanges: BindingChanges, lang: Lang) 
             const gone = oldText.filter((line) => !newText.includes(line));
             const added = newText.filter((line) => !oldText.includes(line));
             if (gone.length || added.length) {
-                routes.add(`  Route equality · ${change} · ${gone.join(' / ') || '—'} → ${added.join(' / ') || '—'}`);
+                routes.add(
+                    `  ${lang === 'ja' ? '経路の参照関係' : 'Route equality'} · ${changeLabel(change, lang)} · ${gone.join(' / ') || '—'} → ${added.join(' / ') || '—'}`,
+                );
             } else if (previous && current && previous.targetRelation.kind !== current.targetRelation.kind) {
-                routes.add(`  Target relation · ${previous.targetRelation.kind} → ${current.targetRelation.kind}`);
+                const relation = (kind: Path['targetRelation']['kind']) =>
+                    lang === 'en'
+                        ? kind
+                        : {
+                              sameInstance: '同じレコード',
+                              possiblyDifferent: '異なる可能性があるレコード',
+                              unknown: '対象不明',
+                          }[kind];
+                routes.add(
+                    `  ${lang === 'ja' ? '対象の関係' : 'Target relation'} · ${relation(previous.targetRelation.kind)} → ${relation(current.targetRelation.kind)}`,
+                );
             }
         }
         const references = bindingIds.filter((id) => printed.has(id));
@@ -838,7 +1131,7 @@ function reviewText(review: Review, bindingChanges: BindingChanges, lang: Lang) 
             .filter((id) => !printed.has(id))
             .map((id) => {
                 printed.add(id);
-                return `  Binding · ${bindingChangeText(changes.get(id)!)}`;
+                return `  ${lang === 'ja' ? '紐付け' : 'Binding'} · ${bindingChangeText(changes.get(id)!, lang)}`;
             });
         const routeChangesText = [...routes].filter((line) => {
             if (renderedRoutes.has(line)) return false;
@@ -846,17 +1139,20 @@ function reviewText(review: Review, bindingChanges: BindingChanges, lang: Lang) 
             return true;
         });
         return [
-            ...(ruleIds.length ? [`  Rules · ${ruleIds.join(', ')}`] : []),
+            ...(ruleIds.length ? [`  ${lang === 'ja' ? 'ルール' : 'Rules'} · ${ruleIds.map((id) => identifier(id, lang)).join(', ')}`] : []),
             ...bindings,
-            ...(references.length ? [`  Bindings · ${references.join(', ')}`] : []),
+            ...(references.length ? [`  ${lang === 'ja' ? '紐付け' : 'Bindings'} · ${references.map((id) => identifier(id, lang)).join(', ')}`] : []),
             ...routeChangesText,
             ...orders.flatMap(({ first, second, items }) => {
                 const details = items.map(({ question, change, before, after }) => {
-                    const previous = before && decisionText(before, resolve);
-                    const current = after && decisionText(after, resolve, bindingPaths);
-                    return `${question}${change ? ` (${change})` : ''} · ${previous && previous !== current ? `Base ${previous} → ` : ''}${current ?? 'removed'}`;
+                    const previous = before && decisionText(before, resolve, lang);
+                    const current = after && decisionText(after, resolve, lang, bindingPaths);
+                    const timing = timingText(question === 'admission' ? 'attempt' : 'afterFollowUps', lang);
+                    return `${questionLabel(question, lang)}${change ? ` (${changeLabel(change, lang)})` : ''} · ${timing} · ${previous && previous !== current ? `${lang === 'ja' ? '基準' : 'Base'} ${previous} → ` : ''}${current ?? changeLabel('removed', lang)}`;
                 });
-                return details.length ? [`  ${displayCommand(first)} → ${displayCommand(second)} · ${details.join(' | ')}`] : [];
+                return details.length
+                    ? [`  ${identifier(displayCommand(first), lang)} → ${identifier(displayCommand(second), lang)} · ${details.join(' | ')}`]
+                    : [];
             }),
         ];
     };
@@ -865,13 +1161,17 @@ function reviewText(review: Review, bindingChanges: BindingChanges, lang: Lang) 
         finish: () => {
             const ungrouped = bindingChanges.filter(({ id }) => !printed.has(id));
             return [
-                ...(ungrouped.length ? ['', '## Binding changes', ...ungrouped.map((change) => `- ${bindingChangeText(change)}`)] : []),
+                ...(ungrouped.length
+                    ? ['', lang === 'ja' ? '## 紐付けの変更' : '## Binding changes', ...ungrouped.map((change) => `- ${bindingChangeText(change, lang)}`)]
+                    : []),
                 ...(review.ruleChanges.length || review.rules.length
                     ? [
                           '',
                           lang === 'ja' ? '## ルール' : '## Rules',
-                          ...review.ruleChanges.flatMap(ruleChangeText),
-                          ...review.rules.map(({ id, label, reading }) => `- ${id} “${label}” — ${reading}`),
+                          ...review.ruleChanges.flatMap((change) => ruleChangeText(change, lang)),
+                          ...review.rules.map(
+                              ({ id, label, reading }) => `- ${identifier(id, lang)} ${quote(label, lang)}${lang === 'en' ? ` — ${reading}` : ''}`,
+                          ),
                       ]
                     : []),
             ];
@@ -1178,6 +1478,7 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
         ]),
     ];
     const hasBase = report.base !== undefined;
+    const decisionQuestions = report.review && requesterDecisionChanges(model, report.review, lang);
     const directAlternatives = new Map<string, Set<string>>();
     for (const { topic, first, second, alternative, status } of report.findingGroups) {
         if (!alternative || status !== 'open') continue;
@@ -1196,7 +1497,11 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
         ...new Set(
             paths.flatMap(({ reactionEmitter }) => (reactionEmitter && 'reason' in reactionEmitter ? [skippedScenarioText(reactionEmitter.reason, lang)] : [])),
         ),
-        ...(report.stormingHints ?? []),
+        ...(report.stormingHints ?? []).map((hint) => {
+            if (lang === 'en') return hint;
+            const command = /^Every storming shows '(.+)' issued by a policy/.exec(hint)?.[1];
+            return `すべてのストーミングでポリシーが${command ? quote(command, lang) : 'コマンド'}を実行します。直接実行されない場合は${quote('reaction command', lang)}を宣言してください。`;
+        }),
     ];
     const assumptions = report.reactionChanges
         ? report.reactionChanges.map((change) => reactionChangeText(change, lang))
@@ -1204,6 +1509,7 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
     return {
         ...(report.omittedTopics && { omittedTopics: report.omittedTopics }),
         items,
+        ...(decisionQuestions?.length && { decisionQuestions }),
         ...(report.externalReactions && {
             externalReactions: report.externalReactions
                 .filter(({ obligation }) => !obligation.dischargedBy)
@@ -1307,7 +1613,8 @@ function markdownQuestion(question: string, indent: string, marker: string): str
 
 function reasonText({ kind, name, commands }: TouchReason, lang: Lang): string {
     const qualified = commands?.map((command) => `${name}.${command}`).join(', ');
-    if (lang === 'ja') return qualified ? `コマンド ${qualified} を変更` : `${kind === 'policy' ? 'ポリシー' : '集約'} ${name} を変更`;
+    if (lang === 'ja')
+        return qualified ? `コマンド ${quote(qualified, lang)} を変更` : `${kind === 'policy' ? 'ポリシー' : '集約'} ${quote(name, lang)} を変更`;
     if (qualified) return `${commands?.length === 1 ? 'command' : 'commands'} ${qualified} changed`;
     return kind === 'policy' ? `policy ${name} changed` : `another part of aggregate ${name} changed`;
 }
@@ -1316,7 +1623,7 @@ function affectedText({ affected, renamedFrom }: Scenario['topic'], lang: Lang):
     if (!affected) return undefined;
     const renames = renamedFrom?.join(', ');
     const reasons = affected.reasons.map((reason) => reasonText(reason, lang));
-    if (renames) reasons.unshift(lang === 'ja' ? `既存（${renames} から改名）` : `existing (renamed from ${renames})`);
+    if (renames) reasons.unshift(lang === 'ja' ? `既存（${quote(renames, lang)} から改名）` : `existing (renamed from ${renames})`);
     const tier = lang === 'ja' ? (affected.tier === 'strong' ? '強' : '弱') : affected.tier;
     return `${lang === 'ja' ? '影響' : 'affected'}: ${tier}${reasons.length ? ` — ${[...new Set(reasons)].join(lang === 'ja' ? '、' : ', ')}` : ''}`;
 }
@@ -1329,21 +1636,29 @@ function itemCounts(items: FindingGroup[] = []) {
 
 function countSection(heading: string, counts: ReturnType<typeof itemCounts>, lang: Lang): string[] {
     if (!counts.length) return [];
-    return ['', `## ${heading}`, ...counts.map(({ topic, count }) => `- ${topic} · ${count}${lang === 'ja' ? '件' : count === 1 ? ' item' : ' items'}`)];
+    return [
+        '',
+        `## ${heading}`,
+        ...counts.map(({ topic, count }) => `- ${identifier(topic, lang)} · ${count}${lang === 'ja' ? '件' : count === 1 ? ' item' : ' items'}`),
+    ];
 }
 
-export function sheetText({ items, base, developer, externalReactions }: ReturnType<typeof questionSheet>, { lang = 'en' }: DecisionOptions): string[] {
-    const intro = items.length
-        ? lang === 'ja'
-            ? 'すべてのトピックを確認してください。'
-            : 'Ask every topic below.'
-        : base !== undefined
-          ? lang === 'ja'
-              ? '今回の変更で確認が必要な質問はありません。'
-              : 'No open business questions for this change.'
-          : lang === 'ja'
-            ? '未回答の質問はありません。'
-            : 'No open business questions.';
+export function sheetText(
+    { items, base, developer, externalReactions, review, decisionQuestions }: ReturnType<typeof questionSheet>,
+    { lang = 'en' }: DecisionOptions,
+): string[] {
+    const intro =
+        items.length || decisionQuestions?.length
+            ? lang === 'ja'
+                ? 'すべてのトピックを確認してください。'
+                : 'Ask every topic below.'
+            : base !== undefined
+              ? lang === 'ja'
+                  ? '今回の変更で確認が必要な質問はありません。'
+                  : 'No open business questions for this change.'
+              : lang === 'ja'
+                ? '未回答の質問はありません。'
+                : 'No open business questions.';
     const scope = {
         introduced: lang === 'ja' ? '新規' : 'new',
         existing: lang === 'ja' ? '今回の変更が影響する既存トピック' : 'existing, affected by this change',
@@ -1366,6 +1681,9 @@ export function sheetText({ items, base, developer, externalReactions }: ReturnT
             ];
         }),
     ];
+    if (decisionQuestions?.length) {
+        lines.push('', ...decisionQuestions.flatMap((question, index) => markdownQuestion(question, '', `${items.length + index + 1}. `)));
+    }
     if (externalReactions?.length) {
         lines.push(
             '',
@@ -1380,7 +1698,9 @@ export function sheetText({ items, base, developer, externalReactions }: ReturnT
             '',
             lang === 'ja' ? '## 開発者向け（依頼者への質問ではありません）' : '## For the developer (not for the requester)',
             '',
-            ...[...(reactionAssumptions ?? []), ...(pathNotes ?? []), ...missingFacts].map((fact) => `- ${fact}`),
+            ...[...(review ? requesterReviewText(review, lang) : (reactionAssumptions ?? [])), ...(pathNotes ?? []), ...missingFacts].flatMap((fact) =>
+                markdownQuestion(fact, '', '- '),
+            ),
         );
         if (persistentOpenItems !== undefined) {
             lines.push(
@@ -1393,14 +1713,27 @@ export function sheetText({ items, base, developer, externalReactions }: ReturnT
     return lines;
 }
 
-function goneText({ question, reason }: NonNullable<ReturnType<typeof decisions>['gone']>[number]): string {
+function goneText({ question, reason }: NonNullable<ReturnType<typeof decisions>['gone']>[number], lang: Lang): string {
     const { policy, event, aggregate, command, after, file, line } = question;
+    if (lang === 'ja') {
+        const detail = reason === 'rule-level-off' ? 'ルール設定が無効' : 'モデルの変更';
+        return `削除（${detail}）: ${quote(policy, lang)} · ${quote(after, lang)}の後に${quote(event, lang)} → ${quote(`${aggregate}.${command}`, lang)}  ${quote(`${file}:${line}`, lang)}`;
+    }
     const detail = reason === 'rule-level-off' ? 'rule level off' : 'model changed';
     return `Gone (${detail}): ${policy} (when ${event} -> ${aggregate}.${command}, after ${after})  ${file}:${line}`;
 }
 
 function findingText(question: Scenario, lang: Lang): string[] {
     const { policy, policyLabel, scenario, after, change, touchedBy, file, line } = question;
+    if (lang === 'ja') {
+        const changed =
+            change && `[${changeLabel(change, lang)}${touchedBy?.length ? ` · ${touchedBy.map((reason) => reasonText(reason, lang)).join('、')}` : ''}] `;
+        return [
+            `    - ${changed ?? ''}${quote(policyLabel, lang)} [${quote(policy, lang)}]  ${quote(`${file}:${line}`, lang)}  ${quote(after, lang)}の後`,
+            `      ${scenario}`,
+            ...(question.alsoIn ?? []).map((id) => `      関連トピック ${quote(id, lang)}`),
+        ];
+    }
     const touchReasons = touchedBy?.map(({ kind, name, commands }) => {
         const detail = commands ? ` (${commands.length === 1 ? 'command' : 'commands'} ${commands.join(', ')})` : '';
         return `${kind === 'policy' ? 'policy' : 'aggregate'} ${name} changed${detail}`;
@@ -1414,20 +1747,32 @@ function findingText(question: Scenario, lang: Lang): string[] {
     ];
 }
 
-function evidenceText(groups: FindingGroup[], bindingPaths: ReadonlySet<string>, rules: Map<string, { id: string; label: string; reading: string }>): string[] {
+function evidenceText(
+    groups: FindingGroup[],
+    bindingPaths: ReadonlySet<string>,
+    rules: Map<string, { id: string; label: string; reading: string }>,
+    lang: Lang,
+): string[] {
     return groups.flatMap(({ first, second, question, status, alternative, evidence }) => {
         const entries = new Set<string>();
         const reasons = new Map<string, Set<string>>();
-        for (const { result, findingId, pathId } of evidence) {
+        const order = { first, second };
+        for (const { result, findingId, pathId, row = decisionRow(order, question, result) } of evidence) {
             const answer = result?.answer;
-            if (answer) {
+            if (answer && row.basis && row.decision !== 'open') {
                 if (answer.rule) rules.set(answer.rule.id, answer.rule);
                 entries.add(
-                    decisionReading({
-                        ...answer,
-                        ruleId: answer.rule?.id,
-                        reading: answer.rule?.reading === answer.reading ? undefined : answer.reading,
-                    }),
+                    decisionReading(
+                        {
+                            ...answer,
+                            decision: row.decision,
+                            basis: row.basis,
+                            unknownTerms: row.guard,
+                            ruleId: answer.rule?.id,
+                            reading: row.requiredEffect ?? (answer.rule?.reading === answer.reading ? undefined : answer.reading),
+                        },
+                        lang,
+                    ),
                 );
             }
             const related = result?.relatedRules ?? [];
@@ -1439,29 +1784,36 @@ function evidenceText(groups: FindingGroup[], bindingPaths: ReadonlySet<string>,
                     .split('\n')
                     .filter((line) => !repeated.has(line))
                     .join('\n');
-                if (reason) entries.add(reason);
+                if (reason) entries.add(openReasonText(reason, lang));
             }
-            for (const { id, label, reading, detail } of related) {
+            for (const rule of related) {
+                const { id, label, reading, detail } = rule;
                 rules.set(id, { id, label, reading });
+                if (lang === 'ja') {
+                    entries.add(relatedRuleText(rule, lang));
+                    continue;
+                }
                 const details = reasons.get(id) ?? new Set();
                 details.add(detail);
                 reasons.set(id, details);
             }
         }
         for (const obligation of groupObligations(evidence)) {
-            const { kind, detail, closable, dischargedBy, nearMisses } = obligation;
+            const { dischargedBy, nearMisses } = obligation;
             if (dischargedBy) rules.set(dischargedBy.id, dischargedBy);
-            entries.add(`${kind} · ${dischargedBy ? `discharged by ${dischargedBy.id}` : closable ? 'open' : 'reported'} · ${detail}`);
+            entries.add(obligationText(obligation, lang));
             for (const rule of nearMisses ?? []) {
                 rules.set(rule.id, rule);
-                entries.add(`  Near miss ${rule.id} · ${rule.detail}`);
+                entries.add(lang === 'ja' ? `  追加判断を解決できないルール ${quote(rule.id, lang)}` : `  Near miss ${rule.id} · ${rule.detail}`);
             }
         }
         for (const [id, details] of reasons) {
             entries.add(`Related rule ${id} · ${[...details].join('. ')}${status === 'open' ? ' · question open' : ''}`);
         }
+        const row = evidence[0]?.row ?? decisionRow(order, question);
+        const timing = timingText(row.timing, lang);
         return [
-            `  ${displayCommand(first)} → ${displayCommand(second)} · ${question} · ${status}${alternative ? ' · direct alternative' : ''}`,
+            `  ${identifier(displayCommand(row.order.first), lang)} → ${identifier(displayCommand(row.attempt), lang)} · ${questionLabel(question, lang)} · ${lang === 'en' ? status : status === 'open' ? '未解決' : '回答済み'}${alternative ? (lang === 'ja' ? ' · 直接実行の選択肢' : ' · direct alternative') : ''} · ${timing}`,
             ...[...entries].flatMap((entry) => entry.split('\n').map((line) => `    ${line}`)),
         ];
     });
@@ -1470,14 +1822,216 @@ function evidenceText(groups: FindingGroup[], bindingPaths: ReadonlySet<string>,
 function reactionAssumptionText({ command, policies, paths }: ReactionAssumption, lang: Lang): string {
     const excluded = distinctPathCount(paths);
     return lang === 'ja'
-        ? `前提 · ${displayCommand(command)} はリアクションコマンド（ポリシー ${policies.join('、') || 'なし'}、直接実行の経路 ${excluded} 件を除外）`
+        ? `前提 · ${quote(displayCommand(command), lang)} はリアクションコマンド（ポリシー ${policies.map((policy) => quote(policy, lang)).join('、') || 'なし'}、直接実行の経路 ${excluded} 件を除外）`
         : `Reaction assumption · ${displayCommand(command)} · policies ${policies.join(', ') || 'none'} · ${excluded} direct ${excluded === 1 ? 'path' : 'paths'} excluded`;
 }
 
 function reactionChangeText({ command, before, after }: ReturnType<typeof assumptionChanges>[number], lang: Lang): string {
-    const change = before ? (after ? (lang === 'ja' ? '変更' : 'changed') : lang === 'ja' ? '削除' : 'removed') : lang === 'ja' ? '追加' : 'added';
+    const name = identifier(displayCommand(command), lang);
+    if (before && after) {
+        const policies = (names: string[]) => names.map((id) => identifier(id, lang)).join(lang === 'ja' ? '、' : ', ') || (lang === 'ja' ? 'なし' : 'none');
+        const transition = `${policies(before.policies)} → ${policies(after.policies)}`;
+        return lang === 'ja' ? `${name} を実行するポリシーの変更 · ${transition}` : `Delivering policies changed for ${name} · ${transition}`;
+    }
     const assumption = after ?? before!;
-    return `${reactionAssumptionText({ ...assumption, command }, lang)} · ${change}`;
+    const paths = distinctPathCount(assumption.paths);
+    if (lang === 'ja') {
+        if (!paths)
+            return `${name} のリアクション指定を${after ? '追加' : '削除'}（ポリシー: ${assumption.policies.map((name) => quote(name, lang)).join('、') || 'なし'}）。`;
+        return `${name} のリアクション指定を${after ? '追加' : '削除'}。直接実行の経路を ${paths} 件${after ? '除外' : '再検討'}（ポリシー: ${assumption.policies.map((name) => quote(name, lang)).join('、') || 'なし'}）。`;
+    }
+    const policies = `(policies: ${assumption.policies.join(', ') || 'none'})`;
+    if (!paths) return `Reaction marker ${after ? 'added to' : 'removed from'} ${name} ${policies}`;
+    return `${paths} direct ${paths === 1 ? 'path' : 'paths'} ${after ? 'no longer asked' : 'asked again'} because ${name} ${after ? 'became a reaction command' : 'is directly startable again'} ${policies}`;
+}
+
+type DecisionChange = Extract<Review['changes'][number], { kind: 'decision' }>;
+
+function decisionLabel(value: DecisionChange['before'], lang: Lang): string {
+    if (lang === 'en') return value;
+    return {
+        open: '未解決',
+        refused: '拒否',
+        refusedWhen: '条件付き拒否',
+        refusedOnChange: '変更時に拒否',
+        accepted: '許可',
+        acceptedWhen: '条件付き許可',
+        availability: '動作上は許可',
+        required: '結果を確定',
+        notApplicable: '対象外',
+    }[value];
+}
+
+function changeLabel(change: string, lang: Lang) {
+    if (lang === 'en') return change === 'matchingChanged' ? 'matching changed' : change;
+    return (
+        (
+            { added: '追加', removed: '削除', changed: '変更', matchingChanged: '適用先の変更', new: '新規', touched: '変更の影響あり' } as Record<
+                string,
+                string
+            >
+        )[change] ?? change
+    );
+}
+
+const questionLabel = (question: FindingGroup['question'], lang: Lang) => (lang === 'en' ? question : question === 'admission' ? '実行可否' : '結果');
+const timingText = (timing: ReturnType<typeof decisionRow>['timing'], lang: Lang) =>
+    timing === 'attempt' ? (lang === 'ja' ? '試行時' : 'at the attempt') : lang === 'ja' ? '後続処理後' : 'after follow-ups';
+
+function decisionChangeLine(change: DecisionChange, lang: Lang, command: (id: string) => string) {
+    const { before, after, order, question, editedRule } = change;
+    const untouched = before !== 'open' && !editedRule ? (lang === 'ja' ? ' · ルール節の編集なし' : ' · no edited rule clause') : '';
+    return `${decisionLabel(before, lang)} → ${decisionLabel(after, lang)}  ${command(order.first)} → ${command(order.second)} (${questionLabel(question, lang)})${untouched}`;
+}
+
+function requesterDecisionChanges(model: DomainModel, { changes, ruleChanges, rules }: Review, lang: Lang) {
+    const declarations = new Map<string, (typeof ruleChanges)[number]>(ruleChanges.map((change) => [change.id, change]));
+    const labels = new Map(rules.map(({ id, label }) => [id, label]));
+    const ruleText = (id: string | undefined, phase: 'before' | 'after') => {
+        const name = id && (declarations.get(id)?.[phase]?.label ?? labels.get(id));
+        if (!name) return '';
+        return lang === 'ja' ? `（ルール${quote(onOneLine(name), lang)}）` : ` (rule ${quote(onOneLine(name), lang)})`;
+    };
+    const decisions = changes.filter((change) => change.kind === 'decision');
+    const admissions = decisions.filter(({ question }) => question === 'admission');
+    return [
+        ...new Set(
+            decisions.flatMap((change) => {
+                if (change.editedRule || change.after === 'open') return [];
+                if (change.before === 'open' && change.after === 'required') return [];
+                const { first, second } = change.order;
+                if (
+                    change.question === 'outcome' &&
+                    (change.before === 'notApplicable' || change.after === 'notApplicable') &&
+                    admissions.some(
+                        (admission) =>
+                            admission.topic === change.topic &&
+                            admission.order.first === first &&
+                            admission.order.second === second &&
+                            (change.before === 'notApplicable'
+                                ? admission.before === 'refused' && admission.beforeRule === change.beforeRule
+                                : admission.after === 'refused' && admission.afterRule === change.afterRule),
+                    )
+                )
+                    return [];
+                const command = (id: string) => {
+                    const [aggregate, name] = id.split(':');
+                    return commandWording(model, { aggregate, command: name }, lang);
+                };
+                const before = decisionLabel(change.before, lang);
+                const after = decisionLabel(change.after, lang);
+                const beforeRule = ruleText(change.beforeRule, 'before');
+                const afterRule = change.afterRule === change.beforeRule && beforeRule ? '' : ruleText(change.afterRule, 'after');
+                if (lang === 'ja') {
+                    return [
+                        `今回の変更前は、${command(first)}の後の${command(second)}${change.question === 'outcome' ? 'の結果' : ''}は${before}${beforeRule}でしたが、現在は${after}${afterRule}です。この変更は意図どおりですか？`,
+                    ];
+                }
+                const phrase = (decision: DecisionChange['before'], phase: 'before' | 'after') => {
+                    const past = phase === 'before';
+                    if (decision === 'open') return past ? 'had no settled answer' : 'has no settled answer';
+                    if (decision === 'notApplicable') return past ? 'did not need an outcome decision' : 'does not need an outcome decision';
+                    if (decision === 'required') return past ? 'was determined' : 'is determined';
+                    const label = {
+                        refused: 'refused',
+                        accepted: 'accepted',
+                        refusedWhen: 'refused under certain conditions',
+                        refusedOnChange: 'refused when it changed the value',
+                        acceptedWhen: 'accepted under certain conditions',
+                        availability: 'accepted by the modeled behavior',
+                    }[decision];
+                    return `${past ? 'was' : 'is'} ${label}`;
+                };
+                const subject = change.question === 'outcome' ? `the outcome of ${command(second)}` : command(second);
+                return [
+                    `Before this change, after ${command(first)}, ${subject} ${phrase(change.before, 'before')}${beforeRule}; now it ${phrase(change.after, 'after')}${afterRule}. Is that intended?`,
+                ];
+            }),
+        ),
+    ];
+}
+
+function requesterReviewText({ changes }: Review, lang: Lang) {
+    const headings: Record<string, [string, string]> = {
+        decision: ['Decision flips', '判断の変更'],
+        refusalCatalog: ['Refusal catalog changes', '拒否理由一覧の変更'],
+        obligation: ['Obligation changes', '追加判断の変更'],
+        coverage: ['Coverage changes', '適用範囲の変更'],
+    } as const;
+    const groups = new Map<string, Set<string>>();
+    for (const change of changes) {
+        if (change.kind === 'unresolved' && change.change === 'added') continue;
+        const kind =
+            change.kind === 'refusalReplacement' ? 'refusalCatalog' : change.kind === 'decision' && change.before === 'open' ? 'nowDecided' : change.kind;
+        const group = groups.get(kind) ?? new Set<string>();
+        group.add(reviewChangeText(change, lang, true));
+        groups.set(kind, group);
+    }
+    return [...groups].map(([kind, group]) => {
+        const heading = headings[kind]?.[lang === 'ja' ? 1 : 0];
+        const entries = [...group];
+        const visible = entries.slice(0, 5);
+        if (entries.length > visible.length) visible.push(moreChanges(entries.length - visible.length, lang));
+        return [...(heading ? [heading] : []), ...visible].join('\n');
+    });
+}
+
+function reviewChangeText(change: Review['changes'][number], lang: Lang, compact = false): string {
+    const ja = lang === 'ja';
+    const shown = (id: string) => {
+        const name = compact ? shortId(id) : displayCommand(id);
+        return ja ? quote(name, lang) : name;
+    };
+    switch (change.kind) {
+        case 'decision': {
+            const title = change.before === 'open' ? (ja ? '未編集のルールで判断が確定' : 'Untouched rule now decides') : ja ? '判断の変更' : 'Decision flip';
+            return `${title} · ${decisionChangeLine(change, lang, shown)}`;
+        }
+        case 'refusalIdentity': {
+            const title = change.renamedTo ? (ja ? '拒否理由の改名' : 'Refusal reason renamed') : ja ? '拒否理由の削除' : 'Refusal reason removed';
+            const id = change.renamedTo ? `${identifier(change.rule, lang)} → ${identifier(change.renamedTo, lang)}` : identifier(change.rule, lang);
+            const commands = change.commands.map(shown).join(ja ? '、' : ', ');
+            return `${title}: ${id}${commands ? (ja ? `（対象: ${commands}）` : `, returned by ${commands}`) : ''}`;
+        }
+        case 'refusalCatalog':
+            return `${ja ? '拒否理由一覧' : 'Refusal catalog'} · ${shown(change.command)} · ${shown(change.rule)} ${changeLabel(change.change, lang)}`;
+        case 'refusalReplacement':
+            return `${ja ? '拒否理由の置き換え' : 'Refusal reason replaced'}: ${identifier(change.before, lang)} → ${identifier(change.after, lang)} · ${shown(change.command)} · ${quote(onOneLine(change.beforeReading), lang)} → ${quote(onOneLine(change.afterReading), lang)}`;
+        case 'obligation': {
+            const line = (change.after ?? change.before)!;
+            const status = (line: Obligation) => (line.dischargedBy ? identifier(line.dischargedBy.clause, lang) : obligationStatus(line, lang));
+            const transition =
+                change.before && change.after && status(change.before) !== status(change.after) ? ` · ${status(change.before)} → ${status(change.after)}` : '';
+            const previousDetail =
+                !ja && !compact && change.before && change.after && change.before.detail !== change.after.detail ? ` · Base ${change.before.detail}` : '';
+            const order = 'order' in change ? `${shown(change.order.first)} → ${shown(change.order.second)}` : shown(change.policy);
+            return `${ja ? '追加判断' : 'Obligation'} ${changeLabel(change.change, lang)} · ${order} · ${obligationText(line, lang, compact)}${transition}${previousDetail}`;
+        }
+        case 'reactionMarker':
+            return reactionChangeText(change, lang);
+        case 'unresolved':
+            return `${ja ? '未解決の経路' : 'Unresolved trace'} ${changeLabel(change.change, lang)} · ${shown(change.topic)}${change.reason ? ` · ${change.reason}` : ''}`;
+        case 'stormingConflict':
+            return ja
+                ? `S035 を検出 · ${shown(change.command)} はリアクションコマンドですが、ストーミングでは直接実行されています。`
+                : `S035 added · ${change.message}`;
+        case 'coverage': {
+            const metric = ja ? (change.metric === 'bears' ? '書き込みが条件に影響' : '値の変更が必須') : change.metric;
+            const value = (value: typeof change.before): string =>
+                !ja
+                    ? value === null
+                        ? '—'
+                        : JSON.stringify(value)
+                    : value === null
+                      ? '未評価'
+                      : Array.isArray(value)
+                        ? value.map((entry) => (entry === null ? '不明' : entry ? 'はい' : 'いいえ')).join('、')
+                        : value
+                          ? 'はい'
+                          : 'いいえ';
+            return `${ja ? '適用範囲の変更' : 'Coverage changed'} · ${shown(change.clause)} · ${shown(change.order.first)} → ${shown(change.order.second)} · ${metric} ${value(change.before)} → ${value(change.after)}`;
+        }
+    }
 }
 
 export function topicText(model: DomainModel, report: ReturnType<typeof decisions>, { lang = 'en' }: DecisionOptions): string[] {
@@ -1497,15 +2051,15 @@ export function topicText(model: DomainModel, report: ReturnType<typeof decision
         const { details, bindingPaths } = missingBindings(model, evidence, findingGroups, lang);
         for (const path of unresolvedPaths) bindingPaths.add(path);
         lines.push(
-            `${topic.label} [${topic.id}]${affected ? ` · ${affected}` : ''}`,
+            `${topic.label} [${identifier(topic.id, lang)}]${affected ? ` · ${affected}` : ''}`,
             ...(base === undefined ? report.reactionAssumptions.map((assumption) => `  ${reactionAssumptionText(assumption, lang)}`) : []),
-            ...(topic.related ?? []).map((id) => `  related: ${id}`),
+            ...(topic.related ?? []).map((id) => `  ${lang === 'ja' ? '関連' : 'related'}: ${identifier(id, lang)}`),
             ...topicQuestions(model, evidence, findingGroups, lang).flatMap((question, index) => markdownQuestion(question, '  ', `${index + 1}. `)),
             ...pathNotes(model, findings, lang).map((note) => `  ${note}`),
             ...details.map((detail) => `  ${detail}`),
-            '  findings:',
+            lang === 'ja' ? '  検出項目:' : '  findings:',
             ...findings.flatMap((finding) => findingText(finding, lang)),
-            ...evidenceText(findingGroups, bindingPaths, rules),
+            ...evidenceText(findingGroups, bindingPaths, rules, lang),
         );
         const { openItems, answeredItems } = topicResults[0];
         if (base !== undefined) {
@@ -1514,26 +2068,28 @@ export function topicText(model: DomainModel, report: ReturnType<typeof decision
                 if (!changed.has(assumption.command)) lines.push(`  ${reactionAssumptionText(assumption, lang)}`);
             }
         }
-        lines.push(`${openItems} open, ${answeredItems} answered.`);
+        lines.push(lang === 'ja' ? `未解決 ${openItems} 件、回答済み ${answeredItems} 件。` : `${openItems} open, ${answeredItems} answered.`);
     } else if (delta) {
-        lines.push(`${delta.label} [${delta.id}]`);
+        lines.push(`${delta.label} [${identifier(delta.id, lang)}]`);
     }
     for (const { topic, obligation } of report.externalReactions ?? []) {
-        if (!current && !delta && !lines.length) lines.push(topic);
-        lines.push(`  ${obligation.kind} · ${obligation.dischargedBy ? `discharged by ${obligation.dischargedBy.id}` : 'reported'} · ${obligation.detail}`);
-        for (const rule of obligation.nearMisses ?? []) lines.push(`    Near miss ${rule.id} · ${rule.detail}`);
+        if (!current && !delta && !lines.length) lines.push(identifier(topic, lang));
+        lines.push(`  ${obligationText({ ...obligation, closable: false }, lang)}`);
+        for (const rule of obligation.nearMisses ?? [])
+            lines.push(lang === 'ja' ? `    追加判断を解決できないルール ${quote(rule.id, lang)}` : `    Near miss ${rule.id} · ${rule.detail}`);
     }
     if (formatter) {
-        lines.push('', `## Changes against ${base}`);
-        lines.push(...(report.reactionChanges ?? []).map((change) => reactionChangeText(change, lang)));
+        lines.push('', lang === 'ja' ? `## ${quote(base!, lang)}からの変更` : `## Changes against ${base}`);
+        lines.push(...new Set(review.changes.map((change) => reviewChangeText(change, lang))));
         if (delta) {
             const evidence = questions.flatMap(({ findings }) => findings);
             const { bindingPaths } = missingBindings(model, evidence, reviewedQuestions(review, delta.orders), lang);
             for (const path of unresolvedPaths) bindingPaths.add(path);
             lines.push(...formatter.renderTopic(delta, bindingPaths));
         }
-        for (const { from, to } of topicChanges ?? []) lines.push(`Topic ID changed: ${from} → ${to}`);
-        for (const item of gone ?? []) lines.push(goneText(item));
+        for (const { from, to } of topicChanges ?? [])
+            lines.push(`${lang === 'ja' ? 'トピック識別子の変更' : 'Topic ID changed'}: ${identifier(from, lang)} → ${identifier(to, lang)}`);
+        for (const item of gone ?? []) lines.push(goneText(item, lang));
         lines.push(
             ...countSection(lang === 'ja' ? '解消された項目' : 'Removed open items', itemCounts(removedItems?.filter(({ status }) => status === 'open')), lang),
         );
@@ -1541,7 +2097,11 @@ export function topicText(model: DomainModel, report: ReturnType<typeof decision
         lines.push(...formatter.finish());
     }
     if (rules.size) {
-        lines.push('', '## Rules', ...[...rules.values()].map(({ id, label, reading }) => `- ${id} “${label}” — ${reading}`));
+        lines.push(
+            '',
+            lang === 'ja' ? '## ルール' : '## Rules',
+            ...[...rules.values()].map(({ id, label, reading }) => `- ${identifier(id, lang)} ${quote(label, lang)}${lang === 'en' ? ` — ${reading}` : ''}`),
+        );
     }
     return lines;
 }
@@ -1567,103 +2127,188 @@ export function decisionSummary(report: ReturnType<typeof decisions>, errors: bo
     const persistent = report.persistent?.length ?? 0;
     const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
     const failNote = failing && !errors ? ` (${failing} fail this check)` : '';
+    const ja = lang === 'ja';
+    const next = ja ? '次の操作' : 'next';
     const total =
         lang === 'ja'
-            ? `decisions: 未解決 ${openCount + persistent} 件${failing && !errors ? ` (終了コード 1 の対象 ${failing} 件)` : ''}、報告 ${reportedTotal} 件、回答済み ${answered} 件 (明記済み ${stated} 件)。`
+            ? `判断: 未解決 ${openCount + persistent} 件${failing && !errors ? ` (終了コード 1 の対象 ${failing} 件)` : ''}、報告 ${reportedTotal} 件、回答済み ${answered} 件 (明記済み ${stated} 件)。`
             : `decisions: ${openCount + persistent} open${failNote}, ${reportedTotal} reported, ${answered} answered (${stated} stated).`;
     const lines = [
         total,
         ...open.map(
             ({ topic, items, lines, fail }) =>
-                `  open      ${topic}  ${[items && (lang === 'ja' ? `${items} 件` : count(items, 'item')), lines && (lang === 'ja' ? `${lines} 行` : count(lines, 'line'))].filter(Boolean).join(', ')}${fail ? ' [fail]' : ''}`,
+                `  ${ja ? '未解決' : 'open'}      ${identifier(topic, lang)}  ${[items && (lang === 'ja' ? `${items} 件` : count(items, 'item')), lines && (lang === 'ja' ? `${lines} 行` : count(lines, 'line'))].filter(Boolean).join(', ')}${fail ? (ja ? ' [失敗]' : ' [fail]') : ''}`,
         ),
-        ...reportedLines.map(({ topic, lines }) => `  reported  ${topic}  ${lang === 'ja' ? `${lines} 行` : count(lines, 'line')}`),
+        ...reportedLines.map(
+            ({ topic, lines }) => `  ${ja ? '報告' : 'reported'}  ${identifier(topic, lang)}  ${lang === 'ja' ? `${lines} 行` : count(lines, 'line')}`,
+        ),
     ];
     if (report.base === undefined && report.reactionAssumptions.length) {
         lines.push(
             lang === 'ja'
-                ? `  reported  リアクションコマンド ${report.reactionAssumptions.length} 件（直接実行の経路 ${distinctPathCount(report.prunedPaths)} 件を除外）`
+                ? `  報告  リアクションコマンド ${report.reactionAssumptions.length} 件（直接実行の経路 ${distinctPathCount(report.prunedPaths)} 件を除外）`
                 : `  reported  ${count(report.reactionAssumptions.length, 'reaction command')} relied on (${count(distinctPathCount(report.prunedPaths), 'direct path')} excluded)`,
         );
     }
-    if (persistent) lines.push(lang === 'ja' ? `  open      変更範囲外に ${persistent} 件` : `  open      ${count(persistent, 'item')} outside this change`);
-    const changed = report.review && decisionReviewSummary(report, report.review);
-    if (changed?.lines.length) lines.push('changed:', ...changed.lines);
+    if (persistent) lines.push(lang === 'ja' ? `  未解決      変更範囲外に ${persistent} 件` : `  open      ${count(persistent, 'item')} outside this change`);
+    const changed = report.review && decisionReviewSummary(report, report.review, lang);
+    if (changed?.lines.length) lines.push(ja ? '変更:' : 'changed:', ...changed.lines);
     const unmatched = report.unmatchedRules.map(({ id }) => id).sort();
     if (unmatched.length) {
-        lines.push(`unmatched rules ${unmatched.length} ${compactIds(unmatched)}`, `next: \`dt show ${unmatched[0]}\``);
+        lines.push(
+            ja
+                ? `対応する検出項目のないルール ${unmatched.length} 件 ${compactIds(
+                      unmatched.map((id) => quote(id, lang)),
+                      5,
+                      lang,
+                  )}`
+                : `unmatched rules ${unmatched.length} ${compactIds(unmatched)}`,
+            `${next}: \`dt show ${unmatched[0]}\``,
+        );
     }
     const base = report.base === undefined ? '' : ` --base ${report.base}`;
-    if (errors) lines.push(lang === 'ja' ? 'next: 先にエラーを修正してください。' : 'next: fix errors first.');
+    if (errors) lines.push(lang === 'ja' ? '次の操作: 先にエラーを修正してください。' : 'next: fix errors first.');
     else if (openCount) {
         const note = reportedCount
             ? lang === 'ja'
                 ? ' 報告行の詳細は `dt show <topic>` で確認してください。'
                 : ' Quote the reported lines in your final report (`dt show <topic>`).'
             : '';
-        const ask = lang === 'ja' ? `next: \`dt ask${base}\` で質問をまとめてください。` : `next: \`dt ask${base}\` for the open decisions.`;
+        const ask = lang === 'ja' ? `次の操作: \`dt ask${base}\` で質問をまとめてください。` : `next: \`dt ask${base}\` for the open decisions.`;
         lines.push(ask + note);
     } else if (reportedCount) {
         lines.push(
-            lang === 'ja' ? 'next: `dt show <topic>` で報告行を確認してください。' : 'next: quote the reported lines in your final report (`dt show <topic>`).',
+            lang === 'ja'
+                ? '次の操作: `dt show <topic>` で報告行を確認してください。'
+                : 'next: quote the reported lines in your final report (`dt show <topic>`).',
         );
     } else if (changed?.lines.length) {
         const command = changed.topic ? `dt show ${changed.topic}${base}` : `dt check${base} --json`;
-        lines.push(`next: \`${command}\``);
+        lines.push(`${next}: \`${command}\``);
     } else if (reported.length) {
-        lines.push(lang === 'ja' ? 'next: `dt show <topic>` で報告内容を確認してください。' : 'next: `dt show <topic>` for the reported lines.');
+        lines.push(lang === 'ja' ? '次の操作: `dt show <topic>` で報告内容を確認してください。' : 'next: `dt show <topic>` for the reported lines.');
     }
     return lines;
 }
 
-function compactIds(ids: string[], limit = 5): string {
-    const visible = ids.slice(0, limit).join(', ');
-    return ids.length > limit ? `${visible} +${ids.length - limit} more` : visible;
+const moreChanges = (count: number, lang: Lang) => (lang === 'ja' ? `ほか ${count} 件` : `+${count} more`);
+
+function compactIds(ids: string[], limit = 5, lang: Lang = 'en', separator = ', '): string {
+    const visible = ids.slice(0, limit).join(separator);
+    return ids.length > limit ? `${visible} ${moreChanges(ids.length - limit, lang)}` : visible;
 }
 
-function decisionReviewSummary(report: ReturnType<typeof decisions>, review: Review) {
+function decisionReviewSummary(report: ReturnType<typeof decisions>, review: Review, lang: Lang) {
+    const ja = lang === 'ja';
     const lines: string[] = [];
-    const add = (unit: string, ids: Iterable<string>, limit?: number) => {
-        const sorted = [...new Set(ids)].sort();
-        if (sorted.length) lines.push(`  ${sorted.length} ${unit}${sorted.length === 1 ? '' : 's'}  ${compactIds(sorted, limit)}`);
+    const add = (unit: string, japanese: string, ids: Iterable<string>, { limit = 5, plural = unit + 's', separator = ', ' } = {}) => {
+        const distinct = [...new Set(ids)].sort();
+        if (!distinct.length) return;
+        const count = ja ? `${japanese} ${distinct.length} 件` : `${distinct.length} ${distinct.length === 1 ? unit : plural}`;
+        lines.push(`  ${count}  ${compactIds(distinct, limit, lang, separator)}`);
     };
-    const resolve = reviewEvaluations(review);
-    const assumptions = report.reactionChanges?.length ?? 0;
-    if (assumptions) lines.push(`  ${assumptions} reaction assumption${assumptions === 1 ? '' : 's'} changed`);
-    const flips = review.topics.flatMap(({ id, orders }) =>
-        orders.flatMap(({ items }) =>
-            items.flatMap(({ before, after }) => {
-                if (!before || !after) return [];
-                if (before.status === 'answered' && after.status === 'open') return [id];
-                const previous = new Map(before.evidence.map(resolve).map((entry) => [evidenceKey(entry), entry.result?.answer?.decision]));
-                const changed = after.evidence.map(resolve).some((entry) => {
-                    const earlier = previous.get(evidenceKey(entry));
-                    const current = entry.result?.answer?.decision;
-                    return earlier && current && earlier !== current;
-                });
-                return changed ? [id] : [];
-            }),
+    const decisions = review.changes.filter((change) => change.kind === 'decision');
+    const command = (id: string) => identifier(shortId(id), lang);
+    for (const newlyDecided of [false, true]) {
+        const entries = decisions.filter(({ before }) => (before === 'open') === newlyDecided);
+        if (entries.length) {
+            const heading = newlyDecided
+                ? ja
+                    ? `未編集のルールで判断が確定 ${entries.length} 件`
+                    : `Untouched rule now decides (${entries.length})`
+                : ja
+                  ? `判断の変更 ${entries.length} 件`
+                  : `${entries.length} decision flip${entries.length === 1 ? '' : 's'}`;
+            const visible = entries.slice(0, 5);
+            lines.push(`  ${heading}`, ...visible.map((change) => `    ${identifier(change.topic, lang)} · ${decisionChangeLine(change, lang, command)}`));
+            if (entries.length > visible.length) lines.push(`    ${moreChanges(entries.length - visible.length, lang)}`);
+        }
+    }
+    const reasons = review.changes.filter((change) => change.kind === 'refusalIdentity');
+    add(
+        'refusal reason renamed',
+        '拒否理由の改名',
+        reasons.flatMap(({ rule, renamedTo }) => (renamedTo ? [`${identifier(rule, lang)} → ${identifier(renamedTo, lang)}`] : [])),
+        { plural: 'refusal reasons renamed' },
+    );
+    add(
+        'refusal reason removed',
+        '拒否理由の削除',
+        reasons.flatMap(({ rule, renamedTo }) => (renamedTo ? [] : [identifier(rule, lang)])),
+        { plural: 'refusal reasons removed' },
+    );
+    add(
+        'refusal catalog change',
+        '拒否理由一覧の変更',
+        review.changes.flatMap((change) =>
+            change.kind === 'refusalReplacement'
+                ? [reviewChangeText(change, lang)]
+                : change.kind === 'refusalCatalog'
+                  ? [identifier(displayCommand(change.command), lang)]
+                  : [],
         ),
     );
-    add('decision flip', flips);
+    for (const action of ['added', 'removed', 'changed'] as const) {
+        add(
+            `topic with obligation ${action}`,
+            `追加判断の${changeLabel(action, lang)}`,
+            review.changes.flatMap((change) => (change.kind === 'obligation' && change.change === action ? [identifier(change.topic, lang)] : [])),
+            { plural: `topics with obligations ${action}` },
+        );
+    }
+    const markers = review.changes.filter((entry) => entry.kind === 'reactionMarker');
+    if (markers.length === 1) lines.push(`  ${reactionChangeText(markers[0], lang)}`);
+    else
+        add(
+            'reaction marker change',
+            'リアクションコマンドの変更',
+            markers.map((change) => reactionChangeText(change, lang)),
+            { separator: ' / ' },
+        );
+    for (const action of ['added', 'removed'] as const) {
+        add(
+            `topic with unresolved trace ${action}`,
+            `未解決の経路の${changeLabel(action, lang)}`,
+            review.changes.flatMap((change) => (change.kind === 'unresolved' && change.change === action ? [identifier(change.topic, lang)] : [])),
+            { plural: `topics with unresolved traces ${action}` },
+        );
+    }
+    add(
+        'new S035 conflict',
+        '新たな S035 の矛盾',
+        review.changes.flatMap((change) => (change.kind === 'stormingConflict' && change.elementId ? [identifier(change.elementId, lang)] : [])),
+    );
+    add(
+        'coverage change',
+        '適用範囲の変更',
+        review.changes.flatMap((change) => (change.kind === 'coverage' ? [`${identifier(change.clause, lang)} · ${identifier(change.topic, lang)}`] : [])),
+    );
     const topics = [
         ...report.questions.map(({ topic }) => topic.id),
         ...review.topics.map(({ id }) => id),
         ...(report.gone ?? []).map(({ question }) => question.topic.id),
+        ...review.changes.flatMap((change) => ('topic' in change ? [change.topic] : [])),
     ].sort();
-    add('topic', topics);
+    add(
+        'topic',
+        'トピック',
+        topics.map((id) => identifier(id, lang)),
+    );
     add(
         'topic ID',
-        (report.topicChanges ?? []).map(({ from, to }) => `${from} → ${to}`),
-        2, // each rename displays two IDs
+        'トピック識別子の変更',
+        (report.topicChanges ?? []).map(({ from, to }) => `${identifier(from, lang)} → ${identifier(to, lang)}`),
+        { limit: 2 },
     );
     add(
         'rule',
-        review.ruleChanges.map(({ id }) => id),
+        'ルール',
+        review.ruleChanges.map(({ id }) => identifier(id, lang)),
     );
     add(
         'binding',
-        (report.bindingChanges ?? []).map(({ id }) => id),
+        '紐付け',
+        (report.bindingChanges ?? []).map(({ id }) => identifier(id, lang)),
     );
     return { lines, topic: topics[0] };
 }

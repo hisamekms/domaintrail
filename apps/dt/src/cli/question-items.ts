@@ -17,6 +17,7 @@ interface Evidence {
     order: 'pathFirst' | 'emitterFirst';
     result?: QuestionResult;
     review?: Review['admission'];
+    row?: ReturnType<typeof decisionRow>;
 }
 
 interface Item {
@@ -31,6 +32,20 @@ interface Item {
 
 export interface FindingGroup extends Item {
     evidence: Evidence[];
+}
+
+export function decisionRow(order: Pick<Item, 'first' | 'second'>, question: Item['question'], result?: QuestionResult) {
+    const answer = result?.answer;
+    return {
+        order,
+        guard: answer?.unknownTerms ?? [],
+        attempt: order.second,
+        decision: answer?.decision ?? 'open',
+        basis: answer?.basis ?? null,
+        requiredEffect: question === 'outcome' && answer?.decision === 'required' ? answer.reading : null,
+        timing: question === 'admission' ? 'attempt' : 'afterFollowUps',
+        obligations: result?.obligations ?? [],
+    } as const;
 }
 
 export const directAlternative = (finding: Finding, path: Path) =>
@@ -89,7 +104,8 @@ export function modelFindingGroups(questions: PolicyQuestion[], coverage?: Retur
                             }
                             const itemResult = result.answers[item.question];
                             if (Object.keys(itemResult).length > 1 || itemResult.testCredit !== 'none') evidence.result = itemResult;
-                            if (result.review) evidence.review = result.review[item.question];
+                            const details = result.review?.[item.question];
+                            if (details && (details.rules.length || details.region?.length || details.immediate?.length)) evidence.review = details;
                         }
                         const group = groups.get(item.id);
                         if (group) {

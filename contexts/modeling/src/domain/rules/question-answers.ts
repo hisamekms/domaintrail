@@ -60,7 +60,8 @@ const unique = <T>(values: Iterable<T>): T[] => [...new Set(values)];
 const unknownText = (unknown: Expr[]) => unique(unknown.map(({ text }) => text));
 
 interface QuestionReview {
-    rules: { rule: RuleReference; result?: QuestionResult }[];
+    rules: { rule: RuleReference; result?: QuestionResult; coverage?: CoverageInputs }[];
+    writes?: string;
     region?: string[];
     immediate?: string[];
 }
@@ -132,6 +133,34 @@ function answered(value: QuestionAnswer, testCredit: QuestionResult['testCredit'
 }
 
 type Action = { command: CommandStep; node: Instance };
+interface CoverageInputs {
+    necessaryChange?: (boolean | null)[];
+    bears?: boolean;
+}
+
+function declaredWrites(scenario: QuestionScenario) {
+    const commands = [scenario.first, scenario.second, ...scenario.reactions.map(({ command }) => command)];
+    return JSON.stringify(
+        commands.map(
+            (command) =>
+                command && [
+                    command.id,
+                    [
+                        ...new Set(
+                            scenario.effects(command).map(({ changes }) =>
+                                JSON.stringify(
+                                    changes
+                                        .slice()
+                                        .sort((a, b) => a.name.localeCompare(b.name))
+                                        .map(({ name, value }) => [name, value && predicateShape(value)]),
+                                ),
+                            ),
+                        ),
+                    ].sort(),
+                ],
+        ),
+    );
+}
 function readsWrite(term: Expr, binding: Binding, scenario: Pick<QuestionScenario, 'effects'>, actions: Action[], target?: Instance): boolean {
     return actions.some(
         ({ command, node }) =>
@@ -150,7 +179,7 @@ function relatedRule(rule: Rule, kind: RelatedQuestionRule['kind'], detail: stri
     return { ...rule.reference, kind, detail, ...(term !== undefined && { term }) };
 }
 
-function admission(rule: Rule, binding: Binding, scenario: QuestionScenario, source: SourceModel): QuestionResult {
+function admission(rule: Rule, binding: Binding, scenario: QuestionScenario, source: SourceModel, review?: CoverageInputs): QuestionResult {
     const { secondNode, firstNode, first, second, attempts, lasting, statesAt } = scenario;
     if (!secondNode || !second || rule.clause.form === 'settled') return noCredit;
     const aliases = [...binding].filter(([, { node }]) => node === secondNode).map(([name]) => name);
@@ -170,6 +199,10 @@ function admission(rule: Rule, binding: Binding, scenario: QuestionScenario, sou
     if (rows.length * candidates.length > GRID_LIMIT) return limit();
     const change = step?.k === 'ruleChange' ? step : undefined;
     const changes = change && candidates.map((attempt) => necessaryChange(source, secondNode, attempt, change.field));
+    if (review && changes?.length) {
+        const values = new Set(changes.map((value) => value ?? null));
+        review.necessaryChange = ([false, null, true] as const).filter((value) => values.has(value));
+    }
     if (change && candidates.length && candidates.every(({ effect }) => !effect.changes.some(({ name }) => name === change.field))) {
         return { ...noCredit, relatedRules: [relatedRule(rule, 'noProjection', `${second.command} does not write ${change.field}`)] };
     }
@@ -187,9 +220,16 @@ function admission(rule: Rule, binding: Binding, scenario: QuestionScenario, sou
         relatedRules: [relatedRule(rule, 'partial', detail, step?.text)],
     });
     if (change && changes?.includes(false)) return partial('the declared change is an identity');
-    if (!missingBinding && results.length && results.every(({ value }) => value === true))
+    const firstAction = first && firstNode ? { command: first, node: firstNode } : undefined;
+    if (!missingBinding && results.length && results.every(({ value }) => value === true)) {
+        if (review && firstAction) review.bears = readsWrite(rule.body, binding, scenario, [firstAction]);
         return answered(answer(allow ? 'accepted' : 'refused', rule.reference.reading, rule.reference), allow ? 'success' : 'refusal');
+    }
     const unknown = unique(results.flatMap(({ value, unknown }) => (value === undefined ? unknown : [])));
+    const bears = !!firstAction && unknown.length > 0 && unknown.every((term) => readsWrite(term, binding, scenario, [firstAction]));
+    if (review && firstAction && unknown.length) {
+        review.bears = bears;
+    }
     if (!missingBinding && unknown.length && results.every(({ value }) => value !== false)) {
         if (change && changes?.includes(undefined) && candidates.every((attempt) => rows.every((row) => test(attempt, row, true).value === true))) {
             const result = answered(
@@ -216,12 +256,7 @@ function admission(rule: Rule, binding: Binding, scenario: QuestionScenario, sou
                 ];
             return result;
         }
-        if (
-            (!change || !unknown.includes(change)) &&
-            first &&
-            firstNode &&
-            unknown.every((term) => readsWrite(term, binding, scenario, [{ command: first, node: firstNode }]))
-        ) {
+        if ((!change || !unknown.includes(change)) && bears) {
             const decision = allow ? 'acceptedWhen' : 'refusedWhen';
             return answered(
                 answer(decision, `${allow ? 'accepted' : 'refused'} when ${rule.body.text}`, rule.reference, undefined, unknown),
@@ -290,6 +325,7 @@ function outcome(
     targets: RecordState[],
     reach: string[],
     statedTerms: Expr[],
+    review?: CoverageInputs,
 ): QuestionResult {
     const { target, region, statesAt } = scenario;
     const targetAliases = [...binding].filter(([, { node }]) => node === target).map(([name]) => name);
@@ -322,13 +358,12 @@ function outcome(
         const { first, firstNode, second, secondNode, reactions } = scenario;
         const later = [...(second && secondNode ? [{ command: second, node: secondNode }] : []), ...reactions];
         const writes = [...(first && firstNode ? [{ command: first, node: firstNode }] : []), ...later];
+        const bears = unknown.every((term) => readsWrite(term, binding, scenario, writes));
+        if (review) {
+            review.bears = bears;
+        }
         const narrows = projected.every(({ allowed }) => allowed.length < reach.length);
-        if (
-            wanted &&
-            !requiredSiblings.length &&
-            unknown.every((term) => readsWrite(term, binding, scenario, writes)) &&
-            (narrows || unknown.some((term) => readsWrite(term, binding, scenario, later, target)))
-        ) {
+        if (wanted && !requiredSiblings.length && bears && (narrows || unknown.some((term) => readsWrite(term, binding, scenario, later, target)))) {
             statedTerms.push(...unknown);
             return answered(answer('required', rule.reference.reading, rule.reference, reach, unknown), 'bothSucceed');
         }
@@ -843,16 +878,26 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
         }
         const scenario = scenarios.evaluate(finding, path, order);
         const targets = scenario.both && path.targetRelation.kind === 'sameInstance' ? (scenario.region.get(scenario.target) ?? []) : [];
-        if (review) review.outcome.region = statesForReview(scenario, scenario.target, targets);
+        if (review) {
+            review.admission.writes = review.outcome.writes = declaredWrites(scenario);
+            review.outcome.region = statesForReview(scenario, scenario.target, targets);
+        }
         const applicable = rules.flatMap((rule) => {
             const binding = bindingOf(rule, scenario, false);
             if (!binding) return [];
             matched.add(rule.reference.id);
             return [{ rule, binding }];
         });
-        const admissions = scenario.feasible ? applicable.map(({ rule, binding }) => admission(rule, binding, scenario, source)) : [];
+        const admissionInputs = review && applicable.map((): CoverageInputs => ({}));
+        const admissions = scenario.feasible
+            ? applicable.map(({ rule, binding }, index) => admission(rule, binding, scenario, source, admissionInputs?.[index]))
+            : [];
         if (review) {
-            review.admission.rules = applicable.map(({ rule }, index) => ({ rule: rule.reference, result: admissions[index] }));
+            review.admission.rules = applicable.map(({ rule }, index) => ({
+                rule: rule.reference,
+                result: admissions[index],
+                coverage: admissionInputs?.[index],
+            }));
             if (scenario.feasible && scenario.secondNode) {
                 review.admission.immediate = statesForReview(scenario, scenario.secondNode, scenario.statesAt(scenario.immediate, scenario.secondNode));
                 review.admission.region = statesForReview(scenario, scenario.secondNode, scenario.statesAt(scenario.lasting, scenario.secondNode));
@@ -927,9 +972,10 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
             const binding = bindingOf(rule, scenario, true);
             if (!binding || rule.clause.form === 'allow') return [];
             const statedTerms: Expr[] = [];
-            const result = outcome(rule, binding, scenario, source, targets, reach, statedTerms);
+            const coverage: CoverageInputs | undefined = review && {};
+            const result = outcome(rule, binding, scenario, source, targets, reach, statedTerms, coverage);
             observeOutcome(rule, binding, result);
-            review?.outcome.rules.push({ rule: rule.reference, result });
+            review?.outcome.rules.push({ rule: rule.reference, result, coverage });
             return [{ rule, binding, result, statedTerms }];
         });
         const directAlternative = path.kind === 'direct' && path.initiator.id !== finding.paths[0].initiator.id && scenario.firstNode !== scenario.secondNode;

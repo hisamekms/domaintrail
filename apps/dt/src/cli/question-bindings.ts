@@ -72,21 +72,33 @@ export function compareBindings(base: DomainModel, current: DomainModel) {
     });
 }
 
-export function bindingChangeText({ id, before, after }: ReturnType<typeof compareBindings>[number]): string {
+export function bindingStatusText(status: PolicyBindingModel['status'], lang: 'en' | 'ja') {
+    return lang === 'en'
+        ? status
+        : { application: 'アプリケーションで選択', automatic: '自動', explicit: '明示指定', fanOut: '複数対象', factory: '新規作成', invalid: '無効' }[status];
+}
+
+export function bindingChangeText({ id, before, after }: ReturnType<typeof compareBindings>[number], lang: 'en' | 'ja'): string {
+    const ja = lang === 'ja';
+    const name = (id: string) => (ja ? `「${id}」` : id);
     const describe = (entry: BindingEntry | undefined): string => {
-        if (!entry) return 'absent';
+        if (!entry) return ja ? 'なし' : 'absent';
+        if (entry.kind === 'reference' && ja) return `${name(entry.target)}への参照${entry.unique ? '（一意）' : ''}${entry.optional ? '（省略可）' : ''}`;
         if (entry.kind === 'reference') return `${entry.unique ? 'unique ' : ''}${entry.optional ? 'optional ' : ''}reference to ${entry.target}`;
+        if (entry.kind === 'role' && ja)
+            return `${name(entry.target)}の役割${entry.fromEmitter ? `（発行元${entry.emitterReference ? `の${name(entry.emitterReference)}` : ''}）` : ''}`;
         if (entry.kind === 'role')
             return `role for ${entry.target}${entry.fromEmitter ? ` from emitter${entry.emitterReference ? `.${entry.emitterReference}` : ''}` : ''}`;
-        const route = ({ targetField, eventField, fromEmitter }: PolicyRouteModel) => `${targetField} = ${eventField}${fromEmitter ? ' (from emitter)' : ''}`;
-        const selected = entry.binding.route ? ` by ${route(entry.binding.route)}` : '';
-        const routes = entry.routes.length ? ` [routes: ${entry.routes.map(route).join(', ')}]` : '';
+        const route = ({ targetField, eventField, fromEmitter }: PolicyRouteModel) =>
+            `${name(targetField)} = ${name(eventField)}${fromEmitter ? (ja ? '（発行元）' : ' (from emitter)') : ''}`;
+        const selected = entry.binding.route ? `${ja ? ' · ' : ' by '}${route(entry.binding.route)}` : '';
+        const routes = entry.routes.length ? ` [${ja ? '経路' : 'routes'}: ${entry.routes.map(route).join(', ')}]` : '';
         const selection = entry.selection;
         const declared = selection
-            ? ` [declared by ${selection.targetField}${selection.all ? ' all' : ''}${selection.eventField ? ` = ${selection.eventField}` : ''}]`
+            ? ` [${ja ? '宣言' : 'declared by'} ${name(selection.targetField)}${selection.all ? (ja ? '（すべて）' : ' all') : ''}${selection.eventField ? ` = ${name(selection.eventField)}` : ''}]`
             : '';
         const factory = entry.binding.factory?.parameters.map(({ parameter, outcome, kind }) => [parameter, outcome, kind].filter(Boolean).join(' / '));
-        return `${entry.event} → ${entry.target}, ${entry.binding.status}${selected}${declared}${routes}${factory?.length ? ` [factory parameters: ${factory.join(', ')}]` : ''}`;
+        return `${name(entry.event)} → ${name(entry.target)}, ${bindingStatusText(entry.binding.status, lang)}${selected}${declared}${routes}${factory?.length ? ` [${ja ? '作成時の引数' : 'factory parameters'}: ${factory.map(name).join(', ')}]` : ''}`;
     };
-    return `${id} [${describe(before)}] → [${describe(after)}]`;
+    return `${name(id)} [${describe(before)}] → [${describe(after)}]`;
 }
