@@ -70,3 +70,9 @@ The old “before” table used a different harness; only its shop `checkOrder` 
 O(n²), 5.7 ms at n=1,000, to O(n), 41 µs. The origin comparison above runs the corrected harness against an archive
 of the committed `origin/feat/formal-verification` generator at the recorded ref, not a worktree, so it did not
 modify repository branches or commits.
+
+## CLI check time
+
+After `bun run build`, run `bun run bench:check`. It launches the built CLI three times each on shop and the
+five-file X4q change-trial model in `test/fixtures/decisions-x4q`. Each run includes process startup and decision
+analysis. The median of the three runs for each fixture must be at most 1.0 seconds.

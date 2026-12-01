@@ -1,0 +1,93 @@
+/// 出荷指示と出荷を扱う。
+context Dispatch "出荷" {
+  id ShipmentId "出荷指示ID": UUID
+
+  value ShipmentLine "出荷明細" {
+    sku: Sku
+    quantity: Quantity
+  }
+
+  /// 請求書を発行した注文の出荷指示。出荷前なら取り消せる。
+  aggregate Shipment "出荷指示" {
+    id: ShipmentId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder unique
+    lines: ShipmentLine[1..*]
+    requestedAt: Timestamp
+
+    state Requested "出荷待ち"
+    state Dispatched "出荷済み" {
+      dispatchedAt: Timestamp
+    }
+    state Cancelled "取消済み" {
+      cancelledAt: Timestamp
+    }
+
+    create command request(id: ShipmentId, order: Ordering.OrderId, lines: ShipmentLine[1..*], at: Timestamp) "出荷を指示する"
+      -> Requested
+      changes id = id, order = order, lines = lines, requestedAt = at
+      emits ShipmentRequested
+
+    command removeLine(sku: Sku) "出荷明細を外す"
+      Requested -> Requested
+      requires removable "取消後に他の出荷明細が残る" {
+        lines.some(l => l.sku == sku) && lines.some(l => l.sku != sku)
+      } else ShipmentLineUnavailable
+      changes lines = before.lines.filter(l => l.sku != sku)
+
+    command dispatch(at: Timestamp) "出荷する"
+      Requested -> Dispatched
+      changes dispatchedAt = at
+      emits ShipmentDispatched
+
+    command cancel(at: Timestamp) "出荷指示を取り消す"
+      Requested -> Cancelled
+      changes cancelledAt = at
+      emits ShipmentCancelled
+  }
+
+  event ShipmentRequested "出荷依頼" {
+    shipmentId: ShipmentId
+    order: Ordering.OrderId
+  }
+
+  event ShipmentDispatched "出荷" {
+    shipmentId: ShipmentId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder from emitter
+    dispatchedAt: Timestamp
+  }
+
+  event ShipmentCancelled "出荷指示取消" {
+    shipmentId: ShipmentId
+    order: Ordering.OrderId
+  }
+
+  error ShipmentLineUnavailable "取り消せる出荷明細がない"
+
+  policy RemoveShipmentLineOnOrderLineCancelled "取り消した明細を出荷指示から外す"
+    when Ordering.OrderLineCancelled -> Shipment.removeLine
+
+  function isDispatched(s: Shipment): Bool { match (s) { Requested => false, Dispatched => true, Cancelled => false } }
+
+  rule CancelledOrderCannotBeDispatched "取り消した注文と出荷済みの出荷指示は両立しない" {
+    for o: Ordering.PurchaseOrder, s: Shipment by order
+    never (o is Cancelled && s is Dispatched)
+  }
+
+  rule DispatchedOrderLinesCannotChange "出荷後は確定した注文の明細を取り消せない" {
+    for o: Ordering.PurchaseOrder, s: Shipment by order
+    never (s is Dispatched && o is Placed && o.lines changes)
+  }
+
+  rule DispatchShipsRemainingLines "出荷済みの明細は残った注文明細と一致する" {
+    for o: Ordering.PurchaseOrder, s: Shipment by order
+    settled (!(s is Dispatched) || (s.lines.length == o.lines.length && s.lines.every(l => o.lines.some(ol => ol.sku == l.sku && ol.quantity + ol.freeQuantity == l.quantity))))
+  }
+
+  /// 請求書を発行した注文の出荷を指示する。明細ごとに有償と無償の数の合計を出荷する。
+  policy RequestShipmentForInvoicedOrder "請求済みの注文の出荷を指示する"
+    when Billing.InvoiceIssued -> Shipment.request by order
+
+  /// 取り消した注文の出荷指示を取り消す（未出荷の場合）。
+  policy CancelShipmentOnOrderCancelled "取り消した注文の出荷指示を取り消す"
+    when Ordering.OrderCancelled -> Shipment.cancel
+}

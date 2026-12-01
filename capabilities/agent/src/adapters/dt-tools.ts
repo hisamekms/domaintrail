@@ -1,7 +1,7 @@
 // `dt fmt` and `dt check` after the agent (ADR 0026, S6), run with this very CLI (the runtime that runs it and its
 // entry), never a `dt` found on the PATH, as an argument array in the workspace root. `dt fmt` leaves a file with
-// syntax errors untouched and exits 1; `dt check` exits 1 on errors: both still ran. Exit 2 (an invalid config), a
-// signal or a failure to start means it did not. Their output is not kept: the server analyzes the result itself.
+// syntax errors untouched and exits 1. `dt check` exits 1 for failing decisions and 2 for static errors. Those
+// outcomes mean the tools ran. Their output is not kept: the server analyzes the result itself.
 import { spawn } from 'node:child_process';
 import type { DslTools } from '../core/ports.js';
 import { privateDir } from './dt-shim.js';
@@ -49,11 +49,12 @@ function spawned(options: DtToolsOptions, args: readonly string[], cwd: string):
 }
 
 export function createDtTools(options: DtToolsOptions): DslTools {
-    const ran = async (command: string): Promise<boolean> => {
+    const ran = async (command: 'fmt' | 'check'): Promise<boolean> => {
         try {
             const code = await run(options, command);
-            if (code !== 0 && code !== 1) options.log(`dt ${command} did not run (exit ${code ?? 'by a signal'})`);
-            return code === 0 || code === 1;
+            const completed = code === 0 || code === 1 || (command === 'check' && code === 2);
+            if (!completed) options.log(`dt ${command} did not run (exit ${code ?? 'by a signal'})`);
+            return completed;
         } catch (e) {
             options.log(`dt ${command} could not start: ${e instanceof Error ? e.message : String(e)}`);
             return false;

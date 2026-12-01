@@ -38,6 +38,7 @@ describe('dt check', () => {
         expect(r.out).toEqual([
             `${shopIssuanceHint.file}:68:5 - info S036: ${shopIssuanceHint.message}`,
             '8 file(s) checked: 0 error(s), 0 warning(s), 1 info(s).',
+            'decisions: 0 open, 0 reported, 4 stated.',
         ]);
     });
 
@@ -60,7 +61,7 @@ describe('dt check', () => {
 `,
         );
         const r = await run('-r', dir, 'check');
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(2);
         expect(r.err).toEqual([
             "order.dt:7:26 - error M009: '.length' is the size of a list or a string, not of 'Money'.",
             "order.dt:8:32 - error M006: Cannot resolve state 'Shipped' in this aggregate.",
@@ -78,14 +79,14 @@ describe('dt check', () => {
         await writeFile(path.join(dir, 'sales', 'customer.dt'), '/// Selling to customers.\ncontext Sales {\n  value Customer { name: String }\n}\n');
         await writeFile(path.join(dir, 'sales', 'invoice.dt'), '/// Invoices.\ncontext Sales {\n  value Invoice { total: Int }\n}\n');
         const r = await run('-r', dir, 'check');
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(2);
         expect(r.err).toEqual([
             "sales/invoice.dt:1:1 - error M025: Context 'Sales' already has a description at sales/customer.dt:1.",
             '  hint: merge this description into the one at sales/customer.dt:1, and remove it here',
             '2 file(s) checked: 1 error(s), 0 warning(s).',
         ]);
         const json = await run('-r', dir, 'check', '--format', 'json');
-        expect(json.code).toBe(1);
+        expect(json.code).toBe(2);
         expect(JSON.parse(json.out.join('\n')).diagnostics).toEqual([
             {
                 file: 'sales/invoice.dt',
@@ -104,7 +105,7 @@ describe('dt check', () => {
     test('exits non-zero when there are no .dt files', async () => {
         const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-cli-'));
         dirs.push(dir);
-        expect((await run('-r', dir, 'check')).code).toBe(1);
+        expect((await run('-r', dir, 'check')).code).toBe(3);
     });
 });
 
@@ -132,7 +133,7 @@ describe('--format json', () => {
     test('check prints one document with the sorted diagnostics, hints and a summary; same exit code as text', async () => {
         const dir = await invalidWorkspace();
         const r = await run('-r', dir, 'check', '--format', 'json');
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(2);
         expect(r.err).toEqual([]);
         expect(json(r)).toEqual({
             diagnostics: [
@@ -160,12 +161,15 @@ describe('--format json', () => {
                 },
             ],
             summary: { files: 2, errors: 1, warnings: 1 },
+            decisions: expect.objectContaining({ categories: { open: [], reported: [], stated: 0, failing: 0 } }),
         });
         const text = await run('-r', dir, 'check');
-        expect(text.code).toBe(1);
+        expect(text.code).toBe(2);
         expect(text.out).toEqual([
             `a.dt:2:11 - warning L002: Term 'nte' ("備考") is not used by any field or parameter in context 'Sales'.`,
             "  hint: did you mean 'note'?",
+            'decisions: 0 open, 0 reported, 0 stated.',
+            'next: fix errors first.',
         ]);
     });
 
@@ -174,23 +178,27 @@ describe('--format json', () => {
         dirs.push(dir);
         const r = await run('-r', dir, 'check', '--format', 'json');
         expect(r.code).toBe(0);
-        expect(json(r)).toEqual(shopCheck);
+        expect(json(r)).toMatchObject({
+            ...shopCheck,
+            decisions: { categories: { open: [], reported: [], stated: 4, failing: 0 } },
+        });
+        expect(await run('-r', dir, 'check', '--json')).toEqual(r);
     });
 
     test('failures are an error message in the document, with the exit codes of text', async () => {
         const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-cli-'));
         dirs.push(dir);
         const missing = await run('-r', path.join(dir, 'missing'), 'check', '--format', 'json');
-        expect(missing.code).toBe(1);
+        expect(missing.code).toBe(3);
         expect(json(missing)).toEqual({ error: `Root directory not found: ${path.join(dir, 'missing')}` });
 
         const empty = await run('-r', dir, 'check', '--format', 'json');
-        expect(empty.code).toBe(1);
+        expect(empty.code).toBe(3);
         expect(json(empty)).toMatchObject({ diagnostics: [], summary: { files: 0 }, error: expect.stringContaining('No .dt or .dtes files found') });
 
         await writeFile(path.join(dir, 'domaintrail.json'), '{ "sources": 1 }');
         const config = await run('-r', dir, 'check', '--format', 'json');
-        expect(config.code).toBe(2);
+        expect(config.code).toBe(3);
         expect(Object.keys(json(config))).toEqual(['error']);
     });
 
@@ -209,11 +217,11 @@ describe('--format json', () => {
         });
 
         const invalid = await run('-r', await invalidWorkspace(), 'generate', 'ts', '--format', 'json');
-        expect(invalid.code).toBe(1);
+        expect(invalid.code).toBe(2);
         expect(json(invalid)).toMatchObject({ summary: { errors: 1 }, error: 'Generation skipped because the model has errors.' });
 
         const target = await run('-r', dir, 'generate', 'js', '--format', 'json');
-        expect(target.code).toBe(2);
+        expect(target.code).toBe(3);
         expect(json(target)).toEqual({ error: "Unknown target 'js'. Supported: ts" });
     });
 
@@ -303,30 +311,30 @@ describe('dt generate ts', () => {
         dirs.push(dir);
         await writeFile(path.join(dir, 'broken.dt'), 'context Sales { value Broken { x: Nope } }');
         const r = await run('-r', dir, 'generate', 'ts', '--out', 'gen');
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(2);
         expect(r.err.at(-1)).toBe('Generation skipped because the model has errors.');
         expect(await readdir(dir)).not.toContain('gen');
     });
 
     test('rejects unknown targets', async () => {
-        expect((await run('generate', 'rust')).code).toBe(2);
+        expect((await run('generate', 'rust')).code).toBe(3);
     });
 });
 
 describe('expected failures', () => {
-    test('a missing or non-directory root is one line on stderr with exit 1', async () => {
+    test('a missing or non-directory root is one line on stderr', async () => {
         const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-cli-'));
         dirs.push(dir);
         await writeFile(path.join(dir, 'file.txt'), '');
         for (const command of ['check', 'open']) {
             expect(await run('-r', path.join(dir, 'missing'), command)).toEqual({
-                code: 1,
+                code: command === 'check' ? 3 : 1,
                 out: [],
                 err: [`Root directory not found: ${path.join(dir, 'missing')}`],
             });
         }
         expect(await run('-r', path.join(dir, 'file.txt'), 'check')).toEqual({
-            code: 1,
+            code: 3,
             out: [],
             err: [`Root is not a directory: ${path.join(dir, 'file.txt')}`],
         });
@@ -339,7 +347,7 @@ describe('expected failures', () => {
         await chmod(dir, 0o000);
         try {
             const r = await run('-r', dir, 'check');
-            expect(r.code).toBe(1);
+            expect(r.code).toBe(3);
             expect(r.err).toEqual([expect.stringContaining('EACCES')]);
         } finally {
             await chmod(dir, 0o700);

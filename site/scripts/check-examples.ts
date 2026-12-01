@@ -14,8 +14,9 @@ for (const dir of dirs) {
     const root = join(EXAMPLES, dir);
     const check = dt(['-r', root, 'check']);
     const fmt = dt(['-r', root, 'fmt', '--check']);
-    const clean = check.code === 0 && / 0 warning\(s\)/.test(check.out) && fmt.code === 0;
-    console.log(`${clean ? 'ok  ' : 'FAIL'} examples/${dir}: ${check.out.trim().split('\n').at(-1)}`);
+    const summary = check.out.split('\n').find((line) => /^\d+ file\(s\) checked:/.test(line));
+    const clean = check.code === 0 && !!summary && / 0 warning\(s\)/.test(summary) && fmt.code === 0;
+    console.log(`${clean ? 'ok  ' : 'FAIL'} examples/${dir}: ${summary ?? 'check summary unavailable'}`);
     if (!clean) {
         failed++;
         console.log(check.out + fmt.out);

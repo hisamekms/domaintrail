@@ -25,7 +25,7 @@ export { createModelValidator, createSourceFormatter, createStickyEditor } from 
 
 // ---- the CLI ---------------------------------------------------------------------------------------------------
 export { consoleIO, runCli, type CliIO } from './cli/main.js';
-export { questionReport } from './cli/questions.js';
+export { decisions } from './cli/decisions.js';
 export { SessionError, TunnelError, type CliDeps, type SessionSettings, type StartedTunnel } from './cli/ports.js';
 export { fileTrustStore } from './cli/trust.js';
 

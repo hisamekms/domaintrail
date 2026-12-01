@@ -26,6 +26,7 @@ jobs:
 
       - run: bun install --frozen-lockfile
       - run: bun run build
+      - run: bun run bench:check
       - run: bun run typecheck
 
       # the shop's code imports its generated contracts, which the type-aware lint needs

@@ -356,17 +356,20 @@ describe('UC2: storming from the existing model of examples/shop', () => {
         const formatted = await readFile(file, 'utf8');
         expect(formatted).toContain('  command VoidInvoice "請求書を無効にする" {\n    handledBy Invoice\n    emits InvoiceVoided\n  }\n');
 
-        const checked = await run('-r', dir, 'check', '--format', 'json');
-        expect(checked.code).toBe(0);
-        expect(checked.err).toEqual([]);
-        expect(JSON.parse(checked.out.join('\n'))).toMatchObject({
-            diagnostics: [{ code: 'S036', severity: 'info', file: SHOP_STORMING }],
-            summary: { files: 8, errors: 0, warnings: 0, infos: 1 },
+        const checked = await run('-r', dir, 'check');
+        expect(checked).toEqual({
+            code: 0,
+            out: [
+                expect.stringMatching(/^stormings\/order-to-cash\.dtes:\d+:\d+ - info S036: /),
+                '8 file(s) checked: 0 error(s), 0 warning(s), 1 info(s).',
+                'decisions: 0 open, 0 reported, 4 stated.',
+            ],
+            err: [],
         });
         // a ref the model lacks is reported in the storming, never fixed in the model
         await writeFile(file, addRef(formatted, 'event', 'InvoiceVoided', 'Billing.InvoiceVoided'));
         const missing = await run('-r', dir, 'check');
-        expect(missing.code).toBe(1);
+        expect(missing.code).toBe(2);
         expect(missing.err[0]).toMatch(
             /^stormings\/order-to-cash\.dtes:\d+:5 - error S010: The event ref 'Billing\.InvoiceVoided' names nothing in the \.dt model\.$/,
         );

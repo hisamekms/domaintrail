@@ -1,0 +1,189 @@
+/// 顧客と注文を扱う。注文の確定と取消はここで決め、在庫・与信・出荷へは event で伝える。
+context Ordering "受注" {
+  id CustomerId "顧客ID": UUID
+  id OrderId "注文ID": UUID
+
+  enum Tier "顧客区分" { Standard "一般" Preferred "優良" Gold "ゴールド" }
+
+  enum CancelReason "取消理由" { CustomerRequest "顧客都合" OutOfStock "在庫不足" CreditRefused "与信不可" }
+
+  primitive CustomerName "顧客名": String {
+    invariant size "1文字以上100文字以下" { value.length >= 1 && value.length <= 100 }
+  }
+
+  primitive UnitPrice "単価": Int {
+    invariant range "1円以上1000万円以下" { value in 1..10000000 }
+  }
+
+  /// 明細の数量に添えて無償で渡す数。
+  primitive FreeQuantity "無償数": Int {
+    invariant range "0以上99以下" { value in 0..99 }
+  }
+
+  /// 有償の数量（quantity）と無償の数（freeQuantity）。請求するのは有償の分だけ、引き当てて出荷するのは両方。
+  value OrderLine "注文明細" {
+    sku: Sku
+    quantity: Quantity
+    unitPrice: UnitPrice
+    freeQuantity: FreeQuantity
+    invariant units "有償と無償で999個まで" { quantity + freeQuantity <= 999 }
+  }
+
+  aggregate Customer "顧客" {
+    id: CustomerId
+    name: CustomerName
+    tier: Tier
+
+    create command register(id: CustomerId, name: CustomerName, tier: Tier) "顧客を登録する"
+      changes id = id, name = name, tier = tier
+      emits CustomerRegistered
+
+    /// 区分を一つ上げる。一般は優良に、優良はゴールドになる。
+    command promote() "区分を上げる"
+      requires belowGold "ゴールドでない顧客" { tier != Tier.Gold } else AlreadyGold
+      changes tier = before.tier == Tier.Standard ? Tier.Preferred : Tier.Gold
+      emits CustomerPromoted
+  }
+
+  /// 確定して、まだ取り消されていない注文。在庫・与信・出荷が進めてよい注文。
+  function isOpen(o: PurchaseOrder): Bool {
+    match (o) { Draft => false, Placed => true, Shipped => false, Cancelled => false }
+  }
+
+  /// 顧客の購入依頼。下書きの明細は編集でき、確定後は最後の1件を除いて明細を取り消せる。
+  aggregate PurchaseOrder "注文" {
+    id: OrderId
+    references customer: CustomerId -> Customer
+    lines: OrderLine[0..*]
+
+    invariant distinctSkus "商品コードは明細ごとに一意" { lines.unique(l => l.sku) }
+    invariant fewLines "明細は20件まで" { lines.length <= 20 }
+
+    state Draft "下書き"
+
+    state Placed "確定済み" {
+      placedAt: Timestamp
+      total: Amount
+      invariant hasLines "明細が1件以上" { lines.length > 0 }
+    }
+
+    state Shipped "出荷済み" {
+      shippedAt: Timestamp
+    }
+
+    state Cancelled "取消済み" {
+      reason: CancelReason
+      cancelledAt: Timestamp
+    }
+
+    create command draft(id: OrderId, customer: CustomerId) "注文を作る"
+      -> Draft
+      changes id = id, customer = customer, lines = []
+
+    command addLine(line: OrderLine) "明細を追加する"
+      Draft -> Draft
+      requires newSku "同じ商品コードの明細がない" { lines.every(l => l.sku != line.sku) } else DuplicateSku
+      requires room "明細が20件未満" { lines.length < 20 } else TooManyLines
+      changes lines = [... before.lines, line]
+
+    command removeLine(sku: Sku) "明細を外す"
+      Draft -> Draft
+      requires present "その商品コードの明細がある" { lines.some(l => l.sku == sku) } else LineNotFound
+      changes lines = before.lines.filter(l => l.sku != sku)
+
+    /// 一般の顧客の注文は30万円まで。優良・ゴールドの顧客には上限がない。
+    command place(at: Timestamp, tier: Tier) "注文を確定する"
+      Draft -> Placed
+      requires hasLines "明細が1件以上" { lines.length > 0 } else EmptyOrder
+      requires withinOrderLimit "一般の顧客は30万円まで" {
+        tier != Tier.Standard || lines.sum(l => l.unitPrice * l.quantity) <= 300000
+      } else OrderLimitExceeded
+      changes placedAt = at, total = before.lines.sum(l => l.unitPrice * l.quantity)
+      emits OrderPlaced
+
+    command cancelLine(sku: Sku?) "確定した明細を取り消す"
+      Placed -> Placed
+      requires present "その商品コードの明細がある" {
+        sku != null && lines.some(l => l.sku == sku)
+      } else CancelLineNotFound
+      requires remaining "取消後に明細が残る" { lines.length > 1 } else LastLine
+      changes lines = before.lines.filter(l => sku == null || l.sku != sku), total = before.lines.filter(l => sku == null || l.sku != sku).sum(l => l.unitPrice * l.quantity)
+      emits OrderLineCancelled
+
+    /// 出荷指示が出荷されたら、注文は出荷済みになる。出荷済みの注文は取り消せない。
+    command markShipped(at: Timestamp) "出荷済みにする"
+      Placed -> Shipped
+      changes shippedAt = at
+      emits OrderShipped
+
+    command cancel(reason: CancelReason, at: Timestamp) "注文を取り消す"
+      Draft | Placed -> Cancelled
+      changes reason = reason, cancelledAt = at
+      emits OrderCancelled
+  }
+
+  event CustomerRegistered "顧客登録" {
+    customerId: CustomerId
+    tier: Tier
+  }
+
+  event CustomerPromoted "区分の昇格" {
+    customerId: CustomerId
+    /// 上がった後の区分。
+    tier: Tier
+  }
+
+  event OrderPlaced "注文確定" {
+    references orderId: OrderId -> PurchaseOrder from emitter
+    customer: CustomerId
+    lines: OrderLine[1..*]
+    total: Amount
+  }
+
+  event OrderLineCancelled "注文明細取消" {
+    references orderId: OrderId -> PurchaseOrder from emitter
+    sku: Sku
+  }
+
+  event OrderShipped "注文出荷" {
+    orderId: OrderId
+    shippedAt: Timestamp
+  }
+
+  event OrderCancelled "注文取消" {
+    references orderId: OrderId -> PurchaseOrder from emitter
+    reason: CancelReason
+    cancelledAt: Timestamp
+  }
+
+  error AlreadyGold "すでにゴールドの顧客"
+
+  error DuplicateSku "商品コードの重複" {
+    sku: Sku
+  }
+
+  error TooManyLines "明細が多すぎる"
+
+  error LineNotFound "明細がない" {
+    sku: Sku
+  }
+
+  error CancelLineNotFound "取り消す明細がない"
+
+  error LastLine "最後の明細は注文ごと取り消す"
+
+  error EmptyOrder "明細なし"
+
+  error OrderLimitExceeded "注文の上限を超える"
+
+  /// 在庫が足りず引当できなかった注文は、自動で取り消す。
+  policy CancelOrderOnAllocationFailure "引当できなかった注文を取り消す"
+    when Stock.AllocationFailed -> PurchaseOrder.cancel
+
+  /// 出荷指示が出荷された注文は、出荷済みにする。
+  policy MarkOrderShippedOnDispatch "出荷された注文を出荷済みにする"
+    when Dispatch.ShipmentDispatched -> PurchaseOrder.markShipped
+
+  /// 与信枠が足りなかった注文は、自動で取り消す。
+  policy CancelOrderOnCreditRefusal "与信できなかった注文を取り消す" when Billing.CreditRefused -> PurchaseOrder.cancel
+}

@@ -8,7 +8,14 @@ import { CstUtils, isLeafCstNode } from 'langium';
 import { evidenceKey, pathItems, topicFindings, type FindingGroup } from './question-items.js';
 import { CONFIG_FILE_FORMAT, resolveRuleFiles, type ResolvedConfig } from '../config/config.js';
 
-export class QuestionBaselineError extends Error {}
+export class QuestionBaselineError extends Error {
+    constructor(
+        message: string,
+        readonly exitCode: 2 | 3 = 3,
+    ) {
+        super(message);
+    }
+}
 
 export const isModelSource = ({ path }: SourceFile): boolean => path.endsWith('.dt');
 
@@ -41,20 +48,30 @@ async function rulesAt(root: string, commit: string, start: string, explicit?: s
     return resolveRuleFiles(file ? configs.get(file) : undefined, local ? configs.get(local) : undefined);
 }
 
-export async function questionBaseline(cfg: ResolvedConfig, ref: string, start: string, explicit?: string) {
+export async function resolveQuestionBase(cfg: ResolvedConfig, ref: string) {
     const git = createGitRevisions(cfg.root);
     if (!(await git.gitDirs())) throw new QuestionBaselineError(`--base requires a Git repository (workspace: ${cfg.root}).`);
-    const [sources, rules] = await git
-        .resolveCommit(ref)
-        .then(({ hash }) => Promise.all([git.sourcesAt(hash, cfg.sources), rulesAt(cfg.root, hash, start, explicit)]))
-        .catch((error: unknown) => {
-            if (error instanceof UnknownRevisionError) throw new QuestionBaselineError(`Unknown Git revision '${ref}'.`);
-            const message = error instanceof Error ? error.message : String(error);
-            throw new QuestionBaselineError(`Could not read the model at '${ref}': ${message}`);
-        });
+    const { hash } = await git.resolveCommit(ref).catch((error: unknown) => {
+        if (error instanceof UnknownRevisionError) throw new QuestionBaselineError(`Unknown Git revision '${ref}'.`);
+        const message = error instanceof Error ? error.message : String(error);
+        throw new QuestionBaselineError(`Could not resolve '${ref}': ${message}`);
+    });
+    return { git, hash, ref };
+}
+
+export async function questionBaseline(
+    cfg: ResolvedConfig,
+    { git, hash, ref }: Awaited<ReturnType<typeof resolveQuestionBase>>,
+    start: string,
+    explicit?: string,
+) {
+    const [sources, rules] = await Promise.all([git.sourcesAt(hash, cfg.sources), rulesAt(cfg.root, hash, start, explicit)]).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new QuestionBaselineError(`Could not read the model at '${ref}': ${message}`);
+    });
     const analysis = await analyzeDomain(sources.filter(isModelSource));
     if (!analysis.model || analysis.diagnostics.some(({ code }) => code === 'SYNTAX')) {
-        throw new QuestionBaselineError(`The model at '${ref}' has syntax errors and cannot be compared.`);
+        throw new QuestionBaselineError(`The model at '${ref}' has syntax errors and cannot be compared.`, 2);
     }
     return { ...analysis, model: analysis.model, rules };
 }

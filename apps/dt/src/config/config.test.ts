@@ -26,6 +26,7 @@ import {
     type ResolvedConfig,
     type ResolvedKnowledgeConfig,
     ruleLevel,
+    ruleOpenPolicy,
     withLanguage,
 } from './config.js';
 import { DOMAIN_LANGUAGE } from '@domaintrail/modeling';
@@ -475,7 +476,9 @@ describe('schema/domaintrail.schema.json', () => {
         const levels = ['off', 'questions', 'tests', 'verify'] as const;
         expect(schema.definitions.ruleLevel.enum).toEqual(levels);
         expect(schema.properties.rules.properties.default).toEqual({ allOf: [{ $ref: '#/definitions/ruleLevel' }], default: 'questions' });
-        expect(schema.properties.rules.properties.contexts.additionalProperties).toEqual({ $ref: '#/definitions/ruleLevel' });
+        const [levelSchema, contextSchema] = schema.properties.rules.properties.contexts.additionalProperties.oneOf;
+        expect(levelSchema).toEqual({ $ref: '#/definitions/ruleLevel' });
+        expect(contextSchema.properties.open).toEqual({ enum: ['report', 'fail'], default: 'report' });
         for (const level of levels) {
             expect(resolveConfig(JSON.stringify({ rules: { default: level, contexts: { Sales: level } } }), FILE).rules).toEqual({
                 default: level,
@@ -509,12 +512,25 @@ describe('rule levels', () => {
         expect(ruleLevel(config.rules, 'constructor')).toBe('questions');
     });
 
+    test('context objects keep the level and open policy independent through local overrides', () => {
+        const config = resolveConfigWithLocal(
+            { text: '{"rules":{"contexts":{"Sales":{"level":"tests","open":"report"},"Billing":{"level":"verify"},"Orders":"off"}}}', file: FILE },
+            { text: '{"rules":{"contexts":{"Sales":{"level":"tests","open":"fail"}}}}', file: path.join(ROOT, 'domaintrail.local.json') },
+        );
+        expect(ruleLevel(config.rules, 'Sales')).toBe('tests');
+        expect(ruleOpenPolicy(config.rules, 'Sales')).toBe('fail');
+        for (const context of ['Billing', 'Orders', 'Other', 'constructor']) expect(ruleOpenPolicy(config.rules, context)).toBe('report');
+    });
+
     test.each([
         ['null', "'rules' must be an object"],
         ['{"level":"off"}', "unknown key 'rules.level'"],
         ['{"default":"on"}', "'rules.default' must be one of off, questions, tests, verify"],
         ['{"contexts":[]}', "'rules.contexts' must be an object keyed by context name"],
         ['{"contexts":{"Sales":true}}', "'rules.contexts.Sales' must be one of off, questions, tests, verify"],
+        ['{"contexts":{"Sales":{"open":"fail"}}}', "'rules.contexts.Sales.level' must be one of off, questions, tests, verify"],
+        ['{"contexts":{"Sales":{"level":"tests","open":"yes"}}}', "'rules.contexts.Sales.open' must be one of report, fail"],
+        ['{"contexts":{"Sales":{"level":"tests","fail":true}}}', "unknown key 'rules.contexts.Sales.fail'"],
     ])('rejects malformed rules settings %s', (rules, error) => {
         expect(message(`{"rules":${rules}}`)).toBe(`${FILE}: ${error}`);
     });

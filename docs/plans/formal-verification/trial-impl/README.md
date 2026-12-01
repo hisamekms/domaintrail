@@ -4,7 +4,7 @@ The packet compares two supplied implementation contexts for the same order and 
 
 ## Model context
 
-The files in `model/` express the model that is provided with the second context. Run `dt -r model guide` for documentation, `dt -r model check --for-generation --no-knowledge` to check it, and `dt -r model generate ts` to regenerate its TypeScript. The generated runtime is local under `model/generated`; imports are relative, so the copied packet needs no repository alias or `domaintrail/testing` package import.
+The files in `model/` express the model that is provided with the second context. Run `dt -r model guide` for documentation, `dt -r model check --for-generation --no-knowledge` to check it, and `dt -r model generate ts` to regenerate its TypeScript. Static model errors exit 2, configuration and I/O failures exit 3, and open decisions use the default reporting policy. The generated runtime is local under `model/generated`; imports are relative, so the copied packet needs no repository alias or `domaintrail/testing` package import.
 
 The hand-written implementation under `reference-model/` adapts the generated code to the shared root app entry. The implementation-only handlers and verifications are private and never staged. This is the strongest expected result for that context: it probes the generated `requires` decision to determine whether credit is needed, rather than copying the threshold into the application layer.
 

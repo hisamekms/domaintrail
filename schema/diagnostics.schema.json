@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://domaintrail.dev/schema/diagnostics.schema.json",
-  "title": "DomainTrail diagnostics (dt check --format json, dt generate ts --format json)",
+  "title": "DomainTrail diagnostics (dt check --json, dt generate ts --format json)",
   "description": "One document on stdout. 'diagnostics' and 'summary' are present once the check has run; 'error' only when the command failed for another reason than the diagnostics themselves (missing root, invalid config, no .dt or .dtes file, generation refused). The exit code is the same as with --format text.",
   "type": "object",
   "additionalProperties": false,
@@ -36,6 +36,7 @@
         "infos": { "description": "Present when there are infos (they only inform; the exit code ignores them).", "type": "integer", "minimum": 0 }
       }
     },
+    "decisions": { "$ref": "decisions.schema.json#/definitions/report" },
     "written": {
       "description": "generate ts only: the output directories written, relative to the working directory.",
       "type": "array",
@@ -80,7 +81,7 @@
         "code": {
           "description": "Rule ID (see the Rules section of `dt guide`; S for .dtes files, J for domaintrail.journey.json), or SYNTAX for lexer / parser errors. Correlation uses M038 (reference uniqueness), M039 (event roles), and M040 (policy bindings, including info hints).",
           "type": "string",
-          "pattern": "^(SYNTAX|[MLSJ]\\d{3})$"
+          "pattern": "^(SYNTAX|[MLSJK]\\d{3})$"
         },
         "message": { "type": "string" },
         "hint": {

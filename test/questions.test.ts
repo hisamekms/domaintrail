@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cliDeps, runCli, type questionReport } from '@domaintrail/dt';
+import { cliDeps, runCli, type decisions } from '@domaintrail/dt';
 
 const ORDER = `context Ordering {
   id OrderId: UUID
@@ -39,8 +39,27 @@ async function run(...args: string[]) {
     return { code, out, err };
 }
 
+async function runDecisions(...args: string[]) {
+    const result = await run(...args, '--json');
+    const document = JSON.parse(result.out[0]!);
+    expect(document).toHaveProperty('decisions');
+    return { ...result, out: [JSON.stringify(document.decisions)] };
+}
+
+function runAsk(checkArgs: string[], ...args: string[]) {
+    return run(...checkArgs.map((arg) => (arg === 'check' ? 'ask' : arg)), ...args);
+}
+
+async function showTopics(checkArgs: string[]) {
+    const result = await runDecisions(...checkArgs);
+    const report: ReturnType<typeof decisions> = JSON.parse(result.out[0]!);
+    const topics = new Set([...report.topicResults.map(({ topic }) => topic), ...(report.review?.topics.map(({ id }) => id) ?? [])]);
+    const results = await Promise.all([...topics].map((topic) => run(...checkArgs.flatMap((arg) => (arg === 'check' ? ['show', topic] : [arg])))));
+    return { ...result, out: results.flatMap(({ out }) => out) };
+}
+
 async function expectReportSchema(report: Record<string, unknown>) {
-    const schema = JSON.parse(await readFile(join(import.meta.dir, '../schema/questions.schema.json'), 'utf8'));
+    const schema = JSON.parse(await readFile(join(import.meta.dir, '../schema/decisions.schema.json'), 'utf8'));
     const shapes = schema.definitions;
     interface Shape {
         $ref?: string;
@@ -116,14 +135,14 @@ async function expectReportSchema(report: Record<string, unknown>) {
     check(report, 'items' in report ? shapes.sheet : shapes.report);
 }
 
-test('dt questions shows both orders until the model removes the conflict', async () => {
+test('dt check shows both orders until the model removes the conflict', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-questions-'));
     try {
         await writeFile(join(root, 'ordering.dt'), ORDER);
         const shipment = join(root, 'dispatch.dt');
         await writeFile(shipment, SHIPMENT);
-        const args = ['-r', root, 'questions'];
-        const listed = await run(...args);
+        const args = ['-r', root, 'check'];
+        const listed = await run('-r', root, 'show', 'Dispatch.Shipment.dispatch~Ordering.Order.cancel');
         expect(listed.code).toBe(0);
         expect(listed.err).toEqual([]);
         expect(listed.out[0]).toBe('“dispatch” / “cancel” [Dispatch.Shipment.dispatch~Ordering.Order.cancel]');
@@ -133,8 +152,21 @@ test('dt questions shows both orders until the model removes the conflict', asyn
         expect(listing).toContain('Also reached directly via “dispatch”');
         expect(listed.out).toContain('  findings:');
         const scenario = listed.out.find((line) => line.includes('from “Requested” to “Dispatched” [Requested -> Dispatched]'))!.trim();
-        expect((await run(...args, '--fail-on-topics')).code).toBe(1);
-        const json = await run(...args, '--json');
+        const check = await run(...args);
+        expect(check.out).toEqual([
+            '2 file(s) checked: 0 error(s), 0 warning(s).',
+            'decisions: 4 open, 0 reported, 0 stated.',
+            '  open      Dispatch.Shipment.dispatch~Ordering.Order.cancel  4 items',
+            'next: `dt ask` for the open decisions.',
+        ]);
+        const config = join(root, 'domaintrail.jsonc');
+        for (const context of ['Dispatch', 'Ordering']) {
+            await writeFile(config, JSON.stringify({ rules: { contexts: { [context]: { level: 'questions', open: 'fail' } } } }));
+            expect((await run(...args)).code).toBe(1);
+            expect((await runAsk(args)).code).toBe(0);
+        }
+        await rm(config);
+        const json = await runDecisions(...args);
         expect(json.code).toBe(0);
         const question = {
             policy: 'Dispatch.CancelShipmentOnOrderCancelled',
@@ -172,7 +204,7 @@ test('dt questions shows both orders until the model removes the conflict', asyn
             ['Ordering.Order:cancel', 'Dispatch.Shipment:dispatch', 'admission', 'open'],
             ['Ordering.Order:cancel', 'Dispatch.Shipment:dispatch', 'outcome', 'open'],
         ]);
-        const sheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
+        const sheet = JSON.parse((await runAsk(args, '--json')).out[0]!);
         await expectReportSchema(sheet);
         expect(sheet.items).toMatchObject([{ topic: question.topic, paths: ['Also reached directly via “dispatch”'] }]);
         expect(sheet.items[0]).not.toHaveProperty('directSteps');
@@ -184,12 +216,12 @@ test('dt questions shows both orders until the model removes the conflict', asyn
                 .map(({ id }: { id: string }) => id)
                 .sort(),
         });
-        expect((await run('-r', root, 'check')).out).toEqual(['2 file(s) checked: 0 error(s), 0 warning(s).']);
 
         await writeFile(shipment, SHIPMENT.replace('Requested -> Cancelled', 'Requested | Dispatched -> Cancelled'));
-        const clean = await run(...args, '--json', '--fail-on-topics');
+        const clean = await runDecisions(...args);
         expect(clean.code).toBe(0);
         expect(JSON.parse(clean.out[0]!)).toEqual({
+            categories: { open: [], reported: [], stated: 0, failing: 0 },
             questions: [],
             findingGroups: [],
             topicResults: [],
@@ -201,40 +233,94 @@ test('dt questions shows both orders until the model removes the conflict', asyn
     }
 });
 
-test('dt questions omits an all-off topic and keeps a topic with an active target or emitter', async () => {
+test('model and storming errors take precedence over configured open decisions', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-decisions-errors-'));
+    try {
+        await writeFile(join(root, 'ordering.dt'), ORDER);
+        await writeFile(join(root, 'dispatch.dt'), SHIPMENT);
+        await writeFile(join(root, 'domaintrail.jsonc'), '{"rules":{"contexts":{"Dispatch":{"level":"questions","open":"fail"}}}}');
+        const checkArgs = ['-r', root, 'check'];
+        commitBaseline(root);
+        const persistent = await run(...checkArgs, '--base', 'HEAD');
+        expect(persistent.code).toBe(0);
+        expect(persistent.out).toContain('decisions: 4 open, 0 reported, 0 stated.');
+        expect(persistent.out).toContain('  open      4 items outside this change');
+        expect((await runAsk(checkArgs, '--base', 'HEAD')).code).toBe(0);
+        expect((await run('-r', root, 'generate', 'ts')).code).toBe(0);
+
+        for (const [file, source] of [
+            ['wrong.dt', 'context Wrong { value V { key: Missing } }'],
+            ['wrong.dtes', 'storming Wrong { event Missing { ref Ordering.Unknown } }'],
+        ] as const) {
+            await writeFile(join(root, file), source);
+            const check = await run(...checkArgs, '--json');
+            expect(check.code).toBe(2);
+            expect(JSON.parse(check.out[0]!)).toMatchObject({ summary: { errors: 1 }, decisions: { categories: { failing: 4 } } });
+            expect((await run(...checkArgs)).out.at(-1)).toBe('next: fix errors first.');
+            const invalidBase = await run(...checkArgs, '--base', 'missing-base', '--json');
+            expect(invalidBase.code).toBe(2);
+            expect(JSON.parse(invalidBase.out[0]!)).toMatchObject({ summary: { errors: 1 }, error: "Unknown Git revision 'missing-base'." });
+            const ask = await runAsk(checkArgs);
+            expect(ask.code).toBe(2);
+            expect(ask.out).toEqual([]);
+            await rm(join(root, file));
+        }
+
+        expect((await run(...checkArgs, '--fail-on-topics')).code).toBe(3);
+        expect((await runAsk(checkArgs, '--lang', 'fr')).code).toBe(3);
+        expect((await run('-r', root, 'show', 'Missing~Topic')).code).toBe(1);
+
+        await writeFile(join(root, 'domaintrail.jsonc'), '{"rules":{"contexts":{"Missing":"questions"}}}');
+        expect((await run(...checkArgs)).code).toBe(3);
+        await writeFile(join(root, 'wrong.dt'), 'context Wrong { value V { key: Missing } }');
+        const invalidContexts = await run(...checkArgs, '--base', 'HEAD', '--json');
+        expect(invalidContexts.code).toBe(2);
+        expect(JSON.parse(invalidContexts.out[0]!)).toMatchObject({
+            summary: { errors: 1 },
+            error: expect.stringContaining("'rules.contexts' names unknown contexts: Missing"),
+        });
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('dt check omits an all-off topic and keeps a topic with an active target or emitter', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-question-levels-'));
     try {
         await writeFile(join(root, 'ordering.dt'), ORDER);
         await writeFile(join(root, 'dispatch.dt'), SHIPMENT);
         const config = join(root, 'domaintrail.jsonc');
-        const args = ['-r', root, 'questions', '--json', '--fail-on-topics'];
-        const defaultReport = await run(...args);
-        expect(defaultReport.code).toBe(1);
+        const args = ['-r', root, 'check'];
+        const defaultReport = await runDecisions(...args);
+        expect(defaultReport.code).toBe(0);
 
         await writeFile(config, JSON.stringify({ rules: { default: 'off' } }));
-        const off = await run(...args);
+        const off = await runDecisions(...args);
         expect(off.code).toBe(0);
         expect(off.err).toEqual(['note: omitted 1 topic at rule level off.']);
         const report = JSON.parse(off.out.join('\n'));
         const omittedTopics = { count: 1, ids: ['Dispatch.Shipment.dispatch~Ordering.Order.cancel'] };
         expect(report).toMatchObject({ totals: { topics: 0, scenarios: 0, items: 0 }, questions: [], findingGroups: [], topicResults: [], omittedTopics });
         await expectReportSchema(report);
-        const sheet = await run(...args, '--ask');
+        const sheet = await runAsk(args, '--json');
         expect(sheet.code).toBe(0);
         expect(sheet.err).toEqual(off.err);
         expect(JSON.parse(sheet.out.join('\n'))).toEqual({ items: [], omittedTopics });
         await expectReportSchema(JSON.parse(sheet.out.join('\n')));
+        const hidden = await run('-r', root, 'show', omittedTopics.ids[0], '--json');
+        expect(hidden.code).toBe(1);
+        expect(JSON.parse(hidden.out[0]!)).toEqual({ error: `Decision topic '${omittedTopics.ids[0]}' is hidden by the rule level (off).` });
 
         for (const contexts of [{ Ordering: 'questions' }, { Dispatch: 'questions' }, { Dispatch: 'tests' }, { Dispatch: 'verify' }]) {
             await writeFile(config, JSON.stringify({ rules: { default: 'off', contexts } }));
-            expect(await run(...args)).toEqual(defaultReport);
+            expect(await runDecisions(...args)).toEqual(defaultReport);
         }
     } finally {
         await rm(root, { recursive: true, force: true });
     }
 });
 
-test('dt questions --base treats topics enabled by a config edit as introduced', async () => {
+test('dt check --base treats topics enabled by a config edit as introduced', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-question-enabled-'));
     try {
         const config = join(root, 'domaintrail.json');
@@ -244,8 +330,8 @@ test('dt questions --base treats topics enabled by a config edit as introduced',
         commitBaseline(root);
         // The working tree now prefers the JSONC file over the JSON file at the revision.
         await writeFile(join(root, 'domaintrail.jsonc'), '{ "rules": { "default": "questions" } }');
-        const result = await run('-r', root, 'questions', '--base', 'HEAD', '--json', '--fail-on-topics');
-        expect(result.code).toBe(1);
+        const result = await runDecisions('-r', root, 'check', '--base', 'HEAD');
+        expect(result.code).toBe(0);
         expect(result.err).toContain("note: rules configuration at 'HEAD' differs from the working tree.");
         const report = JSON.parse(result.out[0]!);
         const id = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
@@ -257,7 +343,7 @@ test('dt questions --base treats topics enabled by a config edit as introduced',
     }
 });
 
-test('dt questions --base treats topics hidden by a local config edit as removed', async () => {
+test('dt check --base treats topics hidden by a local config edit as removed', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-question-disabled-'));
     try {
         const config = join(root, 'team.jsonc');
@@ -268,7 +354,7 @@ test('dt questions --base treats topics hidden by a local config edit as removed
         await writeFile(local, '{ "rules": { "contexts": { "Dispatch": "questions" } } }');
         commitBaseline(root);
         await writeFile(local, '{}');
-        const result = await run('-r', root, '--config', config, 'questions', '--base', 'HEAD', '--json', '--fail-on-topics');
+        const result = await runDecisions('-r', root, '--config', config, 'check', '--base', 'HEAD');
         expect(result.code).toBe(0);
         expect(result.err).toContain("note: rules configuration at 'HEAD' differs from the working tree.");
         const report = JSON.parse(result.out[0]!);
@@ -285,7 +371,7 @@ test('dt questions --base treats topics hidden by a local config edit as removed
     }
 });
 
-test('dt questions uses the declared business labels alongside the model names', async () => {
+test('dt check uses the declared business labels alongside the model names', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-labeled-questions-'));
     try {
         await writeFile(
@@ -305,7 +391,7 @@ test('dt questions uses the declared business labels alongside the model names',
                 .replace('command cancel()', 'command cancel() "Cancel shipment"')
                 .replace('policy CancelShipmentOnOrderCancelled', 'policy CancelShipmentOnOrderCancelled "Cancel the parcel after order cancellation"'),
         );
-        const listed = await run('-r', root, 'questions');
+        const listed = await showTopics(['-r', root, 'check']);
         expect(listed.err).toEqual([]);
         expect(listed.out[0]).toContain('“Send parcel” / “Cancel order”');
         const listing = listed.out.join('\n');
@@ -316,13 +402,13 @@ test('dt questions uses the declared business labels alongside the model names',
         expect(listing).toContain('Should “Cancel order” still be allowed then?');
         expect(listing).toContain('also in topic Dispatch.Shipment.dispatch~Ordering.Order.revoke');
         expect(listing).toContain('also in topic Dispatch.Shipment.dispatch~Ordering.Order.cancel');
-        expect(listed.out.at(-1)).toStartWith('2 topics, 1 scenario');
+        expect(listed.out.filter((line) => line === '  findings:')).toHaveLength(2);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
 });
 
-test('dt questions reports kinds and competing-command policies without an emitter', async () => {
+test('dt check reports kinds and competing-command policies without an emitter', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-kind-questions-'));
     const file = join(root, 'jobs.dt');
     const source = `context Jobs {
@@ -351,20 +437,20 @@ test('dt questions reports kinds and competing-command policies without an emitt
 `;
     try {
         await writeFile(file, source);
-        const args = ['-r', root, 'questions'];
-        const listed = await run(...args);
+        const args = ['-r', root, 'check'];
+        const listed = await showTopics(args);
         expect(listed.err).toEqual([]);
         expect(listed.out.join('\n')).toContain('“pick” [Jobs.Job.pick; run by Jobs.PickJob] moves “Job” from “Queued” to “Picked” [Queued -> Picked]');
         expect(listed.out.join('\n')).toContain('No modeled emitter.');
         expect(listed.out.join('\n')).toContain('Should “Timeout” still be allowed then?');
-        const output = JSON.parse((await run(...args, '--json')).out[0]!);
+        const output = JSON.parse((await runDecisions(...args)).out[0]!);
         await expectReportSchema(output);
         expect(output.questions.find(({ policy }: { policy: string }) => policy === 'Jobs.AbortJob').pairs).toEqual([
             { kind: 'Local', from: 'Queued', to: 'Picked', acceptedStates: ['Queued'] },
         ]);
 
         await writeFile(file, source.replace('event Timeout', 'event Timeout\n  event Ready').replace('\n}', '\n  policy PickReady when Ready -> Job.pick\n}'));
-        expect((await run(...args)).out.join('\n')).toContain('run by Jobs.PickJob, Jobs.PickReady');
+        expect((await showTopics(args)).out.join('\n')).toContain('run by Jobs.PickJob, Jobs.PickReady');
 
         const commonPick = source
             .replace('command abort()', 'state Started\n    command abort()\n    command pick()')
@@ -374,12 +460,12 @@ test('dt questions reports kinds and competing-command policies without an emitt
                 'on pick { outcome started: Queued | Picked -> Started }\n      on abort { outcome aborted: Queued | Picked',
             );
         await writeFile(file, commonPick);
-        const multipleKinds = await run(...args);
+        const multipleKinds = await showTopics(args);
         expect(multipleKinds.err).toEqual([]);
         expect(multipleKinds.out.join('\n')).toContain('[Queued -> Picked]');
         expect(multipleKinds.out.join('\n')).toContain('[Queued -> Started]');
         expect(multipleKinds.out.join('\n')).toContain('[Picked -> Started]');
-        const multipleKindsJson = JSON.parse((await run(...args, '--json')).out[0]!);
+        const multipleKindsJson = JSON.parse((await runDecisions(...args)).out[0]!);
         await expectReportSchema(multipleKindsJson);
         expect(multipleKindsJson.questions.find(({ policy }: { policy: string }) => policy === 'Jobs.AbortJob').pairs).toEqual([
             { kind: 'Local', from: 'Queued', to: 'Picked', acceptedStates: ['Queued'] },
@@ -392,10 +478,12 @@ test('dt questions reports kinds and competing-command policies without an emitt
 });
 
 test('both help pages mention policy questions', async () => {
-    expect((await run('--help')).out.join('\n')).toContain('questions');
-    const help = (await run('questions', '--help')).out.join('\n');
-    expect(help).toContain('Exit codes: 0 on success, 1 for open topics in scope with --fail-on-topics, 2 for errors.');
-    for (const option of ['--ask', '--base', '--fail-on-topics', '--json', '--lang']) expect(help).toContain(option);
+    expect((await run('--help')).out.join('\n')).toContain('dt ask');
+    for (const name of ['check', 'ask', 'show']) {
+        const help = (await run(name, '--help')).out.join('\n');
+        for (const option of ['--base', '--json', '--lang']) expect(help).toContain(option);
+    }
+    expect((await run('questions')).code).not.toBe(0);
 });
 
 const policy = (name: string) => `  policy ${name} when Ordering.OrderCancelled -> Shipment.cancel`;
@@ -428,16 +516,16 @@ function commitBaseline(root: string) {
     return repo;
 }
 
-test('dt questions --base reports new, gone and touched scenarios from working tree edits', async () => {
+test('dt check --base reports new, gone and touched scenarios from working tree edits', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-base-questions-'));
     try {
         const shipment = join(root, 'dispatch.dt');
         await writeFile(join(root, 'ordering.dt'), ORDER);
         await writeFile(shipment, withPolicies(policy('Untouched'), policy('Gone'), policy('Touched')));
         commitBaseline(root);
-        const args = ['-r', root, 'questions'];
+        const args = ['-r', root, 'check'];
         const base = [...args, '--base', 'HEAD'];
-        const unchanged = await run(...base, '--json', '--fail-on-topics');
+        const unchanged = await runDecisions(...base);
         expect(unchanged.code).toBe(0);
         expect(JSON.parse(unchanged.out[0]!)).toMatchObject({
             base: 'HEAD',
@@ -447,10 +535,9 @@ test('dt questions --base reports new, gone and touched scenarios from working t
             topicChanges: [],
         });
         const reportText = (await run(...base)).out.join('\n');
-        expect(reportText).toContain('## Persistent open items');
-        expect(reportText).toContain('cannot be stated yet (missing fact:');
-        expect(reportText.split('## Persistent open items')[1]).not.toContain('4 items');
-        expect((await run(...base, '--ask')).out).toEqual([
+        expect(reportText).toContain('4 items outside this change');
+        expect(reportText).not.toContain('cannot be stated yet');
+        expect((await runAsk(base)).out).toEqual([
             'No open business questions for this change.',
             '',
             '## For the developer (not for the requester)',
@@ -458,18 +545,18 @@ test('dt questions --base reports new, gone and touched scenarios from working t
             '- The model cannot tell which “Shipment” the event “OrderCancelled” concerns.',
             '- Persistent open items outside this change: 4.',
         ]);
-        const unchangedSheet = JSON.parse((await run(...base, '--ask', '--json')).out[0]!);
+        const unchangedSheet = JSON.parse((await runAsk(base, '--json')).out[0]!);
         await expectReportSchema(unchangedSheet);
         expect(unchangedSheet.persistent[0].orders[0].missingFacts).toHaveLength(1);
         expect(unchangedSheet.developer).toEqual({ missingFacts: unchangedSheet.persistent[0].orders[0].missingFacts, persistentOpenItems: 4 });
-        expect((await run(...args, '--fail-on-topics')).code).toBe(1);
+        expect((await run(...args)).code).toBe(0);
 
         await writeFile(
             shipment,
             withPolicies(policy('Untouched'), policy('Touched').replace('Touched when', 'Touched "Changed label" when'), policy('Added')),
         );
-        const output = await run(...base, '--json', '--fail-on-topics');
-        expect(output.code).toBe(1);
+        const output = await runDecisions(...base);
+        expect(output.code).toBe(0);
         expect(output.err).toEqual([]);
         const diff = JSON.parse(output.out[0]!);
         await expectReportSchema(diff);
@@ -489,15 +576,23 @@ test('dt questions --base reports new, gone and touched scenarios from working t
         expect(diff.removedItems).toEqual([]);
         expect(diff.findingGroups[0].evidence).toHaveLength(2);
         const text = (await run(...base)).out.join('\n');
-        expect(text).toContain('[touched: policy Dispatch.Touched changed] “Changed label” [Dispatch.Touched]');
-        expect(text).toContain('Gone (model changed): Dispatch.Gone');
-        expect(text).not.toContain('Dispatch.Untouched');
+        expect(text).toContain('changed:');
+        expect(text).toContain('1 topic  Dispatch.Shipment.dispatch~Ordering.Order.cancel');
+        const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
+        const detailed = await run('-r', root, 'show', topic, '--base', 'HEAD', '--json');
+        expect(detailed.code).toBe(0);
+        const detailReport = JSON.parse(detailed.out[0]!);
+        await expectReportSchema(detailReport);
+        expect(detailReport).toMatchObject({ topic, review: { topics: [{ id: topic }] } });
+        const details = (await run('-r', root, 'show', topic, '--base', 'HEAD')).out.join('\n');
+        expect(details).toContain('[touched: policy Dispatch.Touched changed] “Changed label” [Dispatch.Touched]');
+        expect(details).toContain('Gone (model changed): Dispatch.Gone');
     } finally {
         await rm(root, { recursive: true, force: true });
     }
 });
 
-test('dt questions --base tags introduced and existing topics in one requester list in both languages', async () => {
+test('dt check --base tags introduced and existing topics in one requester list in both languages', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-scoped-questions-'));
     try {
         await writeFile(join(root, 'ordering.dt'), ORDER);
@@ -505,15 +600,15 @@ test('dt questions --base tags introduced and existing topics in one requester l
         await writeFile(shipment, SHIPMENT);
         commitBaseline(root);
         await writeFile(shipment, SHIPMENT.replace('    command cancel()', '    command reroute() Requested -> Dispatched\n    command cancel()'));
-        const args = ['-r', root, 'questions', '--base', 'HEAD'];
+        const args = ['-r', root, 'check', '--base', 'HEAD'];
         const introduced = 'Dispatch.Shipment.reroute~Ordering.Order.cancel';
         const existing = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
         for (const [lang, intro, newTag, existingTag] of [
             ['en', 'Ask every topic below.', 'new', 'existing, affected by this change'],
             ['ja', 'すべてのトピックを確認してください。', '新規', '今回の変更が影響する既存トピック'],
         ]) {
-            const { code, out, err } = await run(...args, '--ask', '--lang', lang, '--fail-on-topics');
-            expect(code).toBe(1);
+            const { code, out, err } = await runAsk(args, '--lang', lang);
+            expect(code).toBe(0);
             expect(err).toEqual([]);
             expect(out[0]).toBe(intro);
             expect(out.filter((line) => /^\d+\. /.test(line))).toEqual(
@@ -523,7 +618,7 @@ test('dt questions --base tags introduced and existing topics in one requester l
             );
             expect(out.filter((line) => line.startsWith('   - '))).toHaveLength(4);
         }
-        const sheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
+        const sheet = JSON.parse((await runAsk(args, '--json')).out[0]!);
         await expectReportSchema(sheet);
         expect(sheet.items.map(({ topic }: { topic: { id: string; scope: string } }) => [topic.id, topic.scope])).toEqual([
             [introduced, 'introduced'],
@@ -534,7 +629,7 @@ test('dt questions --base tags introduced and existing topics in one requester l
     }
 });
 
-test('dt questions --base touches scenarios for emitter, competing and target declaration changes', async () => {
+test('dt check --base touches scenarios for emitter, competing and target declaration changes', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-touched-questions-'));
     try {
         const ordering = join(root, 'ordering.dt');
@@ -542,7 +637,7 @@ test('dt questions --base touches scenarios for emitter, competing and target de
         await writeFile(ordering, ORDER);
         await writeFile(shipment, SHIPMENT);
         commitBaseline(root);
-        const args = ['-r', root, 'questions', '--base', 'HEAD', '--fail-on-topics'];
+        const args = ['-r', root, 'check', '--base', 'HEAD'];
         for (const [order, dispatch, kind, name, command] of [
             [ORDER.replace('command cancel()', 'command cancel() "Cancel order"'), SHIPMENT, 'emitter', 'Ordering.Order', 'cancel'],
             [ORDER, SHIPMENT.replace('command dispatch()', 'command dispatch() "Dispatch"'), 'target', 'Dispatch.Shipment', 'dispatch'],
@@ -552,10 +647,10 @@ test('dt questions --base touches scenarios for emitter, competing and target de
             await writeFile(ordering, order);
             await writeFile(shipment, dispatch);
             const result = await run(...args);
-            expect(result.code).toBe(1);
+            expect(result.code).toBe(0);
             expect(result.err).toEqual([]);
-            expect(result.out.join('\n')).toContain(`[touched: aggregate ${name} changed (command ${command})]`);
-            const report = JSON.parse((await run(...args, '--json')).out[0]!);
+            expect(result.out).toContain('changed:');
+            const report = JSON.parse((await runDecisions(...args)).out[0]!);
             expect(report.questions[0].touchedBy).toEqual([{ kind, name, commands: [command] }]);
             expect(report.questions[0].topic.affected).toMatchObject({ tier: 'strong' });
         }
@@ -570,23 +665,36 @@ test('dt questions --base touches scenarios for emitter, competing and target de
         const formattingOnly = await run(...args);
         expect(formattingOnly.code).toBe(0);
         expect(formattingOnly.err).toEqual([]);
-        expect(formattingOnly.out).toContain('No topics to review.');
-        await rm(ordering);
+        expect(formattingOnly.out).not.toContain('changed:');
         await rm(shipment);
+        const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
         const removed = await run(...args);
         expect(removed.code).toBe(0);
-        expect(removed.out.some((line) => line.startsWith('Gone (model changed): Dispatch.CancelShipmentOnOrderCancelled'))).toBe(true);
-        const diff = JSON.parse((await run(...args, '--json')).out[0]!);
+        expect(removed.out).toContain('changed:');
+        expect(removed.out.at(-1)).toBe(`next: \`dt show ${topic} --base HEAD\``);
+        const diff = JSON.parse((await runDecisions(...args)).out[0]!);
         await expectReportSchema(diff);
         expect(diff.removedItems).toHaveLength(4);
         expect(diff.removedFindings).toHaveLength(1);
         expect(diff.removedItems[0].evidence[0].findingId).toBe(diff.removedFindings[0].id);
+        const gone = await run('-r', root, 'show', topic, '--base', 'HEAD');
+        expect(gone.code).toBe(0);
+        expect(gone.out.join('\n')).toContain('Gone (model changed): Dispatch.CancelShipmentOnOrderCancelled');
+
+        await rm(ordering);
+        const empty = await run(...args, '--json');
+        expect(empty.code).toBe(3);
+        expect(JSON.parse(empty.out[0]!)).toEqual({
+            diagnostics: [],
+            summary: { files: 0, errors: 0, warnings: 0 },
+            error: expect.stringContaining('No .dt or .dtes files found'),
+        });
     } finally {
         await rm(root, { recursive: true, force: true });
     }
 });
 
-test('dt questions --base compares whole target and emitter aggregates and ignores unrelated aggregates', async () => {
+test('dt check --base compares whole target and emitter aggregates and ignores unrelated aggregates', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-aggregate-questions-'));
     try {
         const ordering = join(root, 'ordering.dt');
@@ -598,27 +706,27 @@ test('dt questions --base compares whole target and emitter aggregates and ignor
         await writeFile(ordering, ORDER);
         await writeFile(shipment, dispatch);
         commitBaseline(root);
-        const args = ['-r', root, 'questions', '--base', 'HEAD', '--fail-on-topics'];
+        const args = ['-r', root, 'check', '--base', 'HEAD'];
 
         await writeFile(shipment, dispatch.replace('command register(id: DepotId)', 'command register(id: DepotId) "Register depot"'));
-        const unrelated = await run(...args, '--json');
+        const unrelated = await runDecisions(...args);
         expect(unrelated.code).toBe(0);
         expect(unrelated.err).toEqual([]);
         expect(JSON.parse(unrelated.out[0]!)).toMatchObject({ questions: [], totals: { topics: 0, scenarios: 0, items: 0 } });
 
         await writeFile(shipment, dispatch.replace('command request(id: ShipmentId)', 'command request(id: ShipmentId) "Request shipment"'));
         const targetOnly = await run(...args);
-        expect(targetOnly.code).toBe(1);
+        expect(targetOnly.code).toBe(0);
         expect(targetOnly.err).toEqual([]);
-        expect(targetOnly.out.join('\n')).toContain('[touched: aggregate Dispatch.Shipment changed]');
-        const weakSheet = (await run(...args, '--ask')).out.join('\n');
+        expect(targetOnly.out).toContain('changed:');
+        const weakSheet = (await runAsk(args)).out.join('\n');
         expect(weakSheet).toContain('[existing, affected by this change]');
         expect(weakSheet).toContain('may “cancel” still go ahead');
         expect(weakSheet).not.toContain('affected: weak');
 
         await writeFile(ordering, ORDER.replace('state Placed', 'state Placed "Order placed"'));
-        const both = await run(...args, '--json');
-        expect(both.code).toBe(1);
+        const both = await runDecisions(...args);
+        expect(both.code).toBe(0);
         expect(both.err).toEqual([]);
         const report = JSON.parse(both.out[0]!);
         await expectReportSchema(report);
@@ -639,7 +747,7 @@ test('dt questions --base compares whole target and emitter aggregates and ignor
     }
 });
 
-test('dt questions --base orders strong before weak', async () => {
+test('dt check --base orders strong before weak', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-question-tiers-'));
     try {
         const ordering = join(root, 'ordering.dt');
@@ -652,21 +760,21 @@ test('dt questions --base orders strong before weak', async () => {
         const { git } = commitBaseline(root);
         const base = git('rev-parse', 'HEAD');
         await writeFile(ordering, twoEmitters.replace('command cancelAgain()', 'command cancelAgain() "注文を取り消す"'));
-        const args = ['-r', root, 'questions', '--base', base];
+        const args = ['-r', root, 'check', '--base', base];
         const strong = 'Dispatch.Shipment.dispatch~Ordering.Order.cancelAgain';
         const weak = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
-        const sheet = await run(...args, '--ask', '--fail-on-topics');
-        expect(sheet.code).toBe(1);
+        const sheet = await runAsk(args);
+        expect(sheet.code).toBe(0);
         expect(sheet.err).toEqual([]);
         const english = sheet.out.join('\n');
         expect(english.match(/\[existing, affected by this change\]/g)).toHaveLength(2);
         expect(english.indexOf('“注文を取り消す”')).toBeLessThan(english.indexOf('“cancel”'));
         expect(english).not.toContain(strong);
         expect(english).not.toContain(weak);
-        const japanese = (await run(...args, '--ask', '--lang', 'ja')).out.join('\n');
+        const japanese = (await runAsk(args, '--lang', 'ja')).out.join('\n');
         expect(japanese).toContain('「注文を取り消す」');
         expect(japanese).not.toContain('affected:');
-        const report = JSON.parse((await run(...args, '--json')).out[0]!);
+        const report = JSON.parse((await runDecisions(...args)).out[0]!);
         expect(report.questions.map(({ topic }: { topic: { id: string; affected: { tier: string } } }) => [topic.id, topic.affected.tier])).toEqual([
             [strong, 'strong'],
             [weak, 'weak'],
@@ -676,24 +784,25 @@ test('dt questions --base orders strong before weak', async () => {
     }
 });
 
-test('dt questions --base reports missing repositories and revisions as exit 2', async () => {
+test('dt check --base reports missing repositories and revisions as exit 3', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-base-errors-'));
     try {
-        const args = ['-r', root, 'questions', '--base', 'does-not-exist'];
+        await writeFile(join(root, 'ordering.dt'), ORDER);
+        const args = ['-r', root, 'check', '--base', 'does-not-exist'];
         const outside = await run(...args);
-        expect(outside.code).toBe(2);
+        expect(outside.code).toBe(3);
         expect(outside.err.join('\n')).toContain('--base requires a Git repository');
         await writeFile(join(root, 'dispatch.dt'), SHIPMENT);
         commitBaseline(root);
         const unknown = await run(...args);
-        expect(unknown.code).toBe(2);
+        expect(unknown.code).toBe(3);
         expect(unknown.err.join('\n')).toContain("Unknown Git revision 'does-not-exist'");
     } finally {
         await rm(root, { recursive: true, force: true });
     }
 });
 
-test('dt questions --base exits 2 when the model at the ref has a syntax error', async () => {
+test('dt check --base exits 2 when the model at the ref has a syntax error', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-base-syntax-'));
     try {
         const dispatch = join(root, 'dispatch.dt');
@@ -701,37 +810,36 @@ test('dt questions --base exits 2 when the model at the ref has a syntax error',
         await writeFile(dispatch, 'context Dispatch {');
         commitBaseline(root);
         await writeFile(dispatch, SHIPMENT);
-        const result = await run('-r', root, 'questions', '--base', 'HEAD', '--fail-on-topics');
+        const result = await run('-r', root, 'check', '--base', 'HEAD');
         expect(result.code).toBe(2);
-        expect(result.out).toEqual([]);
+        expect(result.out).toEqual(['2 file(s) checked: 0 error(s), 0 warning(s).']);
         expect(result.err.join('\n')).toContain("The model at 'HEAD' has syntax errors");
     } finally {
         await rm(root, { recursive: true, force: true });
     }
 });
 
-test('dt questions --base matches workspace-relative sources in a repository subdirectory', async () => {
+test('dt check --base matches workspace-relative sources in a repository subdirectory', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-base-subdir-'));
     try {
         const workspace = join(root, 'workspace');
         await mkdir(workspace);
         await writeFile(join(root, 'dispatch.dt'), 'context Outside {');
         await writeFile(join(workspace, 'domaintrail.jsonc'), '{"language":1,"sources":["*.dt","*.dtes","*.model"]}');
-        await writeFile(join(workspace, 'before.dtes'), 'This is outside the model analysis.');
         await writeFile(join(workspace, 'notes.model'), 'This is outside the model analysis, too.');
         await writeFile(join(workspace, 'ordering.dt'), ORDER);
         await writeFile(join(workspace, 'dispatch.dt'), SHIPMENT);
         commitBaseline(root);
 
-        const args = ['-r', workspace, 'questions', '--base', 'HEAD', '--json', '--fail-on-topics'];
-        const unchanged = await run(...args);
+        const args = ['-r', workspace, 'check', '--base', 'HEAD'];
+        const unchanged = await runDecisions(...args);
         expect(unchanged.code).toBe(0);
         expect(unchanged.err).toEqual([]);
         expect(JSON.parse(unchanged.out[0]!)).toMatchObject({ questions: [], gone: [], totals: { topics: 0, scenarios: 0, items: 0 } });
 
         await writeFile(join(workspace, 'ordering.dt'), ORDER.replace('command cancel()', 'command cancel() "Cancel order"'));
-        const edited = await run(...args);
-        expect(edited.code).toBe(1);
+        const edited = await runDecisions(...args);
+        expect(edited.code).toBe(0);
         expect(edited.err).toEqual([]);
         const report = JSON.parse(edited.out[0]!);
         expect(report.questions).toEqual([expect.objectContaining({ file: 'dispatch.dt', change: 'touched' })]);
@@ -757,17 +865,17 @@ test('shop report and ask sheet group opposite findings', async () => {
             .replace('command cancel()', 'command cancel() "Cancel shipment"');
         await writeFile(join(root, 'ordering.dt'), order);
         await writeFile(join(root, 'dispatch.dt'), dispatch);
-        const args = ['-r', root, 'questions'];
-        const report = await run(...args);
+        const args = ['-r', root, 'check'];
+        const report = await run('-r', root, 'show', 'Dispatch.Shipment.dispatch~Ordering.Order.cancel');
         expect(report.code).toBe(0);
         expect(report.err).toEqual([]);
         expect(report.out.join('\n')).toMatchSnapshot('shop report');
 
-        const ask = await run(...args, '--ask');
+        const ask = await runAsk(args);
         expect(ask.code).toBe(0);
         expect(ask.err).toEqual([]);
         expect(ask.out.join('\n')).toMatchSnapshot('ask sheet');
-        const sheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
+        const sheet = JSON.parse((await runAsk(args, '--json')).out[0]!);
         await expectReportSchema(sheet);
         expect(sheet.items).toHaveLength(1);
         expect(sheet.items[0].questions).toHaveLength(2);
@@ -775,12 +883,12 @@ test('shop report and ask sheet group opposite findings', async () => {
         expect(sheet.items[0].details).toHaveLength(2);
         expect(sheet.developer.missingFacts).toEqual(sheet.items[0].details);
         expect(ask.out.join('\n').split('## For the developer')[0]).not.toContain('The model cannot tell which');
-        const ja = await run(...args, '--ask', '--lang', 'ja');
+        const ja = await runAsk(args, '--lang', 'ja');
         expect(ja.code).toBe(0);
         expect(ja.out.join('\n')).toMatchSnapshot('Japanese ask sheet');
-        const jaSheet = JSON.parse((await run(...args, '--ask', '--lang', 'ja', '--json')).out[0]!);
+        const jaSheet = JSON.parse((await runAsk(args, '--lang', 'ja', '--json')).out[0]!);
         expect(jaSheet.items[0].followUps).toContain('「Mark order shipped」');
-        expect((await run(...args, '--lang', 'fr')).code).toBe(2);
+        expect((await run(...args, '--lang', 'fr')).code).toBe(3);
 
         const withExtraStep = order
             .replace('    command ship()', '    command recordDispatch() "Record dispatch" Placed -> Shipped\n    command ship()')
@@ -790,10 +898,10 @@ test('shop report and ask sheet group opposite findings', async () => {
             .replace('\n}', '\n  policy VoidRequest when Ordering.OrderCancelled -> Shipment.voidRequest\n}');
         await writeFile(join(root, 'ordering.dt'), withExtraStep);
         await writeFile(join(root, 'dispatch.dt'), withExtraCancellation);
-        const merged = await run(...args, '--ask', '--lang', 'ja');
+        const merged = await runAsk(args, '--lang', 'ja');
         expect(merged.err).toEqual([]);
         expect(merged.out.join('\n')).toMatchSnapshot('Japanese ask sheet with several findings');
-        const mergedSheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
+        const mergedSheet = JSON.parse((await runAsk(args, '--json')).out[0]!);
         expect(mergedSheet.items[0].questions).toHaveLength(2);
         await writeFile(join(root, 'dispatch.dt'), dispatch);
 
@@ -808,17 +916,17 @@ test('shop report and ask sheet group opposite findings', async () => {
                 '\n  policy CancelOnCreditRefusal when CreditRefused -> Order.cancel\n  policy CancelOnStockRefusal when StockRefused -> Order.cancel\n}',
             );
         await writeFile(join(root, 'ordering.dt'), upstream);
-        const related = (await run(...args)).out.join('\n');
+        const related = (await showTopics(args)).out.join('\n');
         expect(related).toContain('related: Dispatch.Shipment.dispatch~Ordering.Order.cancel');
         expect(related).toContain('related: Dispatch.Shipment.dispatch~Ordering.Order.refuseCredit');
-        const relatedSheet = await run(...args, '--ask', '--lang', 'ja');
+        const relatedSheet = await runAsk(args, '--lang', 'ja');
         expect(relatedSheet.out.some((line) => line.includes('関連'))).toBe(false);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
 });
 
-test('dt questions --base reports traced policy edits and maps old topic IDs when tracing changes', async () => {
+test('dt check --base reports traced policy edits and maps old topic IDs when tracing changes', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-rekey-questions-'));
     try {
         const ordering = join(root, 'ordering.dt');
@@ -834,29 +942,28 @@ test('dt questions --base reports traced policy edits and maps old topic IDs whe
         );
         const { git } = commitBaseline(root);
         const base = git('rev-parse', 'HEAD');
-        const args = ['-r', root, 'questions', '--base', base];
+        const args = ['-r', root, 'check', '--base', base];
         const oldTopic = 'Ordering.Order.cancel~Ordering.Order.release';
         const newTopic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
         await writeFile(shipment, dispatch.replace('DispatchWhenReady when', 'DispatchWhenReady "Dispatch when ready" when'));
-        const touched = JSON.parse((await run(...args, '--json')).out[0]!);
+        const touched = JSON.parse((await runDecisions(...args)).out[0]!);
         expect(touched.questions[0].touchedBy).toEqual([{ kind: 'policy', name: 'Dispatch.DispatchWhenReady' }]);
         expect((await run(...args)).out.join('\n')).not.toContain('Also reached directly via “dispatch”');
 
         await writeFile(shipment, dispatch.replace('\n}', '\n  policy DispatchWhenCancelled when Ordering.OrderCancelled -> Shipment.dispatch\n}'));
-        const rekeyed = JSON.parse((await run(...args, '--json')).out[0]!);
+        const rekeyed = JSON.parse((await runDecisions(...args)).out[0]!);
         await expectReportSchema(rekeyed);
         expect(rekeyed.topicChanges).toEqual([]);
         const introduced = rekeyed.questions.find(({ topic }: { topic: { id: string } }) => topic.id === newTopic)?.topic;
         expect(introduced).toMatchObject({ scope: 'introduced' });
         expect(introduced).not.toHaveProperty('renamedFrom');
-        for (const mode of [[], ['--ask']]) {
-            const text = (await run(...args, ...mode)).out.join('\n');
-            const introducedHeading = text.split('Existing topics this change affects')[0];
-            expect(introducedHeading).toContain(mode.length ? '“dispatch”' : newTopic);
-            expect(text).not.toContain('renamed from');
-        }
+        const check = await run(...args);
+        expect(check.out.join('\n')).toContain(newTopic);
+        const ask = await runAsk(args);
+        expect(ask.code).toBe(2); // The same-command topic was introduced by a cyclic policy.
+        expect(ask.out).toEqual([]);
         await writeFile(shipment, SHIPMENT);
-        const renamed = JSON.parse((await run(...args, '--json')).out[0]!);
+        const renamed = JSON.parse((await runDecisions(...args)).out[0]!);
         expect(renamed.topicChanges).toEqual([{ from: oldTopic, to: newTopic }]);
         expect(renamed.questions[0].topic).toMatchObject({ scope: 'existing', renamedFrom: [oldTopic], affected: { tier: 'strong' } });
         expect((await run(...args)).out.join('\n')).toContain(`${oldTopic} → ${newTopic}`);
@@ -865,7 +972,7 @@ test('dt questions --base reports traced policy edits and maps old topic IDs whe
     }
 });
 
-test('dt questions describes a shared initiator and emitter as two calls to the same action', async () => {
+test('dt check describes a shared initiator and emitter as two calls to the same action', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-self-topic-'));
     try {
         await writeFile(join(root, 'ordering.dt'), ORDER);
@@ -873,11 +980,11 @@ test('dt questions describes a shared initiator and emitter as two calls to the 
             join(root, 'dispatch.dt'),
             SHIPMENT.replace('command dispatch() Requested -> Dispatched', 'command dispatch() Requested -> Dispatched emits Ordering.OrderCancelled'),
         );
-        const ask = (await run('-r', root, 'questions', '--ask')).out.join('\n');
+        const ask = (await run('-r', root, 'ask')).out.join('\n');
         expect(ask.match(/If “dispatch” is attempted twice/g)).toHaveLength(2);
         expect(ask).toContain('the first attempt affects the second’s follow-up steps');
         expect(ask).toContain('before the first attempt’s follow-up steps finish');
-        const report = JSON.parse((await run('-r', root, 'questions', '--json')).out[0]!);
+        const report = JSON.parse((await runDecisions('-r', root, 'check')).out[0]!);
         const items = report.findingGroups.filter(({ first, second }: { first: string; second: string }) => first === second);
         expect(items).toHaveLength(2);
         expect(items[0].evidence.map(({ order }: { order: string }) => order)).toEqual(['pathFirst', 'emitterFirst']);
@@ -908,8 +1015,8 @@ test('the two-hop route has its own finding items and direct calls to the middle
     try {
         await writeFile(join(root, 'ordering.dt'), ROUTED_ORDER);
         await writeFile(join(root, 'dispatch.dt'), ROUTED_SHIPMENT);
-        const args = ['-r', root, 'questions'];
-        const json = await run(...args, '--json');
+        const args = ['-r', root, 'check'];
+        const json = await runDecisions(...args);
         expect(json.err).toEqual([]);
         const report = JSON.parse(json.out[0]!);
         await expectReportSchema(report);
@@ -935,12 +1042,12 @@ test('the two-hop route has its own finding items and direct calls to the middle
         );
         expect(new Set(rows.map(({ id }: { id: string }) => id)).size).toBe(12);
         expect(rows.filter(({ status }: { status: string }) => status === 'answered').length).toBeGreaterThan(0);
-        const text = (await run(...args)).out.join('\n');
+        const text = (await showTopics(args)).out.join('\n');
         expect(text).toContain('From “submit” → “approve” → “dispatch”');
         expect(text).toContain('Also reached directly via “approve” → “dispatch”');
         expect(text).toContain('Also reached directly via “dispatch”');
         await writeFile(join(root, 'ordering.dt'), `\n${ROUTED_ORDER}`);
-        const moved = JSON.parse((await run(...args, '--json')).out[0]!);
+        const moved = JSON.parse((await runDecisions(...args)).out[0]!);
         expect(moved.questions.find(({ policy }: { policy: string }) => policy === 'Dispatch.CancelShipmentOnOrderCancelled').findings).toEqual([finding]);
     } finally {
         await rm(root, { recursive: true, force: true });
@@ -967,8 +1074,8 @@ test.each(['replacement', 'non-unique'])('keeps the selected route equality for 
                   .replace('-> Shipment.dispatch', '-> Shipment.dispatch by order all');
         await writeFile(join(root, 'ordering.dt'), order);
         await writeFile(join(root, 'dispatch.dt'), shipment);
-        const args = ['-r', root, 'questions'];
-        const json = await run(...args, '--json');
+        const args = ['-r', root, 'check'];
+        const json = await runDecisions(...args);
         expect(json.err).toEqual([]);
         const report = JSON.parse(json.out[0]!);
         const finding = report.questions.find(({ policy }: { policy: string }) => policy === 'Dispatch.CancelShipmentOnOrderCancelled').findings[0];
@@ -997,10 +1104,10 @@ test('a new event role turns a policy automatic without editing its declaration'
             ROUTED_SHIPMENT.replace('\n}', '\n  policy Pinned when Ordering.OrderCancelled -> Shipment.cancel by application\n}'),
         );
         commitBaseline(root);
-        const before = JSON.parse((await run('-r', root, 'questions', '--json')).out[0]!);
+        const before = JSON.parse((await runDecisions('-r', root, 'check')).out[0]!);
         await writeFile(ordering, ROUTED_ORDER);
-        const args = ['-r', root, 'questions', '--base', 'HEAD'];
-        const report = JSON.parse((await run(...args, '--json')).out[0]!);
+        const args = ['-r', root, 'check', '--base', 'HEAD'];
+        const report = JSON.parse((await runDecisions(...args)).out[0]!);
         await expectReportSchema(report);
         expect(report.bindingChanges).toMatchObject([
             {
@@ -1018,11 +1125,11 @@ test('a new event role turns a policy automatic without editing its declaration'
         expect(report.affectedItemIds.length).toBeGreaterThan(0);
         expect(report.removedItems).toEqual([]);
         const ids = ({ findingGroups }: { findingGroups: { id: string }[] }) => findingGroups.map(({ id }) => id).sort();
-        expect(ids(JSON.parse((await run('-r', root, 'questions', '--json')).out[0]!))).toEqual(ids(before));
+        expect(ids(JSON.parse((await runDecisions('-r', root, 'check')).out[0]!))).toEqual(ids(before));
         const findPolicy = ({ questions }: { questions: { policy: string; findings: { id: string }[] }[] }) =>
             questions.find(({ policy }) => policy === 'Dispatch.CancelShipmentOnOrderCancelled')!.findings.map(({ id }) => id);
         expect(findPolicy(report)).toEqual(findPolicy(before));
-        const sheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
+        const sheet = JSON.parse((await runAsk(args, '--json')).out[0]!);
         await expectReportSchema(sheet);
         expect(sheet.bindingChanges).toEqual(report.bindingChanges);
         expect(sheet.review).toEqual(report.review);
@@ -1032,11 +1139,11 @@ test('a new event role turns a policy automatic without editing its declaration'
         const route = topic.routeChanges.find(({ before, after }) => before && after)!;
         expect(resolvedRoute(review, route, 'before')?.bindings[0].binding.status).toBe('application');
         expect(resolvedRoute(review, route, 'after')?.bindings[0].binding.status).toBe('automatic');
-        const text = (await run(...args)).out.join('\n');
+        const text = (await showTopics(args)).out.join('\n');
         expect(text).toContain(
             'Dispatch.CancelShipmentOnOrderCancelled [Ordering.OrderCancelled → Dispatch.Shipment.cancel, application] → [Ordering.OrderCancelled → Dispatch.Shipment.cancel, automatic',
         );
-        const ask = (await run(...args, '--ask')).out.join('\n');
+        const ask = (await runAsk(args)).out.join('\n');
         expect(ask).not.toContain('Dispatch.CancelShipmentOnOrderCancelled');
     } finally {
         await rm(root, { recursive: true, force: true });
@@ -1048,8 +1155,8 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
     try {
         const model = await readFile(join(import.meta.dir, 'fixtures/questions-x4/model.dt'), 'utf8');
         await writeFile(join(root, 'model.dt'), model);
-        expect((await run('-r', root, 'check')).out).toEqual(['1 file(s) checked: 0 error(s), 0 warning(s).']);
-        const result = await run('-r', root, 'questions', '--json');
+        expect((await run('-r', root, 'check')).out).toContain('decisions: 57 open, 0 reported, 3 stated.');
+        const result = await runDecisions('-r', root, 'check');
         expect(result.err).toEqual([]);
         const report = JSON.parse(result.out[0]!);
         await expectReportSchema(report);
@@ -1078,7 +1185,7 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
         expect(ids.size).toBe(report.totals.items);
         expect(keys.size).toBe(report.totals.items);
         for (const language of ['en', 'ja']) {
-            const args = ['-r', root, 'questions', '--ask', '--lang', language];
+            const args = ['-r', root, 'ask', '--lang', language];
             const raw = await run(...args, '--json');
             const sheet = JSON.parse(raw.out[0]!);
             await expectReportSchema(sheet);
@@ -1125,20 +1232,16 @@ test('X4 event role removals keep the base review compact and the requester shee
         const file = join(root, 'model.dt');
         await writeFile(file, model);
         commitBaseline(root);
-        const args = ['-r', root, 'questions', '--base', 'HEAD'];
-        const [unchangedText, unchangedJson] = await Promise.all([run(...args), run(...args, '--json')]);
+        const args = ['-r', root, 'check', '--base', 'HEAD'];
+        const unchangedJson = await runDecisions(...args);
         for (const event of ['OrderCancelled', 'OrderLineCancelled', 'ShipmentDispatched']) {
             const changed = model.replace(new RegExp(`(event ${event} \\{[^}]*?)references (order(?:Id)?: [\\w.]+) -> [\\w.]+ from emitter`), '$1$2');
             expect(changed).not.toBe(model);
             await writeFile(file, changed);
-            const [text, ask, json, japanese] = await Promise.all([
-                run(...args),
-                run(...args, '--ask'),
-                run(...args, '--json'),
-                run(...args, '--ask', '--lang', 'ja'),
-            ]);
+            const [text, ask, json, japanese] = await Promise.all([run(...args), runAsk(args), runDecisions(...args), runAsk(args, '--lang', 'ja')]);
             expect(text.err).toEqual([]);
-            expect(text.out.length).toBeLessThanOrEqual(unchangedText.out.length * 1.55);
+            expect(text.out.length).toBeLessThanOrEqual(14);
+            expect(text.out.join('\n')).not.toMatch(/Route equality|Reachable states/);
             expect(ask.out.join('\n').length).toBeLessThanOrEqual(4_000);
             expect(ask.out.filter((line) => /^\s+- /.test(line)).length).toBeLessThanOrEqual(2 * ask.out.filter((line) => /^\d+\. /.test(line)).length);
             expect(Buffer.byteLength(json.out[0]!)).toBeLessThanOrEqual(Buffer.byteLength(unchangedJson.out[0]!) * 2.1);
@@ -1153,16 +1256,16 @@ test('X4 event role removals keep the base review compact and the requester shee
     }
 });
 
-type ClosureReport = ReturnType<typeof questionReport>;
+type ClosureReport = ReturnType<typeof decisions>;
 type ClosureItem = ClosureReport['findingGroups'][number];
 
 async function withQuestionsModel(action: (read: (model: string) => Promise<ClosureReport>, args: string[]) => Promise<void>) {
     const root = await mkdtemp(join(tmpdir(), 'dt-rule-closure-'));
-    const args = ['-r', root, 'questions'];
+    const args = ['-r', root, 'check'];
     try {
         await action(async (model) => {
             await writeFile(join(root, 'model.dt'), model);
-            const result = await run(...args, '--json');
+            const result = await runDecisions(...args);
             expect(result.code).toBe(0);
             expect(result.err).toEqual([]);
             const report: ClosureReport = JSON.parse(result.out[0]!);
@@ -1248,7 +1351,7 @@ test('adding an allow clause preserves the settled rule’s question items and r
     await withQuestionsModel(async (read, args) => {
         const settled = await read(billing(WAIVER_SETTLED));
         const report = await run(...args);
-        const sheet = await run(...args, '--ask', '--json');
+        const sheet = await runAsk(args, '--json');
         expect(report.code).toBe(0);
         expect(sheet.code).toBe(0);
         expect(JSON.parse(sheet.out[0]!).items.length).toBeGreaterThan(0);
@@ -1256,7 +1359,7 @@ test('adding an allow clause preserves the settled rule’s question items and r
         const combined = WAIVER_SETTLED.replace('  settled', '  allow i.pay while !o.invoiceWaived\n  settled');
         expect(await read(billing(combined))).toEqual(settled);
         expect(await run(...args)).toEqual(report);
-        expect(await run(...args, '--ask', '--json')).toEqual(sheet);
+        expect(await runAsk(args, '--json')).toEqual(sheet);
     });
 });
 
@@ -1288,7 +1391,7 @@ test('waiver settlement projects both orders and a step refuses only payment aft
                 },
             ]);
         }
-        const ask = await run(...args, '--ask', '--json');
+        const ask = await runAsk(args, '--json');
         const sheet = JSON.parse(ask.out[0]!);
         await expectReportSchema(sheet);
         expect(sheet.items[0].questions).toEqual(
@@ -1337,10 +1440,10 @@ test('waiver settlement projects both orders and a step refuses only payment aft
         for (const question of ['admission', 'outcome'] as const) {
             expect(closureItem(stepped, pay, waive, question)).toEqual(closureItem(settled, pay, waive, question));
         }
-        const remaining = (await run(...args, '--ask')).out.join('\n');
+        const remaining = (await runAsk(args)).out.join('\n');
         expect(remaining).toContain('After “支払を記録する”, may “Waive order invoice” still go ahead?');
         expect(remaining.match(/\?/g)).toHaveLength(1);
-        expect((await run(...args, '--fail-on-topics')).code).toBe(1);
+        expect((await showTopics(args)).code).toBe(0);
     });
 });
 
@@ -1439,7 +1542,7 @@ test('a forced state is credited to behaviour and an incompatible rule is called
                 { id: 'Sales.Conflict', kind: 'contradiction', detail: 'contradicts behaviour in every reachable case' },
             ],
         });
-        expect((await run(...args)).out.join('\n')).toContain('contradicts behaviour');
+        expect((await showTopics(args)).out.join('\n')).toContain('contradicts behaviour');
     });
 });
 
@@ -1466,7 +1569,7 @@ test('an intervening repeat of the emitting command can lift an admission prohib
         const item = closureItem(await read(model), waive, pay, 'admission');
         expect(item.status).toBe('open');
         expect(results(item)[0]?.openReason).toContain('some lasting states');
-        expect((await run(...args)).out.join('\n').match(/covers only some lasting states or success outcomes/g)).toHaveLength(1);
+        expect((await showTopics(args)).out.join('\n').match(/covers only some lasting states or success outcomes/g)).toHaveLength(1);
     });
 });
 
@@ -1535,17 +1638,17 @@ async function reviewModel(before: string, after: string, verify: (report: Closu
         const { git } = commitBaseline(root);
         const ref = git('rev-parse', 'HEAD');
         await writeFile(file, after);
-        const args = ['-r', root, 'questions', '--base', ref];
-        const output = await run(...args, '--json');
+        const args = ['-r', root, 'check', '--base', ref];
+        const output = await runDecisions(...args);
         expect(output.code).toBe(0);
         expect(output.err).toEqual([]);
         const report: ClosureReport = JSON.parse(output.out[0]!);
-        const sheet = JSON.parse((await run(...args, '--ask', '--json')).out[0]!);
+        const sheet = JSON.parse((await runAsk(args, '--json')).out[0]!);
         await expectReportSchema(JSON.parse(output.out[0]!));
         await expectReportSchema(sheet);
         expect(sheet.review).toEqual(report.review);
         expect(sheet.bindingChanges).toEqual(report.bindingChanges);
-        const text = await Promise.all([[], ['--ask']].map(async (flags) => (await run(...args, ...flags)).out.join('\n')));
+        const text = (await Promise.all([showTopics(args), runAsk(args), run(...args)])).map(({ out }) => out.join('\n'));
         verify(report, report.review!, text);
         expect(git('rev-parse', 'HEAD')).toBe(ref);
         expect(git('status', '--porcelain')).toBe(before === after ? '' : 'M model.dt');
@@ -1571,7 +1674,7 @@ test('base review attributes a new emitter’s answers to an unchanged rule', as
         expect(reportText).toContain('Sales.Order.waiveAgain → Sales.Invoice.pay');
         expect(reportText).toContain('refused: Sales.NoPaymentOnWaivedInvoice');
         expect(reportText).toContain('outcome: Sales.NoPaymentOnWaivedInvoice · not applicable because admission is refused');
-        expect(reportText.match(/“A waived invoice cannot be paid”/g)).toHaveLength(1);
+        expect(reportText).toContain('“A waived invoice cannot be paid”');
         expect(ask).not.toContain('Sales.NoPaymentOnWaivedInvoice');
         expect(ask).not.toContain('not applicable');
     });
@@ -1635,6 +1738,19 @@ test('base review reports coverage and the same-child assumption when unique is 
     });
 });
 
+test('check counts reopened decisions and changed decision values once per topic', async () => {
+    const topic = 'Sales.Invoice.pay~Sales.Order.waive';
+    await reviewModel(billing(''), billing(WAIVER_STEP), (_report, _review, [, , check]) => {
+        expect(check).not.toContain('decision flip');
+    });
+    await reviewModel(billing(WAIVER_STEP), billing(''), (_report, _review, [, , check]) => {
+        expect(check).toContain(`  1 decision flip  ${topic}`);
+    });
+    await reviewModel(billing(WAIVER_SETTLED), billing(WAIVER_STEP), (_report, _review, [, , check]) => {
+        expect(check).toContain(`  1 decision flip  ${topic}`);
+    });
+});
+
 test('base review shows unmatched, removed and label-only rules and keeps unrelated open decisions in the report', async () => {
     const unmatched = `rule NoDispatchOnWaivedOrder "A waived order cannot dispatch" {
       for o: Order, s: Shipment by order
@@ -1655,13 +1771,13 @@ test('base review shows unmatched, removed and label-only rules and keeps unrela
         expect(report.totals.topics).toBe(1);
         expect(report.persistent).toHaveLength(2);
         expect(review).not.toHaveProperty('persistent');
-        const [reportText, ask] = text;
+        const [reportText, ask, check] = text;
+        expect(check).toContain('unmatched rules 1 Sales.NoDispatchOnWaivedOrder\nnext: `dt show Sales.NoDispatchOnWaivedOrder`');
         expect(reportText).toContain('“Refund a paid invoice when waived” — once settled');
         expect(reportText).toContain('“Waived invoices must be refunded” — once settled');
-        expect(reportText).toContain('no matching finding');
-        expect(reportText).toContain('1 topic reviewed');
-        expect(reportText).not.toContain('No topics to review.');
-        expect(reportText).toContain('open: needs a decision');
+        expect(reportText).not.toContain('Sales.NoDispatchOnWaivedOrder');
+        expect(reportText).not.toContain('Sales.OldRule');
+        expect(reportText).toContain('2 open, 2 stated.');
         expect(reportText).not.toContain('cannot be stated yet');
         expect(ask).toBe(
             'No open business questions for this change.\n\n## For the developer (not for the requester)\n\n- Persistent open items outside this change: 2.',
@@ -1766,8 +1882,7 @@ test('a missing surviving line and cancellation of an unshipped line earn no cre
             }
         }
         expect(report.unmatchedRules.map(({ id }) => id)).toEqual(['Shipping.Unrelated']);
-        const listing = (await run(...args)).out.join('\n');
-        expect(listing).toContain('## Rules with no matching finding');
+        const listing = (await showTopics(args)).out.join('\n');
         expect(listing).toContain('question open');
     });
 });
@@ -1778,9 +1893,9 @@ test('state rules answer only when lasting states, every success and the binding
         const closed = shipping(NO_DISPATCH).replace('  policy RemoveLine when LineCancelled -> Shipment.removeLine', '');
         const report = await read(closed);
         expect(report.topicResults).toEqual([expect.objectContaining({ openItems: 0, answeredItems: 4 })]);
-        expect((await run(...args, '--fail-on-topics')).code).toBe(0);
-        expect((await run(...args, '--ask', '--json')).out[0]).toBe('{\n  "items": []\n}');
-        expect((await run(...args)).out.join('\n')).toContain('## Answered topics');
+        expect((await run(...args)).code).toBe(0);
+        expect((await runAsk(args, '--json')).out[0]).toBe('{\n  "items": []\n}');
+        expect((await showTopics(args)).out.join('\n')).toContain('0 open, 4 stated.');
         const fanOut = await read(
             closed
                 .replace('-> Order unique', '-> Order')

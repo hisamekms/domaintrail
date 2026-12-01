@@ -66,7 +66,7 @@ describe('dt check on knowledge/', () => {
 
     test('a file that does not read: K001 (exit 1)', async () => {
         const r = await check(await workspace({ 'b.dt': DT, 'i.dtes': DTES, 'knowledge/kn_00000001.md': 'just text\n', 'knowledge/README.md': '# notes\n' }));
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(2);
         expect(r.err).toContainEqual(
             'knowledge/kn_00000001.md:1:1 - error K001: The knowledge item does not read: An item file starts with a front matter: a line "---", the fields, and a line "---".',
         );
@@ -75,7 +75,7 @@ describe('dt check on knowledge/', () => {
     test('an item written before titles: K001 (exit 1)', async () => {
         const untitled = item('kn_00000002', ['Issue.Requested']).replace('title: A finding\n', '');
         const r = await check(await workspace({ 'b.dt': DT, 'i.dtes': DTES, 'knowledge/kn_00000002.md': untitled }));
-        expect(r.code).toBe(1);
+        expect(r.code).toBe(2);
         expect(r.err).toContainEqual("knowledge/kn_00000002.md:2:1 - error K001: The knowledge item does not read: 'title' is missing.");
     });
 

@@ -55,10 +55,12 @@ import {
 
 const RULE_LEVELS = ['off', 'questions', 'tests', 'verify'] as const;
 type RuleLevel = (typeof RULE_LEVELS)[number];
+type OpenPolicy = 'report' | 'fail';
+type RuleContext = RuleLevel | { level: RuleLevel; open?: OpenPolicy };
 
 interface RulesConfig {
     default?: RuleLevel;
-    contexts?: Record<string, RuleLevel>;
+    contexts?: Record<string, RuleContext>;
 }
 
 /** Config file names, in order of preference within one directory. */
@@ -294,7 +296,17 @@ export function checkTsContexts(config: ResolvedConfig, contexts: readonly strin
 }
 
 export function ruleLevel(rules: ResolvedConfig['rules'], context: string): RuleLevel {
-    return Object.hasOwn(rules.contexts, context) ? rules.contexts[context] : rules.default;
+    const setting = ruleContext(rules, context);
+    return typeof setting === 'object' ? setting.level : (setting ?? rules.default);
+}
+
+export function ruleOpenPolicy(rules: ResolvedConfig['rules'], context: string): OpenPolicy {
+    const setting = ruleContext(rules, context);
+    return typeof setting === 'object' ? (setting.open ?? 'report') : 'report';
+}
+
+function ruleContext(rules: ResolvedConfig['rules'], context: string): RuleContext | undefined {
+    return Object.hasOwn(rules.contexts, context) ? rules.contexts[context] : undefined;
 }
 
 /** The rule-using commands can check context names once the current model is known. */
@@ -417,7 +429,16 @@ function validateRulesConfig(rules: unknown, fail: (msg: string) => never): asse
     if (rules.default !== undefined) check(rules.default, 'rules.default');
     if (rules.contexts === undefined) return;
     if (!isObject(rules.contexts)) return fail("'rules.contexts' must be an object keyed by context name");
-    for (const [context, level] of Object.entries(rules.contexts)) check(level, `rules.contexts.${context}`);
+    for (const [context, setting] of Object.entries(rules.contexts)) {
+        const at = `rules.contexts.${context}`;
+        if (isObject(setting)) {
+            for (const key of Object.keys(setting)) if (key !== 'level' && key !== 'open') fail(`unknown key '${at}.${key}'`);
+            check(setting.level, `${at}.level`);
+            if (setting.open !== undefined && setting.open !== 'report' && setting.open !== 'fail') fail(`'${at}.open' must be one of report, fail`);
+        } else {
+            check(setting, at);
+        }
+    }
 }
 
 /**

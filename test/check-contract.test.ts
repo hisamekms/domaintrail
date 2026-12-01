@@ -6,13 +6,15 @@
  * change updates the snapshots with `bun test -u` and says why in its commit.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { cliDeps, runCli } from '@domaintrail/dt';
 import { EXAMPLES } from './helpers.js';
 
 const FIXTURES = path.join(import.meta.dir, 'fixtures');
+const X4Q = path.join(FIXTURES, 'decisions-x4q');
 
 /** Each case: a directory checked as the root of a workspace. */
 const CASES: Record<string, string> = {
@@ -44,9 +46,13 @@ async function outside(fixture: string): Promise<string> {
 /** What one run printed, line by line with its stream, and its exit code; the root is `<root>`. */
 async function check(fixture: string, ...args: string[]): Promise<{ code: number; lines: string[] }> {
     const root = fixture === EXAMPLES ? fixture : await outside(fixture);
+    return run(root, 'check', ...args);
+}
+
+async function run(root: string, ...args: string[]): Promise<{ code: number; lines: string[] }> {
     const lines: string[] = [];
     const io = { out: (l: string) => lines.push(`out: ${l}`), err: (l: string) => lines.push(`err: ${l}`) };
-    const code = await runCli(['-r', root, 'check', ...args], io, cliDeps());
+    const code = await runCli(['-r', root, ...args], io, cliDeps());
     return { code, lines: lines.map((l) => l.replaceAll(root, '<root>')) };
 }
 
@@ -57,8 +63,32 @@ describe('dt check', () => {
         });
 
         test(`${name}: json`, async () => {
-            // the document as printed: the order of its keys is part of it
-            expect(await check(root, '--format', 'json')).toMatchSnapshot();
+            // Snapshot the printed document, including the order of its keys.
+            expect(await check(root, '--json')).toMatchSnapshot();
         });
     }
+
+    test('X4q trial: text', async () => {
+        expect(await check(X4Q)).toMatchSnapshot();
+    });
+
+    test('X4q trial: ask', async () => {
+        expect(await run(await outside(X4Q), 'ask')).toMatchSnapshot();
+    });
+
+    test('X4q trial: show a topic', async () => {
+        expect(await run(await outside(X4Q), 'show', 'Billing.Invoice.pay~Ordering.PurchaseOrder.cancel')).toMatchSnapshot();
+    });
+
+    test('X4q trial: check against a base with decisions off', async () => {
+        const root = await outside(X4Q);
+        const config = path.join(root, 'domaintrail.jsonc');
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
+        await writeFile(config, '{"sources":["*.dt"],"rules":{"default":"off"}}');
+        git('init', '--quiet');
+        git('add', '.');
+        git('-c', 'user.name=DomainTrail Test', '-c', 'user.email=dt@example.test', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'baseline');
+        await writeFile(config, '{"sources":["*.dt"],"rules":{"contexts":{"Dispatch":{"level":"questions","open":"fail"}}}}');
+        expect(await run(root, 'check', '--base', 'HEAD')).toMatchSnapshot();
+    });
 });

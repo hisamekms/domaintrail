@@ -603,7 +603,8 @@ test('show and check --explain put the rule reading beside the author’s label'
     expect(detail.ts.exports.map(({ name }: { name: string }) => name)).toEqual(['holdsNoPaymentOnWaivedInvoice', 'NoPaymentOnWaivedInvoiceRuleDescriptor']);
 
     const plain = await run('-r', root, 'check');
-    expect(plain.out).toEqual(['2 file(s) checked: 0 error(s), 0 warning(s).']);
+    expect(plain.out[0]).toBe('2 file(s) checked: 0 error(s), 0 warning(s).');
+    expect(plain.out.some((line) => line.startsWith('rule '))).toBe(false);
     const explain = await run('-r', root, 'check', '--explain');
     expect(explain.code).toBe(0);
     expect(explain.out.join('\n')).toContain(`"${label}"\n  Reading: ${reading}`);

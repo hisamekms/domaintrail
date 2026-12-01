@@ -282,7 +282,7 @@ export interface AgentRunner {
 }
 
 /**
- * `dt fmt` and `dt check` on the workspace: each resolves whether it ran (exit 0 or 1), not whether it found nothing.
+ * `dt fmt` and `dt check` on the workspace: each resolves whether it ran (exit 0 or 1, also 2 for check).
  * The subscriber runs them only when the run changed files (else they are `skipped`).
  */
 export interface DslTools {
