@@ -1,11 +1,11 @@
 ---
-status: draft
+status: folded into CHANGELOG 0.16.0
 ---
 
 # Release notes in progress (formal verification and language revision)
 
-The repository's changelogs list released versions only. Each change of this work that users see records its entry
-here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja.md sections.
+Status: folded into the 0.16.0 entries in [CHANGELOG.md](../../../CHANGELOG.md#0160---2026-12-01) and
+[CHANGELOG.ja.md](../../../CHANGELOG.ja.md#0160---2026-12-01).
 
 ## Added
 
