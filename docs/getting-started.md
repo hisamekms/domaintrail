@@ -166,6 +166,7 @@ npx dt check
 
 ```text
 1 file(s) checked: 0 error(s), 0 warning(s).
+decisions: 0 open, 0 reported, 0 answered (0 stated).
 ```
 
 ### Step 2: values and invariants
@@ -319,9 +320,11 @@ domain/booking/reservation.dt:28:36 - error M001: Cannot resolve name 'attendee'
 domain/booking/reservation.dt:29:13 - error M007: Cannot resolve event 'ReservationConfirm' in this context (use Context.Name for other contexts).
   hint: did you mean 'ReservationConfirmed'?
 1 file(s) checked: 2 error(s), 0 warning(s).
+decisions: 0 open, 0 reported, 0 answered (0 stated).
+next: fix errors first.
 ```
 
-It exits 1 while there are errors; warnings do not fail it. Each diagnostic names its rule, and `dt guide M001` prints
+Static errors exit 2. Warnings do not affect the exit code. Each diagnostic names its rule, and `dt guide M001` prints
 the rule and the topics that explain it. `dt check --format json` prints the same as one JSON document.
 
 `dt fmt` writes every `.dt` file in one canonical layout, keeping the comments, so that a diff shows only what

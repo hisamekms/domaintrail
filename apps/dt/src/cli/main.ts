@@ -460,14 +460,14 @@ Examples:
 
     program
         .command('verify')
-        .description('Check the model and report rules selected for formal verification.')
+        .description('Run the static prerequisite for formal verification.')
         .exitOverride((error) => {
             if (error.exitCode !== 0) error.exitCode = 3;
             throw error;
         })
         .addHelpText(
             'after',
-            '\nRules in contexts at the verify level are not yet supported.\nExit codes: 0 when checks pass and no rules are selected, 1 for static errors, missing sources or unsupported rules, 3 for syntax, configuration, I/O or usage errors.',
+            '\nTLA+ rule verification is not available yet.\nExit codes: 0 when checks pass, 1 for static errors or missing sources, 3 for syntax, configuration, I/O or usage errors.',
         )
         .action(async () => {
             try {
@@ -478,10 +478,7 @@ Examples:
                     return;
                 }
                 if (analysis.model) checkRuleContexts(cfg, contextNames(analysis.model));
-                const selected = analysis.model?.elements.filter(({ kind, context }) => kind === 'rule' && ruleLevel(cfg.rules, context) === 'verify') ?? [];
-                for (const { id } of selected) io.out(`${id}: not yet supported`);
-                if (selected.length) exitCode = 1;
-                else io.out('No rules selected for verification.');
+                io.out('TLA+ rule verification is not available yet.');
             } catch (error) {
                 if (error instanceof ConfigError || error instanceof CliError || (error instanceof Error && errorCode(error))) {
                     throw new CliError(error.message, 3);
@@ -508,7 +505,7 @@ directories in the config, it must stay inside the root (exit 3 otherwise) and n
 A context with generate.ts.contexts.<Context>.module is imported from that module by the code of other directories,
 and its contract tests are written into <its out>/tests.
 With generate.ts.tests in the config, also writes the contract tests (fast-check arbitraries and a suite per
-context, by default into <out>/tests). The tests and verify rule levels enable test generation for rule scenarios
+context, by default into <out>/tests). The tests rule level enables test generation for rule scenarios
 even when generate.ts.tests is omitted. See \`dt guide tests\`.
 With --format json, prints one JSON document like \`check\`, with the directories written ("written") or why
 nothing was written ("error").
@@ -2020,7 +2017,7 @@ function tsOutputs(cfg: ResolvedConfig, model: DomainModel, out = cfg.tsOut) {
     for (const element of model.elements) {
         if (element.kind !== 'rule') continue;
         const level = ruleLevel(cfg.rules, element.context);
-        if (level === 'tests' || level === 'verify') ruleContexts.add(element.context);
+        if (level === 'tests') ruleContexts.add(element.context);
     }
     const testConfig = cfg.tsTests ?? (ruleContexts.size ? {} : undefined);
     const testsOut = testConfig && path.resolve(cfg.root, testConfig.out ?? path.join(out, 'tests'));

@@ -52,10 +52,12 @@ describe('AI-first init', () => {
         expect(instructions).toContain('`npx dt fmt`, then `npx dt check --base <base>`');
         expect(instructions).toContain('`npx dt ask --base <base>`');
         expect(instructions).toContain('put every numbered question to the requester, including existing affected topics');
-        expect(instructions).toContain('Record each answer as behaviour when one aggregate can express it');
-        expect(instructions).toContain('Write a rule only for an answer the requester gave.');
-        expect(instructions).toContain("leave the item open and report the requester's words");
-        expect(instructions).toContain('An open or reported line is not a failure; hiding one is. Never weaken or add a rule to make a line disappear.');
+        expect(instructions).toContain('Record only answers you receive, as behaviour or rules.');
+        expect(instructions).toContain('return `RuleRefused` for rule refusals');
+        expect(instructions).toContain("quote reported lines in the requester's words");
+        expect(instructions).toContain('Preserve lines the model cannot express.');
+        expect(instructions).toContain('An open or reported line is not a failure; hiding one is.');
+        expect(instructions).toContain('Never weaken or add a rule to make a line disappear.');
         expect(instructions).toContain('Report the remaining open decisions');
         expect(instructions).not.toContain('dt questions');
         expect(instructions).toContain('`npx dt generate ts`. It lists export changes after the first run.');

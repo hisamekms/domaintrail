@@ -4,6 +4,9 @@ Status: Phases 0 and 3 done; Phases 1–2 and 4–7 proposed. Input: `main` at `
 `feat/formal-verification`;
 merge each phase into it by PR, then merge to `main` once at the end.
 
+For the current rule CLI and exit codes, see [ADR 0049](../adr/0049-rule-decisions-and-verification.md).
+The behavior below describes the planned formal backend.
+
 This file replaces the maintainer's Japanese integration plan in the repository. TLA+ is generated directly from
 DomainTrail; Quint is not used. TLC is the candidate default. Apalache is optional. Java is optional: without Java,
 `dt verify` reports `skipped` and runs only `dt check`. DomainTrail is beta, so breaking changes are allowed. Release

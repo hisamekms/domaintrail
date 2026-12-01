@@ -10,10 +10,9 @@ In a terminal, `dt guide` prints the change loop and topic names. Read a section
 
 The syntax cheat sheet for `.dt` models and the CLI commands used with them.
 
-**The loop.** Edit `.dt` files → `dt fmt` → `dt check` to fix errors and review decisions → `dt generate ts` → implement each command
-with `decide` against its generated `<Command><Aggregate>Decision` type → type-check your code (`tsc --noEmit` or
-`bun check`) → run the generated contract tests. Never edit generated files; change the `.dt` sources and generate
-again.
+**The loop.** Edit `.dt` files, run `dt fmt` and `dt check`, then send open decisions with `dt ask`.
+Record the answers, run `dt generate ts`, implement the generated contracts, type-check and run tests.
+Update generated files by editing the model and regenerating. See [Workflow](#workflow).
 
 **The DSL at a glance** (one file of a valid workspace):
 
@@ -113,7 +112,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `dt check` — check the model, stormings, journey and file knowledge and summarize decisions. Use `--base <ref>`
   to review a change and `--json` for structured output. `--no-knowledge` skips knowledge.
   `--scope dtes` reports only storming diagnostics, uses `.dt` for refs and skips journey and knowledge checks.
-- `dt verify` — run static checks and report verification status for rules in contexts at the `verify` level.
+- `dt verify` — static prerequisite only; TLA+ rule verification not yet available.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
 - `dt ask` — a Markdown sheet for the requester. Use `--base <ref>` for questions about a change, `--lang ja` for
   Japanese or `--json` for structured output.
@@ -130,22 +129,17 @@ change the DSL, not the implementation: never emit an event or set a field only 
 
 **Never cast to a domain type** (`as X`): make it with `make<Name>`, `parseDecimal` or a factory (`dt guide lint`).
 
-**After upgrading domaintrail**, follow the Upgrading steps in `node_modules/domaintrail/CHANGELOG.md`.
+**After upgrading DomainTrail**, follow the Upgrading steps in `node_modules/domaintrail/CHANGELOG.md`.
 
 <!-- topic: workflow -->
 ## Workflow
 
-1. Write or edit `.dt` files (see [DSL](#dsl) and [File layout](#file-layout-recommended)).
-2. Run `dt fmt` to put them in the canonical layout (see [Formatting](#formatting)).
-3. Run `dt check` and fix errors first. Send open decisions to the requester using `dt ask`. Quote reported lines in
-   the requester's words in your final report. The current analysis counts answered items as stated and leaves the
-   reported category empty. Use `dt check --base <ref>` and `dt ask --base <ref>` for an existing model.
-4. Run `dt generate ts` to write the TypeScript (it runs the static and generation checks first and writes nothing on model errors).
-5. Implement the generated contracts in your own code — each command as a decision with `decide` (see
-   [Bound command constructors](#bound-command-constructors)) — and type-check that code with your own TypeScript setup
-   (e.g. `tsc --noEmit`, or `bun check` with Bun). `dt` does not run the TypeScript compiler.
-6. With `generate.ts.tests` configured, run the generated contract tests against your implementation with your test
-   runner (see [Generated tests](#generated-tests)).
+| Step | Command and action |
+|---|---|
+| Written | Edit the model first, run `dt fmt`, then `dt check` and fix static errors. Use `--base <ref>` against the starting commit when changing an existing model. |
+| Answered | Use `dt ask` with the same base to put every numbered question to the requester. Use `dt show <topic>` for the evidence behind an order. Record the answers you receive and quote reported lines in the requester's words. |
+| Holds in the model | Rerun `dt check` to review stated answers and obligations. `dt verify` currently runs the static prerequisite and reports that TLA+ rule verification is unavailable. |
+| Holds in the implementation | Run `dt generate ts`, implement the contracts and type-check the code. `dt` does not run the TypeScript compiler. Contract tests need `generate.ts.tests` configured unless you generate rule scenarios with the `tests` rule level. Run the generated tests with your test runner. A passing scenario covers the binding and schedule it exercised. |
 
 `dt open` starts the Live View, a browser page where people watch the model update as files are saved (with a chat to
 the AI for the person who started it; see [Collaboration sessions](#collaboration-sessions)). It is a server that keeps
@@ -1661,8 +1655,11 @@ context Billing {
 
 - `policy Name "label" when Event -> Aggregate.command`. The aggregate is one of the policy's own context, named
   without its context; the event may be of any context (`Sales.OrderConfirmed`). A shared context has no policies.
-- Use `reaction command` or `reaction create command` when only policies run the command. At least one policy must
-  target it (M048). Without the modifier, the command can also be started directly.
+- Use the optional `reaction command` or `reaction create command` modifier when the requester or storming says
+  only policies start the command. At least one policy must target it (M048). Without the marker, decision analysis
+  also asks about direct starts. A storming `ref` with an actor or external issuer contradicts the marker (S035).
+  Policy-only issuer evidence can suggest the marker (S036). The marker is an assumption in the analysis and
+  application code controls access to the command.
 - **Reaction.** Your application computes the command's arguments and arranges delivery. Use
   [open decisions](#open-decisions) to review when a competing command can block the reaction.
 - **"Eventually", by any mechanism.** The rule holds whether the command runs in the same use case, through an event
@@ -1841,7 +1838,9 @@ context RuleExample {
   Its own requirements and any applicable `never` rules still apply. The guard reads the pre-attempt binding,
   must read another participant, and cannot contain a step atom (M045).
 - Write a single `never`, `settled`, or `allow` clause, or write `allow` followed by `settled` in the same rule.
-  In the two-clause form, write the full settled condition. The clauses share the label and participants.
+  The two-clause form gives the acceptance and its quiescent outcome one rule name, label and binding. Write the
+  full settled condition, including the condition under which it applies. Use a separate state `never` for a
+  condition that must already hold at commit time.
 
 Bodies and guards are Bool expressions over participants and their fields. Use `is` to narrow to a state or kind before
 reading its fields. A rule can call functions from its context or a shared context, and can use the invariant
@@ -1855,6 +1854,10 @@ non-create command declares a change to that field. A constant body or an unused
 A root used solely for joining is allowed. M044 warns about unsupported settled scope or when a binding is
 always settled and the same condition can be written as `never (!(P))`.
 
+M045 checks the clause combination, target and guard. M046 reports a provably unreachable guard or a `never`
+that forbids every success under an `allow`. M047 warns when the overlap is uncertain, the state grid is too large,
+or the paired `settled` has no reachable satisfying state.
+
 Compare the label with the generated reading in `dt show NoPaymentAfterCancellation` or `dt check --explain`.
 For `never` and `settled` clauses, `dt generate ts` exports a pure predicate such as `holdsNoPaymentAfterCancellation` and a companion
 `NoPaymentAfterCancellationRuleDescriptor`. Pass the records of one binding in declaration order. Pass
@@ -1864,6 +1867,8 @@ predicate when the family is observed quiescent. Application code arranges the o
 
 Decision JSDoc names the rules that concern the command and records their generated readings as stated, not tested.
 The context module exports the descriptor and loads its data from the generated `<Context>.rules.ts` file.
+Scenario generation emits one descriptor per clause. `<Rule>AllowRuleDescriptor` uses `while<Rule>` for an
+`allow` guard, and a `never` descriptor uses `when<Rule>` for the condition that refuses an attempt.
 The descriptor records how to bind participants and observe the rule, including binding creation even when
 the creation command writes none of the fields read by the rule. Each matched question item identifies the finding,
 path, action order and question. Those four fields determine its unique `id` within the descriptor. Its `groupId`
@@ -1874,9 +1879,8 @@ Positive controls expect valid commands to succeed on their own and on an unrela
 family is mid-scenario. Opt into [generated rule scenario tests](#rule-scenario-tests) to execute these items
 against your application. The generated predicate checks the records observed by your adapter.
 
-Use `dt check --base <ref> --json` to review edits to the rule's label, participants, form and body alongside
-changes in which decisions the rule answers. Added and edited rules appear even when no finding matches.
-DomainTrail checks declarations and generates readings.
+Use `dt check --base <ref> --json` to review changes to the label, participants and individual clause readings
+alongside changes in which decisions the rule answers. Added and edited rules appear even when no finding matches.
 
 <!-- topic: decisions -->
 ### Open decisions
@@ -1889,9 +1893,13 @@ the event. A separate line lists any alternative steps covered when run directly
 appear once per topic. The sheet skips answered decisions and briefly states what is already decided
 when an order still has an open decision.
 
+Fix static errors first. Open decisions include unanswered orders and obligations the model can express.
+Reported lines include obligations no clause can discharge, unknown terms in stated answers, and reaction assumptions.
+Use `dt show <topic>` to read the reasons. Reported lines never affect the check's exit code.
+
 [Rule levels](#configuration) control which topics appear. A topic is hidden when both its target and emitter
-contexts are `off`. When the event has no modeled emitter, its context takes the emitter's place. The `questions`,
-`tests` and `verify` levels all allow topics to appear. When topics are hidden, the command prints a note on stderr,
+contexts are `off`. When the event has no modeled emitter, its context takes the emitter's place. The `questions`
+and `tests` levels both allow topics to appear. When topics are hidden, the command prints a note on stderr,
 and `dt check --json` and `dt ask --json` include their count and IDs in `omittedTopics`.
 
 A topic pairs the event's emitting command with the traced initiator of the competing command. The topic ID
@@ -1901,18 +1909,22 @@ Tracing stops when a command has zero or multiple triggering policies, when a tr
 modeled emitting commands, or before revisiting a command. Related topics link conflicts across these boundaries.
 For `B -> P1 -> M -> P2 -> K`, the paths are from `B`, directly via `M` with `P2 -> K`, and directly via `K`.
 
-Run `npx dt check --base <base>` and fix errors first. Then run `npx dt ask --base <base>` and put every numbered
+Run `npx dt check --base <base>` and fix errors first. Use `npx dt ask --base <base>` to put every numbered
 question to the requester, including existing affected topics. If nobody is reachable, paste the sheet into the PR
-description and wait for answers before recording them.
+description and wait for answers before recording them. Use `--lang ja` for Japanese or `--lang en` for English,
+the default.
+
 **Admission** asks whether the second action may succeed after the first. **Outcome** asks what should hold if both
 succeed. Record each answer as behaviour when one aggregate can express it, or as a [cross-aggregate rule](#cross-aggregate-rules).
-Use `never` for a refusal, and `becomes` or `changes` for a refused transition. To record acceptance, use
-`allow p.command while …` with the condition left by the first action. Use `settled` for the final outcome
-and a state `never` for what must hold at commit. Write a rule only for what the requester answered.
-Leave an item open if the current analysis cannot credit it and report the requester's words.
-Implement and test each rule. Before finishing, run `npx dt check --base <base>` again and report the
-remaining open decisions and the rules, reaction markers and bindings you changed. Use `dt ask --lang ja` for
-Japanese questions or `dt ask --lang en` for English, the default.
+Use a state or step `never` for refusal (with `becomes` or `changes` for a step). Use `allow p.command while …`
+with the condition left by the first action for acceptance. Use `settled` for the final outcome, in the same rule
+as the `allow` it compensates. For what must hold at commit, use a state `never` stating the same relation.
+Write a rule only for what the requester answered. Mark a reaction command only with requester or storming evidence.
+
+Implement and test the rule, returning `RuleRefused` when the application refuses because of a rule. Before finishing,
+rerun `npx dt check --base <base>`. Report the remaining open decisions, quote reported lines in the requester's
+words, and list changed rules, reaction markers and bindings. Preserve open or reported lines when the model cannot
+capture an answer. An open or reported line is not a failure; hiding one is. Never weaken or add a rule to make a line disappear.
 
 `--base <ref>` resolves the working model and the model at the Git revision on each run. Each uses the `rules`
 settings from its own revision, and the command prints a note on stderr when those settings differ. Newly enabled
@@ -1920,6 +1932,12 @@ topics appear as introduced and newly hidden topics as removed. The compact `cha
 shows rule additions, removals and edits with their labels and readings. It shows changes to reference cardinality,
 event roles, policy bindings, available routes and the equalities each path establishes.
 Adding a role can make a policy bind automatically even when its declaration is untouched.
+
+The review leads with acceptance and refusal flips, lost answers, and renamed or removed refusal reasons. It
+identifies the commands affected by refusal catalog changes. A rule ID change can affect an application's error
+mapping. Next come obligations gained or lost, changes to their discharging
+clause or whether they can be expressed, and other changes. The review also tracks reaction markers and their direct
+paths, truncated traces, new S035 conflicts, and changes to command writes that affect an untouched rule.
 
 Each review topic groups its binding and decision changes. Admission and outcome evidence appears by
 command order and references rules by ID. A rule can gain or lose coverage when a command, transition or
@@ -1937,6 +1955,22 @@ Use `dt show <topic> --base <ref>` for details on one topic. `dt check` counts p
 A visible open item fails `dt check` when a target or emitter context has `open: "fail"`. With `--base`, only open
 items introduced or affected by the change count toward failure. The summary marks failing rows with `[fail]`
 and lists unmatched rules with a `dt show <Rule>` command.
+
+```text
+decisions: 20 open (14 fail this check), 7 reported, 10 answered (0 stated).
+  open      Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  4 items
+  open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel  8 items, 4 lines [fail]
+  open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  6 items, 5 lines [fail]
+  reported  Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  2 lines
+  reported  Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  5 lines
+  open      2 items outside this change
+changed:
+  1 rule  Dispatch.DispatchedOrderLinesCannotChange
+next: `dt ask --base HEAD` for the open decisions. Quote the reported lines in your final report (`dt show <topic>`).
+```
+
+Items count admission and outcome decisions for each ordered command pair. Lines count open obligations in `open` rows and reported details in `reported` rows.
+
 See [Output and exit codes](#output-and-exit-codes).
 
 The report recomputes answers from the model on each run. A path must prove the relevant instances share a
@@ -1946,33 +1980,45 @@ commits and is the one the question sheet asks about. A field fact established b
 only while every possible intervening outcome preserves it.
 
 Declaring a `reaction command` excludes its direct starts from decision analysis unless a storming contradicts it
-with S035. `dt check` counts the reaction
-assumptions, and `dt show <topic>` and JSON identify the commands, policies and affected paths. Base summaries
+with S035. `dt check` counts the reaction assumptions, and `dt show <topic>` and JSON identify the commands, policies and affected paths. Base summaries
 highlight changes to the marker or its targeting policies. If the trace has no directly startable path, the
 decision stays open. If a directly startable suffix remains, its first command supplies the root order. The marker
 tells the detector how the application is expected to start the command. The application is responsible for
 restricting access to it.
 
-| Admission evidence, in order | Result |
+| Admission evidence | Tier and consequence |
 |---|---|
-| A state `never` forbids every success of the second command at the lasting point | Refused |
-| A step `never` guard holds there and every success enters the forbidden state or necessarily changes the field | Refused |
-| A rule covers some successes, some states, or a write whose value can stay equal | Open with the part covered |
-| Both commands act on the same instance | Behaviour lists immediate and lasting availability by state, with the requirements of eligible commands. If there is no eligible state, refused |
-| The actions have different instances and no rule decides | Open |
+| A `never` forbids every eligible success at the lasting point | `refused` with evaluated basis. The paired outcome is `notApplicable`. |
+| A `never` covers all cases subject to relevant unknown terms | `refusedWhen` with stated basis. Evaluate the paired outcome. |
+| A step `never` forbids a change and the command declares a write, but the value may stay equal | `refusedOnChange`. Evaluate the paired outcome and check for an equal-value obligation. A declared identity write earns no admission credit. |
+| An `allow` names the second command on the bound participant and its guard holds throughout | `accepted` with evaluated basis. Evaluate the paired outcome. |
+| An `allow` guard covers all cases subject to relevant unknown terms | `acceptedWhen` with stated basis. Evaluate the paired outcome. |
+| Both actions affect one instance | `availability` follows its declared states and requirements. If no lasting source state is eligible, admission is refused by behaviour. |
+| A clause covers only some cases, or the relevant binding or condition cannot be established | Admission stays open. Detail includes any partial coverage. |
 
-| Outcome evidence | Result |
+An evaluated basis means the model determines the answer at the relevant point. A stated basis records a relevant
+answer with unknown terms. Each unknown term must bear on a state or field the scenario can change, and a vacuous
+condition earns no credit. For outcomes this evidence can include reactions on the path. Scenario credit is recorded
+separately from basis.
+
+For the outcome, the detector approximates what can follow when both commands succeed. A single reachable target
+state can give a behavioural answer. A state `never` or `settled` can narrow the reachable outcome. A data-dependent
+`settled` can state a required outcome when it bears on the target's effects or narrows its state. An answer can carry
+additional obligations.
+
+| Obligation | What resolves it |
 |---|---|
-| Admission refused | Inapplicable |
-| One reachable target state in the both-succeeded region | Behaviour leaves that state. A rule can restate or contradict it. If reaching it depends on a blocked follow-up action that matters to state, writes, or emissions, the report leaves the outcome open |
-| A `settled` or state `never` rule narrows the reachable target states in every case | Required states, shown per sibling state if the allowed sets differ |
-| A required sibling may be absent, a term is unknown, or a case remains unrestricted | Open with the reason or related rule where available |
+| `equalValue` | An equal-value attempt could still write another field or emit an event. A requirement that makes the value change necessary supplies the missing evidence. |
+| `commitTime` | A settled condition reads data on a committing participant. A state `never` over the same participant roles must forbid the same violation in the relevant commit states. |
+| `skippedEffect` | A blocked follow-up can skip changes. A `settled` must cover every relevant final state and write. A lost event with a modeled subscriber can leave an effect no clause expresses. |
+| `repeatedEffect` | Two distinct policies may apply the same target command. A bound `settled` equality on a field it writes can express the required result. If the target cannot be bound to the family, the obligation is reported. |
+| `lostReaction` | A rule can refuse policy delivery, including delivery from an external event. Resolving the line requires the same effect coverage as for a skipped follow-up. A refusal by itself supplies no such coverage. |
 
-For the same instance, the both-succeeded region composes the two transitions in order and then follows reachable
-states. The result is a static approximation of possible behaviour.
+A lost emission with no subscriber in the model raises no line, so an event consumed outside the model is not visible.
 
-An answered item is **stated, not tested**. Outcome readings have no execution witness. The report
-summarizes a topic as closed only when all its items are answered. The decision JSON lists rules that match no finding separately.
+An item is answered when all its evidence has answers and every closable obligation is discharged. Unclosable
+obligations stay visible as reported lines. Topic detail names the discharging clause and shows near misses, such as
+a rule that reads the same field but leaves an obligation open. Scenario execution supplies implementation evidence.
 
 `dt check --json` includes the emitter outcomes and kinds, competing transitions, and policy paths in `questions`.
 A policy edge records the event field, target field and resolved binding. A `from emitter` role ties the
@@ -2060,6 +2106,15 @@ aggregate for its generated constructors (see [Bound command constructors](#boun
 generated error's `type` is qualified by its context (`Sales.EmptyOrder`, `Sales.InvalidOrderId`), so equal names in
 different contexts remain distinct when their results are combined. Its TypeScript interface keeps the simple name
 inside the context module (`Sales.EmptyOrder`).
+
+Generated contexts expose `commandRuleRefusals`, the set of `never` rule IDs that can refuse each command,
+and a typed `ruleRefused(command, rule, root)` constructor. It takes a local `Aggregate.command` key and returns
+`RuleRefused` with `type`, `rule`, `clause: 'never'`, the qualified `command`, and the binding's `root` key.
+These exports are independent of rule level. Return this reason whenever a `never` rule causes a refusal.
+The rule ID is the domain reason. Map it to an API code or status in the application.
+
+`reactionCommands` lists the marked commands. Their generated decisions and bound constructors name the
+delivering policies in JSDoc and use the usual command signatures.
 
 A context with commands also exports `commandErrors`: a literal-typed map from `'<Aggregate>.<command>'` to the error
 `type` values its decision may return. It includes an empty array for a command with no declared errors. The entries
@@ -2859,7 +2914,7 @@ can exercise application code through adapters.
 <!-- topic: rule-scenarios -->
 ### Rule scenario tests
 
-Opt a context in with `rules.contexts.<Context>: "tests"` or `"verify"` in `domaintrail.jsonc` (see
+Opt a context in with `rules.contexts.<Context>: "tests"` in `domaintrail.jsonc` (see
 [Configuration](#configuration)). `generate.ts.tests` controls the test output and runner. If you omit it,
 `dt generate ts` uses the default test settings.
 Its generated test module exports `ScenarioAdapter` and `scenarios(adapter)`. Register this suite with the same
@@ -2884,7 +2939,9 @@ the stored record by ID. `matches` enumerates every record joined by the given r
 on a `unique` reference.
 
 Call and await the observer at the commit or refusal boundary, before later work changes the evidence. A commit
-reports the command, outcome, instance and its prior record. A refusal reports the command, error and instance.
+reports the command, outcome, instance and its prior record. A refusal reports the command, instance and
+`reason: { kind: 'domain', error }` with the actual domain result's error, or
+`reason: { kind: 'technical', reason }` for an operational refusal such as a version conflict or timeout.
 Include the actual decision input on commits and refusals so the oracle can check requirements and proposed values.
 Use the invocation's attempt ID so the harness can compare the reported observation with the returned result.
 `snapshot` returns comparable plain data for the family's records, versions, events and other application effects.
@@ -2903,31 +2960,48 @@ target command. When an application-selected policy takes work outside the track
 `{ unsupportedScope: reason }` from `work` so the case reports the missing scope. You can supply
 `waitForInFlight` when in-flight work can finish with queued deliveries held.
 
+| Reported reason | Oracle check |
+|---|---|
+| `RuleRefused` | Check the rule ID, clause, command and root, then the generated predicate on the decision binding. A false claim fails. A factory attempt uses the reserved ID and reported join input. Missing binding or data can make a claim unsupported. |
+| `CommandUnavailable` | Verify the source state or kind disallows the attempt. |
+| Expression-backed local requirement | Verify `check<Command>Requires` for the observed source and input. A false claim fails. Missing input for a parameterized command leaves the claim unsupported. |
+| Body-less requirement, declared error without a check, or verified-type error | The reason is recognized and unsupported as evidence. |
+| Unknown domain error | Report a model gap. It earns no credit. |
+| Technical refusal | Count it separately as unsupported under any scenario credit. It supplies no domain evidence. |
+
+| Scenario credit | Required evidence |
+|---|---|
+| `refusal` | An observed refusal leaves the family unchanged. A checked `RuleRefused` exercises its clause. A competing rule claim can also exercise an independently established refusal when the command is available and the item's predicate holds. |
+| `conditionalRefusal` | Check the same refusal evidence under the guard. A commit without a violation can leave the case unsupported. A false refusal claim or a violated `never` fails. |
+| `success` | An attempt succeeds under the `allow` guard. A refusal fails when binding and eligibility establish that the command should succeed, or when the claimed reason is false. Proven blockers, missing evidence and technical refusals can leave a case unsupported. |
+| `bothSucceed` | Observe both commits and check the outcome rule. A stated outcome leaves an unwitnessed pair unsupported. |
+| `none` | Check applicable predicates and controls. The case supplies no admission assertion. |
+
 - **Serial schedules** hold reactions until after the second command or drain the first command's family before
-  the second attempt. A descriptor credited with refusal requires an observed refusal and an unchanged family.
-  Rules have no precedence. A refusal that names another rule earns credit for the scenario's clause when its
-  own guard or predicate holds at the decision, the command is available, and the named rule evaluates to true
-  or cannot be verified. The same check applies with or without reported input. A false claim about the named
-  rule fails the case. If the scenario's own guard or predicate is false or unverifiable, the case is unsupported.
-  An answered outcome requiring success witnesses both declared outcomes. Zero-credit cases run the second command
-  and check the rule at its observation points. Their names report `admission not asserted (no rule answers it)`.
-  For a reaction emitter, the harness starts the path in the same family and drains the prefix while holding
-  the emitter's delivery. That delivery supplies the ordered attempt. A scenario with no modeled prefix is skipped
-  with a reason. A `never` rule is checked at initialization, binding creation and every
-  participant commit. Step rules check the before and after binding, including candidate creation. A `settled`
-  rule is checked after the family's pending and in-flight work finishes. Every rule form checks correlation
-  matches and cardinality at quiescence. Passing serial cases establishes behavior for the tested ordering
-  and delivery schedules. Concurrent admission under stale reads needs its own execution evidence.
-- **Controls and retry** run each command alone and on a fresh unrelated family while the primary family is
-  mid-scenario. Adapters must retry or absorb technical conflicts in these success controls so the invocation
-  reports a successful commit. The duplicate-delivery case replays the same occurrence and compares family
-  snapshots after the first delivery and the replay. If the second command emits the reaction and the rule
-  requires that command to be refused on the primary family, replay uses the successful unrelated-family control.
-- **Overlapping reads** use the session's `split` hook so both commands finish their initial decision reads
-  before either commit continuation runs. A split that serializes the commands proves no overlapping behavior.
-  A missing hook fails the overlapping case. Set `overlapping: { unsupported: "reason" }` to report an explicit
-  skip. A rule with no matched items also fails by default. Use
-  `unmatched: { "Billing.CancelOrPay": { unsupported: "reason" } }` to skip that rule with a reason.
+  the second attempt. Pre-drain checks the family's applicable `never` clauses before delivery can repair a
+  violation. `settled` checks run at quiescence. A rule-refused delivery is recorded in the summary and cannot
+  by itself satisfy a settled check or discharge a missing effect. A reaction command runs through policy delivery.
+  If its modeled prefix cannot prepare that delivery, the case reports the missing path.
+- **Success controls** run commands alone and on an unrelated family. Adapters must retry or absorb technical
+  conflicts in success controls so the invocation reports a successful commit. The duplicate-delivery case
+  replays the same occurrence and compares family snapshots for idempotency.
+- **Overlapping reads** use the session's `split` hook to finish both initial decision reads before either commit
+  continuation runs. The harness can observe an `allow` guard becoming true at the first commit. A missing
+  hook fails the overlapping case unless the adapter supplies `overlapping: { unsupported: "reason" }`.
+- **Delivery orders** use fresh sessions and witness both policies reaching the same target from distinct
+  origins. Supply `netEffect(family, item)` on the adapter or session to compare family-relative effects outside
+  the participants in delivery-order and pre-drain runs against a fresh matched post-drain baseline. A missing
+  comparison is reported separately from any credit earned.
+- **Equal value** uses `equalValueInput(command, family)` on the adapter or session to supply the exact input.
+  The harness passes it in the invocation. A commit without a violation earns no refusal credit. A missing
+  hook is reported as unsupported.
+
+`ruleScenarioSummary(suite)` reports exercised cases, complete guarded commit checks, failures, unsupported
+cases and comparisons, technical refusals, model gaps, net-effect comparisons and rule-refused deliveries.
+A credited clause is **never exercised** when none of its cases earns credit. A clause without credit needs a
+complete guarded binding check at a paired commit. The generated suite fails its exercise check when neither
+applicable evidence requirement is met. An `unmatched` reason documents the missing scenarios and leaves the
+exercise check in place.
 
 #### Adapters for database applications
 
@@ -4539,7 +4613,7 @@ storming Fulfillment "注文の履行" {
 ## Rules
 
 For business properties over related instances, see [Cross-aggregate rules](#cross-aggregate-rules)
-(`dt guide cross-aggregate-rules`). That topic covers `never`, `settled`, and their generated TypeScript contracts.
+(`dt guide cross-aggregate-rules`). That topic covers `never`, `allow`, `settled`, and their generated TypeScript contracts.
 
 Each diagnostic names its rule. A `hint` says what to change when the message does not; unresolved names get
 `did you mean …?` instead. The S rules check `.dtes` files, with an example and a fix each in [Diagnostics of a
@@ -4838,6 +4912,8 @@ sales/order.dt:8:32 - error M009: '.length' is the size of a list or a string, n
 sales/order.dt:12:30 - error M006: Cannot resolve state 'Confirmd' in this aggregate.
   hint: did you mean 'Confirmed'?
 1 file(s) checked: 2 error(s), 1 warning(s).
+decisions: 0 open, 0 reported, 0 answered (0 stated).
+next: fix errors first.
 ```
 
 Paths are relative to the root, lines and columns 1-based. Errors (and their hints) go to stderr, warnings to stdout.
@@ -4855,7 +4931,7 @@ order and exit codes (JSON Schema: `schema/diagnostics.schema.json` in the packa
   ],
   "summary": { "files": 6, "errors": 1, "warnings": 0 },
   "decisions": {
-    "categories": { "open": [], "reported": [], "stated": 0, "failing": 0 },
+    "categories": { "open": [], "reported": [], "answered": 0, "stated": 0, "failing": 0 },
     "questions": [],
     "findingGroups": [],
     "totals": { "topics": 0, "scenarios": 0, "items": 0 },
@@ -4879,8 +4955,10 @@ generation refused) is an `error` message in the document, e.g. `{ "error": "Roo
 | 2 | Static errors | Model or storming errors | Model errors | Invalid configuration for commands with the default exit codes, incompatible `export svg` options, or invalid model syntax for a `show` topic lookup |
 | 3 | Configuration, I/O or usage errors, including missing sources | Configuration, I/O or usage errors | Configuration, I/O or usage errors | `show` topic configuration, I/O or usage errors |
 
-Warnings and info can appear on a successful check. See [Configuration](#configuration) for `dt verify` and
-[Looking up one element](#looking-up-one-element) for `dt show`.
+Warnings and info can appear on a successful check. For a decision topic, `dt show <topic>` exits 0 when found,
+1 when missing or hidden, 2 on model syntax errors, and 3 on configuration, I/O or usage errors. For other lookups see
+[Looking up one element](#looking-up-one-element). `dt verify` currently runs static checks only. It exits 0 when
+they pass, 1 for static content errors or missing sources, and 3 for syntax, configuration, I/O or usage errors.
 
 <!-- topic: config -->
 ## Configuration
@@ -4971,7 +5049,6 @@ without your seeing it.
 | `off` | Suppresses question topics where all target and emitter contexts are `off`. Rules still parse and `dt check` still validates them. |
 | `questions` | Includes ordering decisions in `dt check`, `dt ask` and `dt show <topic>`. |
 | `tests` | Also generates the context's rule scenario suite with `dt generate ts`. If `generate.ts.tests` is omitted, generating scenarios also emits the contract test modules in the default test directory. |
-| `verify` | Also selects the context's rules for `dt verify`. Cross-aggregate TLA+ verification is planned for Phase 7. |
 
 A topic spanning `off` and an enabled level stays visible. For a topic without a modeled emitter, the event's
 context takes the emitter's place. The decision commands print a note on stderr when they omit topics. With
@@ -4982,10 +5059,6 @@ A context override can be a level string or an object with `level` and an option
 `open: "report"` lists items without failing. `open: "fail"` makes `dt check` exit 1 for in-scope open items in a
 visible topic that touches the context as target or emitter. Reported lines never affect the exit code. The decision commands,
 `dt generate ts`, and `dt verify` check the override names against the current model.
-
-`dt verify` runs static checks first. It prints `not yet supported` for each rule in a `verify` context and exits 1
-when any such rule is found. It exits 0 if the static checks pass and no rules are selected. Static content errors
-or missing sources also exit 1. Syntax, configuration, I/O and usage errors exit 3.
 
 **Knowledge: `knowledge`.** Where the knowledge taken from the sessions is kept, which project it belongs to, and when it
 is extracted from the talk ([Knowledge from the sessions](#knowledge-from-the-sessions)). Every key is optional; with `cloudflare`, `project` and `url` are required.

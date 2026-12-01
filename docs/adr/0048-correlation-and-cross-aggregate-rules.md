@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-01
+- Amended by [ADR 0049](0049-rule-decisions-and-verification.md) for rule clauses and decision evidence.
 - Amends [ADR 0022](0022-policy-declarations.md) and [ADR 0018](0018-command-events-contract.md)
 
 ## Context

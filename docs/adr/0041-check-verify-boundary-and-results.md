@@ -4,11 +4,14 @@
 - Date: 2026-11-28
 - Amends: [ADR 0024](0024-event-storming-dsl.md) (exit code 1 on any error), [ADR
   0032](0032-dtes-design-level-grammar.md) (severity info and `summary.infos`)
+- [ADR 0049](0049-rule-decisions-and-verification.md) supersedes the proposed exit codes below for `dt check`
+  and `dt generate ts`. The current `dt verify` runs only the static prerequisite and exits 0 on success, 1 for
+  static content errors or missing sources, and 3 for syntax, configuration, I/O or usage errors.
 
 ## Context
 
-Today `dt check` uses exit 1 for syntax and content errors, leaving no distinct code for operational errors or required
-formal skips. Adding `dt verify` also needs static and formal outcomes in one stable result contract. These exit
+At the time of this proposal, `dt check` used exit 1 for syntax and content errors. Operational errors and required
+formal skips needed distinct codes. Adding `dt verify` also needs static and formal outcomes in one stable result contract. These exit
 changes break scripts that interpret existing codes.
 
 ## Decision

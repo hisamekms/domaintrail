@@ -15,11 +15,12 @@ A small shop in three bounded contexts — **Sales** (customers, orders), **Bill
 ```bash
 # from the repository root (inside the example: `dt fmt`, `dt check`, … without -r)
 bun run dt -r examples/shop fmt            # 1. edit .dt files, then format them
-bun run dt -r examples/shop check          # 2. until it exits 0 (no errors, no warnings)
-bun run dt -r examples/shop generate ts    # 3. the contracts and the generated tests
-#                                            4. implement the contracts in src/
-bunx tsc -p examples/shop                  # 5. the compiler checks src/ against the contracts
-(cd examples/shop && bun test)             # 6. the contract, rule scenario and application tests
+bun run dt -r examples/shop check          # 2. exit 0 permits warnings; exit 1 flags open decisions configured to fail
+bun run dt -r examples/shop ask            # 3. ask the requester about open decisions and record their answers
+bun run dt -r examples/shop generate ts    # 4. the contracts and the generated tests
+#                                            5. implement the contracts in src/
+bunx tsc -p examples/shop                  # 6. the compiler checks src/ against the contracts
+(cd examples/shop && bun test)             # 7. the contract, rule scenario and application tests
 (cd examples/shop && bun src/demo.ts)      #    and a walk through the shop
 ```
 
@@ -75,12 +76,13 @@ rejected by the application, as `NotAllowed`). `InvoicePaid` became `persistent`
   `domaintrail.jsonc`): `Billing.BillingPolicyHandlers` must list every one, and the contract tests run them (the
   example is clearer with the handler tested than with a type nobody has to use). `VoidCancelledInvoice` looks up the
   invoice by order and voids it if it is open. The `CancelOrPay` rule guards payment after cancellation and
-  cancellation after payment. The application records refund requests for manual handling.
+  cancellation after payment. The use cases return the generated `RuleRefused` with the rule ID and order key.
+  The application records refund requests for manual handling.
 - `providers.ts`, `shop.ts` — IDs and the clock, injected; the wiring.
 
 `src/contract.test.ts` registers the generated contract tests of every context, aggregate and domain primitive, and of
 Billing's policies. `src/rule-scenarios.test.ts` runs the generated `CancelOrPay` scenarios against the use cases
-and repositories with a family-scoped delivery queue. Passing the serial schedules covers the tested command orderings
+and repositories with a family-scoped delivery queue. The adapter distinguishes domain errors from technical refusals. Passing the serial schedules covers the tested command orderings
 and delivery timings, including duplicate delivery. Stale reads need a separate overlapping schedule. The adapter
 prepares cancellation and payment before either writes, then resumes the same commit path the normal use cases call.
 That path locks by order ID, rechecks the cross-aggregate guard, saves the outcome, and releases the lock before

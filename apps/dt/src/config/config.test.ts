@@ -473,7 +473,7 @@ describe('schema/domaintrail.schema.json', () => {
 
     test('uses the same rule levels for defaults and context overrides', () => {
         const schema = JSON.parse(readFileSync(path.join(import.meta.dir, '../../../../schema/domaintrail.schema.json'), 'utf8'));
-        const levels = ['off', 'questions', 'tests', 'verify'] as const;
+        const levels = ['off', 'questions', 'tests'] as const;
         expect(schema.definitions.ruleLevel.enum).toEqual(levels);
         expect(schema.properties.rules.properties.default).toEqual({ allOf: [{ $ref: '#/definitions/ruleLevel' }], default: 'questions' });
         const [levelSchema, contextSchema] = schema.properties.rules.properties.contexts.additionalProperties.oneOf;
@@ -503,18 +503,18 @@ describe('rule levels', () => {
 
     test('context overrides take precedence over the merged default', () => {
         const config = resolveConfigWithLocal(
-            { text: '{ "rules": { "default": "off", "contexts": { "Sales": "tests", "Billing": "verify" } } }', file: FILE },
+            { text: '{ "rules": { "default": "off", "contexts": { "Sales": "tests", "Billing": "tests" } } }', file: FILE },
             { text: '{ "rules": { "default": "questions", "contexts": { "Sales": "off" } } }', file: path.join(ROOT, 'domaintrail.local.json') },
         );
         expect(ruleLevel(config.rules, 'Sales')).toBe('off');
-        expect(ruleLevel(config.rules, 'Billing')).toBe('verify');
+        expect(ruleLevel(config.rules, 'Billing')).toBe('tests');
         expect(ruleLevel(config.rules, 'Dispatch')).toBe('questions');
         expect(ruleLevel(config.rules, 'constructor')).toBe('questions');
     });
 
     test('context objects keep the level and open policy independent through local overrides', () => {
         const config = resolveConfigWithLocal(
-            { text: '{"rules":{"contexts":{"Sales":{"level":"tests","open":"report"},"Billing":{"level":"verify"},"Orders":"off"}}}', file: FILE },
+            { text: '{"rules":{"contexts":{"Sales":{"level":"tests","open":"report"},"Billing":{"level":"questions"},"Orders":"off"}}}', file: FILE },
             { text: '{"rules":{"contexts":{"Sales":{"level":"tests","open":"fail"}}}}', file: path.join(ROOT, 'domaintrail.local.json') },
         );
         expect(ruleLevel(config.rules, 'Sales')).toBe('tests');
@@ -523,12 +523,21 @@ describe('rule levels', () => {
     });
 
     test.each([
+        ['{"default":"verify"}', 'rules.default'],
+        ['{"contexts":{"Sales":"verify"}}', 'rules.contexts.Sales'],
+        ['{"contexts":{"Sales":{"level":"verify","open":"fail"}}}', 'rules.contexts.Sales.level'],
+    ])('rejects the unavailable verify level in %s', (rules, key) => {
+        const error = message(`{"rules":${rules}}`);
+        expect(error).toBe(`${FILE}: '${key}': the 'verify' rule level is not available; use 'tests'`);
+    });
+
+    test.each([
         ['null', "'rules' must be an object"],
         ['{"level":"off"}', "unknown key 'rules.level'"],
-        ['{"default":"on"}', "'rules.default' must be one of off, questions, tests, verify"],
+        ['{"default":"on"}', "'rules.default' must be one of off, questions, tests"],
         ['{"contexts":[]}', "'rules.contexts' must be an object keyed by context name"],
-        ['{"contexts":{"Sales":true}}', "'rules.contexts.Sales' must be one of off, questions, tests, verify"],
-        ['{"contexts":{"Sales":{"open":"fail"}}}', "'rules.contexts.Sales.level' must be one of off, questions, tests, verify"],
+        ['{"contexts":{"Sales":true}}', "'rules.contexts.Sales' must be one of off, questions, tests"],
+        ['{"contexts":{"Sales":{"open":"fail"}}}', "'rules.contexts.Sales.level' must be one of off, questions, tests"],
         ['{"contexts":{"Sales":{"level":"tests","open":"yes"}}}', "'rules.contexts.Sales.open' must be one of report, fail"],
         ['{"contexts":{"Sales":{"level":"tests","fail":true}}}', "unknown key 'rules.contexts.Sales.fail'"],
     ])('rejects malformed rules settings %s', (rules, error) => {
