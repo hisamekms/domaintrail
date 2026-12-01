@@ -1,5 +1,6 @@
+import { emitApplies } from '../model.js';
 import { lifecyclesOf } from '../lifecycle.js';
-import { commandsOf, kindsOf, statesOf, type AggregateDecl, type CommandDecl, type Expr } from '../source-model.js';
+import { commandsOf, kindsOf, statesOf, type AggregateDecl, type CommandDecl, type Expr, type RuleDecl } from '../source-model.js';
 import { commandEffects } from './correlation.js';
 import { reflexiveComparison } from './expressions.js';
 
@@ -70,8 +71,8 @@ export function gridTruth(expr: Expr, positions: ReadonlyMap<string, Position>, 
 
 export const GRID_LIMIT = 4096;
 
-/** Successes in valid kind/state pairs, keyed by the starting grid position. */
-export function gridSuccesses(aggregate: AggregateDecl, command: CommandDecl, positions: readonly Position[]) {
+/** Successes in valid kind/state pairs, retaining the individual effects. */
+export function gridOutcomes(aggregate: AggregateDecl, command: CommandDecl, positions: readonly Position[]) {
     const effects = commandEffects(aggregate, command);
     const records = positions.filter((position) => position.before !== undefined);
     const byRecord = new Map(records.map((position) => [JSON.stringify(position.before), position]));
@@ -83,15 +84,49 @@ export function gridSuccesses(aggregate: AggregateDecl, command: CommandDecl, po
                 if (!before) {
                     return records
                         .filter((record) => record.before?.state === effect.to && (!effect.kind || record.before?.kind === effect.kind))
-                        .map((after) => ({ after, changes: effect.changes }));
+                        .map((after) => ({ after, effect }));
                 }
                 if (effect.kind && effect.kind !== before.kind) return [];
                 const after = byRecord.get(JSON.stringify({ kind: before.kind, state: effect.to ?? before.state }));
-                return after ? [{ after, changes: effect.changes }] : [];
+                return after ? [{ after, effect }] : [];
             });
             return [position, successes];
         }),
     );
+}
+
+export function gridSuccesses(aggregate: AggregateDecl, command: CommandDecl, positions: readonly Position[]) {
+    return new Map(
+        [...gridOutcomes(aggregate, command, positions)].map(([position, successes]) => [
+            position,
+            successes.map(({ after, effect }) => ({ after, changes: effect.changes })),
+        ]),
+    );
+}
+
+export function effectEmits(effect: ReturnType<typeof commandEffects>[number], before: Position, after: Position) {
+    return effect.emits.filter(({ when }) =>
+        emitApplies(
+            { when: when && { from: when.from.map(({ text }) => text), to: when.to.map(({ text }) => text) } },
+            before.before?.state,
+            after.before?.state,
+        ),
+    );
+}
+
+export const bindingKey = (p: RuleDecl['participants'][number]) => JSON.stringify([p.aggregate.target?.id, p.join?.text]);
+export const gridSize = (dimensions: readonly Position[][]) => dimensions.reduce((size, positions) => size * positions.length, 1);
+
+export function* gridRows(dimensions: readonly Position[][]): Generator<Position[]> {
+    const size = gridSize(dimensions);
+    for (let index = 0; index < size; index++) {
+        let offset = index;
+        yield dimensions.map((positions) => {
+            const value = positions[offset % positions.length]!;
+            offset = Math.floor(offset / positions.length);
+            return value;
+        });
+    }
 }
 
 /** A dimension of the grid, including valid kind/state pairs and, for a step, the command's declared effects. */

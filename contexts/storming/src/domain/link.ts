@@ -119,7 +119,9 @@ export function linkStormings(stormings: readonly Storming[], model: DomainModel
 
 export function analyzeStormingLinks(stormings: readonly Storming[], model: DomainModel | undefined) {
     const diagnostics: Diagnostic[] = [];
-    if (!model) return { diagnostics, commandIssuance: { contradicted: new Set<string>(), actors: new Map<string, string>(), reactionConflicts: [] } };
+    const externalEvents = new Set<string>();
+    if (!model)
+        return { diagnostics, externalEvents, commandIssuance: { contradicted: new Set<string>(), actors: new Map<string, string>(), reactionConflicts: [] } };
     const linked = new Map<Storming, ReadonlyMap<NodeElement, string>>();
     for (const storming of stormings) {
         const nodes = nodeElements(storming);
@@ -140,6 +142,20 @@ export function analyzeStormingLinks(stormings: readonly Storming[], model: Doma
                 } else {
                     diagnostics.push(esDiagnostic('error', r.code, r.message, ref.range, { hint: r.hint, elementId: esElementId(storming.id, el.id) }));
                 }
+            }
+        }
+        for (const node of nodes) {
+            if (node.kind === 'event' && relations(node, 'from').some(({ target }) => byId.get(target)?.kind === 'external')) {
+                const event = resolved.get(node.id);
+                if (event) externalEvents.add(event);
+            }
+            if (node.kind !== 'command') continue;
+            const external = relations(node, 'handledBy').some(({ target }) => byId.get(target)?.kind === 'external');
+            if (commandRefs.has(node) && !external) continue;
+            // A Storming emitter without a modeled command is an additional origin.
+            for (const { target } of relations(node, 'emits')) {
+                const event = byId.get(target)?.kind === 'event' && resolved.get(target);
+                if (event) externalEvents.add(event);
             }
         }
         if (commandRefs.size) linked.set(storming, commandRefs);
@@ -176,6 +192,7 @@ export function analyzeStormingLinks(stormings: readonly Storming[], model: Doma
                 const event = byId.get(emits.target);
                 const dtEvent = event?.kind === 'event' ? resolved.get(event.id) : undefined;
                 if (!dtEvent || emitted.has(dtEvent)) continue;
+                externalEvents.add(dtEvent);
                 diagnostics.push(
                     esDiagnostic(
                         'warning',
@@ -193,7 +210,7 @@ export function analyzeStormingLinks(stormings: readonly Storming[], model: Doma
     }
     const reactions = checkReactionCommands(linked, model);
     diagnostics.push(...reactions.diagnostics);
-    return { diagnostics, commandIssuance: reactions.commandIssuance };
+    return { diagnostics, externalEvents, commandIssuance: reactions.commandIssuance };
 }
 
 /** `Ctx.Agg:cmd` → `['Ctx.Agg', 'cmd']`. */

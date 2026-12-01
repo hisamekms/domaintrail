@@ -13,6 +13,9 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ### Added
 
+- M049 reports when `never` rules make a policy reaction undeliverable, including after intervening commits.
+  `dt check --base` reports narrowed delivery for policies that still have a viable path.
+
 - Opt in with `rules.dependencies` to generate standalone TypeScript command dependency descriptors and see
   their reads, possible coordination conflicts, and adapter hints in `dt show <command>`. Use `dt check --base`
   or `dt show --base` to review added, removed, and changed entries.

@@ -27,7 +27,8 @@ that survives through implementation and review.
   execution separately. Conditional and change-dependent refusals leave the paired outcome available for analysis.
   Equal-value, commit-time, skipped-effect, repeated-effect and lost-reaction obligations keep the uncovered
   business effect visible. Keep unresolved decisions visible and report obligations that no clause can close in
-  the requester's words. Record only answers the requester gave. Never weaken or add a rule to remove a report line.
+  the requester's words. A proven M049 policy delivery conflict is a static contradiction for the requester
+  to resolve and discharges no closure obligation. Record only answers the requester gave. Never weaken or add a rule to remove a report line.
 - **Reaction commands.** `reaction command` and `reaction create command` declare an optional, unenforced
   assumption that policies alone start the command. The detector excludes direct starts on that assumption and
   reports the paths it excluded. A modeled policy must target the command (M048). An actor or external issuer

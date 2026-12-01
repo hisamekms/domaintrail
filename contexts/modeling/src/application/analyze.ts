@@ -1,4 +1,5 @@
 import { buildModel } from '../infrastructure/syntax/build.js';
+import type { PolicyDelivery } from '../domain/rules/reaction-conflicts.js';
 import { checkCrossAggregateRules } from '../domain/rules/cross-aggregate.js';
 import { resolveBindings } from '../domain/rules/correlation.js';
 import { checkCompleteness } from '../domain/rules/completeness.js';
@@ -40,6 +41,7 @@ export interface DomainAnalysis {
     diagnostics: Diagnostic[];
     /** Advisory policy routing guidance for the editor and policy details. */
     policyBindingHints: Diagnostic[];
+    policyDeliveries: PolicyDelivery[];
     /** True when every `.dt` file parsed without lexer/parser errors. */
     syntaxOk: boolean;
     /** Typed Model; present whenever the `.dt` sources parse (semantic errors are tolerated). */
@@ -59,7 +61,16 @@ export interface DomainAnalysis {
  * Parses, links and validates a set of `.dt` sources as one workspace with Modeling's rules. The rules of other
  * modules (Storming's, the generated TypeScript names) are run by the project analysis.
  */
-export async function analyzeDomain(sources: readonly SourceFile[]): Promise<DomainAnalysis> {
+export async function analyzeDomain(
+    sources: readonly SourceFile[],
+    {
+        reviewPolicyDeliveries = false,
+        externalEventOrigins,
+    }: {
+        reviewPolicyDeliveries?: boolean;
+        externalEventOrigins?: (model: DomainModel | undefined) => Promise<ReadonlySet<string> | undefined>;
+    } = {},
+): Promise<DomainAnalysis> {
     const { documents, index, diagnostics, syntaxOk, resolveFile } = await parseDomain(sources);
 
     // Modeling's rules read the model as written and report after the syntax and the links, in this order (the
@@ -106,17 +117,28 @@ export async function analyzeDomain(sources: readonly SourceFile[]): Promise<Dom
 
     const hints = new RuleSink();
     const bindings = sourceModel && resolveBindings(sourceModel, rules, hints);
-    if (sourceModel && bindings)
-        checkCrossAggregateRules(sourceModel, bindings, rules, (fact) => {
-            expressionFacts.set(fact.expression, { ...expressionFacts.get(fact.expression), ...fact });
-        });
     const model = sourceModel && bindings && buildModel(index, resolveFile, sourceModel, bindings);
+    const externalEvents = await externalEventOrigins?.(model);
+    const policyDeliveries =
+        sourceModel && bindings
+            ? checkCrossAggregateRules(
+                  sourceModel,
+                  bindings,
+                  rules,
+                  (fact) => {
+                      expressionFacts.set(fact.expression, { ...expressionFacts.get(fact.expression), ...fact });
+                  },
+                  reviewPolicyDeliveries,
+                  externalEvents,
+              )
+            : [];
     diagnostics.sort(compareDiagnostics);
     return {
         files: sources.map((s) => s.path),
         documents,
         index,
         diagnostics: dedupeDiagnostics(diagnostics),
+        policyDeliveries,
         policyBindingHints: dedupeDiagnostics(hints.items.sort(compareDiagnostics)),
         syntaxOk,
         model,

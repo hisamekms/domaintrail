@@ -331,7 +331,10 @@ class DiagnosticsPublisher {
         const byUri = new Map<string, LspDiagnostic[]>([...uriOf.values()].map((uri) => [uri, []]));
         for (const d of [...analysis.diagnostics, ...analysis.policyBindingHints]) {
             const uri = uriOf.get(d.file) ?? URI.file(path.resolve(this.workspace.config.root, d.file)).toString();
-            byUri.set(uri, [...(byUri.get(uri) ?? []), toLspDiagnostic(d)]);
+            byUri.set(uri, [
+                ...(byUri.get(uri) ?? []),
+                toLspDiagnostic(d, (file) => uriOf.get(file) ?? URI.file(path.resolve(this.workspace.config.root, file)).toString()),
+            ]);
         }
         for (const uri of new Set([...this.published, ...byUri.keys()])) {
             await this.connection.sendDiagnostics({ uri, diagnostics: byUri.get(uri) ?? [] });
@@ -345,7 +348,7 @@ class DiagnosticsPublisher {
  * read it), while `relatedInformation` needs a location and is shown less prominently or not at all. `data` also carries
  * it on its own.
  */
-export function toLspDiagnostic(d: Diagnostic): LspDiagnostic {
+export function toLspDiagnostic(d: Diagnostic, uriForFile?: (file: string) => string): LspDiagnostic {
     return {
         range: {
             start: { line: d.start.line - 1, character: d.start.column - 1 },
@@ -361,6 +364,21 @@ export function toLspDiagnostic(d: Diagnostic): LspDiagnostic {
                     : DiagnosticSeverity.Information,
         code: d.code,
         source: 'dt',
+        ...(d.related &&
+            uriForFile && {
+                relatedInformation: [
+                    {
+                        location: {
+                            uri: uriForFile(d.related.file),
+                            range: {
+                                start: { line: d.related.start.line - 1, character: d.related.start.column - 1 },
+                                end: { line: d.related.end.line - 1, character: d.related.end.column - 1 },
+                            },
+                        },
+                        message: d.related.message,
+                    },
+                ],
+            }),
         message: d.hint ? `${d.message}\nhint: ${d.hint}` : d.message,
         data: { ...(d.elementId ? { elementId: d.elementId } : {}), ...(d.hint ? { hint: d.hint } : {}) },
     };

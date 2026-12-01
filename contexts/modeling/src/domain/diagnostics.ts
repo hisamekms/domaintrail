@@ -8,9 +8,10 @@ import type { Site } from './source-model.js';
 export class RuleSink {
     constructor(readonly items: Diagnostic[] = []) {}
 
-    report(severity: Severity, code: ModelingRuleId, message: string, at: Site, hint?: string): void {
+    report(severity: Severity, code: ModelingRuleId, message: string, at: Site, hint?: string, related?: Diagnostic['related']): void {
         const { file, start, end, elementId } = at;
-        this.items.push({ file, start, end, severity, code, message, ...(hint ? { hint } : {}), elementId });
+        const diagnostic = { file, start, end, severity, code, message, ...(hint ? { hint } : {}), elementId, ...(related && { related }) };
+        this.items.push(diagnostic);
     }
 
     error(code: ModelingRuleId, message: string, at: Site, hint?: string): void {

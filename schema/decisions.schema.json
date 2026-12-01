@@ -470,6 +470,22 @@
             }
           }
         },
+        "policyNarrowing": {
+          "description": "Review-only delivery losses for live policies compared with --base. Rows identify emitting outcomes and their starting bindings. The listed never rules collectively exclude those rows.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["policy", "event", "target", "rows", "rules"],
+            "properties": {
+              "policy": { "type": "string" },
+              "event": { "type": "string" },
+              "target": { "type": "string" },
+              "rows": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+              "rules": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+            }
+          }
+        },
         "omittedTopics": { "$ref": "#/definitions/omittedTopics" },
         "questions": {
           "description": "Topic scenarios with structural findings, outcomes, bindings and paths.",

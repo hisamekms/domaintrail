@@ -30,6 +30,7 @@ export function jsonDiagnostic(d: Diagnostic): JsonDiagnostic {
         code: d.code,
         message: d.message,
         ...(d.hint ? { hint: d.hint } : {}),
+        ...(d.related && { related: d.related }),
     };
 }
 

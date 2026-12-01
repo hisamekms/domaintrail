@@ -12,6 +12,7 @@ import {
 } from '../source-model.js';
 import { cardinality } from '../types.js';
 import { checkAllowConflicts, type CheckedClause } from './allow-conflicts.js';
+import { checkReactionConflicts } from './reaction-conflicts.js';
 import { commandEffects } from './correlation.js';
 import { checkRuleExpression, childExprs, RESERVED_RULE_NAMES, type ExpressionFact } from './expressions.js';
 import { GRID_LIMIT, gridTruth, positionsOf, type Position, type Truth } from './rule-grid.js';
@@ -351,7 +352,14 @@ function reportEscapes(escapes: readonly Escape[], sink: RuleSink): void {
     }
 }
 
-export function checkCrossAggregateRules(model: SourceModel, bindings: Bindings, sink: RuleSink, record: (fact: ExpressionFact) => void): void {
+export function checkCrossAggregateRules(
+    model: SourceModel,
+    bindings: Bindings,
+    sink: RuleSink,
+    record: (fact: ExpressionFact) => void,
+    reviewPolicyDeliveries: boolean,
+    externalEvents?: ReadonlySet<string>,
+) {
     const rules = model.elements.filter((element) => element.kind === 'rule');
     const policyTargets = new Set<CommandDecl>();
     for (const element of model.elements) {
@@ -414,4 +422,5 @@ export function checkCrossAggregateRules(model: SourceModel, bindings: Bindings,
     }
     reportEscapes(escapes, sink);
     checkAllowConflicts(checkedClauses, policyTargets, model, sink);
+    return checkReactionConflicts(checkedClauses, model, bindings, sink, reviewPolicyDeliveries, externalEvents);
 }

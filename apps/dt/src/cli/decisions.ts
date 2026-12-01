@@ -7,6 +7,7 @@ import {
     questionAnswers,
     stableQuestionId,
     type DomainModel,
+    type DomainAnalysis,
     type Obligation,
     type PolicyQuestion,
 } from '@domaintrail/modeling';
@@ -31,6 +32,7 @@ import { compactEvidence, compareReview, obligationChanges, refusalChanges } fro
 type QuestionModel = Parameters<typeof compareQuestions>[0] & {
     diagnostics?: readonly { severity: string; elementId?: string }[];
     stormings?: StormingAnalysis;
+    policyDeliveries?: DomainAnalysis['policyDeliveries'];
 };
 export interface DecisionOptions {
     ask?: boolean;
@@ -355,6 +357,21 @@ function reviewCommands(paths: Iterable<ReviewPath>) {
     ]);
 }
 
+function policyNarrowing(previous: QuestionModel, current: QuestionModel) {
+    const before = new Map(previous.policyDeliveries?.map((delivery) => [delivery.policy, delivery]));
+    return (current.policyDeliveries ?? [])
+        .flatMap(({ policy, event, target, family, live, lost, rules }) => {
+            const earlier = before.get(policy);
+            if (!live || !earlier?.live || earlier.event !== event || earlier.target !== target || earlier.family !== family) return [];
+            const rows = [...lost]
+                .filter(([key]) => earlier.available.has(key))
+                .map(([, row]) => row)
+                .sort();
+            return rows.length ? [{ policy, event, target, rows, rules }] : [];
+        })
+        .sort((a, b) => a.policy.localeCompare(b.policy));
+}
+
 export function decisions(
     current: QuestionModel,
     options: DecisionOptions,
@@ -600,6 +617,7 @@ export function decisions(
         prunedPaths: pruned,
         reactionAssumptions: assumptions,
         ...(reactionChanges && { reactionChanges }),
+        ...(baseline && options.topic === undefined && { policyNarrowing: policyNarrowing(baseline, current) }),
         ...(options.ask && {
             stormingHints: current.stormings?.diagnostics.filter(({ code }) => code === 'S036').map(({ message }) => message) ?? [],
         }),
@@ -2133,7 +2151,7 @@ export function decisionSummary(report: ReturnType<typeof decisions>, errors: bo
     const reportedLines = reported.filter((row) => row.kind === 'lines');
     const reportedCount = reportedLines.reduce((count, row) => count + row.lines, 0);
     const assumptionCount = reported.length - reportedLines.length;
-    const reportedTotal = reportedCount + assumptionCount;
+    const reportedTotal = reportedCount + assumptionCount + (report.policyNarrowing?.length ?? 0);
     const persistent = report.persistent?.length ?? 0;
     const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
     const failNote = failing && !errors ? ` (${failing} fail this check)` : '';
@@ -2153,6 +2171,13 @@ export function decisionSummary(report: ReturnType<typeof decisions>, errors: bo
             ({ topic, lines }) => `  ${ja ? '報告' : 'reported'}  ${identifier(topic, lang)}  ${lang === 'ja' ? `${lines} 行` : count(lines, 'line')}`,
         ),
     ];
+    for (const { policy, rows, rules } of report.policyNarrowing ?? []) {
+        lines.push(
+            ja
+                ? `  報告  ポリシー ${policy} の配信可能な範囲が縮小 · ${rows.join(' / ')} · ルール ${rules.join(', ')}`
+                : `  reported  Policy ${policy} delivery narrowed · lost ${rows.join(' / ')} · blocked under ${rules.join(', ')}`,
+        );
+    }
     if (report.base === undefined && report.reactionAssumptions.length) {
         lines.push(
             lang === 'ja'

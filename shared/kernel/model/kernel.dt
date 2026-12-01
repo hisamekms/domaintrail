@@ -13,6 +13,14 @@ shared context Kernel {
     column: Int
   }
 
+  /// Another declaration relevant to a diagnostic.
+  value RelatedDiagnostic {
+    file: String
+    start: Position
+    end: Position
+    message: String
+  }
+
   /// What the analysis reports about a source.
   value Diagnostic {
     /// File path as given to the analyzer (usually relative to the workspace root).
@@ -28,6 +36,7 @@ shared context Kernel {
     hint: String?
     /// Stable ID of the nearest model element (e.g. `Sales.Order`), when known.
     elementId: String?
+    related: RelatedDiagnostic?
   }
 
   /// A diagnostic as written by `dt check --format json` (see schema/diagnostics.schema.json).
@@ -41,6 +50,7 @@ shared context Kernel {
     code: String
     message: String
     hint: String?
+    related: RelatedDiagnostic?
   }
 
   /// A name that could have been meant: `name` is what to write, `key` what the unresolved name is compared with.
