@@ -2073,6 +2073,7 @@ export function policyCases(s: PolicySpec, options: RunOptions): TestCase[] {
 // ---------------------------------------------------------------------------------------------------------------------
 // Cross-aggregate rule scenarios (ADR 0048)
 
+/** Generated command pair, policy path and evidence required for credit. See `npx dt guide rule-scenarios`. */
 export interface RuleScenarioItem {
     readonly id: string;
     readonly findingId: string;
@@ -2134,6 +2135,7 @@ interface RuleSource {
     readonly kind?: string;
 }
 
+/** Generated source, outcome and requirement checks for a command. See `npx dt guide rule-scenarios`. */
 export interface RuleCommandEligibility {
     readonly factory: boolean;
     readonly reaction: boolean;
@@ -2155,6 +2157,7 @@ interface RuleScenarioOracle {
     readonly policies?: Readonly<Record<string, string>>;
 }
 
+/** Execution evidence for one rule clause. See `npx dt guide rule-scenarios`. */
 export interface RuleClauseSummary {
     readonly clause: string;
     /** Number of scenario cases that earned the item's credit. */
@@ -2171,10 +2174,12 @@ export interface RuleClauseSummary {
     readonly refusedDeliveries: readonly { readonly item: string; readonly policy: string; readonly rule: string }[];
 }
 
+/** Collect clause evidence after executing a scenario suite. See `npx dt guide rule-scenarios`. */
 export function ruleScenarioSummary(s: Suite): readonly RuleClauseSummary[] {
     return s.scenarioSummary?.() ?? s.children.flatMap((child) => (isSuite(child) ? ruleScenarioSummary(child) : []));
 }
 
+/** A command attempt passed to `run` or `split`. See `npx dt guide rule-scenarios`. */
 export interface RuleInvocation<Command extends string = string> {
     /** Unique within this scenario. Use this to tie the independent observation and queued work to this call. */
     readonly attempt: string;
@@ -2186,10 +2191,13 @@ export interface RuleInvocation<Command extends string = string> {
     readonly input?: unknown;
 }
 
+/** Application result corroborated by the observer. See `npx dt guide rule-scenarios`. */
 export type RuleCommandResult = { readonly ok: true; readonly outcome: string } | { readonly ok: false; readonly error: unknown };
 
+/** Actual domain error or operational refusal, such as a timeout. See `npx dt guide rule-scenarios`. */
 export type RuleRefusalReason = { readonly kind: 'domain'; readonly error: unknown } | { readonly kind: 'technical'; readonly reason: string };
 
+/** Await the observer at the persistence or admission boundary with the actual decision input. See `npx dt guide rule-scenarios`. */
 export type RuleObservation = {
     readonly family: string;
     readonly attempt: string;
@@ -2199,6 +2207,7 @@ export type RuleObservation = {
     readonly input?: unknown;
 } & ({ readonly at: 'commit'; readonly before: unknown; readonly outcome: string } | { readonly at: 'refusedAttempt'; readonly reason: RuleRefusalReason });
 
+/** Queued policy occurrence with its causal origin. See `npx dt guide rule-scenarios`. */
 export interface RuleReaction {
     /** Stable across retries. Use this ID as the target command observation's attempt. */
     readonly id: string;
@@ -2207,12 +2216,13 @@ export interface RuleReaction {
     readonly origin: string;
 }
 
-/** Report an intentional no-op after running the occurrence, with the ID of the intended target. */
+/** Report an intentional no-op with its intended target ID. See `npx dt guide rule-scenarios`. */
 export type RuleDeliveryResult = { readonly kind: 'noop'; readonly reason: string; readonly id: string };
 
+/** Family queue state or an explanation of untracked work. See `npx dt guide rule-scenarios`. */
 export type RuleFamilyWork = { readonly pending: readonly RuleReaction[]; readonly inFlight: number } | { readonly unsupportedScope: string };
 
-/** A family snapshot that can account for commits to individual records, including siblings outside the rule. */
+/** Snapshot of individual records, including siblings outside the rule. See `npx dt guide rule-scenarios`. */
 export interface RuleFamilySnapshot {
     readonly kind: 'byRecord';
     readonly records: readonly { readonly aggregate: string; readonly id: string; readonly value: unknown }[];
@@ -2220,6 +2230,7 @@ export interface RuleFamilySnapshot {
     readonly effects?: unknown;
 }
 
+/** Execution order passed to `open` for fixture selection. See `npx dt guide rule-scenarios`. */
 export type RuleSchedule =
     | 'pre-drain'
     | 'post-drain'
@@ -2230,20 +2241,24 @@ export type RuleSchedule =
     | 'delivery orders'
     | 'equal value';
 
+/** Hooks for one fresh pair of families. See `npx dt guide rule-scenarios`. */
 export interface RuleScenarioSession<Command extends string = string, Aggregate extends string = string> {
     /** Two candidate root keys, randomized by the harness. Both start ready for either command in isolation. */
     readonly family: string;
     readonly unrelated: string;
     /** The attempt disambiguates two calls of the same command, including an overlapping pair. */
     target(command: Command, family: string, attempt: string): string | Promise<string>;
+    /** Run the application command and pass through an explicit `call.input`. */
     run(call: RuleInvocation<Command>): RuleCommandResult | Promise<RuleCommandResult>;
     /** Hold automatic delivery for this family. Explicit deliver calls still run the named work. */
     hold(family: string): void | Promise<void>;
+    /** List pending and in-flight work, including downstream occurrences. */
     work(family: string): RuleFamilyWork | Promise<RuleFamilyWork>;
     /** Deliver and await the occurrence. Observe its commit or refusal, or report an intentional no-op. Retain its identity for replay. */
     deliver(family: string, reaction: RuleReaction): RuleDeliveryResult | void | Promise<RuleDeliveryResult | void>;
     /** Wait for in-flight work that can finish while queued work is held. */
     waitForInFlight?(family: string): void | Promise<void>;
+    /** Read the current persisted record by aggregate and ID. */
     read(aggregate: Aggregate, id: string): object | undefined | Promise<object | undefined>;
     /** Return all matching IDs even for a unique reference. */
     matches(aggregate: Aggregate, reference: string, family: string): readonly string[] | Promise<readonly string[]>;
@@ -2251,11 +2266,15 @@ export interface RuleScenarioSession<Command extends string = string, Aggregate 
     snapshot(family: string): object | Promise<object>;
     /** Complete all decision reads before returning the continuation, with writes deferred until commit. */
     split?(call: RuleInvocation<Command>): Promise<{ commit(): RuleCommandResult | Promise<RuleCommandResult> }>;
+    /** Supply the input for the equal-value attempt, based on the current family. */
     equalValueInput?(command: Command, family: string): unknown;
+    /** Compare family-relative effects with a fresh post-drain baseline. */
     netEffect?(family: string, item: RuleScenarioItem): unknown;
+    /** Release session resources after the case. */
     dispose?(): void | Promise<void>;
 }
 
+/** Implement the generated context's `ScenarioAdapter`. See `npx dt guide rule-scenarios`. */
 export interface RuleScenarioAdapter<Item extends RuleScenarioItem = RuleScenarioItem, Command extends string = string, Aggregate extends string = string> {
     /** Reproduce the choice of primary family (defaults to DEFAULT_SEED). */
     readonly seed?: number;
@@ -2272,8 +2291,9 @@ export interface RuleScenarioAdapter<Item extends RuleScenarioItem = RuleScenari
         readonly unsupportedComparison?: string;
         readonly failed?: true;
     }): void;
-    /** Explicitly skip overlapping reads or a rule with no matched scenarios, with a reason. */
+    /** Skip the overlapping-read schedule with a reason. */
     readonly overlapping?: { readonly unsupported: string };
+    /** Document a clause with no matched scenarios. Its exercise check still runs. */
     readonly unmatched?: Readonly<Record<string, { readonly unsupported: string }>>;
     /**
      * Seed fresh, isolated families and choose valid inputs and targets for the item and schedule. For an alone control
@@ -2286,12 +2306,157 @@ export interface RuleScenarioAdapter<Item extends RuleScenarioItem = RuleScenari
     ): RuleScenarioSession<Command, Aggregate> | Promise<RuleScenarioSession<Command, Aggregate>>;
 }
 
-/** Execution could not witness the requested scope; runners surface the reason instead of passing the case. */
+/** Signal that the adapter cannot witness the requested scope. See `npx dt guide rule-scenarios`. */
 export class UnsupportedRuleScope extends Error {
     constructor(reason: string) {
         super(`unsupported scope: ${reason}`);
         this.name = 'UnsupportedRuleScope';
     }
+}
+
+const RULE_SCENARIO_GUIDE = 'See `npx dt guide rule-scenarios`.';
+
+const scenarioHints = {
+    open: [
+        'Seed both families in ScenarioAdapter.open for request.item and request.schedule.',
+        `open(request, observe) {
+  const fixture = seedTwoFamilies(request);
+  return createSession(fixture, observe);
+}`,
+    ],
+    matches: [
+        'Check session.matches and read against the stored correlation.',
+        `matches(aggregate, reference, family) {
+  return rows(aggregate).filter(row => row[reference] === family)
+    .map(row => row.id);
+}`,
+    ],
+    read: [
+        'Read the persisted record in session.read and use its ID in target.',
+        `read(aggregate, id) {
+  return store.get(aggregate, id);
+}`,
+    ],
+    run: [
+        'Check session.run and apply the rule in the application command.',
+        `async run(call) {
+  return executeCommand(call.command, call.id, call.input);
+}`,
+    ],
+    observe: [
+        'In ScenarioAdapter.open, await observe at the command boundary and include the actual input.',
+        `const { command, family, id, attempt } = call;
+const fields = { command, family, id, attempt, aggregate, input };
+await observe(result.ok
+  ? { ...fields, at: 'commit', before, outcome: result.outcome }
+  : { ...fields, at: 'refusedAttempt', reason });`,
+    ],
+    domain: [
+        'Pass the actual domain error to observe in ScenarioAdapter.open.',
+        `await observe({
+  ...fields, at: 'refusedAttempt', input,
+  reason: { kind: 'domain', error: result.error },
+});`,
+    ],
+    modelGap: [
+        'The model lacks this error. Add it to the model or fix the application to return the correct modeled error.',
+        `await observe({
+  ...fields, at: 'refusedAttempt', input,
+  reason: { kind: 'domain', error: result.error },
+});`,
+    ],
+    technical: [
+        'Check session.run for operational failures and report them to observe as technical.',
+        `await observe({
+  ...fields, at: 'refusedAttempt', input,
+  reason: { kind: 'technical', reason: failure.message },
+});`,
+    ],
+    hold: [
+        'Hold automatic delivery in session.hold and isolate both fixtures in open.',
+        `hold(family) {
+  pauseAutomaticDelivery(family);
+}`,
+    ],
+    work: [
+        'Expose the full family queue and causal origin in session.work.',
+        `work(family) {
+  return { pending: queuedByFamily(family), inFlight: activeCount(family) };
+}`,
+    ],
+    waitForInFlight: [
+        'Implement session.waitForInFlight with queued work held.',
+        `async waitForInFlight(family) {
+  await finishActiveWork(family);
+}`,
+    ],
+    deliver: [
+        'Run the real reaction in session.deliver and pass reaction.id as the observe attempt.',
+        `async deliver(family, reaction) {
+  await runOccurrence(family, reaction, { attempt: reaction.id, observe });
+}`,
+    ],
+    noop: [
+        'Return the intended target ID from session.deliver for an intentional no-op.',
+        `return {
+  kind: 'noop', id: targetId,
+  reason: 'target already reconciled',
+};`,
+    ],
+    snapshot: [
+        'Use session.snapshot with stable, per-record data and await observe for each changed record.',
+        `snapshot(family) {
+  return { kind: 'byRecord', records: recordSnapshots(family) };
+}`,
+    ],
+    split: [
+        'Implement session.split or set ScenarioAdapter.overlapping.unsupported with a reason.',
+        `async split(call) {
+  const reads = await readDecisionState(call);
+  return { commit: () => commitCommand(call, reads) };
+}`,
+    ],
+    equalValueInput: [
+        'Supply equalValueInput on the adapter or session and pass call.input through run.',
+        `equalValueInput(command, family) {
+  return inputWithCurrentValue(command, family);
+}`,
+    ],
+    netEffect: [
+        'Check netEffect on the adapter or session using family-relative effects.',
+        `netEffect(family, item) {
+  return comparableEffects(family, item);
+}`,
+    ],
+} satisfies Record<string, readonly [string, string]>;
+
+type ScenarioHint = keyof typeof scenarioHints | readonly [string, string];
+
+function scenarioDiagnostic(message: string, hint: ScenarioHint): string {
+    const [instruction, example] = typeof hint === 'string' ? scenarioHints[hint] : hint;
+    return `${message}\n${instruction}\n\`\`\`ts\n${example}\n\`\`\`\n${RULE_SCENARIO_GUIDE}`;
+}
+
+function scenarioHeadline(message: string): string {
+    return message.split('\n', 1)[0]!;
+}
+
+function scenarioFail(message: string, hint: ScenarioHint): never {
+    fail(scenarioDiagnostic(message, hint));
+}
+
+function unsupportedScenario(message: string, hint: ScenarioHint): UnsupportedRuleScope {
+    return new UnsupportedRuleScope(scenarioDiagnostic(message, hint));
+}
+
+function unmatchedHint(rule: RuleScenarioDescriptor): ScenarioHint {
+    const context = rule.rule.split('.', 1)[0];
+    return [
+        'Check the modeled command and policy path. Document an unmatched clause with ScenarioAdapter.unmatched.',
+        `const unmatched: ${context}.ScenarioAdapter['unmatched'] = {
+  ${JSON.stringify(rule.id)}: { unsupported: 'no modeled policy path' },
+};`,
+    ];
 }
 
 type Binding = readonly { readonly id: string; readonly record: unknown }[];
@@ -2323,12 +2488,12 @@ async function ruleBindings<A extends string>(
         }
         const ids = records.map(({ id }) => id);
         if (new Set(ids).size !== ids.length || (participant.cardinality === 'one' && ids.length > 1))
-            fail(`${rule.id}: ${aggregate}.${by ?? 'id'} violates correlation cardinality for ${family}: ${show(ids)}`);
+            scenarioFail(`${rule.id}: ${aggregate}.${by ?? 'id'} violates correlation cardinality for ${family}: ${show(ids)}`, 'matches');
         const missing = records.find(({ record }) => record === undefined);
-        if (missing && by !== undefined) fail(`${rule.id}: correlation returned missing ${aggregate} ${missing.id}`);
+        if (missing && by !== undefined) scenarioFail(`${rule.id}: correlation returned missing ${aggregate} ${missing.id}`, 'read');
         if (by !== undefined) {
             const foreign = records.find(({ record }) => (record as Record<string, unknown> | undefined)?.[by] !== family);
-            if (foreign) fail(`${rule.id}: ${aggregate} ${foreign.id} does not reference family ${family} through ${by}`);
+            if (foreign) scenarioFail(`${rule.id}: ${aggregate} ${foreign.id} does not reference family ${family} through ${by}`, 'matches');
         }
         if (!records.length && participant.optional) records.push({ id: '', record: undefined });
         bindings = bindings.flatMap((binding) => records.map((record) => [...binding, record]));
@@ -2338,8 +2503,8 @@ async function ruleBindings<A extends string>(
     );
 }
 
-function checkRule(rule: RuleScenarioDescriptor, records: readonly unknown[], where: string) {
-    if (rule.holds && !rule.holds(...(records as readonly never[]))) fail(`${rule.id} violated at ${where}: ${show(records)}`);
+function checkRule(rule: RuleScenarioDescriptor, records: readonly unknown[], where: string, hint: ScenarioHint) {
+    if (rule.holds && !rule.holds(...(records as readonly never[]))) scenarioFail(`${rule.id} violated at ${where}: ${show(records)}`, hint);
 }
 
 async function observeRule<A extends string>(
@@ -2356,6 +2521,7 @@ async function observeRule<A extends string>(
                     rule,
                     binding.map(({ record }) => record),
                     `${point} of ${family}`,
+                    'open',
                 );
         }
         return;
@@ -2374,11 +2540,11 @@ async function observeRule<A extends string>(
         const complete = binding.every(({ record }) => record !== undefined);
         const records = binding.map(({ record }) => record);
         if (rule.form === 'never') {
-            checkRule(rule, records, where);
+            checkRule(rule, records, where, 'run');
             if (countChecks && complete && (rule.commitGuard?.(...(records as never[])) ?? true)) checks++;
         } else if (rule.binding.participants[moving]?.aggregate === point.aggregate && binding[moving]?.id === point.id) {
             const before = records.map((record, index) => (index === moving ? point.before : record));
-            checkRule(rule, [...before, records[moving]], where);
+            checkRule(rule, [...before, records[moving]], where, 'run');
             if (countChecks && complete && (!rule.when || rule.when(...(before as never[])) === true)) checks++;
         }
     }
@@ -2411,8 +2577,9 @@ function witness(call: RuleInvocation, result: RuleCommandResult, observations: 
             ? event.at !== 'commit' || event.outcome !== result.outcome
             : event.at !== 'refusedAttempt' || (event.reason.kind === 'domain' && !deepEqual(event.reason.error, result.error)))
     ) {
-        fail(
+        scenarioFail(
             `${call.command} on ${call.id}: expected an independent ${result.ok ? 'commit' : 'refused attempt'} matching the result; observed ${show(records)}`,
+            'observe',
         );
     }
     if (result.ok && event.at === 'commit') {
@@ -2426,8 +2593,9 @@ function witness(call: RuleInvocation, result: RuleCommandResult, observations: 
                 (kind === undefined || kind === after?.kind),
         );
         if (!after || !matches)
-            fail(
+            scenarioFail(
                 `${call.command} on ${call.id}: observed ${result.outcome} from ${show(before)} to ${show(after)} outside the item's outcomes ${show(step.outcomes)}`,
+                'open',
             );
     }
     return observation!;
@@ -2463,6 +2631,7 @@ async function decisionPredicate<A extends string>(
     call: Pick<RuleObservation, 'command' | 'aggregate' | 'family' | 'id' | 'input'>,
     command: RuleCommandEligibility | undefined,
     pre: unknown,
+    readBeforeDelivery?: (aggregate: string, id: string, record: unknown) => unknown,
 ): Promise<boolean | undefined> {
     const predicate = clause.while ?? clause.when;
     if (!predicate) return undefined;
@@ -2477,7 +2646,14 @@ async function decisionPredicate<A extends string>(
     const bindings = await ruleBindings(clause, session, call.family, creation ? { mover, id: call.id } : undefined);
     const matching = bindings.filter((binding) => binding[mover]?.id === call.id);
     if (matching.length !== 1) return undefined;
-    const records = matching[0]!.map(({ record }, index) => (index === mover ? pre : record));
+    const records = matching[0]!.map(({ id, record }, index) => {
+        const { aggregate, by } = clause.binding.participants[index]!;
+        const current = index === mover ? pre : record;
+        const before = readBeforeDelivery?.(aggregate, id, current);
+        if (before === undefined || (by && (before as Record<string, unknown>)[by] !== call.family)) return current;
+        return before;
+    });
+    pre = records[mover];
     try {
         if (!command || clause.form === 'allow') return predicate(...(records as never[]));
         const available = sourceAvailable(command, pre);
@@ -2550,15 +2726,22 @@ function refusalClaim(observation: RecordedRuleObservation, command: RuleCommand
         const clause = clauses.find((candidate) => candidate.rule === rule && candidate.when);
         const label = clause?.label ?? rule;
         if (error?.root !== event.family || error.command !== event.command.replace(':', '.') || error.clause !== 'never')
-            fail(`RuleRefused for ${label} does not identify ${event.command} on ${event.family}`);
+            scenarioFail(`RuleRefused for ${label} does not identify ${event.command} on ${event.family}`, [
+                `In ScenarioAdapter.open, observe the generated RuleRefused error for ${clause?.id ?? rule} with its exact rule, clause, command and root.`,
+                `const { rule, clause: failingClause } = result.error;
+const error = { type: 'RuleRefused', rule, clause: failingClause,
+  command: call.command.replace(':', '.'), root: call.family };
+await observe({ ...fields, at: 'refusedAttempt', input,
+  reason: { kind: 'domain', error } });`,
+            ]);
         const holds = clause && decision?.get(clause.id);
-        if (holds === false) fail(`refused in the name of ${label}, which does not apply here`);
+        if (holds === false) scenarioFail(`refused in the name of ${label}, which does not apply here`, 'domain');
         if (!command.competing.includes(rule)) return modelGap(`RuleRefused (${rule})`);
         return holds === true ? { kind: 'rule', rule, reason: label } : { kind: 'unverifiedRule', rule, reason: `could not check ${label}` };
     }
     if (type === 'CommandUnavailable') {
         if (!command.factory && pre === undefined) return unsupported(`no pre-record for ${event.command}`);
-        if (sourceAvailable(command, pre)) fail(`${event.command} reported unavailable in a source state`);
+        if (sourceAvailable(command, pre)) scenarioFail(`${event.command} reported unavailable in a source state`, 'domain');
         return { kind: 'unavailable', reason: type };
     }
     if (!command.errors.includes(type)) return modelGap();
@@ -2573,7 +2756,7 @@ function refusalClaim(observation: RecordedRuleObservation, command: RuleCommand
     );
     if (known && failure?.error === type) return { kind: 'local', reason: type };
     if (!known || candidates.some(({ checkable }) => !checkable)) return unsupported(`cannot verify ${type}`);
-    fail(`${candidates.map(({ key }) => key).join(' or ')} holds for this input`);
+    scenarioFail(`${candidates.map(({ key }) => key).join(' or ')} holds for this input`, 'domain');
 }
 
 function inputShape(value: unknown): unknown {
@@ -2619,16 +2802,30 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
     const scenarioPolicies = new Set([item.policy, ...item.pathPolicies, ...(item.repeatedEffect ?? []).flatMap(({ policies }) => policies)]);
     const deliveryWitnesses: { policy: string; origin: string; id: string }[] = [];
     const isPair = schedule !== 'first alone' && schedule !== 'second alone';
+    let postDrainCommits: readonly RecordedRuleObservation[] = [];
     let exercised = false;
     let caseUnsupported: string | undefined;
     const noteClaim = (claim: Claim) => {
         if (claim.kind === 'technical') report.technical++;
-        if (claim.kind === 'modelGap') report.modelGaps.push(`refused for ${claim.reason}`);
+        if (claim.kind === 'modelGap') report.modelGaps.push(scenarioDiagnostic(`refused for ${claim.reason}`, 'modelGap'));
     };
-    const unsupported = (reason: string) => {
-        caseUnsupported ??= reason;
+    const unsupported = (reason: string, hint: ScenarioHint) => {
+        caseUnsupported ??= scenarioDiagnostic(reason, hint);
     };
-    const refusalUnsupported = (claim: Claim) => unsupported(`refused for ${claim.reason}`);
+    const refusalUnsupported = (claim: Claim, explainedByDelivery = false) => {
+        const hint: ScenarioHint = explainedByDelivery
+            ? ['This refusal is expected after modeled policy delivery. No adapter change is needed.', scenarioHints.domain[1]]
+            : claim.kind === 'technical'
+              ? 'technical'
+              : claim.kind === 'modelGap'
+                ? 'modelGap'
+                : claim.kind === 'unverifiedRule' || claim.kind === 'unsupported'
+                  ? 'observe'
+                  : claim.kind === 'local' || claim.kind === 'unavailable' || claim.kind === 'rule'
+                    ? ['This refusal supplies no credit here. Use ScenarioAdapter.open to seed the intended decision for this schedule.', scenarioHints.open[1]]
+                    : 'domain';
+        unsupported(`refused for ${claim.reason}`, hint);
+    };
     const guardAt = async (clause: RuleScenarioDescriptor, call: RuleInvocation, input?: unknown) => {
         const aggregate = aggregateOfCommand(call.command);
         const pre = await opened.read(aggregate as A, call.id);
@@ -2640,14 +2837,19 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
         claim: Claim | undefined,
         guards?: readonly (boolean | undefined)[],
         policy?: string,
+        explainedByDelivery = false,
     ) => {
         const { event, after: pre, decision } = observation;
         const evidence = guards ?? [decision?.get(clause.id)];
         if (!evidence.includes(true)) {
-            if (clause.id === rule.id)
-                unsupported(
-                    `${clause.label ?? clause.rule} not exercised: while guard was ${evidence.every((value) => value === false) ? 'false' : 'unverifiable'}`,
-                );
+            if (clause.id === rule.id) {
+                if (claim && explainedByDelivery) refusalUnsupported(claim, true);
+                else
+                    unsupported(
+                        `${clause.label ?? clause.rule} not exercised: while guard was ${evidence.every((value) => value === false) ? 'false' : 'unverifiable'}`,
+                        'open',
+                    );
+            }
             return;
         }
         if (!claim) {
@@ -2661,7 +2863,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             return;
         }
         if (command?.inputRequired && (event.input === undefined || (control && control.input === undefined))) {
-            if (clause.id === rule.id) unsupported('allow unverifiable: no input reported');
+            if (clause.id === rule.id) unsupported('allow unverifiable: no input reported', 'observe');
             return;
         }
         const sameInput =
@@ -2684,8 +2886,11 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             !requirements.failure &&
             blockers
         )
-            fail(`${event.command} was refused while ${clause.label ?? clause.rule} allows it: ${claim.reason}`);
-        if (clause.id === rule.id) refusalUnsupported(claim);
+            scenarioFail(
+                `${event.command} was refused while ${clause.label ?? clause.rule} allows it: ${claim.reason}`,
+                claim.kind === 'modelGap' ? 'modelGap' : 'run',
+            );
+        if (clause.id === rule.id) refusalUnsupported(claim, explainedByDelivery);
     };
     let session: RuleScenarioSession<C, A> | undefined;
     const opened = await adapter.open({ rule: rule.id, item, schedule, seed: adapter.seed ?? DEFAULT_SEED }, async (event) => {
@@ -2739,6 +2944,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                                 clause,
                                 binding.map(({ record }) => record),
                                 `pre-drain of ${event.family}`,
+                                'run',
                             );
                     }
                 }
@@ -2750,7 +2956,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
     session = opened;
     const [family, unrelated] = swapFamilies ? [session.unrelated, session.family] : [session.family, session.unrelated];
     try {
-        if (family === unrelated) fail('the positive controls require two distinct families');
+        if (family === unrelated) scenarioFail('the positive controls require two distinct families', 'open');
         for (const key of [family, unrelated]) {
             await session.hold(key);
             const root = rule.binding.participants[0]!.aggregate as A;
@@ -2758,14 +2964,14 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                 (await session.read(root, key)) === undefined &&
                 ![item.first, item.second].some(({ command, outcomes }) => command.startsWith(`${root}:`) && outcomes.some(({ from }) => from === undefined))
             ) {
-                fail(`${rule.id}: scenario family ${key} has no root record`);
+                scenarioFail(`${rule.id}: scenario family ${key} has no root record`, 'open');
             }
             await observeRule(rule, session, key, 'initialization');
         }
 
         const work = async (key: string) => {
             const state = await opened.work(key);
-            if ('unsupportedScope' in state) throw new UnsupportedRuleScope(state.unsupportedScope);
+            if ('unsupportedScope' in state) throw unsupportedScenario(state.unsupportedScope, 'work');
             return state;
         };
 
@@ -2775,9 +2981,9 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             let deliveries = 0;
             for (;;) {
                 const { pending, inFlight } = await work(key);
-                if (++deliveries > 1000) fail(`family ${key} did not reach quiescence`);
+                if (++deliveries > 1000) scenarioFail(`family ${key} did not reach quiescence`, 'work');
                 if (inFlight) {
-                    if (!opened.waitForInFlight) throw new UnsupportedRuleScope(`cannot wait for in-flight work in ${key}`);
+                    if (!opened.waitForInFlight) throw unsupportedScenario(`cannot wait for in-flight work in ${key}`, 'waitForInFlight');
                     await checkedWork(key, () => opened.waitForInFlight?.(key));
                     continue;
                 }
@@ -2792,25 +2998,38 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                     break;
                 }
                 const { witnessed } = await checkedWork(key, () => deliver(key, next));
-                if ((await work(key)).pending.some(({ id }) => id === next.id)) fail(`delivery ${next.id} of ${next.policy} remained pending`);
+                if ((await work(key)).pending.some(({ id }) => id === next.id))
+                    scenarioFail(`delivery ${next.id} of ${next.policy} remained pending`, 'deliver');
                 if (scenarioPolicies.has(next.policy) && !witnessed)
-                    fail(
+                    scenarioFail(
                         `delivery ${next.id} of ${next.policy} did not observe a commit or refusal of ${reactionTargets.get(next.policy)}, or report an explicit no-op`,
+                        'deliver',
                     );
                 delivered.push(next);
                 if ((replay || schedule === 'delivery orders') && scenarioPolicies.has(next.policy))
                     await checkedWork(key, () => deliver(key, next, false, true), next);
             }
             const bindings = await ruleBindings(rule, opened, key);
-            if (requireBinding && !bindings.length) throw new UnsupportedRuleScope(`no complete binding for ${rule.id} at quiescence of ${key}`);
+            if (requireBinding && !bindings.length) throw unsupportedScenario(`no complete binding for ${rule.id} at quiescence of ${key}`, 'matches');
             if (rule.form === 'settled' && (credit !== 'bothSucceed' || requireBinding)) {
                 for (const binding of bindings)
                     checkRule(
                         rule,
                         binding.map(({ record }) => record),
                         `familyQuiescence of ${key}`,
+                        'deliver',
                     );
             }
+        }
+
+        async function drainBeforeSecond(key: string, holdPolicy?: string) {
+            const start = observations.length;
+            const firstDelivery = delivered.length;
+            await drain(key, false, false, holdPolicy);
+            const targets = new Map(delivered.slice(firstDelivery).map(({ id, policy }) => [id, reactionTargets.get(policy)]));
+            postDrainCommits = observations
+                .slice(start)
+                .filter(({ event }) => event.at === 'commit' && event.family === key && event.command === targets.get(event.attempt));
         }
 
         const invocation = async (step: RuleScenarioStep, key: string, attempt: string): Promise<RuleInvocation<C>> => {
@@ -2825,7 +3044,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             const before = requireObservation ? structuredClone(await opened.snapshot(key)) : undefined;
             const noop = await opened.deliver(key, reaction);
             if (observationErrors.length) throw observationErrors[0];
-            if (noop && !noop.id?.trim()) fail(`delivery ${reaction.id} of ${reaction.policy} reported a no-op without a target ID`);
+            if (noop && !noop.id?.trim()) scenarioFail(`delivery ${reaction.id} of ${reaction.policy} reported a no-op without a target ID`, 'noop');
             const attempts = observations.slice(start).filter(({ event }) => event.attempt === reaction.id && event.family === key);
             for (const { event } of attempts) {
                 if (event.at !== 'refusedAttempt' || event.reason.kind !== 'domain') continue;
@@ -2843,20 +3062,20 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             const aggregate = aggregateOfCommand(target);
             const matches = attempts.filter(({ event }) => event.command === target && event.aggregate === aggregate);
             if (requireObservation && matches.length !== 1)
-                throw new UnsupportedRuleScope(`delivery ${reaction.id} of ${reaction.policy} did not observe one matching attempt of ${target}`);
+                throw unsupportedScenario(`delivery ${reaction.id} of ${reaction.policy} did not observe one matching attempt of ${target}`, 'deliver');
             const command = oracle.commands[target];
             const requireCommitIfAvailable = (id: string, record: unknown, input?: unknown, unverifiableAllow = false) => {
                 if (!command || !sourceAvailable(command, record) || unverifiableAllow) return;
                 const requirements = checkRequirements(command, record, input);
                 if (requirements.known && !requirements.failure)
-                    fail(`delivery ${reaction.id} of ${reaction.policy} expected a commit of ${target} on ${id} in ${show(record)}`);
+                    scenarioFail(`delivery ${reaction.id} of ${reaction.policy} expected a commit of ${target} on ${id} in ${show(record)}`, 'deliver');
             };
             for (const observation of matches) {
                 const { event } = observation;
                 if (!replay) deliveryWitnesses.push({ policy: reaction.policy, origin: reaction.origin, id: event.id });
                 if (event.at === 'refusedAttempt') {
                     if (requireObservation && !deepEqual(before, await opened.snapshot(key)))
-                        fail(`refused delivery ${reaction.id} of ${reaction.policy} changed family ${key}`);
+                        scenarioFail(`refused delivery ${reaction.id} of ${reaction.policy} changed family ${key}`, 'deliver');
                     const claim = refusalClaim(observation, command, clauses);
                     if (!requireObservation) noteClaim(claim);
                     if (claim.kind === 'unverifiedRule') refusalUnsupported(claim);
@@ -2870,13 +3089,13 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                         if (!replay && !requireObservation) refusalUnsupported(claim);
                     }
                 } else if (command && !sourceAvailable(command, event.before)) {
-                    fail(`delivery ${reaction.id} of ${reaction.policy} expected a refusal of ${target} in ${show(event.before)}`);
+                    scenarioFail(`delivery ${reaction.id} of ${reaction.policy} expected a refusal of ${target} in ${show(event.before)}`, 'deliver');
                 }
                 if (event.at === 'commit' && !requireObservation && !replay && key === family && isPair && rule.command === target && rule.while)
                     supportedAllow(rule, observation, undefined);
             }
             if (noop) {
-                if (!noop.reason.trim() || matches.length) fail(`delivery ${reaction.id} of ${reaction.policy} reported an inconsistent no-op`);
+                if (!noop.reason.trim() || matches.length) scenarioFail(`delivery ${reaction.id} of ${reaction.policy} reported an inconsistent no-op`, 'noop');
                 if (!replay) deliveryWitnesses.push({ policy: reaction.policy, origin: reaction.origin, id: noop.id });
                 requireCommitIfAvailable(noop.id, await opened.read(aggregate as A, noop.id));
             }
@@ -2891,7 +3110,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             await work(key);
             if (observationErrors.length) throw observationErrors[0];
             if (!deepEqual(before, await snapshot(other)) || observations.slice(start).some(({ event }) => event.family !== key))
-                fail(`work in family ${key} changed another family`);
+                scenarioFail(`work in family ${key} changed another family`, 'hold');
             return result;
         }
 
@@ -2905,7 +3124,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             const result = await isolated(key, action);
             const after = await opened.snapshot(key);
             if (replay && (!deepEqual(before, after) || !deepEqual(beforeReplay, await work(key))))
-                fail(`replaying ${replay.policy} delivery ${replay.id} changed family ${key}`);
+                scenarioFail(`replaying ${replay.policy} delivery ${replay.id} changed family ${key}`, 'deliver');
 
             const recordKey = ({ aggregate, id }: { aggregate: string; id: string }) => JSON.stringify([aggregate, id]);
             const commits = new Map(
@@ -2924,11 +3143,11 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                     const lastCommit = commits.get(recordKey({ aggregate, id }));
                     const matched = lastCommit !== undefined && deepEqual(lastCommit.after, actual);
                     if (!deepEqual(oldRecords.get(id), actual) && !matched)
-                        fail(`family ${key}: ${aggregate} ${id} changed without a matching commit observation`);
+                        scenarioFail(`family ${key}: ${aggregate} ${id} changed without a matching commit observation`, 'observe');
                     participantCommitted ||= matched;
                 }
             }
-            if (isRecordSnapshot(before) !== isRecordSnapshot(after)) fail(`family ${key} changed its snapshot format`);
+            if (isRecordSnapshot(before) !== isRecordSnapshot(after)) scenarioFail(`family ${key} changed its snapshot format`, 'snapshot');
             if (isRecordSnapshot(before) && isRecordSnapshot(after)) {
                 const oldRecords = new Map(before.records.map((record) => [recordKey(record), record]));
                 const newRecords = new Map(after.records.map((record) => [recordKey(record), record]));
@@ -2936,18 +3155,41 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                     const actual = newRecords.get(id);
                     const commit = commits.get(id);
                     if (!deepEqual(oldRecords.get(id), actual) && (!commit || !deepEqual(commit.snapshotRecord, actual)))
-                        fail(`family ${key}: ${id} changed without a matching commit observation`);
+                        scenarioFail(`family ${key}: ${id} changed without a matching commit observation`, 'observe');
                 }
-                if (!deepEqual(before.effects, after.effects)) fail(`family ${key} changed effects without a matching record commit observation`);
+                if (!deepEqual(before.effects, after.effects))
+                    scenarioFail(`family ${key} changed effects without a matching record commit observation`, 'snapshot');
             } else if (!deepEqual(before, after)) {
-                if (!participantCommitted) fail(`family ${key} changed without a matching participant commit observation`);
+                if (!participantCommitted) scenarioFail(`family ${key} changed without a matching participant commit observation`, 'observe');
                 if ([...commits.values()].some(({ event }) => !participants.some(({ aggregate }) => aggregate === event.aggregate)))
-                    fail(`family ${key} requires a record snapshot to match sibling commit observations`);
+                    scenarioFail(`family ${key} requires a record snapshot to match sibling commit observations`, 'snapshot');
             }
             return result;
         }
 
-        function verify(
+        async function deliveryExplainsRefusal(observation: RecordedRuleObservation, command: RuleCommandEligibility | undefined, claim: Claim) {
+            if (!command || !postDrainCommits.length) return false;
+            const { event, after } = observation;
+            const readBeforeDelivery = (aggregate: string, id: string, current: unknown) => {
+                const commits = postDrainCommits.filter(({ event }) => event.aggregate === aggregate && event.id === id);
+                const first = commits[0]?.event;
+                return first?.at === 'commit' && deepEqual(commits.at(-1)?.after, current) ? first.before : current;
+            };
+            if (claim.kind === 'rule') {
+                const clause = clauses.find((candidate) => candidate.rule === claim.rule && candidate.when);
+                return clause && (await decisionPredicate(clause, opened, event, command, after, readBeforeDelivery)) === false;
+            }
+            const before = readBeforeDelivery(event.aggregate, event.id, after);
+            if (claim.kind === 'unavailable') return sourceAvailable(command, before);
+            if (claim.kind === 'local') {
+                const keys = command.requirements.filter(({ error, checkable }) => error === claim.reason && checkable).map(({ key }) => key);
+                const { known, failure } = checkRequirements(command, before, event.input, keys);
+                return known && !failure;
+            }
+            return false;
+        }
+
+        async function verify(
             observation: RecordedRuleObservation,
             expected: 'success' | undefined,
             side?: 'first' | 'second',
@@ -2957,18 +3199,20 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             const command = oracle.commands[event.command];
             const claim = event.at === 'refusedAttempt' ? refusalClaim(observation, command, clauses) : undefined;
             if (claim) noteClaim(claim);
-            if (expected && claim) fail(`${event.command} must succeed on ${event.family}: refused for ${claim.reason}`);
+            if (expected && claim)
+                scenarioFail(`${event.command} must succeed on ${event.family}: refused for ${claim.reason}`, claim.kind === 'modelGap' ? 'modelGap' : 'open');
             if (side !== 'second' || !isPair || event.family !== family) return;
             if (schedule === 'equal value' && !claim) {
-                unsupported(`${rule.label ?? rule.rule} not exercised: equal-value attempt committed`);
+                unsupported(`${rule.label ?? rule.rule} not exercised: equal-value attempt committed`, 'equalValueInput');
                 return;
             }
+            const explainedByDelivery = claim !== undefined && (await deliveryExplainsRefusal(observation, command, claim)) === true;
             switch (credit) {
                 case 'refusal':
                 case 'conditionalRefusal':
                     if (!claim) {
-                        if (credit === 'refusal') fail(`${event.command} must be refused on ${event.family}; it succeeded`);
-                        unsupported(`${rule.label ?? rule.rule} not exercised: committed without a violation`);
+                        if (credit === 'refusal') scenarioFail(`${event.command} must be refused on ${event.family}; it succeeded`, 'run');
+                        unsupported(`${rule.label ?? rule.rule} not exercised: committed without a violation`, 'open');
                     } else if (claim.kind === 'rule' && claim.rule === rule.rule) exercised = true;
                     else if (
                         (claim.kind === 'rule' || claim.kind === 'unverifiedRule') &&
@@ -2978,17 +3222,24 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                         observation.decision?.get(rule.id) === true
                     )
                         exercised = true;
-                    else refusalUnsupported(claim);
+                    else refusalUnsupported(claim, explainedByDelivery);
                     break;
                 case 'success':
-                    supportedAllow(rule, observation, claim, guards, item.emitterDelivery?.side === side ? item.emitterDelivery.policy : undefined);
+                    supportedAllow(
+                        rule,
+                        observation,
+                        claim,
+                        guards,
+                        item.emitterDelivery?.side === side ? item.emitterDelivery.policy : undefined,
+                        explainedByDelivery,
+                    );
                     break;
                 case 'bothSucceed':
-                    if (claim) refusalUnsupported(claim);
+                    if (claim) refusalUnsupported(claim, explainedByDelivery);
                     else exercised = true;
                     break;
                 case 'none':
-                    if (claim) refusalUnsupported(claim);
+                    if (claim) refusalUnsupported(claim, explainedByDelivery);
                     break;
             }
         }
@@ -3001,25 +3252,26 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             guards?: readonly (boolean | undefined)[],
             execute: () => RuleCommandResult | Promise<RuleCommandResult> = () => opened.run(call),
         ) {
-            if (oracle.commands[call.command]?.reaction) throw new UnsupportedRuleScope(`${call.command} requires a policy delivery`);
+            if (oracle.commands[call.command]?.reaction) throw unsupportedScenario(`${call.command} requires a policy delivery`, 'work');
             if (schedule === 'pre-drain' && side === 'second' && call.family === family) preDrainAttempt = call;
             const before = await snapshot(call.family);
             const start = observations.length;
             const result = await checkedWork(call.family, async () => {
                 const result = await execute();
                 if (!result.ok && (!deepEqual(before, await snapshot(call.family)) || observations.slice(start).some(({ event }) => event.at === 'commit')))
-                    fail(`refused ${call.command} changed family ${call.family}`);
+                    scenarioFail(`refused ${call.command} changed family ${call.family}`, 'run');
                 return result;
             });
             const observation = witness(call, result, observations.slice(start), step);
-            verify(observation, expected, side, guards);
+            await verify(observation, expected, side, guards);
             return observation;
         }
 
         function checkDelivery(policy: string, origin: string) {
             if (!delivered.some((reaction) => reaction.policy === policy && reaction.origin === origin)) {
-                if (!requiredPolicies.includes(policy)) throw new UnsupportedRuleScope(`optional policy ${policy} produced no observable work for ${origin}`);
-                fail(`expected delivery of ${policy} for ${origin}`);
+                if (!requiredPolicies.includes(policy))
+                    throw unsupportedScenario(`optional policy ${policy} produced no observable work for ${origin}`, 'work');
+                scenarioFail(`expected delivery of ${policy} for ${origin}`, 'work');
             }
         }
 
@@ -3034,7 +3286,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                 const equalValueInput = opened.equalValueInput?.bind(opened) ?? adapter.equalValueInput?.bind(adapter);
                 const input = schedule === 'equal value' && side === 'second' && key === family ? await equalValueInput?.(call.command, key) : undefined;
                 if (schedule === 'equal value' && side === 'second' && key === family && input === undefined)
-                    throw new UnsupportedRuleScope('equal-value case needs an input from equalValueInput');
+                    throw unsupportedScenario('equal-value case needs an input from equalValueInput', 'equalValueInput');
                 const prior = rule.while && side === 'second' && key === family ? await guardAt(rule, call, input) : undefined;
                 const observation = await run(input === undefined ? call : { ...call, input }, step, expected, side, [prior]);
                 const succeeded = observation.event.at === 'commit';
@@ -3042,20 +3294,22 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                 return { succeeded, origin: call.attempt, observation };
             }
             if (schedule === 'equal value' && side === 'second' && key === family)
-                throw new UnsupportedRuleScope('equal-value input cannot replace policy delivery input');
+                throw unsupportedScenario('equal-value input cannot replace policy delivery input', 'deliver');
             if (!pathOrigins.has(key)) {
                 const root = item[side === 'first' ? 'second' : 'first'];
                 const prefix = await invocation(root, key, `${attempt} emitter prefix`);
                 await run(prefix, root, 'success');
                 pathOrigins.set(key, prefix.attempt);
             }
-            await drain(key, schedule === 'duplicate delivery', false, delivery.policy);
+            if (schedule === 'post-drain' && side === 'second' && key === family) await drainBeforeSecond(key, delivery.policy);
+            else await drain(key, schedule === 'duplicate delivery', false, delivery.policy);
             const { pending } = await work(key);
             const [reaction, other] = pending.filter(({ policy, origin }) => policy === delivery.policy && origin === pathOrigins.get(key));
-            if (!reaction || other) throw new UnsupportedRuleScope(`expected one pending delivery of ${delivery.policy} in ${key} for ${step.command}`);
+            if (!reaction || other) throw unsupportedScenario(`expected one pending delivery of ${delivery.policy} in ${key} for ${step.command}`, 'work');
             if (schedule === 'pre-drain' && side === 'second' && key === family) preDrainAttempt = { attempt: reaction.id, family: key, command: step.command };
             const { observation } = await checkedWork(key, () => deliver(key, reaction, true));
-            if ((await work(key)).pending.some(({ id }) => id === reaction.id)) fail(`delivery ${reaction.id} of ${reaction.policy} remained pending`);
+            if ((await work(key)).pending.some(({ id }) => id === reaction.id))
+                scenarioFail(`delivery ${reaction.id} of ${reaction.policy} remained pending`, 'deliver');
             const { event } = observation!;
             const result =
                 event.at === 'commit'
@@ -3063,7 +3317,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                     : { ok: false as const, error: event.reason.kind === 'domain' ? event.reason.error : event.reason.reason };
             const call = { command: step.command as C, family: key, id: event.id, attempt: reaction.id };
             witness(call, result, [observation!], step);
-            verify(observation!, expected, side);
+            await verify(observation!, expected, side);
             delivered.push(reaction);
             if (schedule === 'duplicate delivery' || schedule === 'delivery orders')
                 await checkedWork(key, () => deliver(key, reaction, false, true), reaction);
@@ -3112,13 +3366,13 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
         if (schedule === 'overlapping reads') {
             const first = await invocation(item.first, family, 'first');
             const split = opened.split?.bind(opened);
-            if (!split) fail('overlapping reads require a split hook or an explicit overlapping opt-out with a reason');
+            if (!split) scenarioFail('overlapping reads require a split hook or an explicit overlapping opt-out with a reason', 'split');
             const second = await invocation(item.second, family, 'second');
             const beforeReads = await snapshot(family);
             const observationsBeforeReads = observations.length;
             const [a, b] = await isolated(family, () => Promise.all([split(first), split(second)]));
             if (!deepEqual(beforeReads, await snapshot(family)) || observations.length !== observationsBeforeReads)
-                fail('the read/commit split changed state or reported a decision before either commit');
+                scenarioFail('the read/commit split changed state or reported a decision before either commit', 'split');
             const firstCommit = await run(first, item.first, 'success', 'first', undefined, () => a.commit());
             if (firstCommit.event.at !== 'commit') return finish();
             const secondAttempt = await run(second, item.second, secondExpected, 'second', [rule.while ? await guardAt(rule, second) : undefined], () =>
@@ -3137,7 +3391,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
         const controlResult = await runStep(control, unrelated, 'unrelated control', 'success');
         await drain(unrelated, replayControl);
         if (!first.succeeded || !controlResult.succeeded) return finish();
-        if (schedule === 'post-drain' && item.emitterDelivery?.side !== 'second') await drain(family);
+        if (schedule === 'post-drain' && item.emitterDelivery?.side !== 'second') await drainBeforeSecond(family);
         const second = await runStep('second', family, 'second', secondExpected);
         await drain(family, schedule === 'duplicate delivery', credit === 'bothSucceed' && second.succeeded);
         firstPolicies.forEach((policy) => checkDelivery(policy, first.origin));
@@ -3154,7 +3408,10 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                             primary.slice(index + 1).some((b) => b.policy === (a.policy === left ? right : left) && b.id === a.id && a.origin !== b.origin),
                     )
                 )
-                    comparisonUnsupported ??= `did not witness ${schedule === 'pre-drain' ? `${left} and ${right}` : `${left} before ${right}`} on the same target with distinct origins`;
+                    comparisonUnsupported ??= scenarioDiagnostic(
+                        `did not witness ${schedule === 'pre-drain' ? `${left} and ${right}` : `${left} before ${right}`} on the same target with distinct origins`,
+                        'work',
+                    );
             }
         }
         return finish();
@@ -3182,19 +3439,25 @@ function countReasons(reasons: readonly string[]): Readonly<Record<string, numbe
     return Object.fromEntries(counts);
 }
 
-/** Generated, runner-agnostic scenarios. The adapter provides application-specific fixtures and observations. */
+/** Build a generated clause's runner-agnostic suite. See `npx dt guide rule-scenarios`. */
 export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, A extends string>(
     rule: RuleScenarioDescriptor<I>,
     adapter: RuleScenarioAdapter<I, C, A>,
     requiredPolicies: readonly string[],
     oracle: RuleScenarioOracle,
 ): Suite {
-    const results = new Map<string, ScenarioRunReport & { exercised: boolean; failed?: boolean; unsupported?: string | undefined }>();
+    const modeledPathHint: ScenarioHint = ['Check the modeled command and policy path and seed that path in ScenarioAdapter.open.', scenarioHints.open[1]];
+    const unmatched = rule.items.length ? undefined : adapter.unmatched?.[rule.id]?.unsupported.trim();
+    const results = new Map<
+        string,
+        ScenarioRunReport & { exercised: boolean; failed?: boolean; failure?: string | undefined; unsupported?: string | undefined }
+    >();
     const items = rule.items.filter((item) => item.question !== 'outcome' || item.credit.decision !== 'notApplicable');
     const hasCredit = items.some(({ credit }) => credit.kind !== 'none');
-    const skipped = (name: string, reason: string, key = name): TestCase => {
-        results.set(key, { ...newScenarioRunReport(), exercised: false, unsupported: reason });
-        return { name: `${name} (skipped: ${reason})`, skip: reason, run: () => {} };
+    const skipped = (name: string, reason: string, hint: ScenarioHint, key = name): TestCase => {
+        const diagnostic = scenarioDiagnostic(reason, hint);
+        results.set(key, { ...newScenarioRunReport(), exercised: false, unsupported: diagnostic });
+        return { name: `${name} (skipped: ${scenarioHeadline(reason)})`, skip: diagnostic, run: () => {} };
     };
     const summary = (): readonly RuleClauseSummary[] => {
         const runs = [...results.values()];
@@ -3222,20 +3485,30 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
             const [result] = summary();
             if (result?.neverExercised) {
                 const reasons = countReasons(
-                    [...results.values()].flatMap(({ unsupported, unsupportedComparison }) =>
-                        [unsupported, unsupportedComparison].filter((reason): reason is string => reason !== undefined),
+                    [...results.values()].flatMap(({ failure, unsupported, unsupportedComparison }) =>
+                        [failure, unsupported, unsupportedComparison].filter((reason): reason is string => reason !== undefined),
                     ),
                 );
-                const detail = Object.entries(reasons)
-                    .map(([reason, count]) => `${reason} (${count})`)
-                    .join('; ');
-                fail(`rule ${rule.id} was never exercised${detail ? `: ${detail}` : ' (no matched scenarios or complete checks)'}`);
+                const ranked = Object.entries(reasons).sort(([, a], [, b]) => b - a);
+                const detail = ranked
+                    .slice(0, 3)
+                    .map(([reason, count]) => `${scenarioHeadline(reason)} (${count})`)
+                    .join(' | ');
+                const remaining = ranked.length > 3 ? ` | ${ranked.length - 3} more in the case reports` : '';
+                const message = `rule ${rule.id} was never exercised${detail ? `: ${detail}${remaining}` : ' (no matched scenarios or complete checks)'}`;
+                if (unmatched) scenarioFail(message, modeledPathHint);
+                const first = ranked[0]?.[0];
+                const hintStart = first?.indexOf('\n') ?? -1;
+                if (first && hintStart >= 0) fail(message + first.slice(hintStart));
+                scenarioFail(message, rule.items.length ? 'open' : unmatchedHint(rule));
             }
         },
     };
     if (!rule.items.length) {
-        const reason = adapter.unmatched?.[rule.id]?.unsupported.trim();
-        return { ...suite(rule.id, [reason ? skipped('no matched scenarios', reason) : undefined, exerciseCheck]), scenarioSummary: summary };
+        return {
+            ...suite(rule.id, [unmatched ? skipped('no matched scenarios', unmatched, unmatchedHint(rule)) : undefined, exerciseCheck]),
+            scenarioSummary: summary,
+        };
     }
 
     const seed = adapter.seed ?? DEFAULT_SEED;
@@ -3244,7 +3517,8 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
         const swap = swaps[index]!;
         const admission = item.credit.kind === 'none' ? ' · admission not asserted (no rule answers it)' : '';
         const name = `${item.id} ${item.question}: ${item.first.command} then ${item.second.command} (seed ${seed}, primary fixture ${swap ? 2 : 1})${admission}`;
-        const skipItem = (reason: string) => skipped(name, reason, item.id);
+        const skipItem = (reason: string) =>
+            skipped(name, reason, ['Restore the modeled policy path and regenerate. Seed that path in ScenarioAdapter.open.', scenarioHints.open[1]], item.id);
         if (item.skip) return skipItem(item.skip);
         const delivery = item.emitterDelivery;
         if (delivery) {
@@ -3274,13 +3548,14 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
                 name: caseName,
                 unsupportedReason: () => {
                     const result = results.get(key);
-                    return [result?.unsupported, result?.unsupportedComparison].filter(Boolean).join('; ') || undefined;
+                    return [result?.unsupported, result?.unsupportedComparison].filter(Boolean).join('\n\n') || undefined;
                 },
                 async run() {
                     const report = newScenarioRunReport();
                     let exercised = false;
                     let unsupported: string | undefined;
                     let failed = false;
+                    let failure: string | undefined;
                     try {
                         const controls = new Map<string, RecordedRuleObservation>();
                         if (schedule !== 'first alone' && schedule !== 'second alone') {
@@ -3307,16 +3582,20 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
                         unsupported = result.unsupported;
                         if (compareEffects && (result.netEffect || item.repeatedEffect?.length)) {
                             report.unsupportedComparison = result.comparisonUnsupported;
-                            if (!result.netEffect) report.unsupportedComparison ??= 'netEffect hook is required for this comparison';
+                            if (!result.netEffect)
+                                report.unsupportedComparison ??= scenarioDiagnostic('netEffect hook is required for this comparison', 'netEffect');
                             if (result.netEffect && !unsupported && !report.unsupportedComparison) {
                                 const baseline = await run('post-drain', newScenarioRunReport(), { controls, compareEffects: true });
                                 if (!baseline.netEffect || baseline.unsupported) {
-                                    report.unsupportedComparison = `post-drain baseline unavailable${baseline.unsupported ? `: ${baseline.unsupported}` : ''}`;
+                                    report.unsupportedComparison = baseline.unsupported
+                                        ? `post-drain baseline unavailable: ${baseline.unsupported}`
+                                        : scenarioDiagnostic('post-drain baseline unavailable', 'netEffect');
                                 } else {
                                     report.netEffectComparisons++;
                                     if (!deepEqual(result.netEffect.value, baseline.netEffect.value))
-                                        fail(
+                                        scenarioFail(
                                             `net effect differs from post-drain baseline (seed ${seed}): ${show(result.netEffect.value)} versus ${show(baseline.netEffect.value)}`,
+                                            'netEffect',
                                         );
                                 }
                             }
@@ -3324,11 +3603,12 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
                     } catch (error) {
                         if (!(error instanceof UnsupportedRuleScope)) {
                             failed = true;
+                            if (error instanceof ContractError && error.message.endsWith(RULE_SCENARIO_GUIDE)) failure = error.message;
                             throw error;
                         }
-                        unsupported = error.message;
+                        unsupported = error.message.endsWith(RULE_SCENARIO_GUIDE) ? error.message : scenarioDiagnostic(error.message, 'open');
                     } finally {
-                        results.set(key, { ...report, exercised: !failed && exercised, unsupported, failed });
+                        results.set(key, { ...report, exercised: !failed && exercised, unsupported, failed, failure });
                         adapter.report?.({
                             clause: rule.id,
                             item: item.id,
@@ -3343,6 +3623,12 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
         };
         const reason = delivery ? 'split reads require a direct command invocation' : adapter.overlapping?.unsupported.trim();
         const overlapping = scenario('overlapping reads');
+        const overlapHint: ScenarioHint = [
+            'Review ScenarioAdapter.overlapping.unsupported or implement session.split.',
+            `const overlapping: ${rule.rule.split('.', 1)[0]}.ScenarioAdapter['overlapping'] = {
+  unsupported: 'command boundary has no read/commit split',
+};`,
+        ];
         return suite(name, [
             suite('serial', [
                 scenario('first alone'),
@@ -3353,7 +3639,9 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
                 ...(item.equalValue ? [scenario('equal value')] : []),
                 ...(item.repeatedEffect?.length ? [scenario('delivery orders', false), scenario('delivery orders', true)] : []),
             ]),
-            suite('overlapping', [reason ? skipped('overlapping reads', reason, `${item.id}/overlapping reads`) : overlapping]),
+            suite('overlapping', [
+                reason ? skipped('overlapping reads', reason, delivery ? 'deliver' : overlapHint, `${item.id}/overlapping reads`) : overlapping,
+            ]),
         ]);
     });
     return { ...suite(rule.id, [...children, exerciseCheck]), scenarioSummary: summary };

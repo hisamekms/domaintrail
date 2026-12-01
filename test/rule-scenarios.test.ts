@@ -10,7 +10,17 @@ import {
     type RuleRefusalReason,
     type RuleScenarioAdapter,
     type RuleScenarioItem,
-} from '../testing/index.js';
+} from 'domaintrail/testing';
+
+function expectDiagnostic(message: string | undefined, headline: string, hook: string) {
+    expect(message).toStartWith(headline);
+    expect(message).toContain(hook);
+    const snippet = /```ts\n([\s\S]*?)\n```/.exec(message ?? '')?.[1];
+    expect(snippet).toBeDefined();
+    expect(snippet!.split('\n').length).toBeGreaterThanOrEqual(3);
+    expect(snippet!.split('\n').length).toBeLessThanOrEqual(6);
+    expect(message).toEndWith('See `npx dt guide rule-scenarios`.');
+}
 
 const cancel = 'Sales.Order:cancel';
 const dispatch = 'Dispatch.Shipment:dispatch';
@@ -261,7 +271,15 @@ const scenario = (name: string, adapter: RuleScenarioAdapter, rule: TestDescript
 test('serial admission witnesses the refusal independently and checks that its effects are empty', async () => {
     await scenario('pre-drain', fixture()).run();
     await scenario('post-drain', fixture()).run();
-    await rejects(async () => scenario('pre-drain', fixture({ observeRefusal: false })).run(), /expected an independent refused attempt/);
+    await rejects(
+        async () => scenario('pre-drain', fixture({ observeRefusal: false })).run(),
+        (error: Error) => {
+            expectDiagnostic(error.message, 'Dispatch.Shipment:dispatch', 'await observe');
+            expect(error.message).toContain('expected an independent refused attempt');
+            expect(error.message).toContain('aggregate, input');
+            return true;
+        },
+    );
     await rejects(async () => scenario('pre-drain', fixture({ mutateOnRefusal: true })).run(), /refused Dispatch\.Shipment:dispatch changed family/);
 });
 
@@ -273,7 +291,7 @@ test('duplicates the same queued occurrence, and reports a causal escape as unsu
     await cases(escaped)
         .find(({ name }) => name.endsWith(' > pre-drain'))!
         .run();
-    expect(ruleScenarioSummary(escaped)[0]?.unsupported).toHaveProperty('unsupported scope: policy selected an external target');
+    expectDiagnostic(Object.keys(ruleScenarioSummary(escaped)[0]!.unsupported)[0], 'unsupported scope: policy selected an external target', 'session.work');
     await rejects(async () => scenario('pre-drain', fixture({ unobservedDelivery: true })).run(), /changed without a matching participant commit/);
     await rejects(async () => scenario('pre-drain', fixture({ noopDelivery: true })).run(), /did not observe a commit or refusal of Dispatch\.Shipment:recall/);
 });
@@ -347,16 +365,32 @@ test('required outcomes omit the zero-credit label', () => {
     expect(scenario('pre-drain', fixture(), rule).name).not.toContain('admission not asserted');
 });
 
-test('requires scenarios unless the unmatched rule explicitly opts out', async () => {
+test('checks exercise after the adapter documents an unmatched clause', async () => {
     const rule = { ...descriptor, items: [] };
-    await rejects(async () => scenario('clause was exercised', fixture(), rule).run(), /rule Dispatch\.CancelOrDispatch#never was never exercised/);
+    await rejects(
+        async () => scenario('clause was exercised', fixture(), rule).run(),
+        (error: Error) => {
+            expectDiagnostic(error.message, 'rule Dispatch.CancelOrDispatch#never was never exercised', 'ScenarioAdapter.unmatched');
+            expect(error.message).toContain("Dispatch.ScenarioAdapter['unmatched']");
+            expect(error.message).toContain('"Dispatch.CancelOrDispatch#never": { unsupported:');
+            return true;
+        },
+    );
     const adapter = { ...fixture(), unmatched: { [rule.id]: { unsupported: 'no policy path' } } };
     const entries = cases(ruleScenarioSuite(rule, adapter, [policy]));
     expect(entries[0]).toMatchObject({
-        skip: 'no policy path',
+        skip: expect.stringContaining('ScenarioAdapter.unmatched'),
         name: expect.stringContaining('skipped: no policy path'),
     });
-    await rejects(async () => entries[1]!.run(), /never exercised: no policy path/);
+    await rejects(
+        async () => entries[1]!.run(),
+        (error: Error) => {
+            expectDiagnostic(error.message, 'rule Dispatch.CancelOrDispatch#never was never exercised: no policy path (1)', 'ScenarioAdapter.open');
+            expect(error.message).toContain('Check the modeled command and policy path');
+            expect(error.message).not.toContain('ScenarioAdapter.unmatched');
+            return true;
+        },
+    );
 });
 
 test('reports a skipped path without opening a scenario', () => {
@@ -368,7 +402,8 @@ test('reports a skipped path without opening a scenario', () => {
         },
     };
     const [entry] = cases(ruleScenarioSuite(rule, adapter, [policy]));
-    expect(entry).toMatchObject({ skip: reason, name: expect.stringContaining(reason) });
+    expect(entry?.name).toContain(reason);
+    expectDiagnostic(entry?.skip, reason, 'ScenarioAdapter.open');
 });
 
 test('N1: serial schedules run the two-edge prefix in pending-delivery order', async () => {
@@ -504,11 +539,20 @@ test('checks the second command against an unrelated family and reports the seed
 });
 
 test('overlapping reads complete before either commit and report independently of serial schedules', async () => {
-    await rejects(async () => scenario('overlapping reads', fixture({ noSplit: true })).run(), /overlapping reads require a split hook/);
+    await rejects(
+        async () => scenario('overlapping reads', fixture({ noSplit: true })).run(),
+        (error: Error) => {
+            expectDiagnostic(error.message, 'overlapping reads require a split hook', 'session.split');
+            expect(error.message).toContain('ScenarioAdapter.overlapping.unsupported');
+            return true;
+        },
+    );
     const skipped = cases(ruleScenarioSuite(descriptor, { ...fixture({ noSplit: true }), overlapping: { unsupported: 'single writer' } }, [policy])).find(
         ({ skip }) => skip,
     );
-    expect(skipped).toMatchObject({ skip: 'single writer', name: expect.stringContaining('skipped: single writer') });
+    expect(skipped?.name).toContain('skipped: single writer');
+    expectDiagnostic(skipped?.skip, 'single writer', 'ScenarioAdapter.overlapping.unsupported');
+    expect(skipped?.skip).toContain("Dispatch.ScenarioAdapter['overlapping']");
     const trace: string[] = [];
     const overlap = scenario('overlapping reads', fixture({ trace }));
     expect(overlap.name).toContain(' > overlapping > ');
@@ -575,6 +619,36 @@ const eligible = (state: string, to: string, overrides: Partial<RuleCommandEligi
 });
 
 const findCase = (suite: ReturnType<typeof generatedSuite>, name: string) => cases(suite).find((entry) => entry.name.endsWith(` > ${name}`))!;
+
+test('uses the failing rule clause in the hint for a malformed RuleRefused', async () => {
+    const refusal = {
+        kind: 'domain',
+        error: { type: 'RuleRefused', rule: descriptor.rule, clause: 'allow', command: dispatch.replace(':', '.'), root: 'primary' },
+    } as const;
+    await rejects(
+        async () => scenario('pre-drain', { ...fixture({ refusal }), seed: 43 }).run(),
+        (error: Error) => {
+            expectDiagnostic(error.message, 'RuleRefused for Dispatch.CancelOrDispatch does not identify', descriptor.id);
+            expect(error.message).toContain('clause: failingClause');
+            expect(error.message).not.toContain("clause: 'never'");
+            return true;
+        },
+    );
+});
+
+test('points to the model and application for an unmodeled domain refusal', async () => {
+    const refusal = { kind: 'domain', error: { type: 'Dispatch.Unmodelled' } } as const;
+    const suite = ruleScenarioSuite(descriptor, fixture({ refusal }), [policy]);
+    const entry = findCase(suite, 'pre-drain');
+    await entry.run();
+    const message = entry.unsupportedReason?.();
+    expectDiagnostic(
+        message,
+        'refused for a reason the model does not have: Dispatch.Unmodelled',
+        'The model lacks this error. Add it to the model or fix the application',
+    );
+    expect(ruleScenarioSummary(suite)[0]?.modelGaps).toEqual({ [message!]: 1 });
+});
 
 test.each([
     [cancel, { kind: 'domain', error: { type: 'Ordering.Unknown' } }, 'first alone'],
@@ -705,6 +779,44 @@ test('accepts a true rule-first refusal when the command source is already unava
     expect(ruleScenarioSummary(suite)[0]).toMatchObject({ exercised: 1, neverExercised: false });
 });
 
+test('explains local and competing rule refusals caused by a post-drain delivery', async () => {
+    const rule = { ...descriptor, when: () => false };
+    const competing = {
+        ...descriptor,
+        id: 'Dispatch.RecallBlocksDispatch#never',
+        rule: 'Dispatch.RecallBlocksDispatch',
+        form: 'stepNever',
+        mover: 's',
+        enters: ['Sent'],
+        when: (_order: Row, shipment: Row) => shipment.state === 'Recalled',
+    } as const;
+    const eligibility = eligible('Waiting', 'Sent', {
+        sources: [{ state: 'Waiting' }, { state: 'Recalled' }],
+        outcomes: [
+            { state: 'Waiting', to: 'Sent', outcome: 'Sent' },
+            { state: 'Recalled', to: 'Sent', outcome: 'Sent' },
+        ],
+        competing: [competing.rule],
+        requires: true,
+        errors: ['Dispatch.AlreadyRecalled'],
+        requirements: [{ key: 'notRecalled', error: 'Dispatch.AlreadyRecalled', checkable: true }],
+        check: (pre) => (pre && typeof pre === 'object' && 'state' in pre && pre.state === 'Recalled' ? 'notRecalled' : undefined),
+    });
+    const errors = [
+        { type: 'Dispatch.AlreadyRecalled' },
+        { type: 'RuleRefused', rule: competing.rule, clause: 'never', command: dispatch.replace(':', '.'), root: 'primary' },
+    ];
+    for (const error of errors) {
+        const suite = generatedSuite(rule, { ...fixture({ refusal: { kind: 'domain', error } }), seed: 43 }, [policy], {
+            clauses: [competing],
+            commands: { [dispatch]: eligibility },
+        });
+        const entry = findCase(suite, 'post-drain');
+        await entry.run();
+        expect(entry.unsupportedReason?.()).toContain('This refusal is expected after modeled policy delivery. No adapter change is needed.');
+    }
+});
+
 test('N8: allow checks local and competing blockers and counts technical and unknown reasons', async () => {
     const allow = {
         ...descriptor,
@@ -731,12 +843,13 @@ test('N8: allow checks local and competing blockers and counts technical and unk
 
     const required = make(fixture({ refusal: local, input: { note: '' } }), eligible('Waiting', 'Sent', note));
     await findCase(required, 'pre-drain').run();
-    expect(ruleScenarioSummary(required)[0]?.unsupported['refused for Dispatch.NoteRequired']).toBe(1);
+    expect(findCase(required, 'pre-drain').unsupportedReason?.()).toContain('Use ScenarioAdapter.open to seed');
+    expect(Object.entries(ruleScenarioSummary(required)[0]!.unsupported)).toContainEqual([expect.stringContaining('refused for Dispatch.NoteRequired'), 1]);
     const falseClaim = make(fixture({ refusal: local, input: { note: 'valid' } }), eligible('Waiting', 'Sent', note));
     await rejects(async () => findCase(falseClaim, 'pre-drain').run(), /note holds for this input/);
     const missingInput = make(fixture({ refusal: local }), eligible('Waiting', 'Sent', note));
     await findCase(missingInput, 'pre-drain').run();
-    expect(findCase(missingInput, 'pre-drain').unsupportedReason?.()).toBe('allow unverifiable: no input reported');
+    expectDiagnostic(findCase(missingInput, 'pre-drain').unsupportedReason?.(), 'allow unverifiable: no input reported', 'await observe');
 
     const claimedAfterExternal = make(
         fixture({ refusal: local, input: { note: 'valid' } }),
@@ -750,7 +863,7 @@ test('N8: allow checks local and competing blockers and counts technical and unk
 
     const declared = make(fixture({ refusal: local }), eligible('Waiting', 'Sent', { errors: ['Dispatch.NoteRequired'] }));
     await findCase(declared, 'pre-drain').run();
-    expect(findCase(declared, 'pre-drain').unsupportedReason?.()).toBe('refused for cannot verify declared error Dispatch.NoteRequired');
+    expect(findCase(declared, 'pre-drain').unsupportedReason?.()).toStartWith('refused for cannot verify declared error Dispatch.NoteRequired');
 
     const overlap = generatedSuite(
         { ...allow, while: (order: Row) => order.state === 'Open' },
@@ -764,12 +877,18 @@ test('N8: allow checks local and competing blockers and counts technical and unk
 
     const otherRule = make(fixture(), eligible('Waiting', 'Sent', { competing: [competing.rule] }), competing);
     await findCase(otherRule, 'pre-drain').run();
-    expect(ruleScenarioSummary(otherRule)[0]?.unsupported['refused for Dispatch.CancelOrDispatch']).toBe(1);
+    expect(Object.entries(ruleScenarioSummary(otherRule)[0]!.unsupported)).toContainEqual([
+        expect.stringContaining('refused for Dispatch.CancelOrDispatch'),
+        1,
+    ]);
 
     const unknown = { kind: 'domain', error: { type: 'Dispatch.Unmodelled' } } as const;
     const overBlocked = make(fixture({ refusal: unknown, recheck: true }), eligible('Waiting', 'Sent'));
     await rejects(async () => findCase(overBlocked, 'overlapping reads').run(), /refused while Dispatch.AllowDispatch allows it/);
-    expect(ruleScenarioSummary(overBlocked)[0]?.modelGaps['refused for a reason the model does not have: Dispatch.Unmodelled']).toBe(1);
+    expect(Object.entries(ruleScenarioSummary(overBlocked)[0]!.modelGaps)).toContainEqual([
+        expect.stringContaining('refused for a reason the model does not have: Dispatch.Unmodelled'),
+        1,
+    ]);
 
     const technical = make(fixture({ refusal: { kind: 'technical', reason: 'refused for timeout' }, recheck: true }), eligible('Waiting', 'Sent'));
     for (const entry of cases(technical).slice(0, -1)) await entry.run();
@@ -915,10 +1034,23 @@ test('N2: an equal-value commit is visible as unsupported and earns no refusal c
     const suite = generatedSuite(rule, adapter, [policy], { clauses: [], commands: {} });
     await findCase(suite, 'equal value').run();
     expect(seen).toEqual([{ value: 'same' }]);
-    expect(ruleScenarioSummary(suite)[0]).toMatchObject({
-        exercised: 0,
-        unsupported: { 'Dispatch.CancelOrDispatch not exercised: equal-value attempt committed': 1 },
-    });
+    const [summary] = ruleScenarioSummary(suite);
+    expect(summary?.exercised).toBe(0);
+    expect(Object.entries(summary!.unsupported)).toEqual([
+        [expect.stringContaining('Dispatch.CancelOrDispatch not exercised: equal-value attempt committed'), 1],
+    ]);
+
+    const missing = generatedSuite(rule, base, [policy], { clauses: [], commands: {} });
+    const entry = findCase(missing, 'equal value');
+    await entry.run();
+    expectDiagnostic(entry.unsupportedReason?.(), 'unsupported scope: equal-value case needs an input', 'equalValueInput');
+    await rejects(
+        async () => findCase(missing, 'clause was exercised').run(),
+        (error: Error) => {
+            expectDiagnostic(error.message, 'rule Dispatch.CancelOrDispatch#never was never exercised', 'equalValueInput');
+            return true;
+        },
+    );
 });
 
 test('N4: witnesses distinct delivery origins in both orders and compares each with a fresh post-drain baseline', async () => {
@@ -996,12 +1128,12 @@ test('N4: witnesses distinct delivery origins in both orders and compares each w
     const withoutNetEffect = generatedSuite(rule, make(false, false), [policy], { clauses: [], commands: {} });
     const entry = findCase(withoutNetEffect, 'pre-drain');
     await entry.run();
-    expect(entry.unsupportedReason?.()).toBe('netEffect hook is required for this comparison');
+    expectDiagnostic(entry.unsupportedReason?.(), 'netEffect hook is required for this comparison', 'netEffect(family, item)');
     expect(ruleScenarioSummary(withoutNetEffect)[0]).toMatchObject({
         exercised: 0,
         neverExercised: false,
         unsupported: {},
-        unsupportedComparisons: { 'netEffect hook is required for this comparison': 1 },
+        unsupportedComparisons: { [entry.unsupportedReason!()!]: 1 },
         netEffectComparisons: 0,
     });
 });
@@ -1084,5 +1216,5 @@ test('reports a refused policy under its item and still checks the settled predi
     });
     const entry = findCase(unverifiable, 'first alone');
     await entry.run();
-    expect(entry.unsupportedReason?.()).toBe(`refused for could not check ${competing.rule}`);
+    expect(entry.unsupportedReason?.()).toStartWith(`refused for could not check ${competing.rule}`);
 });

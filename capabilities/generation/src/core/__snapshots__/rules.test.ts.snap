@@ -490,10 +490,10 @@ export type ScenarioItem = (typeof $ruleScenarios)[number]['items'][number];
 export type ScenarioCommand = 'Dispatch.Shipment:dispatch' | 'Ordering.PurchaseOrder:cancelLine' | 'Ordering.PurchaseOrder:cancel' | 'Dispatch.Shipment:cancel' | 'Stock.Allocation:fail' | 'Stock.Allocation:consume';
 export type ScenarioAggregate = 'Ordering.PurchaseOrder' | 'Dispatch.Shipment' | 'Stock.Allocation' | 'Billing.Invoice';
 
-/** Application adapter for the rule scenarios of Dispatch. */
+/** Application adapter for the rule scenarios of Dispatch. See \`npx dt guide rule-scenarios\`. */
 export interface ScenarioAdapter extends testing.RuleScenarioAdapter<ScenarioItem, ScenarioCommand, ScenarioAggregate> {}
 
-/** Rule scenario tests as a runner-agnostic suite. Pass it to the same register function as contract tests. */
+/** Register this suite like a generated contract suite. See \`npx dt guide rule-scenarios\`. */
 export function scenarios(adapter: ScenarioAdapter): testing.Suite {
     return testing.suite('Dispatch rule scenarios', $ruleScenarios.map((rule) => testing.ruleScenarioSuite<ScenarioItem, ScenarioCommand, ScenarioAggregate>(rule, adapter, ["Dispatch.RemoveShipmentLine","Dispatch.CancelShipment"], { clauses: $familyClauses, commands: $scenarioCommands, policies: {} })));
 }
@@ -566,10 +566,10 @@ export type ScenarioItem = (typeof $ruleScenarios)[number]['items'][number];
 export type ScenarioCommand = 'Billing.Invoice:pay' | 'Ordering.PurchaseOrder:waiveInvoice' | 'Ordering.PurchaseOrder:cancel' | 'Ordering.PurchaseOrder:cancelLine';
 export type ScenarioAggregate = 'Ordering.PurchaseOrder' | 'Billing.Invoice' | 'Dispatch.Shipment' | 'Stock.Allocation';
 
-/** Application adapter for the rule scenarios of Billing. */
+/** Application adapter for the rule scenarios of Billing. See \`npx dt guide rule-scenarios\`. */
 export interface ScenarioAdapter extends testing.RuleScenarioAdapter<ScenarioItem, ScenarioCommand, ScenarioAggregate> {}
 
-/** Rule scenario tests as a runner-agnostic suite. Pass it to the same register function as contract tests. */
+/** Register this suite like a generated contract suite. See \`npx dt guide rule-scenarios\`. */
 export function scenarios(adapter: ScenarioAdapter): testing.Suite {
     return testing.suite('Billing rule scenarios', $ruleScenarios.map((rule) => testing.ruleScenarioSuite<ScenarioItem, ScenarioCommand, ScenarioAggregate>(rule, adapter, ["Dispatch.RemoveShipmentLine","Dispatch.CancelShipment"], { clauses: $familyClauses, commands: $scenarioCommands, policies: {} })));
 }

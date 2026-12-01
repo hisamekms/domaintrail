@@ -121,7 +121,10 @@ function registerSuite(suite: Suite, name: string): void {
     describe(suite.name, () => {
         for (const c of suite.children) {
             if (isSuite(c)) registerSuite(c, name + ' > ' + c.name);
-            else if (c.skip) test.skip(c.name, () => c.run());
+            else if (c.skip) {
+                console.warn('[unsupported] ' + name + ' > ' + c.name + ': ' + c.skip.split('\\n', 1)[0]);
+                test.skip(c.name, () => c.run());
+            }
             else if (c.todo) ${todo};
             else if (c.unsupportedReason) test(c.name, async () => {
                 await c.run();
@@ -308,10 +311,10 @@ function ruleScenarios(model: DomainModel, ctx: string, items: ReturnType<typeof
         `export type ScenarioCommand = ${union(commands)};`,
         `export type ScenarioAggregate = ${union(aggregates)};`,
         '',
-        `/** Application adapter for the rule scenarios of ${ctx}. */`,
+        `/** Application adapter for the rule scenarios of ${ctx}. See \`npx dt guide rule-scenarios\`. */`,
         `export interface ScenarioAdapter extends testing.RuleScenarioAdapter<ScenarioItem, ScenarioCommand, ScenarioAggregate> {}`,
         '',
-        `/** Rule scenario tests as a runner-agnostic suite. Pass it to the same register function as contract tests. */`,
+        `/** Register this suite like a generated contract suite. See \`npx dt guide rule-scenarios\`. */`,
         `export function scenarios(adapter: ScenarioAdapter): testing.Suite {`,
         `    return testing.suite('${ctx} rule scenarios', $ruleScenarios.map((rule) => testing.ruleScenarioSuite<ScenarioItem, ScenarioCommand, ScenarioAggregate>(rule, adapter, ${JSON.stringify(required)}, { clauses: $familyClauses, commands: $scenarioCommands, policies: ${JSON.stringify(policyTargets)} })));`,
         '}',

@@ -16,6 +16,7 @@ const ROOT = path.join(import.meta.dir, '..');
 const guide = await readFile(path.join(ROOT, 'docs', 'guide.md'), 'utf8');
 const readme = await readFile(path.join(ROOT, 'README.md'), 'utf8');
 const generatorHelp = '#### When a generator runs out of valid inputs';
+const scenarioExample = '#### Minimal in-memory adapter';
 const tsc = path.join(ROOT, 'node_modules', '.bin', 'tsc');
 const tscFlags = ['--noEmit', '--strict', '--target', 'ES2023', '--module', 'preserve', '--moduleResolution', 'bundler', '--lib', 'ES2023,DOM'];
 
@@ -45,6 +46,47 @@ function workspace(): Record<string, string> {
 }
 
 describe('dt guide', () => {
+    test('rule-scenarios opens the adapter contract and its example', async () => {
+        const lines: string[] = [];
+        expect(await runCli(['guide', 'rule-scenarios'], { out: (line) => lines.push(line), err: (line) => lines.push(line) }, cliDeps())).toBe(0);
+        const topic = lines.join('\n');
+        expect(topic).toStartWith('### Rule scenario tests');
+        for (const term of ['ScenarioAdapter.open', 'refusedAttempt', 'Pre-drain', 'Overlapping reads', 'netEffect', 'equalValueInput', 'Never exercised']) {
+            expect(topic).toContain(term);
+        }
+        expect(blocks('ts', topic.split(scenarioExample)[1])[0]).toContain('register(Billing.scenarios(adapter))');
+    });
+
+    test('the minimal scenario adapter type-checks and runs against generated Shop tests', async () => {
+        const [example] = blocks('ts', guide.split(scenarioExample)[1]);
+        const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-guide-scenarios-'));
+        try {
+            await linkNodeModules(dir);
+            const analysis = await analyze(await loadWorkspace(EXAMPLES, sourceSelection()));
+            const files = generateFromAnalysis(analysis, {}, { dir: 'tests', runner: 'bun', ruleContexts: ['Billing'] }, { Billing: 'required' });
+            for (const { path: file, content } of files) {
+                const dest = path.join(dir, 'generated', 'domain', file);
+                await mkdir(path.dirname(dest), { recursive: true });
+                await writeFile(dest, content);
+            }
+            await writeFile(path.join(dir, 'adapter.test.ts'), example);
+            const types = Bun.spawnSync([process.execPath, tsc, ...tscFlags, '--types', 'bun', 'adapter.test.ts'], { cwd: dir });
+            expect(types.stdout.toString() + types.stderr.toString()).toBe('');
+            expect(types.exitCode).toBe(0);
+            const run = Bun.spawnSync([process.execPath, 'test', 'adapter.test.ts'], { cwd: dir });
+            expect({ output: run.stderr.toString(), code: run.exitCode }).toEqual({
+                output: expect.stringContaining('0 fail'),
+                code: 0,
+            });
+            const warnings = run.stderr.toString();
+            expect(warnings).toMatch(/^\[unsupported\] .*overlapping reads .*: this fixture has no separate read and commit stages$/m);
+            expect(warnings).not.toContain('ScenarioAdapter.overlapping.unsupported');
+            expect(warnings).toContain('refused for CommandUnavailable\nThis refusal is expected after modeled policy delivery.');
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+
     test('contract input generation messages link to the guide topic with the override instructions', async () => {
         async function runGuide(...args: string[]): Promise<string> {
             const lines: string[] = [];
