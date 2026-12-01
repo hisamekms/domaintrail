@@ -6,12 +6,13 @@ import { cases, type RuleObservation, type RuleReaction } from 'domaintrail/test
 import type { Stored, DomainEvent } from './app/event-store.js';
 import { fixedProviders } from './app/providers.js';
 import { createShop } from './app/shop.js';
+import type { AppError } from './app/use-cases.js';
 import { idOf, makeInvoiceId, makeOrderId } from './domain/primitives.js';
 
 const orderId = (id: string) => idOf(makeOrderId(id));
 const invoiceId = (id: string) => idOf(makeInvoiceId(id));
 
-type Mutation = 'no-op with ID' | 'no-op without ID' | 'always refuse voidInvoice';
+type Mutation = 'no-op with ID' | 'no-op without ID' | 'NotAllowed' | 'VersionConflict' | 'NotFound' | 'relabelled RuleRefused';
 
 const adapter = (afterReplay?: (shop: ReturnType<typeof createShop>, order: Sales.OrderId) => Promise<void>, mutation?: Mutation): Billing.ScenarioAdapter => ({
     async open(_request, observe) {
@@ -34,11 +35,24 @@ const adapter = (afterReplay?: (shop: ReturnType<typeof createShop>, order: Sale
                 deliveries.set(reaction.id, deliver);
             },
         });
-        if (mutation === 'always refuse voidInvoice') {
+        if (mutation === 'NotAllowed' || mutation === 'VersionConflict' || mutation === 'NotFound' || mutation === 'relabelled RuleRefused') {
             shop.app.voidInvoice = async (id, cause) => {
                 const invoice = await shop.invoices.load(id);
                 if (!invoice || !cause) throw new Error('Expected a correlated void attempt');
-                const error = { type: 'NotAllowed', command: 'void', state: invoice.aggregate.state } as const;
+                const error =
+                    mutation === 'relabelled RuleRefused'
+                        ? ({
+                              type: 'RuleRefused',
+                              rule: 'Billing.CancelOrPay',
+                              clause: 'never',
+                              command: 'Billing.Invoice.void',
+                              root: invoice.aggregate.order,
+                          } as const)
+                        : mutation === 'NotAllowed'
+                          ? ({ type: 'NotAllowed', command: 'void', state: invoice.aggregate.state } as const)
+                          : mutation === 'NotFound'
+                            ? ({ type: 'NotFound', aggregate: 'Invoice', id } as const)
+                            : ({ type: 'VersionConflict', id, expected: invoice.meta.version, actual: invoice.meta.version + 1 } as const);
                 await observe({
                     at: 'refusedAttempt',
                     command: 'Billing.Invoice:void',
@@ -46,9 +60,10 @@ const adapter = (afterReplay?: (shop: ReturnType<typeof createShop>, order: Sale
                     family: invoice.aggregate.order,
                     id,
                     attempt: cause.causationId ?? cause.correlationId,
-                    error,
+                    reason: mutation === 'NotFound' || mutation === 'VersionConflict' ? { kind: 'technical', reason: mutation } : { kind: 'domain', error },
                 });
-                return { ok: false, error };
+                // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the relabelled error deliberately violates voidInvoice's contract
+                return { ok: false as const, error: error as AppError };
             };
         }
 
@@ -153,7 +168,10 @@ register(Billing.scenarios(adapter()));
 test.each([
     ['no-op with ID', /expected a commit of Billing\.Invoice:void/],
     ['no-op without ID', /reported a no-op without a target ID/],
-    ['always refuse voidInvoice', /expected a commit of Billing\.Invoice:void/],
+    ['NotAllowed', /expected a commit of Billing\.Invoice:void/],
+    ['VersionConflict', /expected a commit of Billing\.Invoice:void/],
+    ['NotFound', /expected a commit of Billing\.Invoice:void/],
+    ['relabelled RuleRefused', /refused in the name of .* which does not apply here/],
 ] as const)('rejects a dropped cancellation reaction (%s)', async (mutation, diagnostic) => {
     const entry = cases(Billing.scenarios(adapter(undefined, mutation))).find(
         ({ name }) => name.includes('Sales.Order:cancel then Billing.Invoice:pay') && name.endsWith(' > first alone'),

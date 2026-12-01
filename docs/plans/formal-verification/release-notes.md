@@ -225,6 +225,12 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   S035 conflicts, and command writes that change the coverage of an untouched rule.
 - Topic detail shows before and after rule clauses with their readings. JSON includes the decision rows used by
   the text output. With `--base`, only open items in scope can make `dt check` exit 1.
+- Scenario tests verify the domain reason of each refusal against the model and the binding at the
+  attempt. A checked reason earns refusal credit for its own clause. A direct refusal can also exercise
+  an independently established step rule when the claimed competing state rule needs missing data.
+  An eligible attempt that an `allow` clause covers must succeed, including attempts during delivery and overlapping reads.
+  Reaction commands run through their delivering policies. Pre-drain scenarios check all applicable
+  `never` clauses of the family before queued work can repair a violation.
 
 ## Added
 
@@ -297,6 +303,16 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   repeated-effect and lost-reaction obligations. Topic detail shows the clause that discharges an obligation
   and related clauses that leave it open. The check counts open and answered items once each. Reported lines
   include obligations no model clause can resolve and stated answers whose terms are still unknown.
+
+- Generated scenario descriptors identify individual clauses and expose `when` predicates for
+  forbidden actions and `while` predicates for allowed actions. `ruleScenarioSummary(suite)` reports
+  credited cases and guarded checks of complete bindings at paired commits, along with net-effect
+  comparisons, unsupported reasons, technical refusals, model gaps, and policies refused by a rule. The generated runner reports
+  unsupported cases with their reasons and fails clauses with no exercise.
+- Repeated-effect scenarios witness two policies reaching the same target from distinct origins.
+  An adapter can supply `netEffect` for comparisons with a fresh post-drain baseline and
+  `equalValueInput` for a value-equal attempt. An unavailable comparison leaves the scenario's
+  other checks credited.
 
 ## Removed
 
@@ -377,3 +393,8 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   the same. The shop uses these reasons when it blocks cancellation or payment.
 - Generated contexts list marked commands in `reactionCommands`. Their decisions and bound constructors name
   the delivering policies in JSDoc.
+
+- Regenerate scenario tests and update adapters to report `reason: { kind: 'domain', error }`
+  with the decision's error, or `reason: { kind: 'technical', reason }` for technical failures.
+  Supply the decision input to verify refusals caused by expression-backed requirements and to
+  compare parameterized commands with their standalone controls.

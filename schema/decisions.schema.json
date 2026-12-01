@@ -1491,6 +1491,7 @@
           }
         },
         "closable": { "type": "boolean" },
+        "policies": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 2 },
         "dischargedBy": { "$ref": "#/definitions/questionRule" },
         "nearMisses": { "type": "array", "items": { "$ref": "#/definitions/relatedQuestionRule" } }
       }

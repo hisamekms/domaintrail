@@ -2,7 +2,7 @@ import { commandId } from '../ids.js';
 import type { DomainModel } from '../model.js';
 import type { SourceModel } from '../source-model.js';
 import { policyQuestions } from './policy-questions.js';
-import { questionAnswers, type RuleMatch } from './question-answers.js';
+import { questionAnswers, type Obligation, type RuleMatch } from './question-answers.js';
 import { questionItemId, stableQuestionId, type CommandStep, type QuestionFinding, type QuestionPath } from './question-paths.js';
 import type { QuestionOrder, Success, RecordState } from './question-scenario.js';
 
@@ -20,7 +20,7 @@ function record({ state, kind, facts }: RecordState) {
     return { state, kind, facts: Object.fromEntries(facts) };
 }
 
-function observation(topic: string, finding: QuestionFinding, path: QuestionPath, order: QuestionOrder, match: RuleMatch) {
+function observation(topic: string, finding: QuestionFinding, path: QuestionPath, order: QuestionOrder, match: RuleMatch, obligations: readonly Obligation[]) {
     const { scenario, question, result } = match;
     const emitter = finding.edge.emitter!;
     const [first, second] = order === 'pathFirst' ? [path.initiator, emitter] : [emitter, path.initiator];
@@ -34,6 +34,9 @@ function observation(topic: string, finding: QuestionFinding, path: QuestionPath
     const refused = result.testCredit === 'refusal' || result.testCredit === 'conditionalRefusal';
     const region = (node: typeof scenario.target) => scenario.statesAt(scenario.region, node).map(record);
     const reaction = path.reactionEmitter;
+    const repeatedEffect = obligations.flatMap(({ kind, policies, subject }) =>
+        kind === 'repeatedEffect' && policies && subject.commands?.[0] ? [{ policies, command: subject.commands[0] }] : [],
+    );
     const skip = path.unresolvedReason ?? (reaction && 'reason' in reaction ? reaction.reason : undefined);
     return {
         id: stableQuestionId([finding.id, path.id, order, question]),
@@ -53,10 +56,12 @@ function observation(topic: string, finding: QuestionFinding, path: QuestionPath
               }),
         order,
         question,
+        ...(repeatedEffect.length > 0 && { repeatedEffect }),
+        ...(question === 'admission' && result.answer?.decision === 'refusedOnChange' && { equalValue: true }),
         first: attempt(first, scenario.firstSuccesses),
         second: { ...attempt(second, secondOutcomes), pathOutcomes: outcomes(second, scenario.causal) },
         credit: skip
-            ? { kind: 'zero' as const, reason: skip }
+            ? { kind: 'none' as const, reason: skip }
             : {
                   kind: result.testCredit,
                   ...(result.answer
@@ -105,14 +110,14 @@ export function ruleObservations(model: DomainModel, source: SourceModel, direct
                 if (finding.edge.emitter?.id !== commandId(emitter.aggregate, emitter.command)) continue;
                 for (const path of finding.paths) {
                     for (const order of ['pathFirst', 'emitterFirst'] as const) {
-                        coverage.evaluate(finding, path, order, {
-                            observe(match) {
-                                const items = byClause.get(match.clause) ?? new Map<string, Observation>();
-                                const item = observation(id, finding, path, order, match);
-                                items.set(item.id, item);
-                                byClause.set(match.clause, items);
-                            },
-                        });
+                        const matches: RuleMatch[] = [];
+                        const result = coverage.evaluate(finding, path, order, { observe: (match) => matches.push(match) });
+                        for (const match of matches) {
+                            const items = byClause.get(match.clause) ?? new Map<string, Observation>();
+                            const item = observation(id, finding, path, order, match, result.outcome.obligations ?? []);
+                            items.set(item.id, item);
+                            byClause.set(match.clause, items);
+                        }
                     }
                 }
             }

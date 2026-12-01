@@ -432,7 +432,7 @@ describe('generated export metadata', () => {
             'Billing.InvoiceId': ['InvoiceId', 'InvalidInvoiceId', 'MakeInvoiceId', 'checkInvoiceId', 'makeInvoiceId'],
             'Billing.BillConfirmedOrder': ['BillConfirmedOrderPolicy'],
             'Billing.VoidCancelledInvoice': ['VoidCancelledInvoicePolicy'],
-            'Billing.CancelOrPay': ['holdsCancelOrPay', 'CancelOrPayRuleDescriptor'],
+            'Billing.CancelOrPay': ['holdsCancelOrPay', 'whenCancelOrPay', 'CancelOrPayRuleDescriptor'],
             'Billing.InvoicePaid': ['InvoicePaid'],
             'Billing.Invoice.Open': ['OpenInvoice'],
             'Billing.Invoice.Paid': ['PaidInvoice'],

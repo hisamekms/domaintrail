@@ -2,6 +2,7 @@
 // `make…` constructors, and the factories of verified types for the checks beyond the aggregate), loads the aggregate, rejects a state the command does not accept, calls the command with the
 // IDs and the time from the providers, and on success saves the aggregate and records its events. A domain error is
 // returned as it is, typed by the command's contract; nothing is saved and no event is recorded.
+import type { RuleObservation } from 'domaintrail/testing';
 import { Billing, Sales, eventList, err, ok, outcome, parseDecimal, type Common, type Result } from '../../generated/domain/index.js';
 import { customerCommands } from '../domain/customer-commands.js';
 import { invoiceCommands } from '../domain/invoice-commands.js';
@@ -28,10 +29,7 @@ interface CommandTarget {
     readonly id: string;
 }
 
-export type CommandObservation = CommandTarget & { readonly attempt: string } & (
-        | { readonly at: 'commit'; readonly before: unknown; readonly outcome: string }
-        | { readonly at: 'refusedAttempt'; readonly error: unknown }
-    );
+export type CommandObservation = RuleObservation & { readonly family: Sales.OrderId };
 
 export interface NotFound {
     readonly type: 'NotFound';
@@ -56,7 +54,9 @@ export interface NotADecimal {
 }
 
 /** Errors reported by the application around the command decision. */
-export type AppError = NotFound | NotAllowed | VersionConflict | OrderPaymentRefusal;
+export type AppError = NotFound | NotAllowed | VersionConflict | OrderPaymentRefusal | ScenarioUnavailable;
+
+type ScenarioUnavailable = Sales.CancelOrderUnavailable | Billing.PayInvoiceUnavailable | Billing.VoidInvoiceUnavailable;
 
 type OrderPaymentRefusal = Sales.CancelOrderRuleRefusal | Billing.PayInvoiceRuleRefusal;
 
@@ -121,8 +121,9 @@ export function useCases({ customers, orders, invoices, events, providers, obser
         return ok(aggregate);
     }
 
-    async function refuse<E>(target: CommandTarget, cause: Cause, error: E) {
-        await observe?.({ ...target, at: 'refusedAttempt', attempt: cause.causationId ?? cause.correlationId, error });
+    async function refuse<E extends { readonly type: string }>(target: CommandTarget, cause: Cause, error: E, input?: unknown) {
+        const reason = error.type === 'VersionConflict' ? { kind: 'technical' as const, reason: error.type } : { kind: 'domain' as const, error };
+        await observe?.({ ...target, at: 'refusedAttempt', attempt: cause.causationId ?? cause.correlationId, reason, input });
         return err(error);
     }
 
@@ -137,12 +138,25 @@ export function useCases({ customers, orders, invoices, events, providers, obser
         if (!loaded.ok) return async () => loaded;
         const order = loaded.value.aggregate;
         const target = { command: 'Sales.Order:cancel', aggregate: 'Sales.Order', family: id, id };
-        if (!Sales.canCancelOrder(order)) return () => refuse(target, cause, notAllowed('cancel', order.state).error);
+        if (!Sales.canCancelOrder(order))
+            return () =>
+                refuse(
+                    target,
+                    cause,
+                    {
+                        type: 'CommandUnavailable',
+                        aggregate: 'Sales.Order',
+                        command: 'cancel',
+                        state: order.state,
+                        expected: ['Draft', 'Confirmed'],
+                    } satisfies Sales.CancelOrderUnavailable,
+                    { reason },
+                );
         const blocked = async () => (await invoices.find((invoice) => invoice.order === id && invoice.state === 'Paid')) !== undefined;
         const refusal = Sales.ruleRefused('Order.cancel', 'Billing.CancelOrPay', target.family);
-        if (await blocked()) return () => refuse(target, cause, refusal);
+        if (await blocked()) return () => refuse(target, cause, refusal, { reason });
         const r = orderCommands.cancel(order, { reason });
-        if (!r.ok) return () => refuse(target, cause, r.error);
+        if (!r.ok) return () => refuse(target, cause, r.error, { reason });
         const { aggregate, events: emitted } = outcome(r.value);
         return () =>
             commit(
@@ -161,7 +175,15 @@ export function useCases({ customers, orders, invoices, events, providers, obser
         if (!loaded.ok) return async () => loaded;
         const invoice = loaded.value.aggregate;
         const target = { command: 'Billing.Invoice:pay', aggregate: 'Billing.Invoice', family: invoice.order, id };
-        if (!Billing.canPayInvoice(invoice)) return () => refuse(target, cause, notAllowed('pay', invoice.state).error);
+        if (!Billing.canPayInvoice(invoice))
+            return () =>
+                refuse(target, cause, {
+                    type: 'CommandUnavailable',
+                    aggregate: 'Billing.Invoice',
+                    command: 'pay',
+                    state: invoice.state,
+                    expected: ['Open'],
+                } satisfies Billing.PayInvoiceUnavailable);
         const blocked = async () => (await orders.load(invoice.order))?.aggregate.state === 'Cancelled';
         const refusal = Billing.ruleRefused('Invoice.pay', 'Billing.CancelOrPay', target.family);
         if (await blocked()) return () => refuse(target, cause, refusal);
@@ -324,7 +346,14 @@ export function useCases({ customers, orders, invoices, events, providers, obser
             if (!loaded.ok) return loaded;
             const invoice = loaded.value.aggregate;
             const target = { command: 'Billing.Invoice:void', aggregate: 'Billing.Invoice', family: invoice.order, id };
-            if (!Billing.canVoidInvoice(invoice)) return refuse(target, cause, notAllowed('void', invoice.state).error);
+            if (!Billing.canVoidInvoice(invoice))
+                return refuse(target, cause, {
+                    type: 'CommandUnavailable',
+                    aggregate: 'Billing.Invoice',
+                    command: 'void',
+                    state: invoice.state,
+                    expected: ['Open'],
+                } satisfies Billing.VoidInvoiceUnavailable);
             const r = invoiceCommands.void(invoice);
             if (!r.ok) return refuse(target, cause, r.error);
             const { aggregate, events: emitted } = outcome(r.value);

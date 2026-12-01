@@ -534,7 +534,7 @@ test('decision JSDoc covers the commands concerned by each rule', () => {
 });
 
 test('explains zero credit when the attempted command does not write the step field', () => {
-    const { items, reactionSources } = descriptor('Dispatch', 'NoLineChangeAfterDispatch');
+    const { items, competing } = descriptor('Dispatch', 'NoLineChangeAfterDispatch');
     expect(items).toContainEqual(
         expect.objectContaining({
             question: 'admission',
@@ -543,7 +543,7 @@ test('explains zero credit when the attempted command does not write the step fi
             observationPoints: ['commit'],
         }),
     );
-    expect(reactionSources).toMatchObject({ 'Dispatch.Shipment:removeLine': [{ state: 'Requested' }] });
+    expect(competing).toMatchObject({ 'Ordering.PurchaseOrder:cancel': expect.arrayContaining(['Dispatch.CancelOrDispatch#never']) });
 });
 
 test('retains the scenario of a matched data rule with zero credit', () => {
@@ -572,7 +572,7 @@ test('scenario adapter generation is opt-in and preserves policy modes', () => {
     expect(scenarios('Billing')).toMatchSnapshot();
 });
 
-test('generation skips allow clauses and keeps the settled predicate, descriptor and test wiring', async () => {
+test('generates a predicate and descriptor for each allow and settled clause', async () => {
     const rule = (name: string, clauses: string) => `context Billing {
       rule ${name} "Accept waiver while paid" {
         for o: Ordering.PurchaseOrder, i: Invoice by order
@@ -587,11 +587,14 @@ test('generation skips allow clauses and keeps the settled predicate, descriptor
         return generateFromAnalysis(analysis, {}, { dir: 'tests', ruleContexts: ['Billing'] });
     };
     const allowOnly = await generate(rule('AllowWaiver', allow));
-    expect(allowOnly.some(({ path: file }) => file.endsWith('.rules.ts'))).toBe(false);
-    expect(allowOnly.some(({ content }) => content.includes('AllowWaiver'))).toBe(false);
+    expect(allowOnly.find(({ path }) => path === 'Billing.ts')?.content).toContain('export function whileAllowWaiver');
+    expect(allowOnly.find(({ path }) => path === 'Billing.rules.ts')?.content).toContain('id: "Billing.AllowWaiver#allow"');
     const combined = await generate(rule('SettleWaiver', `${allow}\n${settled}`));
-    const settledOnly = await generate(rule('SettleWaiver', settled));
-    expect(combined).toEqual(settledOnly);
-    expect(combined.find(({ path: file }) => file === 'Billing.rules.ts')?.content).toContain('form: "settled"');
-    expect(combined.find(({ path: file }) => file === 'tests/Billing.ts')?.content).toContain('Billing.SettleWaiverRuleDescriptor');
+    const data = combined.find(({ path }) => path === 'Billing.rules.ts')?.content;
+    expect(data).toContain('id: "Billing.SettleWaiver#allow"');
+    expect(data).toContain('id: "Billing.SettleWaiver#settled"');
+    expect(data).toContain('command: "Ordering.PurchaseOrder:waiveInvoice"');
+    expect(combined.find(({ path }) => path === 'tests/Billing.ts')?.content).toContain(
+        '[Billing.SettleWaiverAllowRuleDescriptor, Billing.SettleWaiverRuleDescriptor]',
+    );
 });
