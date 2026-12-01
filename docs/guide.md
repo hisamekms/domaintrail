@@ -110,14 +110,15 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   TS-like syntax, `changes` completion, and once per workspace the steps newer than its `"language"` version (1:
   entity comparisons → `id` forms), then records that version.
 - `dt check` — check the model, stormings, journey and file knowledge and summarize decisions. Use `--base <ref>`
-  to review a change and `--json` for structured output. `--no-knowledge` skips knowledge.
+  to review a change, `--only-open` to recheck open decisions, and `--json` for structured output.
+  `--no-knowledge` skips knowledge.
   `--scope dtes` reports only storming diagnostics, uses `.dt` for refs and skips journey and knowledge checks.
 - `dt verify` — static prerequisite only; TLA+ rule verification not yet available.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
 - `dt ask` — a Markdown sheet for the requester. Use `--base <ref>` for questions about a change, `--lang ja` for
   Japanese or `--json` for structured output.
-- `dt show <name>` — one resolved model element, command or state with its usages. For a decision topic ID from
-  `dt check`, it shows the findings, rule evidence and, with `--base <ref>`, the topic's review.
+- `dt show <name>` — look up a resolved model element, command, state or decision topic. Commands and topics
+  start with a summary. Use `--full` for the detailed text or `--json` for the full structured output.
 - `dt lsp` — language server over stdio: the diagnostics of `dt check`, definitions, references, hover, rename.
 - `dt knowledge` — list, show and manage items (`dt guide knowledge`); `dt mcp` — read-only knowledge over stdio (`dt guide mcp`).
 - `dt publish` — the stormings to the knowledge store's Worker, for its read-only page; run by CI (`dt guide publish`).
@@ -137,7 +138,7 @@ change the DSL, not the implementation: never emit an event or set a field only 
 | Step | Command and action |
 |---|---|
 | Written | Edit the model first, run `dt fmt`, then `dt check` and fix static errors. Use `--base <ref>` against the starting commit when changing an existing model. |
-| Answered | Use `dt ask` with the same base to put every numbered question to the requester. Use `dt show <topic>` for the evidence behind an order. Record the answers you receive and quote reported lines in the requester's words. |
+| Answered | Use `dt ask` with the same base to put every numbered question to the requester. Use `dt show <topic> --full` for the evidence behind an order. Record the answers you receive and quote reported lines in the requester's words. |
 | Holds in the model | Rerun `dt check` to review stated answers and obligations. `dt verify` currently runs the static prerequisite and reports that TLA+ rule verification is unavailable. |
 | Holds in the implementation | Run `dt generate ts`, implement the contracts and type-check the code. `dt` does not run the TypeScript compiler. Contract tests need `generate.ts.tests` configured unless you generate rule scenarios with the `tests` rule level. Run the generated tests with your test runner. A passing scenario covers the binding and schedule it exercised. |
 
@@ -160,6 +161,7 @@ in one example, `dt guide dtes-quick` the `.dtes` syntax.
 dt fmt                          # format every *.dt and *.dtes file below the current directory in place
 dt check                        # diagnostics and decision counts
 dt check --base HEAD            # review a change against its starting commit
+dt check --base HEAD --only-open # recheck the remaining open decisions
 dt ask --base HEAD --lang ja    # requester sheet for the change
 dt -r domain check              # below domain/ (or as configured by a domaintrail.jsonc found there or above)
 dt generate ts                  # into <root>/generated/domain
@@ -1895,7 +1897,8 @@ Use `dt check --base <ref> --json` to review changes to the label, participants 
 alongside changes in which decisions the rule answers. Added and edited rules appear even when no finding matches.
 
 Enable `"rules": { "dependencies": true }` to generate a standalone `<Context>.dependencies.ts` module
-with one exported array per command. `dt show <command>` displays the same entries. Each entry describes a
+with one exported array per command. `dt show <command>` summarizes dependencies, coordination pairs and adapter notes.
+Add `--full` for the full entries. Each entry describes a
 counterpart participant for a `never` refusal or an `allow` guard. Follow `from.via` on the command's own
 participant to get the root ID, then use `key.via` to look up the counterpart by that ID. Both paths use the
 declared reference name or `id` for the root itself. A command that can act in multiple participant roles can
@@ -1914,7 +1917,7 @@ matches. For `optional`, protect absence as well as an existing match. The adapt
 
 For a pair in one context, consider whether the aggregate boundary should move. Across contexts, if a late
 correction is acceptable, state `allow` + `settled`. Use `dt check --base <ref>` for a summary of dependency changes
-and `dt show <command> --base <ref>` for the entries before and after. Try
+and `dt show <command> --base <ref> --full` for the entries before and after. Try
 `dt -r examples/shop show Order.cancel` to see the payment coordination pair. The command's JSON includes the plain
 `dependencies` array, with `dependencyNotes` in the same order for pairs and hints. See `schema/show-command.schema.json`.
 
@@ -1922,8 +1925,9 @@ and `dt show <command> --base <ref>` for the entries before and after. Try
 ### Open decisions
 
 For a policy `P when E -> Y.T`, `dt check` detects when a competing command `K` can move an instance
-of `Y` out of a state where `T` can run. The compact block groups open items by topic ID, and `dt show <topic>`
-prints the findings, orders and their evidence. `dt ask` gives the requester up to one numbered business question
+of `Y` out of a state where `T` can run. The compact block groups open items by topic ID. `dt show <topic>` lists
+admission and outcome by order, questions for the requester, and remaining obligations. Use `--full` for findings
+and rule evidence. `dt ask` gives the requester up to one numbered business question
 per order in each topic. Each question uses the topic's initiating and emitting commands. When no command emits the event, the sheet uses
 the event. A separate line lists any alternative steps covered when run directly, and follow-up steps
 appear once per topic. The sheet skips answered decisions and briefly states what is already decided
@@ -1931,7 +1935,7 @@ when an order still has an open decision.
 
 Fix static errors first. Open decisions include unanswered orders and obligations the model can express.
 Reported lines include obligations no clause can discharge, unknown terms in stated answers, and reaction assumptions.
-Use `dt show <topic>` to read the reasons. Reported lines never affect the check's exit code.
+Use `dt show <topic> --full` to read the reasons. Reported lines never affect the check's exit code.
 
 [Rule levels](#configuration) control which topics appear. A topic is hidden when both its target and emitter
 contexts are `off`. When the event has no modeled emitter, its context takes the emitter's place. The `questions`
@@ -1957,14 +1961,15 @@ with the condition left by the first action for acceptance. Use `settled` for th
 as the `allow` it compensates. For what must hold at commit, use a state `never` stating the same relation.
 Write a rule only for what the requester answered. Mark a reaction command only with requester or storming evidence.
 
-Implement and test the rule, returning `RuleRefused` when the application refuses because of a rule. Before finishing,
-rerun `npx dt check --base <base>`. Report the remaining open decisions, quote reported lines in the requester's
-words, and list changed rules, reaction markers and bindings. Preserve open or reported lines when the model cannot
-capture an answer. An open or reported line is not a failure; hiding one is. Never weaken or add a rule to make a line disappear.
+Implement and test the rule, returning `RuleRefused` when the application refuses because of a rule. Use `--only-open`
+to recheck unresolved items between edits. Run `npx dt check --base <base>` for the final report. Report the remaining
+open decisions and list changed rules, reaction markers and bindings. Use `dt show <topic> --base <base> --full`
+to quote reported lines in the requester's words. Preserve lines the model cannot express. An open or reported line
+is not a failure; hiding one is. Never weaken or add a rule to make a line disappear.
 
 `--base <ref>` resolves the working model and the model at the Git revision on each run. Each uses the `rules`
 settings from its own revision, and the command prints a note on stderr when those settings differ. Newly enabled
-topics appear as introduced and newly hidden topics as removed. The compact `changed:` block lists up to five IDs per line. The JSON
+topics appear as introduced and newly hidden topics as removed. Most grouped rows in the compact `changed:` block list up to five IDs. The JSON
 shows rule additions, removals and edits with their labels and readings. It shows changes to reference cardinality,
 event roles, policy bindings, available routes and the equalities each path establishes.
 Adding a role can make a policy bind automatically even when its declaration is untouched.
@@ -1992,25 +1997,29 @@ topics as new or existing and affected. When the change touches an open decision
 the open decisions on its initiating paths. A command with one actor named through a storming `ref` and `by`
 uses that actor's label in the question. The developer section lists missing correlations and roles, open direct
 alternatives, unresolved traces, and the count of persistent open items outside the change.
-Use `dt show <topic> --base <ref>` for details on one topic. `dt check` counts persistent open items outside the change.
+Use `dt show <topic> --base <ref> --full` for details on one topic. `dt check` counts persistent open items outside
+the change. `--only-open` lists these by topic and omits answered and reported decisions and change summaries.
+Static diagnostics and exit codes still apply. With `--only-open --json`, `decisions` contains the open topic
+counts in `open`, the in-scope open decision IDs and orders in `items`, unresolved closable obligations in `lines`,
+and out-of-scope items in `persistent`.
 A visible open item fails `dt check` when a target or emitter context has `open: "fail"`. With `--base`, only open
 items introduced or affected by the change count toward failure. The summary marks failing rows with `[fail]`
 and lists unmatched rules with a `dt show <Rule>` command.
 
 ```text
 decisions: 20 open (14 fail this check), 7 reported, 10 answered (0 stated).
-  open      Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  4 items
+  open      Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  4 items, 2 reported
   open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel  8 items, 4 lines [fail]
-  open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  6 items, 5 lines [fail]
-  reported  Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  2 lines
-  reported  Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  5 lines
+  open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  6 items, 5 lines, 5 reported [fail]
   open      2 items outside this change
 changed:
   1 rule  Dispatch.DispatchedOrderLinesCannotChange
-next: `dt ask --base HEAD` for the open decisions. Quote the reported lines in your final report (`dt show <topic>`).
+next: `dt ask --base HEAD` for the open decisions. Quote the reported lines in your final report (`dt show <topic> --full`).
 ```
 
-Items count admission and outcome decisions for each ordered command pair. Lines count open obligations in `open` rows and reported details in `reported` rows.
+Items count admission and outcome decisions for each ordered command pair. Lines in an `open` row count open
+obligations, and its `reported` count covers reported details for that same topic. A topic with reported details
+only has a `reported` row.
 
 See [Output and exit codes](#output-and-exit-codes).
 
@@ -2021,7 +2030,7 @@ commits and is the one the question sheet asks about. A field fact established b
 only while every possible intervening outcome preserves it.
 
 Declaring a `reaction command` excludes its direct starts from decision analysis unless a storming contradicts it
-with S035. `dt check` counts the reaction assumptions, and `dt show <topic>` and JSON identify the commands, policies and affected paths. Base summaries
+with S035. `dt check` counts the reaction assumptions, and `dt show <topic> --full` and JSON identify the commands, policies and affected paths. Base summaries
 highlight changes to the marker or its targeting policies. If the trace has no directly startable path, the
 decision stays open. If a directly startable suffix remains, its first command supplies the root order. The marker
 tells the detector how the application is expected to start the command. The application is responsible for
@@ -2581,7 +2590,8 @@ error. The bound constructor supplies availability and checks the kind and sourc
 <!-- topic: your-code -->
 ### Generated code and your code
 
-Use `dt show Order.confirm` to see the generated export names, locations and the Decision and Params declarations.
+Use `dt show Order.confirm` to see the generated export names and locations. Add `--full` for the Decision and
+Params declarations.
 `dt show Order` groups the aggregate's exports and includes its model-based test spec when configured. For a
 command's `Unavailable` and `FromAnyState` types, use the command lookup or `--format json`.
 Each module's path is relative to the working directory. Its exports appear as `kind Name :line`, with line numbers
@@ -4906,7 +4916,8 @@ resolved), the full error union, a verified type's `of`, `for` and `errors`, a `
 dt show                         # the contexts and their elements
 dt show Sales                   # a context: terms, functions and one line per element
 dt show Sales.Order             # an element (Order alone is enough when no other context has one)
-dt show Sales.Order.confirm     # a command: its contract, the fields each outcome sets / carries / drops, payloads
+dt show Sales.Order.confirm     # a command: requirements, outcomes, events, error names and exports
+dt show Sales.Order.confirm --full # includes carried and dropped fields, payloads and declarations
 dt show Sales.Order.Confirmed   # a state: its fields, invariants, the commands that enter and leave it
 dt show Sales.isBulk            # a function: its signature and location (isBulk also works when unique)
 ```
@@ -4916,15 +4927,15 @@ are listed (exit 1); an unknown name gets `did you mean …?` (exit 1). It works
 as it resolves (unresolved types are marked `(unresolved)`, and a note on stderr gives the number of errors): the exit
 code is 0 whenever the name was found, whatever the diagnostics. A model with syntax errors cannot be shown (exit 1).
 
-For a decision topic ID containing `~`, `dt show <topic>` prints the findings, admission and outcome decisions,
-related rules and evidence. Use `--base <ref>` to include changes for that topic, `--lang ja` for Japanese wording,
-or `--json` for structured output. An unknown topic or element exits 1. A topic hidden by rule level `off` also
+For a decision topic ID containing `~`, `dt show <topic>` prints admission and outcome by order, the remaining
+requester questions and obligations. Use `--full` for findings, paths and rule evidence, `--base <ref>` to include
+changes for that topic, and `--lang ja` for Japanese wording. `--json` includes the full structured detail. An unknown topic or element exits 1. A topic hidden by rule level `off` also
 exits 1 with an explanation. Invalid model syntax exits 2 for a topic lookup.
 
 A named lookup also prints a `ts` section for a generatable model. It lists exports as `kind Name :line` under the
 generated domain and test module paths, relative to the working directory. A context lists its own exports and counts
 the other exports per module. An aggregate summary leaves out per-command helper types (`Unavailable`,
-`FromAnyState` and `NotForKind`). `dt show <Aggregate>.<command>` lists those types and compact implementation
+`FromAnyState` and `NotForKind`). `dt show <Aggregate>.<command> --full` lists those types and implementation
 declarations. Line numbers start at 1 and refer to the output from the current model.
 
 The up-to-date check compares the generated modules with the configured output paths (or the defaults). If a file is

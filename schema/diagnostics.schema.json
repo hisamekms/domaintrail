@@ -36,7 +36,9 @@
         "infos": { "description": "Present when there are infos (they only inform; the exit code ignores them).", "type": "integer", "minimum": 0 }
       }
     },
-    "decisions": { "$ref": "decisions.schema.json#/definitions/report" },
+    "decisions": {
+      "oneOf": [{ "$ref": "decisions.schema.json#/definitions/report" }, { "$ref": "decisions.schema.json#/definitions/openReport" }]
+    },
     "written": {
       "description": "generate ts only: the output directories written, relative to the working directory.",
       "type": "array",

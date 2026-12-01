@@ -19,12 +19,15 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ### Added
 
+- `dt check --only-open` lists remaining open decisions in text or JSON and preserves diagnostics and exit codes.
+  The JSON `lines` array includes unresolved obligations even when every decision in the topic has an answer.
+
 - M049 reports when `never` rules make a policy reaction undeliverable, including after intervening commits.
   `dt check --base` reports narrowed delivery for policies that still have a viable path.
 
 - Opt in with `rules.dependencies` to generate standalone TypeScript command dependency descriptors and see
-  their reads, possible coordination conflicts, and adapter hints in `dt show <command>`. Use `dt check --base`
-  or `dt show --base` to review added, removed, and changed entries.
+  coordination pairs and adapter hints in `dt show <command>`. Add `--full` for reads and commands that can change
+  them. Use `dt check --base` or `dt show <command> --base <ref> --full` to review changed entries.
 
 ### Changed
 
@@ -34,6 +37,16 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
   and in `TestCase.skip`, `unsupportedReason()`, and `adapter.report`. A never-exercised failure lists up to
   the three most frequent reasons with their counts. The generated `_register.ts` prints `[unsupported]` warnings
   and shows only the headline for skipped cases.
+
+- `dt show` summarizes command contracts and decision topics by default. Use `--full` for payloads, generated
+  declarations, dependency detail, paths and rule evidence. JSON still includes full details.
+  Compact topic text labels each item's status and `unknown:` terms, lists near misses on obligation lines,
+  and puts binding and skipped-scenario notes under `Scenario notes`.
+
+- `dt check` text includes a `reported` count on `open` rows when a topic has both. Policy narrowing shows up to
+  three lost routes and a count of any remaining routes. Reaction marker changes that affect asked paths retain the
+  direction and path count. Removals and delivering policy changes stay separate, and additions with no path effect
+  can share one row.
 
 - `commandRuleRefusals` omits a participant's factory when the rule only tests that participant's absence
   (for example, `i == null`). Creating it can satisfy a presence test such as `i != null`.

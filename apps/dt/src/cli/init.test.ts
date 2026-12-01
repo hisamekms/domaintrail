@@ -57,10 +57,14 @@ describe('AI-first init', () => {
         expect(instructions).toContain("quote reported lines in the requester's words");
         expect(instructions).toContain('Preserve lines the model cannot express.');
         expect(instructions).toContain('An open or reported line is not a failure; hiding one is.');
+        expect(instructions).toContain('Recheck with `--only-open`. Run `npx dt check --base <base>` for the final report.');
+        expect(instructions.match(/Preserve/g)).toHaveLength(1);
+        expect(instructions).toContain('`--full` for declarations');
+        expect(instructions).toContain('`dt show <topic> --full`');
         expect(instructions).toContain('Never weaken or add a rule to make a line disappear.');
-        expect(instructions).toContain('Report the remaining open decisions');
+        expect(instructions).toContain('Report open decisions');
         expect(instructions).not.toContain('dt questions');
-        expect(instructions).toContain('`npx dt generate ts`. It lists export changes after the first run.');
+        expect(instructions).toContain('`npx dt generate ts`. Later runs list export changes.');
         expect(instructions).toContain('`npx dt guide <topic>`');
         expect(instructions).toContain('`npx dt guide` prints the change loop and topic names.');
         expect(instructions).toContain('`npx dt guide <rule>`');

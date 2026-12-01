@@ -50,7 +50,17 @@ import {
     TunnelError,
 } from './ports.js';
 import { checkSvgOptions, exportSvg, SvgExportError, type SvgExportOptions } from './export-svg.js';
-import { decisions, decisionSummary, emptyDecisions, questionSheet, sheetText, topicText, type DecisionOptions } from './decisions.js';
+import {
+    compactTopicText,
+    decisions,
+    decisionSummary,
+    emptyDecisions,
+    openDecisionReport,
+    questionSheet,
+    sheetText,
+    topicText,
+    type DecisionOptions,
+} from './decisions.js';
 import { isModelSource, questionBaseline, QuestionBaselineError, resolveQuestionBase } from './question-baseline.js';
 import { compareDependencies, dependenciesText, dependencyCatalog, dependencyChangeText, dependencyNotes } from './dependencies.js';
 import { lookup, showJson, showText } from './show.js';
@@ -110,7 +120,7 @@ const formatOption = () => new Option('--format <format>', 'output format').choi
 /** What `--format json` prints: one JSON document on stdout (see schema/diagnostics.schema.json). */
 interface JsonReport {
     diagnostics?: JsonDiagnostic[];
-    decisions?: ReturnType<typeof decisions>;
+    decisions?: ReturnType<typeof decisions> | ReturnType<typeof openDecisionReport>;
     rules?: { id: string; label?: string; reading: string }[];
     summary?: { files: number; errors: number; warnings: number; infos?: number };
     /** Output directories written by `generate ts`, relative to the working directory. */
@@ -369,6 +379,7 @@ Examples:
         .addOption(baseOption())
         .addOption(langOption())
         .option('--json', 'alias for --format json')
+        .option('--only-open', 'report only open decisions, with the usual static diagnostics')
         .option('--for-generation', 'also reject decisions that code generation cannot enforce')
         .option('--no-knowledge', 'skip checks of the files knowledge store')
         .addOption(new Option('--scope <scope>', 'report diagnostics only for this source scope').choices(['all', 'dtes']).default('all'))
@@ -387,11 +398,15 @@ rules start with K.
 \`--scope dtes\` checks only .dtes files, using .dt files to resolve their refs. It omits journey and knowledge
 diagnostics (so \`--no-knowledge\` adds nothing), and fails if no .dtes file is found or a broken .dt model prevents
 the ref check. Use \`--base\` and \`--for-generation\` with the default scope.
-The compact decisions block follows the diagnostics. Exits 0 when checks pass, 1 for open decisions configured to fail, 2 for static errors, and 3 for configuration,
+The compact decisions block follows the diagnostics. Use --only-open to list remaining open items by topic
+and omit answered and reported items and change detail. With JSON, decisions contains open topic counts,
+item IDs and obligation lines, plus persistent items outside the change. The filter preserves validation and exit codes.
+Exits 0 when checks pass, 1 for open decisions configured to fail, 2 for static errors, and 3 for configuration,
 I/O or usage errors. See \`dt guide decisions\`.
 
 Examples:
   dt check
+  dt check --base HEAD --only-open
   dt check --base HEAD --json
   dt check --for-generation
   dt check --no-knowledge
@@ -409,6 +424,7 @@ Examples:
             async (opts: {
                 format: Format;
                 json?: boolean;
+                onlyOpen?: boolean;
                 base?: string;
                 lang?: DecisionOptions['lang'];
                 forGeneration?: boolean;
@@ -453,8 +469,8 @@ Examples:
                 if (opts.scope === 'dtes') return;
                 if (base?.status === 'rejected') throw base.reason;
                 const result = a.model ? await decisionReport(cfg, a, a.model, opts, base?.value) : emptyDecisions;
-                if (report) report.decisions = result;
-                else for (const line of decisionSummary(result, !a.ok, opts.lang)) io.out(line);
+                if (report) report.decisions = opts.onlyOpen ? openDecisionReport(result) : result;
+                else for (const line of decisionSummary(result, !a.ok, opts.lang, opts.onlyOpen)) io.out(line);
                 if (exitCode === 0 && result.categories.failing) exitCode = 1;
             },
         );
@@ -1546,14 +1562,15 @@ Examples:
         .addOption(baseOption())
         .addOption(langOption())
         .option('--json', 'alias for --format json')
+        .option('--full', 'show the full command contract or decision topic evidence in text')
         .addOption(formatOption())
         .addHelpText(
             'after',
             `
-Prints one element close to the DSL, resolved: the fields of field sets inline, every label with where it comes from,
-states, commands with their requirements, changes, events per outcome and full error union, \`file:line\` locations
-and who uses it. A name may leave out leading parts (\`Order\`, \`Order.confirm\`) when it names one thing only;
-otherwise the candidates are listed. With --format json, prints one JSON document ({"show": "element", ...}, or
+A command lookup summarizes requirements, outcomes, emitted events, errors and TypeScript exports.
+Use --full for payloads, carried and dropped fields, and generated declarations.
+Other model element lookups show resolved fields, labels, states, contracts, \`file:line\` locations and usages.
+A name may leave out leading parts (\`Order\`, \`Order.confirm\`) when it names one thing only. Ambiguous names list candidates. With --format json, prints one JSON document ({"show": "element", ...}, or
 {"error": "...", "candidates": [...]}). Works on models with semantic errors as far as they resolve (a note on stderr
 gives their count; see \`dt check\`). Exits 0 when the name was found, whatever the diagnostics, 1 when it was not found
 or is ambiguous, 2 on an invalid config.
@@ -1561,16 +1578,17 @@ or is ambiguous, 2 on an invalid config.
 For a generatable model, a named lookup lists TypeScript exports as \`kind Name :line\` under each module's
 cwd-relative path. A context lists its functions, its context-owned exports and the counts of other exports.
 The aggregate summary leaves out per-command helper types (Unavailable, FromAnyState and NotForKind) that
-\`dt show <Aggregate>.<command>\` lists alongside compact implementation declarations.
+\`dt show <Aggregate>.<command> --full\` lists alongside implementation declarations.
 The up-to-date check compares with the configured output paths (or the defaults). Output written only to a
 custom \`generate ts --out\` path is reported as out of date.
 JSON adds ts.upToDate, ts.modules (kind, path, exportCount and, for a context, otherExportCount),
 ts.exports (kind, name, path, line, element) and, for command contracts, ts.declarations (name, text).
 Line numbers start at 1 and refer to the output from the current model, even when regeneration is needed.
 If errors prevent the TypeScript lookup, JSON includes tsOmittedReason in place of ts.
-When rules.dependencies is enabled, a command includes its dependency entries and coordination notes.
-Use --base <ref> with a command to see entries added, removed or changed.
-A decision topic ID contains ~. It shows findings, answered and open items, and rule evidence.
+When rules.dependencies is enabled, a command includes dependency and coordination summaries.
+Use --base <ref> to see added, removed or changed entries, and --full for their details.
+A decision topic ID contains ~. It shows admission and outcome by order, open questions and remaining
+obligations. Use --full for findings and rule evidence. JSON always includes the full details.
 Use --base <ref> to include changes for that topic, or --lang ja for Japanese decision wording.
 An unknown or hidden topic exits 1. Invalid model syntax exits 2 for a topic lookup.
 
@@ -1578,10 +1596,11 @@ Examples:
   dt show
   dt show Sales.Order
   dt show Sales.isBulk
+  dt show Order.confirm --full
   dt show Order.confirm --format json
   dt -r domain show Sales`,
         )
-        .action(async (name: string | undefined, opts: DecisionOptions & { format: Format; json?: boolean }) => {
+        .action(async (name: string | undefined, opts: DecisionOptions & { format: Format; json?: boolean; full?: boolean }) => {
             const json = opts.json || opts.format === 'json';
             if (name?.includes('~')) {
                 operationalErrorCode = 3;
@@ -1607,7 +1626,14 @@ Examples:
                 }
                 if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
                 if (json) io.out(JSON.stringify(result, null, 2));
-                else for (const line of topicText(model, result, opts)) io.out(line);
+                else {
+                    const lines = opts.full
+                        ? topicText(model, result, opts)
+                        : compactTopicText(model, result, opts.lang, analysis.stormings.commandIssuance.actors);
+                    for (const line of lines) io.out(line);
+                    if (!opts.full)
+                        io.out(opts.lang === 'ja' ? '詳細を表示するには --full を追加してください。' : 'Add --full for findings and rule evidence.');
+                }
                 return;
             }
             const reviewing = opts.base !== undefined;
@@ -1682,17 +1708,20 @@ Examples:
                 return;
             }
             if (removed) io.out(`${removed.agg.id}.${removed.command.name} · removed since ${opts.base}`);
-            else for (const line of showText(model, target, bindingHint)) io.out(line);
-            if (dependencies) for (const line of dependenciesText(dependencies.command, dependencies.entries, lang)) io.out(line);
+            else for (const line of showText(model, target, bindingHint, opts.full)) io.out(line);
+            if (dependencies) for (const line of dependenciesText(dependencies.command, dependencies.entries, lang, opts.full)) io.out(line);
             if (dependencyChanges) {
                 io.out(`Dependency changes against ${opts.base}`);
-                for (const change of dependencyChanges) io.out(`  ${dependencyChangeText(change, lang)}`);
+                for (const change of dependencyChanges) io.out(`  ${dependencyChangeText(change, lang, !opts.full)}`);
                 if (!dependencyChanges.length) {
                     io.out(cfg.rules.dependencies || baseline?.rules.dependencies ? '  none' : '  rules.dependencies is off on both sides');
                 }
             }
-            if (ts && target) for (const line of showTypeScriptText(ts, target, rootArgument(cfg.root))) io.out(line);
+            if (ts && target) for (const line of showTypeScriptText(ts, target, rootArgument(cfg.root), opts.full)) io.out(line);
             if (tsOmittedReason) io.out(`ts: ${tsOmittedReason}`);
+            if (command && !opts.full && (!removed || dependencyChanges?.length)) {
+                io.out(lang === 'ja' ? '詳細を表示するには --full を追加してください。' : 'Add --full for payloads, declarations and dependency detail.');
+            }
             if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
         });
 
