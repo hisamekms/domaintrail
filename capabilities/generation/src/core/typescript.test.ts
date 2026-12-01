@@ -46,7 +46,7 @@ describe('generated TypeScript', () => {
         // no events -> NoEvents; factory -> no aggregate parameter, the new ID passed in
         expect(sales).toContain('        readonly events: NoEvents;\n    };\n}, DuplicateSku | CurrencyMismatch>;');
         expect(sales).toContain(
-            "import type { Availability, CommandUnavailable, Err, NoEvents, Postcondition, TransitionValidation, TransitionViolation, Result, Shape, SuccessOf, Timestamp } from './_runtime.js';",
+            "import type { Availability, CommandUnavailable, Err, NoEvents, Postcondition, TransitionValidation, TransitionViolation, Result, RuleRefused, Shape, SuccessOf, Timestamp } from './_runtime.js';",
         );
         expect(sales).toContain('export type PlaceOrderCommand = (\n    params: PlaceOrderParams,\n)');
         // an aggregate without states: keyed by the aggregate's name
@@ -299,7 +299,14 @@ describe('links to the DSL', () => {
             });
         }
         // the unions of a context come from no single declaration
-        expect([...new Set(unlinked)].sort()).toEqual(['Aggregate', 'DomainEvent', 'PersistentEvent', 'commandErrors']);
+        expect([...new Set(unlinked)].sort()).toEqual([
+            'Aggregate',
+            'DomainEvent',
+            'PersistentEvent',
+            'commandErrors',
+            'commandRuleRefusals',
+            'reactionCommands',
+        ]);
         const sales = generateFromAnalysis(a).find((f) => f.path === 'Sales.ts')!.content;
         const target = (name: string): string => {
             const [, file, line] = new RegExp(`@see (\\S+):(\\d+)\\n \\*/\\nexport type ${name} `).exec(sales)!;
@@ -411,7 +418,17 @@ describe('generated export metadata', () => {
             expect(emitted).toEqual(file.exports?.map(({ kind, name, line }) => ({ kind, name, line })) ?? []);
         }
         const owners = {
-            Billing: ['PersistentEvent', 'DomainEvent', 'Aggregate', 'BillingPolicyHandlers', 'BillingCorrelations', 'commandErrors'],
+            Billing: [
+                'PersistentEvent',
+                'DomainEvent',
+                'Aggregate',
+                'BillingPolicyHandlers',
+                'BillingCorrelations',
+                'commandErrors',
+                'commandRuleRefusals',
+                'ruleRefused',
+                'reactionCommands',
+            ],
             'Billing.InvoiceId': ['InvoiceId', 'InvalidInvoiceId', 'MakeInvoiceId', 'checkInvoiceId', 'makeInvoiceId'],
             'Billing.BillConfirmedOrder': ['BillConfirmedOrderPolicy'],
             'Billing.VoidCancelledInvoice': ['VoidCancelledInvoicePolicy'],
@@ -449,6 +466,7 @@ describe('generated export metadata', () => {
                 'PayInvoiceDecision',
                 'checkPayInvoiceEnsures',
                 'decidePayInvoice',
+                'PayInvoiceRuleRefusal',
                 'canPayInvoice',
                 'PayInvoiceUnavailable',
                 'PayInvoiceFromAnyState',

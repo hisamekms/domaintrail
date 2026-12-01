@@ -1,9 +1,10 @@
 // The generator's check of the `.dt` sources (ADR 0027, Modeling: the TypeScript name check is generation's, and the
 // project analysis runs it): what `generateTypeScript` would write must not collide. It reads Modeling's model as
 // written (`DomainAnalysis.sourceModel`) and reports through its `RuleSink`.
-import { RuleSink, written, type DomainAnalysis, type SourceModel } from '@domaintrail/modeling';
+import { RuleSink, semanticIROf, written, type DomainAnalysis, type SourceModel } from '@domaintrail/modeling';
 import type { Diagnostic } from '@domaintrail/kernel';
 import { EVENT_TAG, RUNTIME_NAMES, TS_RESERVED, aggregateParamName, commandTypeName, generatedNames } from './naming.js';
+import { ruleCommandCatalogs } from './rules.js';
 import { correlationLookups } from './correlations.js';
 import { policyModes, type ResolvedGenerationConfig } from './config.js';
 
@@ -12,7 +13,7 @@ import { policyModes, type ResolvedGenerationConfig } from './config.js';
  * project analysis adds to Modeling's diagnostics.
  */
 export function checkGeneratedNames(
-    domain: Pick<DomainAnalysis, 'syntaxOk' | 'sourceModel' | 'model'>,
+    domain: Pick<DomainAnalysis, 'syntaxOk' | 'sourceModel' | 'model' | 'expressionFacts'>,
     config?: Pick<ResolvedGenerationConfig, 'tsPolicies' | 'tsTests'>,
 ): Diagnostic[] {
     if (!domain.syntaxOk || !domain.sourceModel) return [];
@@ -21,19 +22,22 @@ export function checkGeneratedNames(
     const contexts = domain.sourceModel.contexts;
     const modes = config?.tsTests ? policyModes(config, contexts) : {};
     const correlatedContexts = new Set(contexts.filter((ctx) => modes[ctx] === 'required' && model && correlationLookups(model, ctx).size > 0));
-    checkTsNames(domain.sourceModel, rules, correlatedContexts);
+    const refusals = model?.elements.some((element) => element.kind === 'rule' && element.rule.clauses.some(({ form }) => form === 'never'))
+        ? ruleCommandCatalogs(model, semanticIROf(domain)).refusals
+        : new Map<string, string[]>();
+    checkTsNames(domain.sourceModel, rules, correlatedContexts, refusals);
     return rules.items;
 }
 
 /** M011: generated TypeScript names do not collide. */
-function checkTsNames(model: SourceModel, rules: RuleSink, correlatedContexts: ReadonlySet<string>): void {
+function checkTsNames(model: SourceModel, rules: RuleSink, correlatedContexts: ReadonlySet<string>, refusals: ReadonlyMap<string, readonly string[]>): void {
     const contexts = model.contexts;
     for (const ctx of contexts) {
         const taken = new Map<string, string>();
         for (const n of RUNTIME_NAMES) taken.set(n, 'the domaintrail runtime');
         for (const other of contexts) if (other !== ctx) taken.set(other, `the import of context '${other}'`);
 
-        for (const g of generatedNames(model, ctx, correlatedContexts.has(ctx))) {
+        for (const g of generatedNames(model, ctx, correlatedContexts.has(ctx), refusals)) {
             if (TS_RESERVED.has(g.name)) {
                 rules.error('M011', `Generated TypeScript name '${g.name}' (${g.origin}) is a reserved word.`, g.at);
                 continue;

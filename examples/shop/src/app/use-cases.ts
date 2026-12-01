@@ -33,10 +33,6 @@ export type CommandObservation = CommandTarget & { readonly attempt: string } & 
         | { readonly at: 'refusedAttempt'; readonly error: unknown }
     );
 
-export interface RuleRefusal {
-    readonly type: 'CancelOrPay';
-}
-
 export interface NotFound {
     readonly type: 'NotFound';
     readonly aggregate: 'Customer' | 'Order' | 'Invoice';
@@ -59,8 +55,10 @@ export interface NotADecimal {
     readonly value: string;
 }
 
-/** Errors of the application, as opposed to those the domain decides. */
-export type AppError = NotFound | NotAllowed | VersionConflict | RuleRefusal;
+/** Errors reported by the application around the command decision. */
+export type AppError = NotFound | NotAllowed | VersionConflict | OrderPaymentRefusal;
+
+type OrderPaymentRefusal = Sales.CancelOrderRuleRefusal | Billing.PayInvoiceRuleRefusal;
 
 /** An order item as it comes in from outside: plain values, not yet domain primitives. */
 export interface ItemInput {
@@ -106,11 +104,11 @@ export function useCases({ customers, orders, invoices, events, providers, obser
         emitted: readonly DomainEvent[],
         cause: Cause,
         observation?: CommandTarget & { readonly before: unknown; readonly outcome: string },
-        guard?: { readonly family: Sales.OrderId; readonly blocked: () => Promise<boolean> },
-    ): Promise<Result<T, VersionConflict | RuleRefusal>> {
+        guard?: { readonly family: Sales.OrderId; readonly blocked: () => Promise<boolean>; readonly refusal: OrderPaymentRefusal },
+    ): Promise<Result<T, VersionConflict | OrderPaymentRefusal>> {
         const persist = async () => {
             // The prepared decision can be stale. Re-read the cross-aggregate guard under the family lock.
-            if (guard && observation && (await guard.blocked())) return refuse<RuleRefusal>(observation, cause, { type: 'CancelOrPay' });
+            if (guard && observation && (await guard.blocked())) return refuse(observation, cause, guard.refusal);
             const saved = await repo.save(aggregate, expected, providers.now());
             if (!saved.ok) return observation ? refuse(observation, cause, saved.error) : saved;
             if (observation) await observe?.({ ...observation, at: 'commit', attempt: cause.causationId ?? cause.correlationId });
@@ -141,7 +139,8 @@ export function useCases({ customers, orders, invoices, events, providers, obser
         const target = { command: 'Sales.Order:cancel', aggregate: 'Sales.Order', family: id, id };
         if (!Sales.canCancelOrder(order)) return () => refuse(target, cause, notAllowed('cancel', order.state).error);
         const blocked = async () => (await invoices.find((invoice) => invoice.order === id && invoice.state === 'Paid')) !== undefined;
-        if (await blocked()) return () => refuse<RuleRefusal>(target, cause, { type: 'CancelOrPay' });
+        const refusal = Sales.ruleRefused('Order.cancel', 'Billing.CancelOrPay', target.family);
+        if (await blocked()) return () => refuse(target, cause, refusal);
         const r = orderCommands.cancel(order, { reason });
         if (!r.ok) return () => refuse(target, cause, r.error);
         const { aggregate, events: emitted } = outcome(r.value);
@@ -153,7 +152,7 @@ export function useCases({ customers, orders, invoices, events, providers, obser
                 eventList(emitted),
                 cause,
                 { ...target, before: order, outcome: 'Cancelled' },
-                { family: target.family, blocked },
+                { family: target.family, blocked, refusal },
             );
     }
 
@@ -164,7 +163,8 @@ export function useCases({ customers, orders, invoices, events, providers, obser
         const target = { command: 'Billing.Invoice:pay', aggregate: 'Billing.Invoice', family: invoice.order, id };
         if (!Billing.canPayInvoice(invoice)) return () => refuse(target, cause, notAllowed('pay', invoice.state).error);
         const blocked = async () => (await orders.load(invoice.order))?.aggregate.state === 'Cancelled';
-        if (await blocked()) return () => refuse<RuleRefusal>(target, cause, { type: 'CancelOrPay' });
+        const refusal = Billing.ruleRefused('Invoice.pay', 'Billing.CancelOrPay', target.family);
+        if (await blocked()) return () => refuse(target, cause, refusal);
         const r = invoiceCommands.pay(invoice, { paidAt: providers.now() });
         if (!r.ok) return () => refuse(target, cause, r.error);
         const { aggregate, events: emitted } = outcome(r.value);
@@ -176,7 +176,7 @@ export function useCases({ customers, orders, invoices, events, providers, obser
                 eventList(emitted),
                 cause,
                 { ...target, before: invoice, outcome: 'Paid' },
-                { family: target.family, blocked },
+                { family: target.family, blocked, refusal },
             );
     }
 

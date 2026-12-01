@@ -336,3 +336,9 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   state or kind. M047 warns when overlap is uncertain or when no reachable policy outcome can satisfy the paired
   `settled` clause. S035 reports a storming actor or external system starting a linked reaction command. S036
   suggests the marker when the storming references with a known issuer show a policy-targeted command issued only by policies.
+- Generated TypeScript exposes `RuleRefused`, a per-context `commandRuleRefusals` catalog, and a typed `ruleRefused`
+  constructor for refusals caused by `never` clauses. These are available at every rule level. Applications can
+  return the generated reason with the offending command and root binding key. Command decision signatures stay
+  the same. The shop uses these reasons when it blocks cancellation or payment.
+- Generated contexts list marked commands in `reactionCommands`. Their decisions and bound constructors name
+  the delivering policies in JSDoc.

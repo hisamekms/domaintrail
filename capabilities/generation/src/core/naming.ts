@@ -1,4 +1,4 @@
-import { emitApplies, written, type OutcomePatternModel, type Site, type SourceModel } from '@domaintrail/modeling';
+import { commandId, emitApplies, written, type OutcomePatternModel, type Site, type SourceModel } from '@domaintrail/modeling';
 import { camel } from '@domaintrail/kernel';
 
 /** Names exported by the shared runtime module and imported into every context file. */
@@ -49,6 +49,7 @@ export const RUNTIME_NAMES = [
     'decimalKey',
     'Availability',
     'CommandUnavailable',
+    'RuleRefused',
     'CommandNotForKind',
     'CommandOf',
     'DecideByKind',
@@ -97,6 +98,7 @@ export const PUBLIC_RUNTIME_TYPES = [
     'EventOf',
     'Availability',
     'CommandUnavailable',
+    'RuleRefused',
     'CommandNotForKind',
 ] as const;
 
@@ -116,6 +118,9 @@ export const PUBLIC_RUNTIME_VALUES = [
 export const EVENT_TAG = 'type';
 /** Runtime-readable errors returned by each command's decision, per context. */
 export const COMMAND_ERRORS_NAME = 'commandErrors';
+export const COMMAND_RULE_REFUSALS_NAME = 'commandRuleRefusals';
+export const RULE_REFUSED_NAME = 'ruleRefused';
+export const REACTION_COMMANDS_NAME = 'reactionCommands';
 /**
  * Start of the property that marks a verified type, followed by its qualified name: `'verified:Sales.AvailableEmail'`.
  * One property per verified type, so that a value verified twice has both and a value verified once lacks the other.
@@ -150,6 +155,7 @@ export const rulePredicateName = (rule: Named): string => `holds${pascal(rule.na
 export const ruleDescriptorName = (rule: Named): string => `${rule.name}RuleDescriptor`;
 /** What a command decides, e.g. `ConfirmOrderDecision`: implemented by the user, turned into the command by `decide`. */
 export const decisionTypeName = (agg: Named, cmd: Named): string => `${commandStem(agg, cmd)}Decision`;
+export const ruleRefusalTypeName = (agg: Named, cmd: Named): string => `${commandStem(agg, cmd)}RuleRefusal`;
 export const choiceChecksTypeName = (agg: Named, cmd: Named): string => `${commandStem(agg, cmd)}ChoiceChecks`;
 export const choiceCheckName = (agg: Named, cmd: Named): string => `check${commandStem(agg, cmd)}Choice`;
 export const requiresCheckName = (stem: string): string => `check${stem}Requires`;
@@ -242,7 +248,7 @@ export interface GeneratedName {
 }
 
 /** All top-level TypeScript names emitted into the file of `ctx`, in declaration order. */
-export function generatedNames(model: SourceModel, ctx: string, hasCorrelations = false): GeneratedName[] {
+export function generatedNames(model: SourceModel, ctx: string, hasCorrelations: boolean, refusals: ReadonlyMap<string, readonly string[]>): GeneratedName[] {
     const out: GeneratedName[] = [];
     const seen = new Set<string>();
     /** Commands run by a policy, whose input is generated once. */
@@ -368,6 +374,8 @@ export function generatedNames(model: SourceModel, ctx: string, hasCorrelations 
             out.push({ name: `decide${commandStem(el, c)}`, origin: `bound command constructor for '${el.name}.${c.name}'`, at: cat });
             if (c.params.length) out.push({ name: paramsTypeName(el, c), origin: `the parameters of '${el.name}.${c.name}'`, at: cat });
             out.push({ name: decisionTypeName(el, c), origin: `the decision of '${el.name}.${c.name}'`, at: cat });
+            if (refusals.get(commandId(el.id, c.name))?.length)
+                out.push({ name: ruleRefusalTypeName(el, c), origin: `the rule refusal of '${el.name}.${c.name}'`, at: cat });
             const groupCases = kinds.flatMap((k) => k.cases.filter((x) => x.command.text === c.name));
             if (c.outcomes.length || groupCases.length) {
                 out.push({ name: choiceChecksTypeName(el, c), origin: `choice checks of '${el.name}.${c.name}'`, at: cat });
@@ -403,7 +411,13 @@ export function generatedNames(model: SourceModel, ctx: string, hasCorrelations 
     if (policy) out.push({ name: policyHandlersName(ctx), origin: 'the handlers of the policies', at: policy.nameAt });
     if (policy && hasCorrelations) out.push({ name: correlationsName(ctx), origin: 'the correlation lookups of the policies', at: policy.nameAt });
     const firstCommand = elements.filter((el) => el.kind === 'aggregate').flatMap((agg) => written.commandsOf(agg))[0];
-    if (firstCommand) out.push({ name: COMMAND_ERRORS_NAME, origin: 'the command error catalog', at: firstCommand.nameAt });
+    if (firstCommand)
+        out.push(
+            { name: COMMAND_ERRORS_NAME, origin: 'the command error catalog', at: firstCommand.nameAt },
+            { name: COMMAND_RULE_REFUSALS_NAME, origin: 'the command rule refusal catalog', at: firstCommand.nameAt },
+            { name: RULE_REFUSED_NAME, origin: 'the rule refusal constructor', at: firstCommand.nameAt },
+            { name: REACTION_COMMANDS_NAME, origin: 'the reaction command catalog', at: firstCommand.nameAt },
+        );
     return out;
 }
 
