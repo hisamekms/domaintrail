@@ -2073,6 +2073,8 @@ export interface RuleScenarioItem {
     readonly pathPolicies: readonly string[];
     readonly pathCommands: readonly string[];
     readonly targetCommand: string;
+    readonly skip?: string;
+    readonly emitterDelivery?: { readonly side: 'first' | 'second'; readonly policy: string };
     readonly credit: { readonly kind: string; readonly decision?: string };
 }
 
@@ -2382,7 +2384,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
 
         const snapshot = async (key: string) => structuredClone([await opened.snapshot(key), await work(key)]);
 
-        async function drain(key: string, replay = false, requireBinding = false) {
+        async function drain(key: string, replay = false, requireBinding = false, holdPolicy?: string) {
             let deliveries = 0;
             for (;;) {
                 const { pending, inFlight } = await work(key);
@@ -2392,9 +2394,12 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                     await checkedWork(key, () => opened.waitForInFlight?.(key));
                     continue;
                 }
-                const next = pending[0];
-                if (!next) break;
-                const witnessed = await checkedWork(key, () => deliver(key, next));
+                const next = pending.find(({ policy }) => policy !== holdPolicy);
+                if (!next) {
+                    if (pending.length) return; // the scenario still needs to attempt the held emitter
+                    break;
+                }
+                const { witnessed } = await checkedWork(key, () => deliver(key, next));
                 if ((await work(key)).pending.some(({ id }) => id === next.id)) fail(`delivery ${next.id} of ${next.policy} remained pending`);
                 if (scenarioPolicies.includes(next.policy) && !witnessed)
                     fail(
@@ -2424,17 +2429,19 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
         };
         const otherFamily = (key: string) => (key === family ? unrelated : family);
 
-        async function deliver(key: string, reaction: RuleReaction) {
+        async function deliver(key: string, reaction: RuleReaction, requireObservation = false) {
             const start = observations.length;
             const noop = await opened.deliver(key, reaction);
             if (observationErrors.length) throw observationErrors[0];
             if (noop && !noop.id?.trim()) fail(`delivery ${reaction.id} of ${reaction.policy} reported a no-op without a target ID`);
             const target = policyTarget(reaction.policy);
-            if (!scenarioPolicies.includes(reaction.policy) || !target) return false;
+            if (!scenarioPolicies.includes(reaction.policy) || !target) return { witnessed: false };
             const aggregate = target.slice(0, target.lastIndexOf(':'));
             const matches = observations
                 .slice(start)
                 .filter(({ event }) => event.command === target && event.aggregate === aggregate && event.attempt === reaction.id && event.family === key);
+            if (requireObservation && matches.length !== 1)
+                throw new UnsupportedRuleScope(`delivery ${reaction.id} of ${reaction.policy} did not observe one matching attempt of ${target}`);
             const sources = rule.reactionSources?.[target];
             const matchingSources = (record: unknown) => {
                 const state = record as { state?: string; kind?: string } | undefined;
@@ -2454,7 +2461,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
                 if (!noop.reason.trim() || matches.length) fail(`delivery ${reaction.id} of ${reaction.policy} reported an inconsistent no-op`);
                 requireCommitIfAvailable(noop.id, await opened.read(aggregate as A, noop.id));
             }
-            return !!noop || matches.length > 0;
+            return { witnessed: !!noop || matches.length > 0, observation: matches[0] };
         }
 
         async function isolated<T>(key: string, action: () => T | Promise<T>): Promise<T> {
@@ -2546,15 +2553,46 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
 
         const firstPolicies = item.order === 'emitterFirst' ? [item.policy] : item.pathPolicies;
         const secondPolicies = item.order === 'pathFirst' ? [item.policy] : item.pathPolicies;
-        const alone = schedule === 'first alone' ? item.first : schedule === 'second alone' ? item.second : undefined;
-        if (alone) {
-            await run(await invocation(alone, family, schedule), alone, 'success');
+        const pathOrigins = new Map<string, string>();
+        async function runStep(side: 'first' | 'second', key: string, attempt: string, expected: 'success' | 'refusal' | undefined) {
+            const step = item[side];
+            const delivery = item.emitterDelivery;
+            if (delivery?.side !== side) {
+                const call = await invocation(step, key, attempt);
+                const succeeded = await run(call, step, expected);
+                if (succeeded && delivery) pathOrigins.set(key, call.attempt);
+                return { succeeded, origin: call.attempt };
+            }
+            if (!pathOrigins.has(key)) {
+                const root = item[side === 'first' ? 'second' : 'first'];
+                const prefix = await invocation(root, key, `${attempt} emitter prefix`);
+                if (!(await run(prefix, root, undefined)))
+                    throw new UnsupportedRuleScope(`could not start ${root.command} to prepare ${delivery.policy} in ${key}`);
+                pathOrigins.set(key, prefix.attempt);
+            }
+            await drain(key, schedule === 'duplicate delivery', false, delivery.policy);
+            const { pending } = await work(key);
+            const [reaction, other] = pending.filter(({ policy, origin }) => policy === delivery.policy && origin === pathOrigins.get(key));
+            if (!reaction || other) throw new UnsupportedRuleScope(`expected one pending delivery of ${delivery.policy} in ${key} for ${step.command}`);
+            const { observation } = await checkedWork(key, () => deliver(key, reaction, true));
+            if ((await work(key)).pending.some(({ id }) => id === reaction.id)) fail(`delivery ${reaction.id} of ${reaction.policy} remained pending`);
+            const { event } = observation!;
+            const result = event.at === 'commit' ? { ok: true as const, outcome: event.outcome } : { ok: false as const, error: event.error };
+            const call = { command: step.command as C, family: key, id: event.id, attempt: reaction.id };
+            witness(call, result, [observation!], step, expected ?? (result.ok ? 'success' : 'refusal'));
+            delivered.push(reaction);
+            if (schedule === 'duplicate delivery') await checkedWork(key, () => deliver(key, reaction), reaction);
+            return { succeeded: result.ok, origin: reaction.origin };
+        }
+        if (schedule === 'first alone' || schedule === 'second alone') {
+            const side = schedule === 'first alone' ? 'first' : 'second';
+            await runStep(side, family, schedule, 'success');
             await drain(family);
             return;
         }
 
-        const first = await invocation(item.first, family, 'first');
         if (schedule === 'overlapping reads') {
+            const first = await invocation(item.first, family, 'first');
             const split = opened.split?.bind(opened);
             if (!split) fail('overlapping reads require a split hook or an explicit overlapping opt-out with a reason');
             const second = await invocation(item.second, family, 'second');
@@ -2571,22 +2609,21 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
             return;
         }
 
-        await run(first, item.first, 'success');
+        const first = await runStep('first', family, 'first', 'success');
         // The two timing cases run different controls mid-scenario so neither inherits the other's writes.
         const replayControl = schedule === 'duplicate delivery' && secondPolicies.length > 0;
-        const control = schedule === 'pre-drain' ? item.first : item.second;
-        await run(await invocation(control, unrelated, 'unrelated control'), control, 'success');
+        const control = schedule === 'pre-drain' ? 'first' : 'second';
+        const controlResult = await runStep(control, unrelated, 'unrelated control', 'success');
         await drain(unrelated, replayControl);
-        if (schedule === 'post-drain') await drain(family);
-        const second = await invocation(item.second, family, 'second');
-        const succeeded = await run(second, item.second, secondExpected);
-        await drain(family, schedule === 'duplicate delivery', item.question === 'outcome' && succeeded);
-        firstPolicies.forEach((policy) => checkDelivery(policy, first.attempt));
-        if (succeeded) secondPolicies.forEach((policy) => checkDelivery(policy, second.attempt));
+        if (schedule === 'post-drain' && item.emitterDelivery?.side !== 'second') await drain(family);
+        const second = await runStep('second', family, 'second', secondExpected);
+        await drain(family, schedule === 'duplicate delivery', item.question === 'outcome' && second.succeeded);
+        firstPolicies.forEach((policy) => checkDelivery(policy, first.origin));
+        if (second.succeeded) secondPolicies.forEach((policy) => checkDelivery(policy, second.origin));
         // If the emitting second command is refused, try duplicate delivery after a successful emission on a
         // separate family. The refusal itself is still witnessed on the primary family.
-        if (replayControl && !succeeded) {
-            secondPolicies.forEach((policy) => checkDelivery(policy, 'unrelated control'));
+        if (replayControl && !second.succeeded) {
+            secondPolicies.forEach((policy) => checkDelivery(policy, controlResult.origin));
         }
     } finally {
         await session.dispose?.();
@@ -2614,6 +2651,7 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
             !rule.items.some(
                 (peer) =>
                     peer.question === 'admission' &&
+                    !peer.skip &&
                     refusalExpected(peer) &&
                     peer.findingId === item.findingId &&
                     peer.pathId === item.pathId &&
@@ -2628,11 +2666,22 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
             const swap = swaps[index]!;
             const admission = item.credit.kind === 'zero' ? ' · admission not asserted (no rule answers it)' : '';
             const name = `${item.id} ${item.question}: ${item.first.command} then ${item.second.command} (seed ${seed}, primary fixture ${swap ? 2 : 1})${admission}`;
-            const scenario = (schedule: RuleSchedule): TestCase => ({
-                name: schedule,
-                run: () => runRuleScenario(rule, item, adapter, schedule, requiredPolicies, swap),
-            });
-            const reason = adapter.overlapping?.unsupported.trim();
+            if (item.skip) return skipped(name, item.skip);
+            const delivery = item.emitterDelivery;
+            let prefixUnsupported: string | undefined;
+            if (delivery) {
+                const root = item[delivery.side === 'first' ? 'second' : 'first'].command;
+                const emitter = item[delivery.side].command;
+                const edge = item.pathPolicies.indexOf(delivery.policy);
+                if (edge < 0 || root === emitter || item.pathCommands[0] !== root || item.pathCommands[edge + 1] !== emitter) {
+                    prefixUnsupported = `no path prefix can prepare ${delivery.policy} for ${emitter}`;
+                }
+            }
+            const scenario = (schedule: RuleSchedule): TestCase =>
+                prefixUnsupported
+                    ? skipped(schedule, prefixUnsupported)
+                    : { name: schedule, run: () => runRuleScenario(rule, item, adapter, schedule, requiredPolicies, swap) };
+            const reason = item.emitterDelivery ? 'split reads require a direct command invocation' : adapter.overlapping?.unsupported.trim();
             return suite(name, [
                 suite('serial', [
                     scenario('first alone'),

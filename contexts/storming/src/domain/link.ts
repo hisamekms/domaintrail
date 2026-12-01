@@ -114,8 +114,12 @@ const isRefKind = (kind: NodeElement['kind']): kind is DtRefKind => REF_KINDS.in
  * the `ref`s cannot be checked, and guessing would give false errors.
  */
 export function linkStormings(stormings: readonly Storming[], model: DomainModel | undefined): Diagnostic[] {
-    if (!model) return [];
+    return analyzeStormingLinks(stormings, model).diagnostics;
+}
+
+export function analyzeStormingLinks(stormings: readonly Storming[], model: DomainModel | undefined) {
     const diagnostics: Diagnostic[] = [];
+    if (!model) return { diagnostics, commandIssuance: { contradicted: new Set<string>(), actors: new Map<string, string>() } };
     const linked = new Map<Storming, ReadonlyMap<NodeElement, string>>();
     for (const storming of stormings) {
         const nodes = nodeElements(storming);
@@ -187,8 +191,9 @@ export function linkStormings(stormings: readonly Storming[], model: DomainModel
             }
         }
     }
-    diagnostics.push(...checkReactionCommands(linked, model));
-    return diagnostics;
+    const reactions = checkReactionCommands(linked, model);
+    diagnostics.push(...reactions.diagnostics);
+    return { diagnostics, commandIssuance: reactions.commandIssuance };
 }
 
 /** `Ctx.Agg:cmd` → `['Ctx.Agg', 'cmd']`. */

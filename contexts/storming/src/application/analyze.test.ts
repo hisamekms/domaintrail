@@ -86,11 +86,11 @@ describe('reaction command issuance (N11)', () => {
             dt.model,
         );
         const diagnostics = es.diagnostics.filter(({ code }) => code === 'S025' || code === 'S035' || code === 'S036');
-        return { diagnostics, model: dt.model! };
+        return { diagnostics, model: dt.model!, commandIssuance: es.commandIssuance };
     };
 
     test('S035 reports every direct issuer and retains the direct path', async () => {
-        const { diagnostics, model } = await analyze(true, manual, issued);
+        const { diagnostics, model, commandIssuance } = await analyze(true, manual, issued);
         expect(diagnostics.map(where)).toEqual(['flow0.dtes:4 S035', 'flow0.dtes:5 S035']);
         for (const [index, issuer] of ['倉庫担当', '倉庫システム'].entries()) {
             expect(diagnostics[index]).toMatchObject({
@@ -98,7 +98,7 @@ describe('reaction command issuance (N11)', () => {
                 message: `The storming says ${issuer} starts 'Stock.Allocation.consume', declared as a reaction command at stock.dt:9. To resolve this, remove \`reaction\` from the .dt command, or model the manual start as its own .dt command.`,
             });
         }
-        expect(policyQuestions(model).flatMap(({ findings }) => findings.flatMap(({ paths }) => paths))).toContainEqual(
+        expect(policyQuestions(model, commandIssuance.contradicted).flatMap(({ findings }) => findings.flatMap(({ paths }) => paths))).toContainEqual(
             expect.objectContaining({ kind: 'direct', initiator: expect.objectContaining({ id: 'Stock.Allocation:consume' }) }),
         );
     });

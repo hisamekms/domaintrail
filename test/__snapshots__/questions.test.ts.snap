@@ -53,7 +53,6 @@ exports[`shop report and ask sheet group opposite findings: Japanese ask sheet w
 
 1. 「Dispatch shipment」 / 「Dispatch shipment」
    まだ完了していない可能性がある後続処理 · 「Mark order shipped」、「Record dispatch」
-   「Mark order shipped」または「Record dispatch」を直接実行する場合も同様です。
    - 「Dispatch shipment」を2回行い、最初の操作が2回目の後続処理に影響する場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
    - 「Dispatch shipment」を最初の後続処理が終わる前にもう一度行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
 
@@ -64,12 +63,13 @@ exports[`shop report and ask sheet group opposite findings: Japanese ask sheet w
 
 3. 「Cancel order」 / 「Cancel order」
    まだ完了していない可能性がある後続処理 · 「Cancel shipment」、「Void request」
-   「Cancel shipment」または「Void request」を直接実行する場合も同様です。
    - 「Cancel order」を2回行い、最初の操作が2回目の後続処理に影響する場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
    - 「Cancel order」を最初の後続処理が終わる前にもう一度行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
 
 ## 開発者向け（依頼者への質問ではありません）
 
+- 「Ordering.Order.cancel~Ordering.Order.cancel」 · 直接実行の順序 「Dispatch.Shipment.voidRequest」 → 「Ordering.Order.cancel」、「Ordering.Order.cancel」 → 「Dispatch.Shipment.voidRequest」、「Dispatch.Shipment.cancel」 → 「Ordering.Order.cancel」、「Ordering.Order.cancel」 → 「Dispatch.Shipment.cancel」。ポリシーだけが実行するなら「reaction command」を宣言してください。
+- 「Dispatch.Shipment.dispatch~Dispatch.Shipment.dispatch」 · 直接実行の順序 「Ordering.Order.recordDispatch」 → 「Dispatch.Shipment.dispatch」、「Dispatch.Shipment.dispatch」 → 「Ordering.Order.recordDispatch」、「Ordering.Order.ship」 → 「Dispatch.Shipment.dispatch」、「Dispatch.Shipment.dispatch」 → 「Ordering.Order.ship」。ポリシーだけが実行するなら「reaction command」を宣言してください。
 - 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。
 - 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。"
 `;

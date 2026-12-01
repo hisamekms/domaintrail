@@ -59,10 +59,10 @@ function generatedRules(model: DomainModel) {
     });
 }
 
-export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: SourceModel) {
+export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: SourceModel, directlyIssued?: ReadonlySet<string>) {
     const rules = generatedRules(model);
     if (rules.length && !source) throw new Error('generateTypeScript needs the Source Model (options.source) to describe rules');
-    const items = rules.length && source ? ruleObservations(model, source) : new Map<string, Items>();
+    const items = rules.length && source ? ruleObservations(model, source, directlyIssued) : new Map<string, Items>();
     return { items, ...ruleCommandCatalogs(model, ir, rules, items) };
 }
 

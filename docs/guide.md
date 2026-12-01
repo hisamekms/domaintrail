@@ -1930,8 +1930,9 @@ expose the comparison in `review` and `bindingChanges`.
 Introduced topics precede affected topics. Changes to scenario commands, policies or resolved bindings are
 strong touches. Changes elsewhere in a target or emitting aggregate are weak touches. The ask sheet tags
 topics as new or existing and affected. When the change touches an open decision in a topic, the sheet covers
-the topic's open decisions across its paths. The developer section at the end of the sheet lists each
-distinct missing correlation or role and counts the persistent open items outside the change.
+the open decisions on its initiating paths. A command with one actor named through a storming `ref` and `by`
+uses that actor's label in the question. The developer section lists missing correlations and roles, open direct
+alternatives, unresolved traces, and the count of persistent open items outside the change.
 Use `dt show <topic> --base <ref>` for details on one topic. `dt check` counts persistent open items outside the change.
 A visible open item fails `dt check` when a target or emitter context has `open: "fail"`. With `--base`, only open
 items introduced or affected by the change count toward failure. The summary marks failing rows with `[fail]`
@@ -1943,6 +1944,14 @@ binding before a rule can answer. A direct call and a policy path each need thei
 decision point uses the state after the first commit and its modeled path. The lasting point allows intervening
 commits and is the one the question sheet asks about. A field fact established by a literal assignment survives
 only while every possible intervening outcome preserves it.
+
+Declaring a `reaction command` excludes its direct starts from decision analysis unless a storming contradicts it
+with S035. `dt check` counts the reaction
+assumptions, and `dt show <topic>` and JSON identify the commands, policies and affected paths. Base summaries
+highlight changes to the marker or its targeting policies. If the trace has no directly startable path, the
+decision stays open. If a directly startable suffix remains, its first command supplies the root order. The marker
+tells the detector how the application is expected to start the command. The application is responsible for
+restricting access to it.
 
 | Admission evidence, in order | Result |
 |---|---|
@@ -1975,15 +1984,16 @@ reference, the actions may target different instances with the same root key.
 Each item in `findingGroups` is keyed by topic, first command, second command, and question type
 (`admission` or `outcome`). Its evidence links all matching findings and paths across outcomes, transitions,
 and kinds, with an answer or partial coverage on each evidence entry. Short IDs come from those structural
-fields. `topicResults` gives open and answered counts per topic, and `unmatchedRules` lists rules without a
-matching finding. With `--base`, `findingGroups` contains affected items with their evidence IDs, and
+fields. `topicResults` gives open and answered counts for root orders and direct alternatives, plus reaction
+assumptions for the topic. `prunedPaths` records each excluded direct path. `unmatchedRules` lists rules without
+a matching finding. With `--base`, `findingGroups` contains affected items with their evidence IDs, and
 `review.topics` links item evidence to `review.evaluations`. Route changes link finding and path IDs to the
 before and after entries in `review.routes`, whose edge IDs resolve in `review.edges`. Rule IDs resolve in
 `review.rules` or `review.ruleChanges`. The report also includes `affectedItemIds`, `removedItems`,
 `bindingChanges`, `persistent`, `gone`, and `topicChanges`. `dt ask --json` gives each requester question
-as an object with its rendered `text` and covered `itemIds`. The topic's `followUps` supplies the shared context,
-`directSteps` lists alternatives covered when run directly, and `developer` gives the sheet's
-missing facts and persistent count. The `paths`, `details` and `persistent` fields provide further
+as an object with its rendered `text` and covered `itemIds`. The topic's `followUps` supplies the shared context.
+`developer` includes open direct alternatives, unresolved traces, reaction assumptions, missing facts and the
+persistent count. The `paths`, `details` and `persistent` fields provide further
 detail. See `schema/decisions.schema.json` in the package.
 
 <!-- topic: modeling-practice -->
@@ -2896,7 +2906,9 @@ target command. When an application-selected policy takes work outside the track
   the second attempt. A descriptor credited with refusal requires an observed refusal and an unchanged family.
   An answered outcome requiring success witnesses both declared outcomes. Zero-credit cases run the second command
   and check the rule at its observation points. Their names report `admission not asserted (no rule answers it)`.
-  A `never` rule is checked at initialization, binding creation and every
+  For a reaction emitter, the harness starts the path in the same family and drains the prefix while holding
+  the emitter's delivery. That delivery supplies the ordered attempt. A scenario with no modeled prefix is skipped
+  with a reason. A `never` rule is checked at initialization, binding creation and every
   participant commit. Step rules check the before and after binding, including candidate creation. A `settled`
   rule is checked after the family's pending and in-flight work finishes. Every rule form checks correlation
   matches and cardinality at quiescence. Passing serial cases establishes behavior for the tested ordering

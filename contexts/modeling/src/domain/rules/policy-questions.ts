@@ -86,7 +86,7 @@ function statePairs(aggregate: AggregateModel, command: CommandModel, kind: stri
 }
 
 /** One question for each competing command that can leave the states accepted by a policy's command. */
-export function policyQuestions(model: DomainModel): PolicyQuestion[] {
+export function policyQuestions(model: DomainModel, directlyIssued: ReadonlySet<string> = new Set(), lang: 'en' | 'ja' = 'en'): PolicyQuestion[] {
     const policies = policyList(model);
     if (!policies.length) return [];
     const emitters = new Map<QualifiedName, EmittingCommand[]>();
@@ -100,7 +100,7 @@ export function policyQuestions(model: DomainModel): PolicyQuestion[] {
             }
         }
     }
-    const findingsFor = questionFindings(model);
+    const findingsFor = questionFindings(model, directlyIssued, lang);
     return policies.flatMap((policy) => {
         const {
             id,
@@ -130,7 +130,6 @@ export function policyQuestions(model: DomainModel): PolicyQuestion[] {
             if (!pairs.length) return [];
             const { chain, ...trace } = traceInitiator(model, emitters, { aggregate, command: candidate.name });
             const emittedBy = emitters.get(event) ?? [];
-            const topicId = (source: string) => [source, commandName(trace.initiator)].sort().join('~');
             const question = {
                 policy: id,
                 event,
@@ -141,11 +140,15 @@ export function policyQuestions(model: DomainModel): PolicyQuestion[] {
                 emittedBy,
                 runByPolicies: policiesRunning(model, aggregate, candidate.name).map(({ id }) => id),
                 ...trace,
-                topics: emittedBy.length ? emittedBy.map((emitter) => ({ id: topicId(commandName(emitter)), emitter })) : [{ id: topicId(event) }],
                 file,
                 line,
             };
-            return [{ ...question, findings: findingsFor(question, policy, chain) }];
+            const findings = findingsFor(question, policy, chain);
+            const root = findings[0]?.paths[0];
+            const initiator = root && !root.unresolved ? { aggregate: root.initiator.aggregate, command: root.initiator.command } : trace.initiator;
+            const topicId = (source: string) => [source, commandName(initiator)].sort().join('~');
+            const topics = emittedBy.length ? emittedBy.map((emitter) => ({ id: topicId(commandName(emitter)), emitter })) : [{ id: topicId(event) }];
+            return [{ ...question, initiator, topics, findings }];
         });
     });
 }

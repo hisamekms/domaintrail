@@ -4,6 +4,7 @@ import type { SourceFile } from '@domaintrail/kernel';
 import { analyzeDomain, commandId, written, type DomainAnalysis, type DomainModel, type PolicyQuestion, type Site } from '@domaintrail/modeling';
 import { createGitRevisions, filesAt, gitRoot, UnknownRevisionError } from '@domaintrail/visualization';
 import { findConfigFiles } from '@domaintrail/workspace';
+import { analyzeStormings, isStormingFile } from '@domaintrail/storming';
 import { CstUtils, isLeafCstNode } from 'langium';
 import { evidenceKey, pathItems, topicFindings, type FindingGroup } from './question-items.js';
 import { CONFIG_FILE_FORMAT, resolveRuleFiles, type ResolvedConfig } from '../config/config.js';
@@ -73,7 +74,11 @@ export async function questionBaseline(
     if (!analysis.model || analysis.diagnostics.some(({ code }) => code === 'SYNTAX')) {
         throw new QuestionBaselineError(`The model at '${ref}' has syntax errors and cannot be compared.`, 2);
     }
-    return { ...analysis, model: analysis.model, rules };
+    const stormings = await analyzeStormings(
+        sources.filter(({ path }) => isStormingFile(path)),
+        analysis.model,
+    );
+    return { ...analysis, model: analysis.model, rules, stormings };
 }
 
 type QuestionModel = Pick<DomainAnalysis, 'documents' | 'resolveFile' | 'sourceModel'> & { model: DomainModel };

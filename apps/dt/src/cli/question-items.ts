@@ -26,11 +26,15 @@ interface Item {
     second: string;
     question: 'admission' | 'outcome';
     status: 'open' | 'answered';
+    alternative?: 'direct';
 }
 
 export interface FindingGroup extends Item {
     evidence: Evidence[];
 }
+
+export const directAlternative = (finding: Finding, path: Path) =>
+    path.kind === 'direct' && !path.unresolved && path.initiator.id !== finding.paths.find((candidate) => !candidate.unresolved)?.initiator.id;
 
 export function* pathItems(topic: string, finding: Finding, path: Path): Generator<Item & { evidence: Evidence }> {
     const emitter = finding.edge.emitter?.id ?? finding.edge.event;
@@ -44,6 +48,7 @@ export function* pathItems(topic: string, finding: Finding, path: Path): Generat
                 second,
                 question,
                 status: 'open',
+                ...(directAlternative(finding, path) && { alternative: 'direct' }),
                 evidence: { findingId: finding.id, pathId: path.id, order },
             };
         }
@@ -72,8 +77,10 @@ export function modelFindingGroups(questions: PolicyQuestion[], coverage?: Retur
                             if (result.review) evidence.review = result.review[item.question];
                         }
                         const group = groups.get(item.id);
-                        if (group) group.evidence.push(evidence);
-                        else groups.set(item.id, { ...item, evidence: [evidence] });
+                        if (group) {
+                            group.evidence.push(evidence);
+                            if (!item.alternative) delete group.alternative;
+                        } else groups.set(item.id, { ...item, evidence: [evidence] });
                     }
                 }
             }

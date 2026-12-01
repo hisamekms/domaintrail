@@ -1,12 +1,23 @@
-import { elementOf, policyQuestions, questionAnswers, stableQuestionId, type DomainModel, type PolicyQuestion } from '@domaintrail/modeling';
+import {
+    commandId,
+    elementOf,
+    policiesRunning,
+    policyQuestions,
+    questionAnswers,
+    stableQuestionId,
+    type DomainModel,
+    type PolicyQuestion,
+} from '@domaintrail/modeling';
+import type { StormingAnalysis } from '@domaintrail/storming';
 import { ruleLevel, ruleOpenPolicy, type ResolvedConfig } from '../config/config.js';
-import { evidenceKey, modelFindingGroups, topicFindings, type FindingGroup } from './question-items.js';
+import { directAlternative, evidenceKey, modelFindingGroups, topicFindings, type FindingGroup } from './question-items.js';
 import { bindingChangeText, compareBindings } from './question-bindings.js';
 import { compareQuestions, questionKey, type ReportQuestion, type TouchReason } from './question-baseline.js';
 import { compactEvidence, compareReview } from './question-review.js';
 
 type QuestionModel = Parameters<typeof compareQuestions>[0] & {
     diagnostics?: readonly { severity: string; elementId?: string }[];
+    stormings?: StormingAnalysis;
 };
 export interface DecisionOptions {
     ask?: boolean;
@@ -19,6 +30,8 @@ type CommandRef = PolicyQuestion['initiator'];
 type Topic = PolicyQuestion['topics'][number];
 type Finding = PolicyQuestion['findings'][number];
 type Path = Finding['paths'][number];
+type PrunedPath = NonNullable<Finding['prunedPaths']>[number];
+type ReactionAssumption = Pick<PrunedPath, 'command' | 'policies'> & { paths: Pick<PrunedPath, 'findingId' | 'pathId'>[] };
 interface TopicReview {
     scope: 'introduced' | 'existing';
     renamedFrom?: string[];
@@ -218,8 +231,8 @@ function relatedTopics(questions: PolicyQuestion[]): Map<string, string[]> {
     return new Map([...links].map(([id, related]) => [id, [...related].sort()]));
 }
 
-function visibleQuestions(model: DomainModel, enabled: (id: string) => boolean, omitted: Set<string>): PolicyQuestion[] {
-    const questions = policyQuestions(model);
+function visibleQuestions({ model, stormings }: QuestionModel, enabled: (id: string) => boolean, omitted: Set<string>, lang: Lang): PolicyQuestion[] {
+    const questions = policyQuestions(model, stormings?.commandIssuance.contradicted, lang);
     const visible = new Set<string>();
     for (const question of questions) {
         for (const topic of question.topics) {
@@ -245,6 +258,48 @@ function visibleQuestions(model: DomainModel, enabled: (id: string) => boolean, 
     });
 }
 
+function reactionAssumptions(pruned: PrunedPath[]): ReactionAssumption[] {
+    const commands = new Map<string, ReactionAssumption>();
+    for (const { command, policies, findingId, pathId } of pruned) {
+        const assumption = commands.get(command) ?? { command, policies: [...policies].sort(), paths: [] };
+        assumption.paths.push({ findingId, pathId });
+        commands.set(command, assumption);
+    }
+    return [...commands.values()].sort((a, b) => a.command.localeCompare(b.command));
+}
+
+function prunedPaths(findings: Finding[]): PrunedPath[] {
+    return [...new Map(findings.flatMap((finding) => finding.prunedPaths ?? []).map((path) => [`${path.findingId}/${path.pathId}`, path])).values()].sort(
+        (a, b) => a.findingId.localeCompare(b.findingId) || a.pathId.localeCompare(b.pathId),
+    );
+}
+
+function distinctPathCount(paths: readonly Pick<PrunedPath, 'pathId'>[]) {
+    return new Set(paths.map(({ pathId }) => pathId)).size;
+}
+
+function assumptionChanges(previousModel: DomainModel, currentModel: DomainModel, previous: ReactionAssumption[], current: ReactionAssumption[]) {
+    const previousPaths = new Map(previous.map((entry) => [entry.command, entry.paths]));
+    const currentPaths = new Map(current.map((entry) => [entry.command, entry.paths]));
+    return [...new Set([...previousPaths.keys(), ...currentPaths.keys()])].sort().flatMap((command) => {
+        const [aggregate, name] = command.split(':');
+        const assumption = (model: DomainModel, paths: ReactionAssumption['paths'] = []): ReactionAssumption | undefined => {
+            const element = elementOf(model, aggregate);
+            if (element?.kind !== 'aggregate' || !element.commands.some(({ id, reaction }) => id === command && reaction)) return undefined;
+            return {
+                command,
+                policies: policiesRunning(model, aggregate, name)
+                    .map(({ id }) => id)
+                    .sort(),
+                paths,
+            };
+        };
+        const before = assumption(previousModel, previousPaths.get(command));
+        const after = assumption(currentModel, currentPaths.get(command));
+        return JSON.stringify(before?.policies) === JSON.stringify(after?.policies) ? [] : [{ command, before, after }];
+    });
+}
+
 export function decisions(
     current: QuestionModel,
     options: DecisionOptions,
@@ -255,8 +310,8 @@ export function decisions(
     const enabled = enabledBy(rules);
     const currentOmitted = new Set<string>();
     const previousOmitted = new Set<string>();
-    const all = visibleQuestions(current.model, enabled, currentOmitted);
     const lang = options.lang ?? 'en';
+    const all = visibleQuestions(current, enabled, currentOmitted, lang);
     const answers = (model: QuestionModel) =>
         questionAnswers(
             model.model,
@@ -265,7 +320,7 @@ export function decisions(
         );
     const coverage = answers(current);
     const currentItems = modelFindingGroups(all, coverage, !!baseline);
-    const previous = baseline && visibleQuestions(baseline.model, enabledBy(baseline.rules ?? rules), previousOmitted);
+    const previous = baseline && visibleQuestions(baseline, enabledBy(baseline.rules ?? rules), previousOmitted, lang);
     const omittedIds = [...new Set([...currentOmitted, ...previousOmitted])].sort();
     const previousCoverage = baseline && answers(baseline);
     const previousItems = previous && previousCoverage && modelFindingGroups(previous, previousCoverage, true);
@@ -315,6 +370,19 @@ export function decisions(
             }),
     );
     const topics = groupTopics(questions);
+    const pruned = prunedPaths(questions.flatMap(({ findings }) => findings));
+    const assumptions = reactionAssumptions(pruned);
+    const allAssumptions = (questions: PolicyQuestion[]) =>
+        reactionAssumptions(
+            prunedPaths(
+                questions.flatMap((question) =>
+                    options.topic === undefined
+                        ? question.findings
+                        : question.topics.filter(({ id }) => id === options.topic).flatMap((topic) => topicFindings(question, topic)),
+                ),
+            ),
+        );
+    const reactionChanges = baseline && previous && assumptionChanges(baseline.model, current.model, allAssumptions(previous), allAssumptions(all));
     const allGroups = [...currentItems.values()];
     const groups = allGroups.filter(({ topic }) => !selected || selected.has(topic));
     const affected = comparison && options.topic === undefined ? scopedItems(groups, comparison.affectedEvidence) : groups;
@@ -332,7 +400,21 @@ export function decisions(
     const topicResults = topics.map(({ topic, findings }) => {
         const items = groups.filter((group) => group.topic === topic.id);
         const openItems = items.filter(({ status }) => status === 'open').length;
-        return { topic: topic.id, label: topic.label, openItems, answeredItems: items.length - openItems, scenarios: findings.length };
+        const counts = (alternative: FindingGroup['alternative']) => {
+            const matching = items.filter((item) => item.alternative === alternative);
+            const open = matching.filter(({ status }) => status === 'open').length;
+            return { open, answered: matching.length - open };
+        };
+        return {
+            topic: topic.id,
+            label: topic.label,
+            openItems,
+            answeredItems: items.length - openItems,
+            scenarios: findings.length,
+            rootOrders: counts(undefined),
+            directAlternatives: counts('direct'),
+            reactionAssumptions: reactionAssumptions(prunedPaths(findings.flatMap(({ findings }) => findings))),
+        };
     });
     const findingGroups: FindingGroup[] =
         comparison && options.topic === undefined
@@ -343,9 +425,10 @@ export function decisions(
             : groups;
     const requesterItems = options.ask
         ? topics.flatMap(({ topic, findings }) => {
-              const items = groups.filter((item) => item.topic === topic.id);
+              const items = groups.filter((item) => item.topic === topic.id && !item.alternative);
               if (!items.some(({ id, status }) => status === 'open' && (!comparison || openIds.has(id)))) return [];
-              return [requesterTopic(current.model, topic, findings, items, lang)];
+              const requester = requesterTopic(current.model, topic, findings, items, lang, current.stormings?.commandIssuance.actors);
+              return requester.questions.length ? [requester] : [];
           })
         : undefined;
     const openByTopic = new Map<string, { topic: string; items: number; fail: boolean }>();
@@ -373,7 +456,7 @@ export function decisions(
     const open = [...openByTopic.values()].sort((a, b) => a.topic.localeCompare(b.topic));
     const categories = {
         open,
-        reported: [] as string[],
+        reported: (reactionChanges ?? assumptions).map(({ command }) => ({ kind: 'reactionAssumption' as const, command })),
         stated,
         failing: open.reduce((count, row) => count + (row.fail ? row.items : 0), 0),
     };
@@ -382,6 +465,12 @@ export function decisions(
     const removedItems = comparison?.removedItems.filter(({ topic }) => options.topic === undefined || topic === options.topic) ?? [];
     return {
         categories,
+        prunedPaths: pruned,
+        reactionAssumptions: assumptions,
+        ...(reactionChanges && { reactionChanges }),
+        ...(options.ask && {
+            stormingHints: current.stormings?.diagnostics.filter(({ code }) => code === 'S036').map(({ message }) => message) ?? [],
+        }),
         ...(options.topic !== undefined && { topic: options.topic }),
         questions: topics.flatMap(({ findings }) => findings),
         findingGroups,
@@ -755,24 +844,36 @@ function actionList(actions: Iterable<string>, lang: Lang): string {
     return `${unique.slice(0, -1).join(', ')}, or ${unique.at(-1)}`;
 }
 
-function requesterPrompt(first: string, second: string, repeat: boolean, admission: boolean, outcome: boolean, emitterFirst: boolean, lang: Lang): string {
+function requesterPrompt(
+    first: string,
+    second: string,
+    repeat: boolean,
+    admission: boolean,
+    outcome: boolean,
+    emitterFirst: boolean,
+    lang: Lang,
+    firstActor?: string,
+    secondActor?: string,
+): string {
     if (lang === 'ja') {
+        const startsFirst = firstActor ? `${firstActor}が${first}` : first;
+        const startsSecond = secondActor ? `${secondActor}が${second}` : second;
         const lead = repeat
             ? emitterFirst
-                ? `${first}を最初の後続処理が終わる前にもう一度行う場合、`
-                : `${first}を2回行い、最初の操作が2回目の後続処理に影響する場合、`
-            : `${first}の後に${second}を行う場合、`;
+                ? `${startsFirst}を最初の後続処理が終わる前にもう一度行う場合、`
+                : `${startsFirst}を2回行い、最初の操作が2回目の後続処理に影響する場合、`
+            : `${firstActor ? startsFirst + 'を行った後' : first + 'の後'}に${startsSecond}を行う場合、`;
         const ask = admission ? '後の操作を受け付けてよいですか？' : '両方が成功したら最終的にどうなればよいですか？';
         return lead + (admission && outcome ? '後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？' : ask);
     }
     const lead = repeat
         ? emitterFirst
-            ? `If ${first} is attempted twice before the first attempt’s follow-up steps finish`
-            : `If ${first} is attempted twice and the first attempt affects the second’s follow-up steps`
-        : `After ${first}`;
-    const ask = admission ? (repeat ? 'should both be allowed' : `may ${second} still go ahead`) : '';
+            ? `If ${firstActor ? `${firstActor} attempts ${first}` : `${first} is attempted`} twice before the first attempt’s follow-up steps finish`
+            : `If ${firstActor ? `${firstActor} attempts ${first}` : `${first} is attempted`} twice and the first attempt affects the second’s follow-up steps`
+        : `After ${firstActor ? `${firstActor} does ${first}` : first}`;
+    const ask = admission ? (repeat ? 'should both be allowed' : secondActor ? `may ${secondActor} still do ${second}` : `may ${second} still go ahead`) : '';
     const result = outcome ? 'what should happen if both succeed' : '';
-    const situation = ask || repeat ? lead : `${lead} followed by ${second}`;
+    const situation = ask || repeat ? lead : secondActor ? `${lead} and then ${secondActor} does ${second}` : `${lead} followed by ${second}`;
     return `${situation}, ${[ask, result].filter(Boolean).join(', and ')}?`;
 }
 
@@ -795,23 +896,34 @@ function requesterDecision(model: DomainModel, finding: Finding, answer: Answer,
     return lang === 'ja' ? `${subject}の最終状態は${states}` : `${subject} ends in ${states}`;
 }
 
-function requesterTopic(model: DomainModel, topic: Scenario['topic'], scenarios: Scenario[], items: FindingGroup[], lang: Lang) {
+function requesterTopic(
+    model: DomainModel,
+    topic: Scenario['topic'],
+    scenarios: Scenario[],
+    items: FindingGroup[],
+    lang: Lang,
+    actors?: ReadonlyMap<string, string>,
+) {
     const { initiators, event } = scenarios[0];
     const lead = commandName(initiators.competing);
     const source = initiators.emitting && commandName(initiators.emitting);
     const first = commandWording(model, initiators.competing, lang);
     const second = initiators.emitting ? commandWording(model, initiators.emitting, lang) : wording(elementOf(model, event), event, lang);
+    const actor = (ref: CommandRef | undefined) => {
+        const name = ref && actors?.get(commandId(ref.aggregate, ref.command));
+        return name ? onOneLine(name) : undefined;
+    };
+    const firstActor = actor(initiators.competing);
+    const secondActor = actor(initiators.emitting);
     const paths = new Map<string, { finding: Finding; reversed: boolean }>();
     const followUps = new Set<string>();
-    const directSteps = new Set<string>();
     for (const scenario of scenarios) {
         const reversed = commandName(scenario.initiators.competing) !== lead;
         for (const finding of scenario.findings) {
             followUps.add(commandWording(model, finding.edge.target, lang));
             for (const path of finding.paths) {
+                if (path.unresolved || directAlternative(finding, path)) continue;
                 paths.set(`${finding.id}/${path.id}`, { finding, reversed });
-                const command = commandName(path.initiator);
-                if (path.kind === 'direct' && command !== lead && command !== source) directSteps.add(commandWording(model, path.initiator, lang));
                 for (const { target } of path.edges) followUps.add(commandWording(model, target, lang));
             }
         }
@@ -841,7 +953,17 @@ function requesterTopic(model: DomainModel, topic: Scenario['topic'], scenarios:
     const questions = directions.flatMap(({ admission, outcome, decided, itemIds }, index) => {
         if (!itemIds.size) return [];
         const emitterFirst = index === 1;
-        const text = requesterPrompt(emitterFirst ? second : first, emitterFirst ? first : second, lead === source, admission, outcome, emitterFirst, lang);
+        const text = requesterPrompt(
+            emitterFirst ? second : first,
+            emitterFirst ? first : second,
+            lead === source,
+            admission,
+            outcome,
+            emitterFirst,
+            lang,
+            emitterFirst ? secondActor : firstActor,
+            emitterFirst ? firstActor : secondActor,
+        );
         const decisions = [...decided].join(lang === 'ja' ? '。' : '. ');
         const prefix = decided.size
             ? lang === 'ja'
@@ -856,8 +978,7 @@ function requesterTopic(model: DomainModel, topic: Scenario['topic'], scenarios:
         topic,
         questions,
         followUps: [...followUps].sort(),
-        ...(directSteps.size && { directSteps: [...directSteps].sort() }),
-        paths: [...new Set(pathNotes(model, scenarios, lang))],
+        paths: [...new Set(pathNotes(model, scenarios, lang, true))],
         ...(details.length && { details }),
     };
 }
@@ -868,6 +989,7 @@ function topicQuestions(model: DomainModel, findings: Finding[], items: OpenQues
     const open = items.filter(({ status }) => status === 'open');
     for (const finding of findings) {
         for (const path of allOpen ? finding.paths.slice(0, 1) : finding.paths) {
+            if (path.unresolved || directAlternative(finding, path)) continue;
             for (const order of orders) {
                 const pathFirst = order === 'competingFirst';
                 const matching = open.filter((item) =>
@@ -900,11 +1022,15 @@ function topicQuestions(model: DomainModel, findings: Finding[], items: OpenQues
     return [...byOrder].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, row]) => businessQuestion(row.wording, lang, row.admission, row.outcome));
 }
 
-function pathNotes(model: DomainModel, scenarios: Scenario[], lang: Lang): string[] {
-    const paths = new Map<string, string>();
+const skippedScenarioText = (reason: string, lang: Lang) => `${lang === 'ja' ? 'シナリオをスキップ' : 'Scenario skipped'} · ${reason}`;
+
+function pathNotes(model: DomainModel, scenarios: Scenario[], lang: Lang, requester = false): string[] {
+    const notes = new Set<string>();
     for (const { findings } of scenarios) {
-        for (const { paths: findingPaths } of findings) {
-            for (const { id, kind, initiator, edges } of findingPaths) {
+        for (const finding of findings) {
+            for (const path of finding.paths) {
+                if (requester && (path.unresolved || directAlternative(finding, path))) continue;
+                const { kind, initiator, edges, unresolvedReason, reactionEmitter } = path;
                 const action = commandWording(model, initiator, lang);
                 const note =
                     kind === 'from'
@@ -915,30 +1041,72 @@ function pathNotes(model: DomainModel, scenarios: Scenario[], lang: Lang): strin
                           ? `${action}を直接実行`
                           : `Also reached directly via ${action}`;
                 const suffix = edges.map(({ target }) => commandWording(model, target, lang));
-                paths.set(id, [note, ...suffix].join(' → '));
+                const skip = unresolvedReason ?? (reactionEmitter && 'reason' in reactionEmitter ? reactionEmitter.reason : undefined);
+                if (!unresolvedReason) notes.add([note, ...suffix].join(' → '));
+                if (!requester && skip) notes.add(skippedScenarioText(skip, lang));
             }
         }
     }
-    return [...paths.values()];
+    return [...notes];
 }
 
 export function questionSheet(model: DomainModel, report: ReturnType<typeof decisions>, lang: Lang = 'en') {
     const items = report.requesterItems ?? [];
     const askedIds = new Set(items.flatMap(({ questions }) => questions.flatMap(({ itemIds }) => itemIds)));
     const persistentItems = (report.persistent ?? []).filter(({ id }) => !askedIds.has(id));
-    const persistent = persistentTopics(model, report, lang, persistentItems);
+    const persistent = persistentTopics(
+        model,
+        report,
+        lang,
+        persistentItems.filter(({ alternative }) => !alternative),
+    );
+    const findings = report.questions.flatMap(({ findings }) => findings);
     const missingFacts = [
         ...new Set([
             ...items.flatMap(({ details }) => details ?? []),
+            ...missingBindings(
+                model,
+                findings,
+                report.findingGroups.filter(({ alternative }) => alternative),
+                lang,
+            ).details,
             ...persistent.flatMap(({ orders }) => orders.flatMap(({ missingFacts }) => missingFacts ?? [])),
         ]),
     ];
     const hasBase = report.base !== undefined;
+    const directAlternatives = new Map<string, Set<string>>();
+    for (const { topic, first, second, alternative, status } of report.findingGroups) {
+        if (!alternative || status !== 'open') continue;
+        const orders = directAlternatives.get(topic) ?? new Set<string>();
+        orders.add(`${quote(displayCommand(first), lang)} → ${quote(displayCommand(second), lang)}`);
+        directAlternatives.set(topic, orders);
+    }
+    const paths = findings.flatMap(({ paths }) => paths);
+    const pathNotes = [
+        ...[...directAlternatives].map(([topic, orders]) =>
+            lang === 'ja'
+                ? `${quote(topic, lang)} · 直接実行の順序 ${[...orders].join('、')}。ポリシーだけが実行するなら「reaction command」を宣言してください。`
+                : `${topic} · Open direct alternatives: ${[...orders].join(', ')}. If only policies start a command, declare it \`reaction command\`.`,
+        ),
+        ...new Set(paths.flatMap(({ unresolvedReason }) => unresolvedReason ?? [])),
+        ...new Set(
+            paths.flatMap(({ reactionEmitter }) => (reactionEmitter && 'reason' in reactionEmitter ? [skippedScenarioText(reactionEmitter.reason, lang)] : [])),
+        ),
+        ...(report.stormingHints ?? []),
+    ];
+    const assumptions = report.reactionChanges
+        ? report.reactionChanges.map((change) => reactionChangeText(change, lang))
+        : report.reactionAssumptions.map((assumption) => reactionAssumptionText(assumption, lang));
     return {
         ...(report.omittedTopics && { omittedTopics: report.omittedTopics }),
         items,
-        ...((hasBase || missingFacts.length > 0) && {
-            developer: { missingFacts, ...(hasBase && { persistentOpenItems: persistentItems.length }) },
+        ...((hasBase || missingFacts.length > 0 || pathNotes.length > 0 || assumptions.length > 0) && {
+            developer: {
+                missingFacts,
+                ...(pathNotes.length > 0 && { pathNotes }),
+                ...(assumptions.length > 0 && { reactionAssumptions: assumptions }),
+                ...(hasBase && { persistentOpenItems: persistentItems.length }),
+            },
         }),
         ...(hasBase && {
             base: report.base,
@@ -1075,34 +1243,25 @@ export function sheetText({ items, base, developer }: ReturnType<typeof question
     const separator = lang === 'ja' ? '、' : ', ';
     const lines = [
         intro,
-        ...items.flatMap(({ topic, followUps, directSteps, questions }, index) => {
+        ...items.flatMap(({ topic, followUps, questions }, index) => {
             const marker = `${index + 1}. `;
             const indent = ' '.repeat(marker.length);
             const tag = topic.scope ? ` [${scope[topic.scope]}]` : '';
-            const direct = directSteps && actionList(directSteps, lang);
             return [
                 '',
                 `${marker}${topic.label}${tag}`,
                 `${indent}${steps} · ${followUps.join(separator)}`,
-                ...(direct
-                    ? [
-                          indent +
-                              (lang === 'ja'
-                                  ? `${direct}を直接実行する場合も同様です。`
-                                  : `Also applies when ${direct} ${directSteps?.length === 1 ? 'is' : 'are'} run directly.`),
-                      ]
-                    : []),
                 ...questions.flatMap(({ text }) => markdownQuestion(text, indent, '- ')),
             ];
         }),
     ];
     if (developer) {
-        const { missingFacts, persistentOpenItems } = developer;
+        const { missingFacts, pathNotes, reactionAssumptions, persistentOpenItems } = developer;
         lines.push(
             '',
             lang === 'ja' ? '## 開発者向け（依頼者への質問ではありません）' : '## For the developer (not for the requester)',
             '',
-            ...missingFacts.map((fact) => `- ${fact}`),
+            ...[...(reactionAssumptions ?? []), ...(pathNotes ?? []), ...missingFacts].map((fact) => `- ${fact}`),
         );
         if (persistentOpenItems !== undefined) {
             lines.push(
@@ -1137,7 +1296,7 @@ function findingText(question: Scenario, lang: Lang): string[] {
 }
 
 function evidenceText(groups: FindingGroup[], bindingPaths: ReadonlySet<string>, rules: Map<string, { id: string; label: string; reading: string }>): string[] {
-    return groups.flatMap(({ first, second, question, status, evidence }) => {
+    return groups.flatMap(({ first, second, question, status, alternative, evidence }) => {
         const entries = new Set<string>();
         const reasons = new Map<string, Set<string>>();
         for (const { result, findingId, pathId } of evidence) {
@@ -1174,15 +1333,31 @@ function evidenceText(groups: FindingGroup[], bindingPaths: ReadonlySet<string>,
             entries.add(`Related rule ${id} · ${[...details].join('. ')}${status === 'open' ? ' · question open' : ''}`);
         }
         return [
-            `  ${displayCommand(first)} → ${displayCommand(second)} · ${question} · ${status}`,
+            `  ${displayCommand(first)} → ${displayCommand(second)} · ${question} · ${status}${alternative ? ' · direct alternative' : ''}`,
             ...[...entries].flatMap((entry) => entry.split('\n').map((line) => `    ${line}`)),
         ];
     });
 }
 
+function reactionAssumptionText({ command, policies, paths }: ReactionAssumption, lang: Lang): string {
+    const excluded = distinctPathCount(paths);
+    return lang === 'ja'
+        ? `前提 · ${displayCommand(command)} はリアクションコマンド（ポリシー ${policies.join('、') || 'なし'}、直接実行の経路 ${excluded} 件を除外）`
+        : `Reaction assumption · ${displayCommand(command)} · policies ${policies.join(', ') || 'none'} · ${excluded} direct ${excluded === 1 ? 'path' : 'paths'} excluded`;
+}
+
+function reactionChangeText({ command, before, after }: ReturnType<typeof assumptionChanges>[number], lang: Lang): string {
+    const change = before ? (after ? (lang === 'ja' ? '変更' : 'changed') : lang === 'ja' ? '削除' : 'removed') : lang === 'ja' ? '追加' : 'added';
+    const assumption = after ?? before!;
+    return `${reactionAssumptionText({ ...assumption, command }, lang)} · ${change}`;
+}
+
 export function topicText(model: DomainModel, report: ReturnType<typeof decisions>, { lang = 'en' }: DecisionOptions): string[] {
     const { questions, topicResults, findingGroups, base, gone, topicChanges, bindingChanges, removedItems, review } = report;
     const lines: string[] = [];
+    const unresolvedPaths = questions.flatMap(({ findings }) =>
+        findings.flatMap(({ id, paths }) => paths.filter(({ unresolved }) => unresolved).map((path) => `${id}/${path.id}`)),
+    );
     const current = groupTopics(questions)[0];
     const delta = review?.topics[0];
     const formatter = review && reviewText(review, bindingChanges ?? [], lang);
@@ -1192,8 +1367,10 @@ export function topicText(model: DomainModel, report: ReturnType<typeof decision
         const affected = affectedText(topic, lang);
         const evidence = findings.flatMap(({ findings }) => findings);
         const { details, bindingPaths } = missingBindings(model, evidence, findingGroups, lang);
+        for (const path of unresolvedPaths) bindingPaths.add(path);
         lines.push(
             `${topic.label} [${topic.id}]${affected ? ` · ${affected}` : ''}`,
+            ...(base === undefined ? report.reactionAssumptions.map((assumption) => `  ${reactionAssumptionText(assumption, lang)}`) : []),
             ...(topic.related ?? []).map((id) => `  related: ${id}`),
             ...topicQuestions(model, evidence, findingGroups, lang).flatMap((question, index) => markdownQuestion(question, '  ', `${index + 1}. `)),
             ...pathNotes(model, findings, lang).map((note) => `  ${note}`),
@@ -1203,15 +1380,23 @@ export function topicText(model: DomainModel, report: ReturnType<typeof decision
             ...evidenceText(findingGroups, bindingPaths, rules),
         );
         const { openItems, answeredItems } = topicResults[0];
+        if (base !== undefined) {
+            const changed = new Set(report.reactionChanges?.map(({ command }) => command));
+            for (const assumption of report.reactionAssumptions) {
+                if (!changed.has(assumption.command)) lines.push(`  ${reactionAssumptionText(assumption, lang)}`);
+            }
+        }
         lines.push(`${openItems} open, ${answeredItems} stated.`);
     } else if (delta) {
         lines.push(`${delta.label} [${delta.id}]`);
     }
     if (formatter) {
         lines.push('', `## Changes against ${base}`);
+        lines.push(...(report.reactionChanges ?? []).map((change) => reactionChangeText(change, lang)));
         if (delta) {
             const evidence = questions.flatMap(({ findings }) => findings);
             const { bindingPaths } = missingBindings(model, evidence, reviewedQuestions(review, delta.orders), lang);
+            for (const path of unresolvedPaths) bindingPaths.add(path);
             lines.push(...formatter.renderTopic(delta, bindingPaths));
         }
         for (const { from, to } of topicChanges ?? []) lines.push(`Topic ID changed: ${from} → ${to}`);
@@ -1230,6 +1415,8 @@ export function topicText(model: DomainModel, report: ReturnType<typeof decision
 
 export const emptyDecisions: ReturnType<typeof decisions> = {
     categories: { open: [], reported: [], stated: 0, failing: 0 },
+    prunedPaths: [],
+    reactionAssumptions: [],
     questions: [],
     findingGroups: [],
     totals: { topics: 0, scenarios: 0, items: 0 },
@@ -1250,8 +1437,14 @@ export function decisionSummary(report: ReturnType<typeof decisions>, errors: bo
     const lines = [
         total,
         ...open.map(({ topic, items, fail }) => `  open      ${topic}  ${lang === 'ja' ? `${items} 件` : count(items, 'item')}${fail ? ' [fail]' : ''}`),
-        ...reported.map((topic) => `  reported  ${topic}`),
     ];
+    if (report.base === undefined && report.reactionAssumptions.length) {
+        lines.push(
+            lang === 'ja'
+                ? `  reported  リアクションコマンド ${report.reactionAssumptions.length} 件（直接実行の経路 ${distinctPathCount(report.prunedPaths)} 件を除外）`
+                : `  reported  ${count(report.reactionAssumptions.length, 'reaction command')} relied on (${count(distinctPathCount(report.prunedPaths), 'direct path')} excluded)`,
+        );
+    }
     if (persistent) lines.push(lang === 'ja' ? `  open      変更範囲外に ${persistent} 件` : `  open      ${count(persistent, 'item')} outside this change`);
     const changed = report.review && decisionReviewSummary(report, report.review);
     if (changed?.lines.length) lines.push('changed:', ...changed.lines);
@@ -1262,10 +1455,17 @@ export function decisionSummary(report: ReturnType<typeof decisions>, errors: bo
     const base = report.base === undefined ? '' : ` --base ${report.base}`;
     if (errors) lines.push(lang === 'ja' ? 'next: 先にエラーを修正してください。' : 'next: fix errors first.');
     else if (openCount) {
-        lines.push(lang === 'ja' ? `next: \`dt ask${base}\` で質問をまとめてください。` : `next: \`dt ask${base}\` for the open decisions.`);
+        const detail = reported.length
+            ? lang === 'ja'
+                ? ' 報告内容は `dt show <topic>` で確認してください。'
+                : ' See `dt show <topic>` for the reported lines.'
+            : '';
+        lines.push((lang === 'ja' ? `next: \`dt ask${base}\` で質問をまとめてください。` : `next: \`dt ask${base}\` for the open decisions.`) + detail);
     } else if (changed?.lines.length) {
         const command = changed.topic ? `dt show ${changed.topic}${base}` : `dt check${base} --json`;
         lines.push(`next: \`${command}\``);
+    } else if (reported.length) {
+        lines.push(lang === 'ja' ? 'next: `dt show <topic>` で報告内容を確認してください。' : 'next: `dt show <topic>` for the reported lines.');
     }
     return lines;
 }
@@ -1282,6 +1482,8 @@ function decisionReviewSummary(report: ReturnType<typeof decisions>, review: Rev
         if (sorted.length) lines.push(`  ${sorted.length} ${unit}${sorted.length === 1 ? '' : 's'}  ${compactIds(sorted, limit)}`);
     };
     const resolve = reviewEvaluations(review);
+    const assumptions = report.reactionChanges?.length ?? 0;
+    if (assumptions) lines.push(`  ${assumptions} reaction assumption${assumptions === 1 ? '' : 's'} changed`);
     const flips = review.topics.flatMap(({ id, orders }) =>
         orders.flatMap(({ items }) =>
             items.flatMap(({ before, after }) => {
