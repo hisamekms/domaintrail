@@ -52,6 +52,7 @@ import {
 import { checkSvgOptions, exportSvg, SvgExportError, type SvgExportOptions } from './export-svg.js';
 import { decisions, decisionSummary, emptyDecisions, questionSheet, sheetText, topicText, type DecisionOptions } from './decisions.js';
 import { isModelSource, questionBaseline, QuestionBaselineError, resolveQuestionBase } from './question-baseline.js';
+import { compareDependencies, dependenciesText, dependencyCatalog, dependencyChangeText, dependencyNotes } from './dependencies.js';
 import { lookup, showJson, showText } from './show.js';
 import { showTypeScript, showTypeScriptText } from './show-typescript.js';
 import {
@@ -96,7 +97,7 @@ class CliError extends Error {
 
 type Format = 'text' | 'json';
 
-const baseOption = () => new Option('--base <ref>', 'review decisions, rules and bindings against a Git revision');
+const baseOption = () => new Option('--base <ref>', 'review decisions, rules, bindings and dependencies against a Git revision');
 const langOption = () => new Option('--lang <lang>', 'language of decision details (default: en)').choices(['ja', 'en']);
 
 function usageErrorWithExitThree(error: CommanderError): never {
@@ -592,6 +593,7 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
                 ir,
                 source: a.sourceModel,
                 directlyIssued: a.stormings.commandIssuance.contradicted,
+                dependencies: cfg.rules.dependencies,
             }).map((f) => ({
                 ...f,
                 file: path.resolve(cfg.root, f.path),
@@ -1566,6 +1568,8 @@ JSON adds ts.upToDate, ts.modules (kind, path, exportCount and, for a context, o
 ts.exports (kind, name, path, line, element) and, for command contracts, ts.declarations (name, text).
 Line numbers start at 1 and refer to the output from the current model, even when regeneration is needed.
 If errors prevent the TypeScript lookup, JSON includes tsOmittedReason in place of ts.
+When rules.dependencies is enabled, a command includes its dependency entries and coordination notes.
+Use --base <ref> with a command to see entries added, removed or changed.
 A decision topic ID contains ~. It shows findings, answered and open items, and rule evidence.
 Use --base <ref> to include changes for that topic, or --lang ja for Japanese decision wording.
 An unknown or hidden topic exits 1. Invalid model syntax exits 2 for a topic lookup.
@@ -1606,11 +1610,18 @@ Examples:
                 else for (const line of topicText(model, result, opts)) io.out(line);
                 return;
             }
-            if (opts.base !== undefined || opts.lang !== undefined) throw new CliError('--base and --lang require a decision topic ID.', 3);
+            const reviewing = opts.base !== undefined;
+            if (reviewing || opts.lang !== undefined) operationalErrorCode = 3;
+            if (name === undefined && (reviewing || opts.lang !== undefined))
+                throw new CliError('--base and --lang require a command or decision topic ID.', 3);
             const cfg = await config();
-            const { analysis: a, model, errors } = await analyzeModel(cfg);
+            const base = opts.base === undefined ? undefined : await resolveQuestionBase(cfg, opts.base);
+            const baseline = base && (await questionBaseline(cfg, base, program.opts().root, program.opts().config));
+            const { analysis: a, model, errors } = await analyzeModel(cfg, reviewing);
             const found = name === undefined ? undefined : lookup(model, name);
-            if (found && !('found' in found)) {
+            const previous = baseline && name !== undefined && found && 'unknown' in found ? lookup(baseline.model, name) : undefined;
+            const removed = previous && 'found' in previous && previous.found.kind === 'command' ? previous.found : undefined;
+            if (found && !('found' in found) && !removed) {
                 const candidates = 'ambiguous' in found ? found.ambiguous : found.suggestions;
                 const message =
                     'ambiguous' in found
@@ -1621,7 +1632,14 @@ Examples:
                 exitCode = 1;
                 return;
             }
-            const target = found?.found;
+            const target = found && 'found' in found ? found.found : undefined;
+            const command = (target?.kind === 'command' ? target : removed)?.command.id;
+            if ((reviewing || opts.lang !== undefined) && !command) throw new CliError('--base and --lang require a command or decision topic ID.', 3);
+            const catalog = dependencyCatalog({ ...a, model }, !!command && cfg.rules.dependencies);
+            const dependencies = command && cfg.rules.dependencies && target ? { command, entries: catalog.get(command) ?? [] } : undefined;
+            const dependencyChanges =
+                baseline && command ? compareDependencies(dependencyCatalog(baseline, baseline.rules.dependencies), catalog, new Set([command])) : undefined;
+            const lang = opts.lang ?? 'en';
             const bindingHint =
                 target?.kind === 'element' && target.el.kind === 'policy'
                     ? a.policyBindingHints.find((hint) => hint.elementId === target.el.id)?.hint
@@ -1645,7 +1663,13 @@ Examples:
                 io.out(
                     JSON.stringify(
                         {
-                            ...showJson(model, target),
+                            ...showJson(removed && baseline ? baseline.model : model, target ?? removed),
+                            ...(removed && { removed: true }),
+                            ...(dependencies && {
+                                dependencies: dependencies.entries.map(({ entry }) => entry),
+                                dependencyNotes: dependencies.entries.map((dependency) => dependencyNotes(dependencies.command, dependency, lang)),
+                            }),
+                            ...(dependencyChanges && { base: opts.base, dependencyChanges }),
                             ...(bindingHint && { bindingHint }),
                             ...(ts && { ts }),
                             ...(tsOmittedReason && { tsOmittedReason }),
@@ -1657,7 +1681,16 @@ Examples:
                 );
                 return;
             }
-            for (const line of showText(model, target, bindingHint)) io.out(line);
+            if (removed) io.out(`${removed.agg.id}.${removed.command.name} · removed since ${opts.base}`);
+            else for (const line of showText(model, target, bindingHint)) io.out(line);
+            if (dependencies) for (const line of dependenciesText(dependencies.command, dependencies.entries, lang)) io.out(line);
+            if (dependencyChanges) {
+                io.out(`Dependency changes against ${opts.base}`);
+                for (const change of dependencyChanges) io.out(`  ${dependencyChangeText(change, lang)}`);
+                if (!dependencyChanges.length) {
+                    io.out(cfg.rules.dependencies || baseline?.rules.dependencies ? '  none' : '  rules.dependencies is off on both sides');
+                }
+            }
             if (ts && target) for (const line of showTypeScriptText(ts, target, rootArgument(cfg.root))) io.out(line);
             if (tsOmittedReason) io.out(`ts: ${tsOmittedReason}`);
             if (errors) io.err(`note: the model has ${errors} error(s) (see \`dt check\`); shown as far as it resolves.`);
@@ -1816,9 +1849,10 @@ Examples:
         return deps.loadConfig({ start, configPath: program.opts().config });
     };
 
-    const analyzeModel = async (cfg: ResolvedConfig) => {
+    const analyzeModel = async (cfg: ResolvedConfig, allowEmpty = false) => {
         const sources = (await deps.loadWorkspace(cfg.root, cfg.sources, cfg.respectGitignore)).filter(isModelSource);
-        if (sources.length === 0) throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`, operationalErrorCode);
+        if (!allowEmpty && sources.length === 0)
+            throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`, operationalErrorCode);
         const analysis = await analyze(sources, cfg);
         if (!analysis.model) throw new CliError('The model has syntax errors; run `dt check` and fix them first.', operationalErrorCode === 3 ? 2 : 1);
         return { analysis, model: analysis.model, errors: analysis.diagnostics.filter((d) => d.severity === 'error').length };

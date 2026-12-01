@@ -1,0 +1,40 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://domaintrail.dev/schema/show-command.schema.json",
+  "title": "DomainTrail command (dt show <command> --json)",
+  "type": "object",
+  "required": ["show", "aggregate", "command"],
+  "properties": {
+    "show": { "const": "command" },
+    "aggregate": { "type": "string" },
+    "command": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } } },
+    "dependencies": { "type": "array", "items": { "$ref": "decisions.schema.json#/definitions/dependencyEntry" } },
+    "dependencyNotes": {
+      "description": "One note object per dependency entry in the same order.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pairs"],
+        "properties": {
+          "pairs": {
+            "type": "array",
+            "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "string" } }
+          },
+          "protection": { "type": "string" },
+          "hint": { "type": "string" }
+        }
+      }
+    },
+    "base": { "type": "string" },
+    "removed": { "const": true },
+    "dependencyChanges": { "type": "array", "items": { "$ref": "decisions.schema.json#/definitions/dependencyChange" } }
+  },
+  "dependencies": {
+    "dependencies": ["dependencyNotes"],
+    "dependencyNotes": ["dependencies"],
+    "base": ["dependencyChanges"],
+    "dependencyChanges": ["base"],
+    "removed": ["base"]
+  }
+}

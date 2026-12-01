@@ -31,6 +31,11 @@
       "additionalProperties": false,
       "properties": {
         "default": { "allOf": [{ "$ref": "#/definitions/ruleLevel" }], "default": "questions" },
+        "dependencies": {
+          "description": "Generate TypeScript command dependency descriptors and include them in command and baseline review, independently of rule levels.",
+          "type": "boolean",
+          "default": false
+        },
         "contexts": {
           "description": "Overrides of rules.default, keyed by context name.",
           "type": "object",

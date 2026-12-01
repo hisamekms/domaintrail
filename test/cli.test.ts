@@ -276,15 +276,18 @@ describe('dt generate ts', () => {
         expect(off.out).not.toContain(hint);
     });
 
-    test('writes one module per context, a runtime and an index', async () => {
+    test('writes context modules, dependency sidecars, a runtime and an index', async () => {
         const dir = await tempCopyOfExamples();
         dirs.push(dir);
         const r = await run('-r', dir, 'generate', 'ts', '--out', 'gen');
         expect(r.code).toBe(0);
         expect((await readdir(path.join(dir, 'gen'))).sort()).toEqual([
+            'Billing.dependencies.ts',
             'Billing.rules.ts',
             'Billing.ts',
+            'Common.dependencies.ts',
             'Common.ts',
+            'Sales.dependencies.ts',
             'Sales.ts',
             '_runtime.ts',
             'index.ts',

@@ -16,11 +16,12 @@ import {
     type ExprModel,
     type FunctionModel,
     type RuleClauseModel,
+    type RuleParticipantModel,
     type SemanticIR,
     type SourceModel,
 } from '@domaintrail/modeling';
 import { aggregateBinding, conjuncts, ExprCompiler, exprChildren, fieldTy, negate, quote, sourcePairs, type CheckEnv } from './checks.js';
-import { KIND_TAG, ruleDescriptorName, rulePredicateName, ruleWhenName, ruleWhileName, STATE_TAG } from './naming.js';
+import { pascal, KIND_TAG, ruleDescriptorName, rulePredicateName, ruleWhenName, ruleWhileName, STATE_TAG } from './naming.js';
 
 type Rule = ElementOf<'rule'>;
 type GeneratedClause = RuleClauseModel & { form: 'never' | 'settled' };
@@ -64,27 +65,56 @@ export function allowCommand(rule: Rule, clause: RuleClauseModel): string | unde
     return clause.form === 'allow' && clause.command && aggregate ? commandId(aggregate, clause.command) : undefined;
 }
 
-export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: SourceModel, directlyIssued?: ReadonlySet<string>) {
+export interface DependencyEntry {
+    rule: string;
+    clause: 'never' | 'allow';
+    purpose: 'refuse' | 'accept';
+    participant: string;
+    aggregate: string;
+    from: { via: string };
+    key: { via: string; root: string };
+    cardinality: 'one' | 'optional' | 'many';
+    reads: { states: string[]; fields: string[] };
+    changedBy: string[];
+    coordination: 'bothMove' | 'staleRead' | 'none';
+}
+
+export type Dependency = {
+    entry: DependencyEntry;
+    /** The mover alias distinguishes entries for a command that can act in several roles. */
+    mover: string;
+    /** The counterpart commands that can violate this same never clause. */
+    peers: string[];
+};
+
+type ParticipantEffects = {
+    participant: RuleParticipantModel;
+    reads: DependencyEntry['reads'];
+    readsParticipant: boolean;
+    commands: { id: string; canViolate: boolean; changesRead: boolean; movesTowardGuard: boolean }[];
+};
+
+export const dependencyCommandName = (id: string) => id.replace(':', '.');
+
+export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: SourceModel, directlyIssued?: ReadonlySet<string>, dependencies = false) {
     const rules = generatedRules(model);
     if (rules.length && !source) throw new Error('generateTypeScript needs the Source Model (options.source) to describe rules');
     const items = rules.length && source ? ruleObservations(model, source, directlyIssued) : new Map<string, Items>();
-    return { items, ...ruleCommandCatalogs(model, ir, undefined, items) };
+    return { items, ...ruleCommandCatalogs(model, ir, dependencies, items) };
 }
 
-export function ruleCommandCatalogs(
-    model: DomainModel,
-    ir: SemanticIR,
-    rules = generatedRules(model).filter((entry): entry is { rule: Rule; clause: GeneratedClause } => entry.clause.form !== 'allow'),
-    items?: ReadonlyMap<string, Items>,
-) {
+export function ruleCommandCatalogs(model: DomainModel, ir: SemanticIR, includeDependencies = false, items?: ReadonlyMap<string, Items>) {
+    const rules = generatedRules(model).filter(({ clause }) => includeDependencies || clause.form !== 'allow');
     const commands = new Map<string, Map<Rule, GeneratedClause>>();
     const refusals = new Map<string, string[]>();
-    if (!rules.length) return { commands, refusals };
+    const dependencies = new Map<string, Dependency[]>();
+    if (!rules.length) return { commands, refusals, dependencies };
     const expressions = exprModelIndex(ir, model);
     const functions = new Map<string, FunctionModel>(model.contexts.flatMap(({ name, functions }) => functions.map((fn) => [`${name}.${fn.name}`, fn])));
     for (const { rule, clause } of rules) {
         const step = conjuncts(clause.body).find(isStep);
         const ids = new Set<string>();
+        const effects: ParticipantEffects[] = [];
         for (const participant of rule.rule.participants) {
             const aggregate = elementOf(model, participant.aggregate);
             if (aggregate?.kind !== 'aggregate') continue;
@@ -95,24 +125,29 @@ export function ruleCommandCatalogs(
             const kindTests: TagTest[] = [];
             const fields = new Set<string>();
             const visited = new Set<string>();
-            let readsPresence = false;
+            const presenceTests: (boolean | undefined)[] = [];
+            const readKinds = new Set<string>();
+            const commandEffects: ParticipantEffects['commands'] = [];
             function collect(expr: ExprModel, alias: string, kind: 'frame' | 'parameter', positive?: boolean) {
                 const readsParticipant = (candidate: ExprModel) => {
                     const symbol = expressions.get(candidate)?.symbol;
                     return symbol?.kind === kind && symbol.name === alias;
                 };
                 if (expr.k === 'ruleState' && expr.participant === participant.name) {
-                    if (!expr.byKind) expr.selectors.forEach((state) => states.add(state));
+                    expr.selectors.forEach((selector) => (expr.byKind ? readKinds : states).add(selector));
                     (expr.byKind ? kindTests : stateTests).push({ selectors: expr.selectors, positive });
                 }
                 if (expr.k === 'member' && readsParticipant(expr.receiver)) fields.add(expr.member);
-                if (expr.k === 'exists' && readsParticipant(expr.operand)) readsPresence = true;
+                if (expr.k === 'exists' && readsParticipant(expr.operand)) presenceTests.push(positive);
                 if (expr.k === 'match' && readsParticipant(expr.subject)) {
                     for (const { variant, bindings } of expr.cases) {
                         if (stateFields.has(variant)) {
                             states.add(variant);
                             stateTests.push({ selectors: [variant] });
-                        } else if (kindNames.has(variant)) kindTests.push({ selectors: [variant] });
+                        } else if (kindNames.has(variant)) {
+                            readKinds.add(variant);
+                            kindTests.push({ selectors: [variant] });
+                        }
                         bindings.forEach((field) => fields.add(field));
                     }
                 }
@@ -140,6 +175,9 @@ export function ruleCommandCatalogs(
                 }
             }
             collect(clause.body, participant.name, 'frame', true);
+            const readPresenceOnCreation = presenceTests.some((positive) => positive !== false);
+            const testsTag = stateTests.length > 0 || kindTests.length > 0;
+            const readsParticipant = testsTag || fields.size > 0 || presenceTests.length > 0;
             for (const command of aggregate.commands) {
                 const commandKindNames = commandKinds(aggregate, command);
                 const outcomes = command.legacy ? outcomesOfCommand(command) : commandKindNames.flatMap((kind) => applicableOutcomes(aggregate, command, kind));
@@ -150,10 +188,10 @@ export function ruleCommandCatalogs(
                 const reference = participant.reference;
                 const changesBinding = reference !== undefined && outcomes.some((outcome) => changesField(outcome, reference));
                 if (command.factory || step?.participant === participant.name || writesTestedField || changesBinding || movesTestedState) ids.add(command.id);
-                if (clause.form !== 'never') continue;
+                if (clause.form === 'settled' || (clause.form === 'allow' && !includeDependencies)) continue;
                 // A positive state test contributes to the forbidden body on entry, a negated test on exit.
                 // When the expression can use the test in either direction, keep both transitions.
-                const movesTowardViolation = outcomes.some(({ from, to }) =>
+                const entersTestedState = outcomes.some(({ from, to }) =>
                     stateTests.some(
                         (test) =>
                             matchesTest(test, to) &&
@@ -163,33 +201,147 @@ export function ruleCommandCatalogs(
                     ),
                 );
                 // At a step rule's decision point, only the mover can perform the step.
-                const canViolate = step
-                    ? step.participant === participant.name &&
-                      outcomes.some((outcome) =>
-                          step.k === 'ruleChange'
-                              ? !command.factory && changesField(outcome, step.field)
-                              : step.selectors.includes(outcome.to) && (command.factory || outcome.from.some((state) => !step.selectors.includes(state))),
-                      )
-                    : writesTestedField ||
-                      movesTowardViolation ||
-                      (command.factory ? readsPresence || commandKindNames.some((kind) => kindTests.some((test) => matchesTest(test, kind))) : changesBinding);
+                const entersTestedKind = command.factory && commandKindNames.some((kind) => kindTests.some((test) => matchesTest(test, kind)));
+                const createsTestedPresence = command.factory && readPresenceOnCreation;
+                const canViolate =
+                    clause.form === 'never' &&
+                    (step
+                        ? step.participant === participant.name &&
+                          outcomes.some((outcome) =>
+                              step.k === 'ruleChange'
+                                  ? !command.factory && changesField(outcome, step.field)
+                                  : step.selectors.includes(outcome.to) && (command.factory || outcome.from.some((state) => !step.selectors.includes(state))),
+                          )
+                        : writesTestedField || entersTestedState || (command.factory ? createsTestedPresence || entersTestedKind : changesBinding));
+                if (includeDependencies) {
+                    // A new match or a changed key can change which records a binding sees.
+                    // For a factory with a tested state or kind, use its actual entry outcomes.
+                    const changesMembership = reference !== undefined && (command.factory ? !testsTag && !presenceTests.length : changesBinding);
+                    commandEffects.push({
+                        id: command.id,
+                        canViolate,
+                        changesRead: command.factory || changesBinding || movesTestedState || writesTestedField,
+                        movesTowardGuard:
+                            entersTestedState || entersTestedKind || (!command.factory && writesTestedField) || changesMembership || createsTestedPresence,
+                    });
+                }
                 if (canViolate) {
                     const reasons = refusals.get(command.id) ?? [];
                     if (!reasons.includes(rule.id)) reasons.push(rule.id);
                     refusals.set(command.id, reasons);
                 }
             }
+            if (includeDependencies && clause.form !== 'settled') {
+                effects.push({
+                    participant,
+                    reads: { states: [...new Set([...states, ...readKinds])].sort(), fields: [...fields].sort() },
+                    readsParticipant,
+                    commands: commandEffects,
+                });
+            }
         }
+        if (includeDependencies) addDependencies(dependencies, rule, clause, effects);
+        if (clause.form === 'allow') continue;
         for (const item of items?.get(ruleClauseId(rule.id, clause.form)) ?? []) {
             [item.first.command, item.second.command, item.targetCommand, ...item.pathCommands].forEach((id) => ids.add(id));
         }
+        const generatedClause: GeneratedClause = { ...clause, form: clause.form };
         for (const id of ids) {
             const concerned = commands.get(id) ?? new Map<Rule, GeneratedClause>();
-            concerned.set(rule, clause);
+            concerned.set(rule, generatedClause);
             commands.set(id, concerned);
         }
     }
-    return { commands, refusals };
+    return { commands, refusals, dependencies };
+}
+
+function addDependencies(catalog: Map<string, Dependency[]>, rule: Rule, clause: RuleClauseModel, effects: ParticipantEffects[]) {
+    if (clause.form === 'settled') return;
+    const movers = new Map<string, Set<RuleParticipantModel>>();
+    if (clause.form === 'allow') {
+        const command = allowCommand(rule, clause);
+        const mover = rule.rule.participants.find(({ name }) => name === clause.participant);
+        if (command && mover) movers.set(command, new Set([mover]));
+    } else {
+        for (const { participant, commands } of effects) {
+            for (const { id, canViolate } of commands) {
+                if (!canViolate) continue;
+                const aliases = movers.get(id) ?? new Set<RuleParticipantModel>();
+                aliases.add(participant);
+                movers.set(id, aliases);
+            }
+        }
+    }
+    if (!movers.size) return;
+
+    const root = rule.rule.participants[0]!.aggregate;
+    for (const { participant, reads, readsParticipant, commands: effectsOnCommands } of effects) {
+        const commands = readsParticipant ? effectsOnCommands : [];
+        const changedBy = commands
+            .filter(({ changesRead }) => changesRead)
+            .map(({ id }) => dependencyCommandName(id))
+            .sort();
+        const peers = commands
+            .filter(({ canViolate }) => canViolate)
+            .map(({ id }) => dependencyCommandName(id))
+            .sort();
+        const entry: Omit<DependencyEntry, 'from'> = {
+            rule: rule.id,
+            clause: clause.form,
+            purpose: clause.form === 'never' ? 'refuse' : 'accept',
+            participant: participant.name,
+            aggregate: participant.aggregate,
+            key: { via: participant.reference ?? 'id', root },
+            // M041 requires optional participants to bind through a unique reference.
+            cardinality: participant.optional ? 'optional' : !participant.reference || participant.unique ? 'one' : 'many',
+            reads,
+            changedBy,
+            coordination: peers.length ? 'bothMove' : commands.some(({ movesTowardGuard }) => movesTowardGuard) ? 'staleRead' : 'none',
+        };
+        for (const [id, aliases] of movers) {
+            for (const mover of aliases) {
+                if (mover.name === participant.name) continue;
+                const previous = catalog.get(id) ?? [];
+                previous.push({ entry: { ...entry, from: { via: mover.reference ?? 'id' } }, mover: mover.name, peers });
+                catalog.set(id, previous);
+            }
+        }
+    }
+}
+
+/** Standalone data: the adapter may inspect it without importing any generated domain module. */
+export function emitDependencies(model: DomainModel, context: string, catalog: ReadonlyMap<string, Dependency[]>): string[] {
+    const commands = model.elements.flatMap((aggregate) =>
+        aggregate.kind === 'aggregate' && aggregate.context === context
+            ? aggregate.commands.map((command) => ({ aggregate, command, name: `${aggregate.name}${pascal(command.name)}Dependencies` }))
+            : [],
+    );
+    if (!commands.length) return ['export {};'];
+    const names = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const { name } of commands) {
+        if (names.has(name)) duplicates.add(name);
+        names.add(name);
+    }
+    const list = (values: string[]) => `[${values.map(quote).join(', ')}]`;
+    return commands.map(({ aggregate, command, name }) => {
+        // '$' cannot occur in DSL identifiers, so these names also recover the original command spelling.
+        const exported = duplicates.has(name) ? `${aggregate.name}$${command.name}$Dependencies` : name;
+        const entries = catalog.get(command.id) ?? [];
+        if (!entries.length) return `export const ${exported} = [] as const;`;
+        const data = entries.flatMap(({ entry: { rule, clause, purpose, participant, aggregate, from, key, cardinality, reads, changedBy, coordination } }) => [
+            '    {',
+            `        rule: ${quote(rule)}, clause: ${quote(clause)}, purpose: ${quote(purpose)},`,
+            `        participant: ${quote(participant)}, aggregate: ${quote(aggregate)},`,
+            `        from: { via: ${quote(from.via)} },`,
+            `        key: { via: ${quote(key.via)}, root: ${quote(key.root)} }, cardinality: ${quote(cardinality)},`,
+            `        reads: { states: ${list(reads.states)}, fields: ${list(reads.fields)} },`,
+            `        changedBy: ${list(changedBy)},`,
+            `        coordination: ${quote(coordination)},`,
+            '    },',
+        ]);
+        return [`export const ${exported} = [`, ...data, '] as const;'].join('\n');
+    });
 }
 
 export function usesRuleTags(expr: ExprModel): boolean {

@@ -97,6 +97,7 @@ describe('dt show', () => {
             '    OrderConfirmed "注文確定" { references orderId: OrderId -> Order from emitter "注文ID" (from term), confirmedAt: Timestamp "確定日時" (from term) }  // sales/order.dt:89',
             '  errors',
             '    EmptyOrder "明細なし"  // sales/order.dt:110',
+            'Dependencies · none',
         ]);
         const cancel = await shop('Sales.Order.cancel');
         expect(cancel.out).toContain('    Draft -> Cancelled: emits OrderCancelled');

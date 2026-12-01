@@ -1882,6 +1882,30 @@ against your application. The generated predicate checks the records observed by
 Use `dt check --base <ref> --json` to review changes to the label, participants and individual clause readings
 alongside changes in which decisions the rule answers. Added and edited rules appear even when no finding matches.
 
+Enable `"rules": { "dependencies": true }` to generate a standalone `<Context>.dependencies.ts` module
+with one exported array per command. `dt show <command>` displays the same entries. Each entry describes a
+counterpart participant for a `never` refusal or an `allow` guard. Follow `from.via` on the command's own
+participant to get the root ID, then use `key.via` to look up the counterpart by that ID. Both paths use the
+declared reference name or `id` for the root itself. A command that can act in multiple participant roles can
+have multiple entries for the same counterpart. `reads.states` lists state and kind selectors, and `changedBy`
+lists commands that can change what the clause reads. Use the entries to review the split between reading and committing in the
+adapter and identify what to re-read under the lock. For `many`, protect the whole matching set, including new
+matches. For `optional`, protect absence as well as an existing match. The adapter is responsible for enforcement.
+
+- `bothMove` flags a potential coordination conflict. Each side has a command that can make the forbidden
+  condition true. `dt show <command>` names those pairs. Proving non-I-confluence would require two individually
+  valid executions from a common reachable state whose merge violates the rule.
+- `staleRead` means a peer can make the guard true after the read. In a step `never`, only the named side performs
+  the step that can violate the rule.
+- `none` means there is no modeled move toward the guard on the peer side. Changes that move away from it can
+  still appear in `changedBy`.
+
+For a pair in one context, consider whether the aggregate boundary should move. Across contexts, if a late
+correction is acceptable, state `allow` + `settled`. Use `dt check --base <ref>` for a summary of dependency changes
+and `dt show <command> --base <ref>` for the entries before and after. Try
+`dt -r examples/shop show Order.cancel` to see the payment coordination pair. The command's JSON includes the plain
+`dependencies` array, with `dependencyNotes` in the same order for pairs and hints. See `schema/show-command.schema.json`.
+
 <!-- topic: decisions -->
 ### Open decisions
 
@@ -2035,7 +2059,8 @@ assumptions for the topic. `prunedPaths` records each excluded direct path. `unm
 a matching finding. With `--base`, `findingGroups` contains affected items with their evidence IDs, and
 `review.topics` links item evidence to `review.evaluations`. Route changes link finding and path IDs to the
 before and after entries in `review.routes`, whose edge IDs resolve in `review.edges`. Rule IDs resolve in
-`review.rules` or `review.ruleChanges`. The report also includes `affectedItemIds`, `removedItems`,
+`review.rules` or `review.ruleChanges`. Dependency changes appear last in `review.changes`,
+with the command ID and before or after entries as applicable. The report also includes `affectedItemIds`, `removedItems`,
 `bindingChanges`, `persistent`, `gone`, and `topicChanges`. `dt ask --json` gives each requester question
 as an object with its rendered `text` and covered `itemIds`. The topic's `followUps` supplies the shared context.
 `developer` includes open direct alternatives, unresolved traces, reaction assumptions, missing facts and the
@@ -5041,6 +5066,10 @@ without your seeing it.
   // collab, agent and classifier: see dt guide session-config
 }
 ```
+
+**Dependency descriptors.** `rules.dependencies` defaults to `false`. When set to `true`, it enables
+command dependency generation, display and baseline review independently of rule levels. Each side of
+a baseline comparison uses its own setting.
 
 **Rule levels.** `rules.contexts` overrides `rules.default` by context name. The default is `questions`.
 
