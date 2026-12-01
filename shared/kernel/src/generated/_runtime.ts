@@ -365,6 +365,15 @@ export type CommandUnavailable<A extends string = string, C extends string = str
     readonly expected: readonly E[];
 } & ([K] extends [never] ? {} : { readonly kind: K });
 
+/** A refusal by a cross-aggregate rule for one root binding. */
+export interface RuleRefused<Rule extends string = string, Command extends string = string> {
+    readonly type: 'RuleRefused';
+    readonly rule: Rule;
+    readonly clause: 'never';
+    readonly command: Command;
+    readonly root: string;
+}
+
 /**
  * The error of a command called through its any-state entry on an aggregate of a kind that does not have the command
  * (ADR 0037): `kind` is the aggregate's kind, `expected` the kinds that have the command. Unlike

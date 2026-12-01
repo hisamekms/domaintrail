@@ -33,6 +33,7 @@ import {
     outcomeFields,
     outcomesOfCommand,
     ownFields,
+    policiesRunning,
     ruleClauseId,
     validStatesFor,
 } from '@domaintrail/modeling';
@@ -58,6 +59,7 @@ import { generateTests, type TestsOptions } from './tests.js';
 import {
     AGGREGATE_TYPE,
     COMMAND_ERRORS_NAME,
+    COMMAND_RULE_REFUSALS_NAME,
     DOMAIN_EVENT_TYPE,
     EVENT_TAG,
     KIND_TAG,
@@ -66,6 +68,8 @@ import {
     PERSISTENT_EVENT_TYPE,
     NO_CHANGES_TYPE,
     NO_EVENTS_TYPE,
+    REACTION_COMMANDS_NAME,
+    RULE_REFUSED_NAME,
     STATE_TAG,
     VERIFIED_PREFIX,
     aggregateEventTypeName,
@@ -100,6 +104,7 @@ import {
     paramsTypeName,
     policyHandlersName,
     policyTypeName,
+    ruleRefusalTypeName,
     shapeName,
     stateTypeName,
     unavailableTypeName,
@@ -506,6 +511,15 @@ export type CommandUnavailable<A extends string = string, C extends string = str
     readonly state: S;
     readonly expected: readonly E[];
 } & ([K] extends [never] ? {} : { readonly kind: K });
+
+/** A refusal by a cross-aggregate rule for one root binding. */
+export interface RuleRefused<Rule extends string = string, Command extends string = string> {
+    readonly type: 'RuleRefused';
+    readonly rule: Rule;
+    readonly clause: 'never';
+    readonly command: Command;
+    readonly root: string;
+}
 
 /**
  * The error of a command called through its any-state entry on an aggregate of a kind that does not have the command
@@ -1041,6 +1055,12 @@ class ContextEmitter {
         return [...(this.rules.commands.get(command.id) ?? [])].map(([{ id }, clause]) => `Rule ${id} (stated, not tested): ${clause.reading}.`);
     }
 
+    private reactionLines(agg: AggregateModel, command: CommandModel): string[] {
+        if (!command.reaction) return [];
+        const policies = policiesRunning(this.model, agg.id, command.name).map(({ id }) => id);
+        return policies.length ? [`Reaction-only: delivered by policies ${policies.join(', ')}. Do not call from an entry point.`] : [];
+    }
+
     /** Lines of generated checks, after a blank line (nothing when there are none). */
     private push(lines: string[]): void {
         if (!lines.length) return;
@@ -1120,7 +1140,7 @@ class ContextEmitter {
         this.unions();
         this.policyHandlers();
         this.correlations();
-        this.commandErrors();
+        this.commandCatalogs();
         // names in doc comments (labels, descriptions) are not uses
         const code = this.out
             .flatMap((chunk) => chunk.split('\n'))
@@ -1147,6 +1167,7 @@ class ContextEmitter {
             'TransitionViolation',
             'EventContract',
             'Result',
+            'RuleRefused',
             'Shape',
             'SuccessOf',
             'Timestamp',
@@ -1191,19 +1212,44 @@ class ContextEmitter {
         return { ...emittedModule(this.ctx, 'domain', [HEADER, ...imports, ''], body), ruleData: this.ruleData };
     }
 
-    /** Declared decision errors, keyed by aggregate and command, including commands that cannot return an error. */
-    private commandErrors(): void {
+    /** Context catalogs keyed by the local aggregate and command names. */
+    private commandCatalogs(): void {
         const commands = elementsIn(this.model, this.ctx)
             .filter((el): el is AggregateModel => el.kind === 'aggregate')
-            .flatMap((agg) => agg.commands.map((command) => ({ agg, command })));
+            .flatMap((agg) => agg.commands.map((command) => ({ command, key: `${agg.name}.${command.name}` })));
         if (!commands.length) return;
         this.line('/** Error `type` values each command decision can return, as declared by the model. */');
         this.line(`export const ${COMMAND_ERRORS_NAME} = {`);
-        for (const { agg, command } of commands) {
+        for (const { key, command } of commands) {
             const errors = command.errors.map(quote).join(', ');
-            this.line(`    ${quote(`${agg.name}.${command.name}`)}: [${errors}],`);
+            this.line(`    ${quote(key)}: [${errors}],`);
         }
         this.line('} as const;');
+        this.out.push('');
+        this.jsdoc(['Rules whose never clause each command can violate.']);
+        this.line(`export const ${COMMAND_RULE_REFUSALS_NAME} = {`);
+        for (const { key, command } of commands) {
+            const reasons = this.rules.refusals.get(command.id) ?? [];
+            this.line(`    ${quote(key)}: [${reasons.map(quote).join(', ')}],`);
+        }
+        this.line('} as const;');
+        this.out.push('');
+        this.jsdoc([
+            'Builds the RuleRefused for a never clause of `rule` that refuses `command`; `root` is the root key of the binding; `command` is the local Aggregate.command key and is returned qualified by context.',
+        ]);
+        this.line(`export function ${RULE_REFUSED_NAME}<P extends {`);
+        this.line(
+            `    [K in keyof typeof ${COMMAND_RULE_REFUSALS_NAME}]: [command: K, rule: (typeof ${COMMAND_RULE_REFUSALS_NAME})[K][number], root: string];`,
+        );
+        this.line(`}[keyof typeof ${COMMAND_RULE_REFUSALS_NAME}]>(`);
+        this.line('    ...[command, rule, root]: P');
+        this.line(`): RuleRefused<P[1], \`${this.ctx}.\${P[0]}\`> {`);
+        this.line(`    return { type: 'RuleRefused', rule, clause: 'never', command: \`${this.ctx}.\${command}\`, root };`);
+        this.line('}');
+        this.out.push('');
+        this.jsdoc(['Commands marked as reaction-only in this context.']);
+        const reactions = commands.filter(({ command }) => command.reaction).map(({ key }) => quote(key));
+        this.line(`export const ${REACTION_COMMANDS_NAME} = [${reactions.join(', ')}] as const;`);
         this.out.push('');
     }
 
@@ -1488,6 +1534,13 @@ class ContextEmitter {
                 this.push(this.checks.ensures(agg, c));
                 this.boundDecision(agg, c);
                 this.out.push('');
+                if (this.rules.refusals.get(c.id)?.length) {
+                    this.jsdoc([`Rule refusal reasons for ${agg.name}.${c.name}.`, seeLine(c.location)]);
+                    const key = quote(`${agg.name}.${c.name}`);
+                    const refusal = `RuleRefused<(typeof ${COMMAND_RULE_REFUSALS_NAME})[${key}][number], ${quote(`${agg.id}.${c.name}`)}>`;
+                    this.line(`export type ${ruleRefusalTypeName(agg, c)} = ${refusal};`);
+                    this.out.push('');
+                }
             });
         if (commands.length > 0) {
             this.out.push('');
@@ -2165,6 +2218,7 @@ class ContextEmitter {
                 ? `Decision of ${agg.name}.${c.name}, one function per kind; each named outcome gives only its set fields and events.`
                 : `Decision of ${agg.name}.${c.name}; each named outcome gives only its set fields and events.`,
             `Use the generated decide${commandStem(agg, c)} constructor to supply targets, availability, and generated contract checks.`,
+            ...this.reactionLines(agg, c),
             ...ensuresLines(all),
             ...this.ruleLines(c),
             seeLine(c.location),
@@ -2384,6 +2438,7 @@ class ContextEmitter {
         this.jsdoc([
             `${agg.name}.${c.name}, decided ${keyed ? 'per source state' : 'by one function'}.`,
             `Each outcome gives the fields of \`set\`; the generated bound constructor supplies the aggregate shape, targets, availability, and contract checks.`,
+            ...this.reactionLines(agg, c),
             ...requires,
             ...changes,
             ...ensures,
@@ -2671,6 +2726,7 @@ class ContextEmitter {
         this.jsdoc([
             `Build the ${agg.name}.${c.name} command with its generated checks bound.`,
             'Checks requirements before the handler, then checks the choice and postconditions after it succeeds.',
+            ...this.reactionLines(agg, c),
             seeLine(c.location),
         ]);
         const extrasType = extrasMembers.length ? `{ ${extrasMembers.join('; ')} }` : '';

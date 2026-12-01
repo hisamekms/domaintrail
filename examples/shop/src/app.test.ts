@@ -1,7 +1,7 @@
 // Tests of the application layer: what the contract tests cannot see, because it happens around the commands —
 // saving with versions, recording and publishing events, the policies, and the checks before a command runs.
 import { describe, expect, test } from 'bun:test';
-import { timestampOf } from '../generated/domain/index.js';
+import { Billing, Sales, timestampOf } from '../generated/domain/index.js';
 import { fixedProviders } from './app/providers.js';
 import { createShop } from './app/shop.js';
 import { verifications } from './app/verifications.js';
@@ -108,6 +108,15 @@ describe('verified types', () => {
 });
 
 describe('policies', () => {
+    test('the cancellation and payment rule catalog identifies the commands that can refuse', () => {
+        expect(Sales.commandRuleRefusals['Order.cancel']).toEqual(['Billing.CancelOrPay']);
+        expect(Billing.commandRuleRefusals).toEqual({
+            'Invoice.issue': [],
+            'Invoice.void': [],
+            'Invoice.pay': ['Billing.CancelOrPay'],
+        });
+    });
+
     test('a confirmed order is invoiced for its total, caused by OrderConfirmed', async () => {
         const { shop, order } = await confirmedOrder();
         const invoice = await shop.invoices.find((i) => i.order === order.id);
@@ -140,6 +149,16 @@ describe('policies', () => {
         if (!invoice) throw new Error('Expected an open invoice');
         const results = await Promise.all([shop.app.cancelOrder(order.id, 'Requested'), shop.app.payInvoice(invoice.aggregate.id)]);
         expect(results.filter(({ ok }) => ok)).toHaveLength(1);
+        expect(results.find(({ ok }) => !ok)).toEqual({
+            ok: false,
+            error: {
+                type: 'RuleRefused',
+                rule: 'Billing.CancelOrPay',
+                clause: 'never',
+                command: results[0].ok ? 'Billing.Invoice.pay' : 'Sales.Order.cancel',
+                root: order.id,
+            },
+        });
         const storedOrder = await shop.orders.load(order.id);
         const storedInvoice = await shop.invoices.load(invoice.aggregate.id);
         expect([storedOrder?.aggregate.state, storedInvoice?.aggregate.state]).toEqual(results[0].ok ? ['Cancelled', 'Voided'] : ['Confirmed', 'Paid']);

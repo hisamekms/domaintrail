@@ -26,6 +26,9 @@ export const generatedClause = (rule: Rule): GeneratedClause | undefined =>
     rule.rule.clauses.find((clause): clause is GeneratedClause => clause.form !== 'allow');
 type Atom = Extract<ExprModel, { k: 'ruleState' | 'ruleChange' }>;
 type Items = NonNullable<ReturnType<ReturnType<typeof ruleObservations>['get']>>;
+type TagTest = { selectors: readonly string[]; positive?: boolean };
+
+const matchesTest = ({ selectors, positive }: TagTest, tag: string) => positive === undefined || selectors.includes(tag) === positive;
 
 const adapter = {
     observations: {
@@ -48,18 +51,27 @@ const adapter = {
 
 const isStep = (expr: ExprModel): expr is Atom => expr.k === 'ruleChange' || (expr.k === 'ruleState' && expr.enters);
 
-export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: SourceModel) {
-    const rules = model.elements.flatMap((element) => {
+function generatedRules(model: DomainModel) {
+    return model.elements.flatMap((element) => {
         if (element.kind !== 'rule') return [];
         const clause = generatedClause(element);
         return clause ? [{ rule: element, clause }] : [];
     });
-    if (!rules.length) return { items: new Map<string, Items>(), commands: new Map<string, Map<Rule, GeneratedClause>>() };
-    if (!source) throw new Error('generateTypeScript needs the Source Model (options.source) to describe rules');
-    const items = ruleObservations(model, source);
+}
+
+export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: SourceModel) {
+    const rules = generatedRules(model);
+    if (rules.length && !source) throw new Error('generateTypeScript needs the Source Model (options.source) to describe rules');
+    const items = rules.length && source ? ruleObservations(model, source) : new Map<string, Items>();
+    return { items, ...ruleCommandCatalogs(model, ir, rules, items) };
+}
+
+export function ruleCommandCatalogs(model: DomainModel, ir: SemanticIR, rules = generatedRules(model), items?: ReadonlyMap<string, Items>) {
+    const commands = new Map<string, Map<Rule, GeneratedClause>>();
+    const refusals = new Map<string, string[]>();
+    if (!rules.length) return { commands, refusals };
     const expressions = exprModelIndex(ir, model);
     const functions = new Map<string, FunctionModel>(model.contexts.flatMap(({ name, functions }) => functions.map((fn) => [`${name}.${fn.name}`, fn])));
-    const commands = new Map<string, Map<Rule, GeneratedClause>>();
     for (const { rule, clause } of rules) {
         const step = conjuncts(clause.body).find(isStep);
         const ids = new Set<string>();
@@ -67,19 +79,30 @@ export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: Sour
             const aggregate = elementOf(model, participant.aggregate);
             if (aggregate?.kind !== 'aggregate') continue;
             const stateFields = new Map(aggregate.states.map(({ name, fields }) => [name, new Set(fields.map(({ name }) => name))]));
+            const kindNames = new Set(aggregate.kinds.map(({ name }) => name));
             const states = new Set<string>();
-            const fields = new Set(participant.reference ? [participant.reference] : []);
+            const stateTests: TagTest[] = [];
+            const kindTests: TagTest[] = [];
+            const fields = new Set<string>();
             const visited = new Set<string>();
-            function collect(expr: ExprModel, alias: string, kind: 'frame' | 'parameter') {
+            let readsPresence = false;
+            function collect(expr: ExprModel, alias: string, kind: 'frame' | 'parameter', positive?: boolean) {
                 const readsParticipant = (candidate: ExprModel) => {
                     const symbol = expressions.get(candidate)?.symbol;
                     return symbol?.kind === kind && symbol.name === alias;
                 };
-                if (expr.k === 'ruleState' && !expr.byKind && expr.participant === participant.name) expr.selectors.forEach((state) => states.add(state));
+                if (expr.k === 'ruleState' && expr.participant === participant.name) {
+                    if (!expr.byKind) expr.selectors.forEach((state) => states.add(state));
+                    (expr.byKind ? kindTests : stateTests).push({ selectors: expr.selectors, positive });
+                }
                 if (expr.k === 'member' && readsParticipant(expr.receiver)) fields.add(expr.member);
+                if (expr.k === 'exists' && readsParticipant(expr.operand)) readsPresence = true;
                 if (expr.k === 'match' && readsParticipant(expr.subject)) {
                     for (const { variant, bindings } of expr.cases) {
-                        if (stateFields.has(variant)) states.add(variant);
+                        if (stateFields.has(variant)) {
+                            states.add(variant);
+                            stateTests.push({ selectors: [variant] });
+                        } else if (kindNames.has(variant)) kindTests.push({ selectors: [variant] });
                         bindings.forEach((field) => fields.add(field));
                     }
                 }
@@ -96,33 +119,58 @@ export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: Sour
                         });
                     }
                 }
-                exprChildren(expr).forEach((child) => collect(child, alias, kind));
+                const opposite = positive === undefined ? undefined : !positive;
+                if (expr.k === 'not') {
+                    collect(expr.operand, alias, kind, opposite);
+                } else if (expr.k === 'binary' && (expr.op === 'and' || expr.op === 'or' || expr.op === 'implies')) {
+                    collect(expr.left, alias, kind, expr.op === 'implies' ? opposite : positive);
+                    collect(expr.right, alias, kind, positive);
+                } else {
+                    exprChildren(expr).forEach((child) => collect(child, alias, kind));
+                }
             }
-            collect(clause.body, participant.name, 'frame');
+            collect(clause.body, participant.name, 'frame', true);
             for (const command of aggregate.commands) {
-                const outcomes = [
-                    ...outcomesOfCommand({ ...command, outcomes: [] }),
-                    ...commandKinds(aggregate, command).flatMap((kind) => applicableOutcomes(aggregate, command, kind)),
-                ];
-                if (
-                    command.factory ||
-                    step?.participant === participant.name ||
-                    outcomes.some(
-                        ({ from, to, changes }) =>
-                            changes.some((field) => fields.has(field)) ||
-                            from.some(
-                                (state) =>
-                                    state !== to &&
-                                    (states.has(state) ||
-                                        states.has(to) ||
-                                        [...fields].some((field) => !!stateFields.get(state)?.has(field) !== !!stateFields.get(to)?.has(field))),
-                            ),
-                    )
-                )
-                    ids.add(command.id);
+                const commandKindNames = commandKinds(aggregate, command);
+                const outcomes = command.legacy ? outcomesOfCommand(command) : commandKindNames.flatMap((kind) => applicableOutcomes(aggregate, command, kind));
+                const changesField = ({ from, to, changes }: (typeof outcomes)[number], field: string) =>
+                    changes.includes(field) || from.some((state) => !!stateFields.get(state)?.has(field) !== !!stateFields.get(to)?.has(field));
+                const movesTestedState = outcomes.some(({ from, to }) => from.some((state) => state !== to && (states.has(state) || states.has(to))));
+                const writesTestedField = outcomes.some((outcome) => [...fields].some((field) => changesField(outcome, field)));
+                const reference = participant.reference;
+                const changesBinding = reference !== undefined && outcomes.some((outcome) => changesField(outcome, reference));
+                if (command.factory || step?.participant === participant.name || writesTestedField || changesBinding || movesTestedState) ids.add(command.id);
+                if (clause.form !== 'never') continue;
+                // A positive state test contributes to the forbidden body on entry, a negated test on exit.
+                // When the expression can use the test in either direction, keep both transitions.
+                const movesTowardViolation = outcomes.some(({ from, to }) =>
+                    stateTests.some(
+                        (test) =>
+                            matchesTest(test, to) &&
+                            (command.factory
+                                ? test.positive !== undefined || test.selectors.includes(to)
+                                : from.some((state) => test.selectors.includes(state) !== test.selectors.includes(to))),
+                    ),
+                );
+                // At a step rule's decision point, only the mover can perform the step.
+                const canViolate = step
+                    ? step.participant === participant.name &&
+                      outcomes.some((outcome) =>
+                          step.k === 'ruleChange'
+                              ? !command.factory && changesField(outcome, step.field)
+                              : step.selectors.includes(outcome.to) && (command.factory || outcome.from.some((state) => !step.selectors.includes(state))),
+                      )
+                    : writesTestedField ||
+                      movesTowardViolation ||
+                      (command.factory ? readsPresence || commandKindNames.some((kind) => kindTests.some((test) => matchesTest(test, kind))) : changesBinding);
+                if (canViolate) {
+                    const reasons = refusals.get(command.id) ?? [];
+                    if (!reasons.includes(rule.id)) reasons.push(rule.id);
+                    refusals.set(command.id, reasons);
+                }
             }
         }
-        for (const item of items.get(ruleClauseId(rule.id, clause.form)) ?? []) {
+        for (const item of items?.get(ruleClauseId(rule.id, clause.form)) ?? []) {
             [item.first.command, item.second.command, item.targetCommand, ...item.pathCommands].forEach((id) => ids.add(id));
         }
         for (const id of ids) {
@@ -131,7 +179,7 @@ export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: Sour
             commands.set(id, concerned);
         }
     }
-    return { items, commands };
+    return { commands, refusals };
 }
 
 export function usesRuleTags(expr: ExprModel): boolean {

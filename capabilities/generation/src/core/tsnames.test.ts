@@ -22,6 +22,29 @@ describe('generated TypeScript names (M011)', () => {
             "Generated TypeScript name 'commandErrors' for the command error catalog collides with value object 'commandErrors'.",
         ]);
     });
+    test('collisions with the rule refusal and reaction exports', async () => {
+        const names = ['RuleRefused', 'commandRuleRefusals', 'ruleRefused', 'reactionCommands'];
+        const a = await checkSales(`${ORDER} value FinishOrderRuleRefusal ${names.map((name) => `value ${name}`).join(' ')}`);
+        expect(only(a, 'M011').map((d) => /Generated TypeScript name '([^']+)'/.exec(d.message)?.[1])).toEqual(expect.arrayContaining(names));
+        expect(only(a, 'M011')).toHaveLength(names.length);
+    });
+    test('a refusal alias collides when the command can violate a rule', async () => {
+        const a = await checkSales(`${ORDER}
+            id ReceiptId: UUID
+            aggregate Receipt { id: ReceiptId references order: OrderId -> Order unique }
+            rule NoFinishWithReceipt "A finished order has no receipt" {
+                for o: Order, r: Receipt? by order
+                never (o is Done && r != null)
+            }
+            value FinishOrderRuleRefusal
+        `);
+        expect(a.diagnostics).toEqual([
+            expect.objectContaining({
+                code: 'M011',
+                message: expect.stringContaining("Generated TypeScript name 'FinishOrderRuleRefusal'"),
+            }),
+        ]);
+    });
     test('collision with the check of the postconditions of a command', async () => {
         const a = await checkSales(`${ORDER} value checkFinishOrderEnsures`);
         expect(only(a, 'M011').map((d) => d.message)).toEqual([

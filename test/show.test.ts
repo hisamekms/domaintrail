@@ -408,10 +408,11 @@ describe('dt show generated TypeScript', () => {
 
     test('a context groups its own exports by module and counts the other exports', async () => {
         const text = tsText((await shop('Billing')).out);
-        expect(text).toMatch(/domain .+\/Billing\.ts \(48 other exports\)\n    type PersistentEvent :\d+/);
+        expect(text).toMatch(/domain .+\/Billing\.ts \(49 other exports\)\n    type PersistentEvent :\d+/);
         expect(text).toMatch(
             /    type DomainEvent :\d+\n    type Aggregate :\d+\n    interface BillingPolicyHandlers :\d+\n    interface BillingCorrelations :\d+\n    const commandErrors :\d+/,
         );
+        expect(text).toMatch(/    const commandRuleRefusals :\d+\n    function ruleRefused :\d+\n    const reactionCommands :\d+/);
         expect(text).toMatch(/tests .+\/Billing\.ts \(1 other export\)/);
         expect(text).toMatch(/interface Implementation :\d+/);
         expect(text).toMatch(/function arbitraries :\d+/);
@@ -419,7 +420,7 @@ describe('dt show generated TypeScript', () => {
         expect(text).not.toContain('InvoiceModelSpec');
         const { ts } = await json(EXAMPLES, 'Billing');
         expect(ts.modules).toEqual([
-            { kind: 'domain', path: expect.stringMatching(/domain\/Billing\.ts$/), exportCount: 54, otherExportCount: 48 },
+            { kind: 'domain', path: expect.stringMatching(/domain\/Billing\.ts$/), exportCount: 58, otherExportCount: 49 },
             { kind: 'tests', path: expect.stringMatching(/tests\/Billing\.ts$/), exportCount: 14, otherExportCount: 1 },
         ]);
         expect(ts.exports.map(({ name }: { name: string }) => name)).toEqual([
@@ -429,6 +430,9 @@ describe('dt show generated TypeScript', () => {
             'BillingPolicyHandlers',
             'BillingCorrelations',
             'commandErrors',
+            'commandRuleRefusals',
+            'ruleRefused',
+            'reactionCommands',
             'Arbitraries',
             'DeclaredChecks',
             'Examples',

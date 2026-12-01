@@ -2,8 +2,9 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
-import { questionItemId, stableQuestionId } from '@domaintrail/modeling';
+import { commandId, questionItemId, semanticIROf, stableQuestionId } from '@domaintrail/modeling';
 import { check, generateFromAnalysis, linkNodeModules } from '../test-helpers.js';
+import { ruleCommandCatalogs } from './rules.js';
 
 const fixtures = new URL('../../../../contexts/modeling/src/domain/rules/fixtures/', import.meta.url);
 const fixture = (name: string) => Bun.file(new URL(name, fixtures)).text();
@@ -81,7 +82,7 @@ type Descriptor = { items: Item[]; holds: Predicate } & Row;
 let dir: string;
 let withScenarios: ReturnType<typeof generateFromAnalysis>;
 let generated: ReturnType<typeof generateFromAnalysis>;
-const modules = new Map<string, Record<string, Predicate | Descriptor>>();
+const modules = new Map<string, Record<string, unknown>>();
 const descriptor = (context: string, rule: string) => modules.get(context)![`${rule}RuleDescriptor`] as Descriptor;
 
 beforeAll(async () => {
@@ -92,7 +93,7 @@ beforeAll(async () => {
     dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-rules-'));
     for (const { path: file, content } of generated) await writeFile(path.join(dir, file), content);
     for (const context of ['Ordering', 'Dispatch', 'Stock', 'Billing']) {
-        modules.set(context, (await import(path.join(dir, `${context}.ts`))) as Record<string, Predicate | Descriptor>);
+        modules.set(context, (await import(path.join(dir, `${context}.ts`))) as Record<string, unknown>);
     }
 });
 
@@ -260,11 +261,197 @@ test('an entry guard can use prior data and can be established using the other p
     expect(holds(order(), undefined, invoice('Paid'))).toBe(true);
 });
 
+test('catalogs list the never clauses a command can violate without scenario generation', () => {
+    const catalog = (context: string) => modules.get(context)!.commandRuleRefusals as Record<string, readonly string[]>;
+    const catalogs = (files: typeof generated, context: string) => {
+        const code = files.find(({ path: file }) => file === `${context}.ts`)!.content;
+        return code.slice(code.indexOf('export const commandRuleRefusals'));
+    };
+    for (const context of ['Ordering', 'Dispatch', 'Stock', 'Billing']) expect(catalogs(generated, context)).toBe(catalogs(withScenarios, context));
+    expect(catalog('Ordering')['PurchaseOrder.cancel']).toContain('Dispatch.CancelOrDispatch');
+    expect(catalog('Ordering')['PurchaseOrder.reopen']).not.toContain('Dispatch.CancelOrDispatch');
+    expect(catalog('Ordering')['PurchaseOrder.cancel']).not.toContain('Dispatch.NoLineChangeAfterDispatch');
+    expect(catalog('Ordering')['PurchaseOrder.cancelLine']).toContain('Dispatch.NoLineChangeAfterDispatch');
+    expect(catalog('Ordering')['PurchaseOrder.updateWaiver']).toContain('Ordering.NoWaivedDispatch');
+    expect(catalog('Ordering')['PurchaseOrder.updateWaiver']).not.toContain('Billing.NoPaymentOnWaivedInvoice');
+    expect(catalog('Dispatch')['Shipment.request']).not.toContain('Dispatch.CancelOrDispatch');
+    expect(catalog('Dispatch')['Shipment.dispatch']).toContain('Dispatch.CancelOrDispatch');
+    expect(catalog('Dispatch')['Shipment.dispatch']).not.toContain('Dispatch.CancelledOrderHasNoLiveShipment');
+    expect(catalog('Billing')['Invoice.issuePaid']).toContain('Billing.NoPaymentOnWaivedInvoice');
+    expect(catalog('Billing')['Invoice.issue']).not.toContain('Billing.NoPaymentOnWaivedInvoice');
+    expect(catalog('Billing')['Invoice.refund']).not.toContain('Billing.NoPaymentOnWaivedInvoice');
+    const make = modules.get('Ordering')!.ruleRefused as (command: string, rule: string, root: string) => unknown;
+    expect(make('PurchaseOrder.cancel', 'Dispatch.CancelOrDispatch', 'order-1')).toEqual({
+        type: 'RuleRefused',
+        rule: 'Dispatch.CancelOrDispatch',
+        clause: 'never',
+        command: 'Ordering.PurchaseOrder.cancel',
+        root: 'order-1',
+    });
+});
+
+test('a transition out of a negated state test can violate a never clause', async () => {
+    const never = `context Billing {
+      rule NoRefundOutsideCancellation "Refund only cancelled orders" {
+        for o: Ordering.PurchaseOrder, i: Invoice by order
+        never (!(o is Cancelled) && i is Refunded)
+      }
+    }`;
+    const analysis = await check({ 'core.dt': core, 'never.dt': never });
+    expect(analysis.diagnostics).toEqual([]);
+    const { content } = generateFromAnalysis(analysis).find(({ path: file }) => file === 'Ordering.ts')!;
+    expect(content).toContain("    'PurchaseOrder.reopen': ['Billing.NoRefundOutsideCancellation'],");
+    expect(content).toContain("    'PurchaseOrder.cancel': [],");
+});
+
+test.each([
+    {
+        name: 'a non-step state test under equality',
+        source: core.replace(
+            '    command dispatch()',
+            `    initial Dispatched
+    create command shipDirect(id: ShipmentId, order: Ordering.OrderId) -> Dispatched changes id = id, order = order, lines = []
+    command dispatch()`,
+        ),
+        body: 'never ((s is Dispatched) == o.invoiceWaived)',
+        expected: { request: [], dispatch: ['Dispatch.CatalogRule'], shipDirect: ['Dispatch.CatalogRule'] },
+    },
+    {
+        name: 'a match on a narrowed state',
+        body: 'never (s is Dispatched && match (s) { Dispatched => o.invoiceWaived })',
+        expected: { request: [], dispatch: ['Dispatch.CatalogRule'] },
+    },
+    {
+        name: 'presence of an optional participant',
+        optional: true,
+        body: 'never (o.invoiceWaived && s != null)',
+        expected: { request: ['Dispatch.CatalogRule'], dispatch: [] },
+    },
+    {
+        name: 'a kind test on a factory',
+        source: core
+            .replace(/^    create command request.*\n/m, '')
+            .replace(
+                'command removeLine() Requested -> Requested changes lines',
+                'command removeLine() { outcome removed: Requested -> Requested changes lines }',
+            )
+            .replace('command cancel() Requested | Packing -> Cancelled', 'command cancel() { outcome cancelled: Requested | Packing -> Cancelled }')
+            .replace(
+                '    initial Requested',
+                `    kind Standard {
+      initial Requested
+      create command request(id: ShipmentId, order: Ordering.OrderId) {
+        outcome requested: -> Requested changes id = id, order = order, lines = []
+      }
+    }
+    kind Express {
+      initial Requested
+      create command requestExpress(id: ShipmentId, order: Ordering.OrderId) {
+        outcome requested: -> Requested changes id = id, order = order, lines = []
+      }
+    }`,
+            ),
+        body: 'never (o.invoiceWaived && s is Express)',
+        expected: { request: [], requestExpress: ['Dispatch.CatalogRule'] },
+    },
+    {
+        name: 'a command that re-points the binding',
+        source: core.replace(
+            '    command removeLine()',
+            '    command reassign(newOrder: Ordering.OrderId) Dispatched -> Dispatched changes order = newOrder\n    command removeLine()',
+        ),
+        body: 'never (o is Cancelled && s is Dispatched)',
+        // Modeling rejects mutable bindings before the CLI reaches generation.
+        diagnostic: { code: 'M042', message: expect.stringContaining("'Shipment.reassign' can write the join reference 'order'") },
+        expected: { request: [], dispatch: ['Dispatch.CatalogRule'], reassign: ['Dispatch.CatalogRule'], removeLine: [] },
+    },
+    {
+        name: 'polarity on both sides of a disjunction',
+        body: 'never ((!(s is Requested) || s is Cancelled) && o.invoiceWaived)',
+        expected: { request: [], dispatch: ['Dispatch.CatalogRule'], cancel: ['Dispatch.CatalogRule'], removeLine: [] },
+    },
+    {
+        name: 'an allow and settled pair',
+        body: 'allow s.dispatch while o is Placed\n    settled (!(o is Cancelled) || s is Cancelled)',
+        expected: { request: [], dispatch: [], cancel: [] },
+    },
+])('the refusal catalog reflects $name', async ({ body, diagnostic, expected, optional, source }) => {
+    const rule = `context Dispatch {
+      rule CatalogRule "Shipment rule" {
+        for o: Ordering.PurchaseOrder, s: Shipment${optional ? '?' : ''} by order
+        ${body}
+      }
+    }`;
+    const analysis = await check({ 'core.dt': source ?? core, 'rule.dt': rule });
+    expect(analysis.diagnostics).toEqual(diagnostic ? [expect.objectContaining(diagnostic)] : []);
+    const { refusals } = ruleCommandCatalogs(analysis.model!, semanticIROf(analysis));
+    for (const [command, reasons] of Object.entries(expected)) {
+        expect(refusals.get(commandId('Dispatch.Shipment', command)) ?? []).toEqual(reasons);
+    }
+});
+
+test('reaction exports and JSDoc follow the marker and name the delivering policies', async () => {
+    const marked = core
+        .replace('create command request(', 'reaction create command request(')
+        .replace('command removeLine()', 'reaction command removeLine()')
+        .replace('command cancel() Requested | Packing -> Cancelled', 'reaction command cancel() { outcome cancelled: Requested | Packing -> Cancelled }')
+        .replace(
+            '  policy CancelShipment',
+            `  policy RequestReplacement when Ordering.LineCancelled -> Shipment.request by application
+  policy RequestShipment when Ordering.OrderCancelled -> Shipment.request by application
+  policy CancelShipment`,
+        );
+    const analysis = await check({ 'core.dt': marked });
+    expect(analysis.diagnostics).toEqual([]);
+    const { content, exports } = generateFromAnalysis(analysis).find(({ path: file }) => file === 'Dispatch.ts')!;
+    expect(content).toContain("export const reactionCommands = ['Shipment.request', 'Shipment.removeLine', 'Shipment.cancel'] as const;");
+    for (const [stem, policies] of [
+        ['RequestShipment', 'Dispatch.RequestReplacement, Dispatch.RequestShipment'],
+        ['RemoveLineShipment', 'Dispatch.RemoveShipmentLine'],
+        ['CancelShipment', 'Dispatch.CancelShipment'],
+    ]) {
+        for (const name of [`${stem}Decision`, `decide${stem}`]) {
+            const { line } = exports!.find((entry) => entry.name === name)!;
+            const before = content
+                .split('\n')
+                .slice(0, line - 1)
+                .join('\n');
+            expect(before.slice(before.lastIndexOf('/**'))).toContain(`Reaction-only: delivered by policies ${policies}. Do not call from an entry point.`);
+        }
+    }
+});
+
+test('a reaction with no delivering policies has no reaction JSDoc', async () => {
+    const source = core.replace('command removeLine()', 'reaction command removeLine()').replace(/^  policy RemoveShipmentLine.*\n/m, '');
+    const analysis = await check({ 'core.dt': source });
+    expect(analysis.diagnostics).toEqual([expect.objectContaining({ code: 'M048' })]);
+    const { content } = generateFromAnalysis(analysis).find(({ path: file }) => file === 'Dispatch.ts')!;
+    expect(content).toContain("export const reactionCommands = ['Shipment.removeLine'] as const;");
+    expect(content).not.toContain('Reaction-only:');
+});
+
 test('generated predicates, descriptors, and scenario adapter types check across contexts', async () => {
     const scenarioDir = path.join(dir, 'scenario');
     await mkdir(path.join(scenarioDir, 'tests'), { recursive: true });
     await linkNodeModules(scenarioDir);
     for (const { path: file, content } of withScenarios) await writeFile(path.join(scenarioDir, file), content);
+    await writeFile(
+        path.join(scenarioDir, 'refusals.ts'),
+        `
+        import { Ordering, type RuleRefused } from './index.js';
+        export const refusal: Ordering.CancelPurchaseOrderRuleRefusal =
+            Ordering.ruleRefused('PurchaseOrder.cancel', 'Dispatch.CancelOrDispatch', 'root');
+        export const exact: RuleRefused<'Dispatch.CancelOrDispatch', 'Ordering.PurchaseOrder.cancel'> =
+            Ordering.ruleRefused('PurchaseOrder.cancel', 'Dispatch.CancelOrDispatch', 'root');
+        // @ts-expect-error This rule checks a lines change, which cancel does not perform.
+        Ordering.ruleRefused('PurchaseOrder.cancel', 'Dispatch.NoLineChangeAfterDispatch', 'root');
+        declare const command: 'PurchaseOrder.cancel' | 'PurchaseOrder.cancelLine';
+        // @ts-expect-error A widened command may resolve to cancel, which cannot refuse this rule.
+        Ordering.ruleRefused(command, 'Dispatch.NoLineChangeAfterDispatch', 'root');
+        // @ts-expect-error The constructor requires a command of the current context.
+        Ordering.ruleRefused('Shipment.dispatch', 'Dispatch.CancelOrDispatch', 'root');
+    `,
+    );
     const tsc = path.join(import.meta.dir, '../../../../node_modules/.bin/tsc');
     const result = Bun.spawnSync(
         [
@@ -286,6 +473,7 @@ test('generated predicates, descriptors, and scenario adapter types check across
             'bundler',
             'index.ts',
             'tests/index.ts',
+            'refusals.ts',
         ],
         { cwd: scenarioDir },
     );
