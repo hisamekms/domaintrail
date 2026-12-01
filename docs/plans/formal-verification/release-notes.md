@@ -219,6 +219,13 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   Conditional refusals and acceptances leave the paired outcome available for analysis.
   Generated scenarios retain the existing unconditional expectations until the guard-aware oracle lands.
 
+- `dt check --base`, `dt ask --base`, and `dt show <topic> --base` put refusal and acceptance flips, lost answers,
+  and refusal reason changes first. Obligation changes follow, including changes to the discharging clause or
+  whether the model can close the obligation. The review also tracks reaction markers, truncated traces, new
+  S035 conflicts, and command writes that change the coverage of an untouched rule.
+- Topic detail shows before and after rule clauses with their readings. JSON includes the decision rows used by
+  the text output. With `--base`, only open items in scope can make `dt check` exit 1.
+
 ## Added
 
 - `dt check` counts the reaction commands assumed to be policy-only. JSON and `dt show <topic>` include the

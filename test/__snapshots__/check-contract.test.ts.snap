@@ -792,6 +792,19 @@ exports[`dt check examples/shop: json 1`] = `
                 "basis": "evaluated",
                 "assurance": "stated, not tested"
               }
+            },
+            "row": {
+              "order": {
+                "first": "Billing.Invoice:pay",
+                "second": "Sales.Order:cancel"
+              },
+              "guard": [],
+              "attempt": "Sales.Order:cancel",
+              "decision": "refused",
+              "basis": "evaluated",
+              "requiredEffect": null,
+              "timing": "attempt",
+              "obligations": []
             }
           }
         ]
@@ -823,6 +836,19 @@ exports[`dt check examples/shop: json 1`] = `
                 "basis": "evaluated",
                 "assurance": "stated, not tested"
               }
+            },
+            "row": {
+              "order": {
+                "first": "Billing.Invoice:pay",
+                "second": "Sales.Order:cancel"
+              },
+              "guard": [],
+              "attempt": "Sales.Order:cancel",
+              "decision": "notApplicable",
+              "basis": "evaluated",
+              "requiredEffect": null,
+              "timing": "afterFollowUps",
+              "obligations": []
             }
           }
         ]
@@ -854,6 +880,19 @@ exports[`dt check examples/shop: json 1`] = `
                 "basis": "evaluated",
                 "assurance": "stated, not tested"
               }
+            },
+            "row": {
+              "order": {
+                "first": "Sales.Order:cancel",
+                "second": "Billing.Invoice:pay"
+              },
+              "guard": [],
+              "attempt": "Billing.Invoice:pay",
+              "decision": "refused",
+              "basis": "evaluated",
+              "requiredEffect": null,
+              "timing": "attempt",
+              "obligations": []
             }
           }
         ]
@@ -885,6 +924,19 @@ exports[`dt check examples/shop: json 1`] = `
                 "basis": "evaluated",
                 "assurance": "stated, not tested"
               }
+            },
+            "row": {
+              "order": {
+                "first": "Sales.Order:cancel",
+                "second": "Billing.Invoice:pay"
+              },
+              "guard": [],
+              "attempt": "Billing.Invoice:pay",
+              "decision": "notApplicable",
+              "basis": "evaluated",
+              "requiredEffect": null,
+              "timing": "afterFollowUps",
+              "obligations": []
             }
           }
         ]
@@ -1020,11 +1072,11 @@ exports[`dt check X4q trial: show a topic 1`] = `
     "out:   findings:",
     "out:     - “取り消した注文の請求書を無効にする” [Billing.VoidInvoiceOnOrderCancelled]  billing.dt:181  after pay",
     "out:       “支払を記録する” [Billing.Invoice.pay] moves “請求書” from “発行済み” to “支払済み” [Issued -> Paid] before “注文取消” [Ordering.OrderCancelled] is emitted, or between the event and the delivery of “請求書を無効にする” [Billing.Invoice.void], which can then no longer run on that instance. Emitters: “注文を取り消す” [Ordering.PurchaseOrder.cancel].",
-    "out:   Billing.Invoice.pay → Ordering.PurchaseOrder.cancel · admission · open",
-    "out:   Billing.Invoice.pay → Ordering.PurchaseOrder.cancel · outcome · open",
+    "out:   Billing.Invoice.pay → Ordering.PurchaseOrder.cancel · admission · open · at the attempt",
+    "out:   Billing.Invoice.pay → Ordering.PurchaseOrder.cancel · outcome · open · after follow-ups",
     "out:     repeatedEffect · reported · When Billing.SettleCreditOnPayment and Billing.RestoreCreditOnOrderCancelled both run restore, what must the combined effect be?",
-    "out:   Ordering.PurchaseOrder.cancel → Billing.Invoice.pay · admission · open",
-    "out:   Ordering.PurchaseOrder.cancel → Billing.Invoice.pay · outcome · open",
+    "out:   Ordering.PurchaseOrder.cancel → Billing.Invoice.pay · admission · open · at the attempt",
+    "out:   Ordering.PurchaseOrder.cancel → Billing.Invoice.pay · outcome · open · after follow-ups",
     "out:     repeatedEffect · reported · When Billing.RestoreCreditOnOrderCancelled and Billing.SettleCreditOnPayment both run restore, what must the combined effect be?",
     "out: 4 open, 0 answered.",
   ],
@@ -1053,6 +1105,7 @@ exports[`dt check X4q trial: check against a base with decisions off 1`] = `
     "out:   reported  Dispatch.Shipment.dispatch~Stock.Allocation.refuse  8 lines",
     "out:   reported  Ordering.PurchaseOrder.cancel~Ordering.PurchaseOrder.cancelLine  7 lines",
     "out: changed:",
+    "out:   6 topics with obligations added  Billing.Invoice.pay~Ordering.PurchaseOrder.cancel, Billing.Invoice.pay~Ordering.PurchaseOrder.cancelLine, Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel, Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine, Dispatch.Shipment.dispatch~Stock.Allocation.refuse +1 more",
     "out:   7 topics  Billing.CreditLine.refuse~Dispatch.Shipment.dispatch, Billing.Invoice.pay~Ordering.PurchaseOrder.cancel, Billing.Invoice.pay~Ordering.PurchaseOrder.cancelLine, Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel, Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine +2 more",
     "out:   4 rules  Dispatch.CancelledOrderCannotBeDispatched, Dispatch.DispatchShipsRemainingLines, Dispatch.DispatchedOrderLinesCannotChange, Stock.DispatchConsumesRemainingLines",
     "out: next: \`dt ask --base HEAD\` for the open decisions. Quote the reported lines in your final report (\`dt show <topic>\`).",

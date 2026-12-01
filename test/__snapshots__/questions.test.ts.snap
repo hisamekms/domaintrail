@@ -13,10 +13,10 @@ exports[`shop report and ask sheet group opposite findings: shop report 1`] = `
       “Dispatch shipment” [Dispatch.Shipment.dispatch] moves “Shipment” from “Requested” to “Dispatched” [Requested -> Dispatched] before “Order cancelled” [Ordering.OrderCancelled] is emitted, or between the event and the delivery of “Cancel shipment” [Dispatch.Shipment.cancel], which can then no longer run on that instance. Emitters: “Cancel order” [Ordering.Order.cancel].
     - “Mark the dispatched order shipped” [Ordering.ShipOrder]  ordering.dt:14  after cancel
       “Cancel order” [Ordering.Order.cancel] moves “Order” from “Placed” to “Cancelled” [Placed -> Cancelled] before “Shipment dispatched” [Dispatch.ShipmentDispatched] is emitted, or between the event and the delivery of “Mark order shipped” [Ordering.Order.ship], which can then no longer run on that instance. Emitters: “Dispatch shipment” [Dispatch.Shipment.dispatch].
-  Dispatch.Shipment.dispatch → Ordering.Order.cancel · admission · open
-  Dispatch.Shipment.dispatch → Ordering.Order.cancel · outcome · open
-  Ordering.Order.cancel → Dispatch.Shipment.dispatch · admission · open
-  Ordering.Order.cancel → Dispatch.Shipment.dispatch · outcome · open
+  Dispatch.Shipment.dispatch → Ordering.Order.cancel · admission · open · at the attempt
+  Dispatch.Shipment.dispatch → Ordering.Order.cancel · outcome · open · after follow-ups
+  Ordering.Order.cancel → Dispatch.Shipment.dispatch · admission · open · at the attempt
+  Ordering.Order.cancel → Dispatch.Shipment.dispatch · outcome · open · after follow-ups
 4 open, 0 answered."
 `;
 
@@ -72,4 +72,16 @@ exports[`shop report and ask sheet group opposite findings: Japanese ask sheet w
 - 「Dispatch.Shipment.dispatch~Dispatch.Shipment.dispatch」 · 直接実行の順序 「Ordering.Order.recordDispatch」 → 「Dispatch.Shipment.dispatch」、「Dispatch.Shipment.dispatch」 → 「Ordering.Order.recordDispatch」、「Ordering.Order.ship」 → 「Dispatch.Shipment.dispatch」、「Dispatch.Shipment.dispatch」 → 「Ordering.Order.ship」。ポリシーだけが実行するなら「reaction command」を宣言してください。
 - 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。
 - 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。"
+`;
+
+exports[`base review puts refusal-to-acceptance flips before obligation and declaration changes: refusal changes to acceptance 1`] = `
+"changed:
+  2 decision flips
+    Sales.Invoice.pay~Sales.Order.waiveInvoice · refused → accepted  waiveInvoice → pay (admission)
+    Sales.Invoice.pay~Sales.Order.waiveInvoice · notApplicable → open  waiveInvoice → pay (outcome)
+  1 refusal reason removed  Sales.NoPaymentOnWaivedInvoice
+  1 refusal catalog change  Sales.Invoice.pay
+  1 topic  Sales.Invoice.pay~Sales.Order.waiveInvoice
+  1 rule  Sales.NoPaymentOnWaivedInvoice
+"
 `;

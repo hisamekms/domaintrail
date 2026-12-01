@@ -81,7 +81,7 @@ export async function questionBaseline(
     return { ...analysis, model: analysis.model, rules, stormings };
 }
 
-type QuestionModel = Pick<DomainAnalysis, 'documents' | 'resolveFile' | 'sourceModel'> & { model: DomainModel };
+type QuestionModel = Pick<DomainAnalysis, 'documents' | 'resolveFile' | 'sourceModel' | 'expressionFacts'> & { model: DomainModel };
 
 function declarationTexts({ documents, resolveFile, sourceModel }: QuestionModel): Map<string, string> {
     const texts = new Map<string, string>();

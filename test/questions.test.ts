@@ -1174,7 +1174,19 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
         for (const item of report.findingGroups) {
             ids.add(item.id);
             keys.add(JSON.stringify([item.topic, item.first, item.second, item.question]));
-            for (const { findingId, pathId } of item.evidence) expect(evidence.has(`${findingId}/${pathId}`)).toBe(true);
+            for (const { findingId, pathId, result, row } of item.evidence) {
+                expect(evidence.has(`${findingId}/${pathId}`)).toBe(true);
+                if (!result) {
+                    expect(row).toBeUndefined();
+                    continue;
+                }
+                expect(row).toMatchObject({
+                    order: { first: item.first, second: item.second },
+                    attempt: item.second,
+                    timing: item.question === 'admission' ? 'attempt' : 'afterFollowUps',
+                    decision: result.answer?.decision ?? 'open',
+                });
+            }
         }
         expect(ids.size).toBe(report.totals.items);
         expect(keys.size).toBe(report.totals.items);
@@ -1233,18 +1245,38 @@ test('X4 event role removals keep the base review compact and the requester shee
             const changed = model.replace(new RegExp(`(event ${event} \\{[^}]*?)references (order(?:Id)?: [\\w.]+) -> [\\w.]+ from emitter`), '$1$2');
             expect(changed).not.toBe(model);
             await writeFile(file, changed);
-            const [text, ask, json, japanese] = await Promise.all([run(...args), runAsk(args), runDecisions(...args), runAsk(args, '--lang', 'ja')]);
+            const jaArgs = [...args, '--lang', 'ja'];
+            const [text, ask, json, japanese, japaneseCheck, japaneseShow] = await Promise.all([
+                run(...args),
+                runAsk(args),
+                runDecisions(...args),
+                runAsk(jaArgs),
+                run(...jaArgs),
+                showTopics(jaArgs),
+            ]);
             expect(text.err).toEqual([]);
-            expect(text.out.length).toBeLessThanOrEqual(14);
+            const flipLines = text.out.filter((line) => /^ {4}(?! )/.test(line));
+            expect(text.out.length - flipLines.length).toBeLessThanOrEqual(14);
+            expect(flipLines.filter((line) => line.includes(' · ')).length).toBeLessThanOrEqual(5);
             expect(text.out.join('\n')).not.toMatch(/Route equality|Reachable states/);
             expect(ask.out.join('\n').length).toBeLessThanOrEqual(4_000);
             expect(ask.out.filter((line) => /^\s+- /.test(line)).length).toBeLessThanOrEqual(2 * ask.out.filter((line) => /^\d+\. /.test(line)).length);
+            // Changed reports include the decision rows and their review entries for the orders affected by the binding edit.
             expect(Buffer.byteLength(json.out[0]!)).toBeLessThanOrEqual(Buffer.byteLength(unchangedJson.out[0]!) * 2.1);
             expect(ask.out.join('\n')).not.toMatch(/[0-9a-f]{16}|Route equality|Reachable states|\w+\.\w+:/);
-            expect(japanese.out.join('\n').replace(/「[^」]*」/g, '')).not.toMatch(/[A-Za-z]/);
+            for (const lines of [japanese.out, japaneseCheck.out.slice(1), japaneseShow.out]) {
+                expect(lines.join('\n').replace(/「[^」]*」|`[^`]*`/g, '')).not.toMatch(/[A-Za-z]/);
+            }
             const report: ClosureReport = JSON.parse(json.out[0]!);
             const open = new Set(report.findingGroups.filter(({ status }) => status === 'open').map(({ id }) => id));
             expect(report.persistent?.some(({ id }) => open.has(id))).toBe(false);
+            const evaluations = report.review!.evaluations;
+            expect(evaluations.every(({ result, review }) => result || review)).toBe(true);
+            expect(
+                report.review!.topics.some(({ orders }) =>
+                    orders.some(({ items }) => items.some(({ after }) => after?.evidence.some(({ evaluationId }) => !evaluationId))),
+                ),
+            ).toBe(true);
         }
     } finally {
         await rm(root, { recursive: true, force: true });
@@ -1639,17 +1671,32 @@ function evaluationOf(review: BaseReview, result: BaseReview['topics'][number]['
     return review.evaluations.find((entry) => entry.id === id);
 }
 
-async function reviewModel(before: string, after: string, verify: (report: ClosureReport, review: BaseReview, text: string[]) => void) {
+async function reviewModel(
+    before: string,
+    after: string,
+    verify: (report: ClosureReport, review: BaseReview, text: string[], askJapanese: () => Promise<string>) => void | Promise<void>,
+    expectedExit = 0,
+    failOpen = false,
+) {
     const root = await mkdtemp(join(tmpdir(), 'dt-rule-review-'));
     try {
         const file = join(root, 'model.dt');
         await writeFile(file, before);
+        if (failOpen) {
+            await writeFile(
+                join(root, 'domaintrail.jsonc'),
+                JSON.stringify({
+                    language: 1,
+                    rules: { default: 'questions', contexts: { Sales: { level: 'questions', open: 'fail' } } },
+                }),
+            );
+        }
         const { git } = commitBaseline(root);
         const ref = git('rev-parse', 'HEAD');
         await writeFile(file, after);
         const args = ['-r', root, 'check', '--base', ref];
         const output = await runDecisions(...args);
-        expect(output.code).toBe(0);
+        expect(output.code).toBe(expectedExit);
         expect(output.err).toEqual([]);
         const report: ClosureReport = JSON.parse(output.out[0]!);
         const sheet = JSON.parse((await runAsk(args, '--json')).out[0]!);
@@ -1658,7 +1705,7 @@ async function reviewModel(before: string, after: string, verify: (report: Closu
         expect(sheet.review).toEqual(report.review);
         expect(sheet.bindingChanges).toEqual(report.bindingChanges);
         const text = (await Promise.all([showTopics(args), runAsk(args), run(...args)])).map(({ out }) => out.join('\n'));
-        verify(report, report.review!, text);
+        await verify(report, report.review!, text, async () => (await runAsk(args, '--lang', 'ja')).out.join('\n'));
         expect(git('rev-parse', 'HEAD')).toBe(ref);
         expect(git('status', '--porcelain')).toBe(before === after ? '' : 'M model.dt');
     } finally {
@@ -1714,7 +1761,7 @@ test('base review follows a role moved to another event field', async () => {
         const [reportText, ask] = text;
         expect(reportText).toContain('Sales.Invoice.order = Sales.Waived.orderId = Sales.Order.id');
         expect(reportText).toContain('Sales.Invoice.order = Sales.Waived.alternate');
-        expect(evaluationOf(review, order.items[1].after)?.review?.region).toEqual([]);
+        expect(evaluationOf(review, order.items[1].after)?.review?.region).toBeUndefined();
         expect(reportText).toContain('The model cannot tell which');
         const [requester, developer] = ask.split('## For the developer (not for the requester)');
         expect(requester).not.toContain('The model cannot tell which');
@@ -1747,16 +1794,306 @@ test('base review reports coverage and the same-child assumption when unique is 
     });
 });
 
-test('check counts reopened decisions and changed decision values once per topic', async () => {
-    const topic = 'Sales.Invoice.pay~Sales.Order.waive';
+test('check counts lost answers individually within the same topic', async () => {
+    const topic = 'Sales.Invoice.pay~Sales.Order.waiveInvoice';
     await reviewModel(billing(''), billing(WAIVER_STEP), (_report, _review, [, , check]) => {
         expect(check).not.toContain('decision flip');
     });
     await reviewModel(billing(WAIVER_STEP), billing(''), (_report, _review, [, , check]) => {
-        expect(check).toContain(`  1 decision flip  ${topic}`);
+        expect(check).toContain(`  2 decision flips\n    ${topic} · refused → open`);
+        expect(check).toContain(`\n    ${topic} · notApplicable → open`);
     });
     await reviewModel(billing(WAIVER_SETTLED), billing(WAIVER_STEP), (_report, _review, [, , check]) => {
-        expect(check).toContain(`  1 decision flip  ${topic}`);
+        expect(check).toContain(`  1 decision flip\n    ${topic} · required → open`);
+    });
+});
+
+test('base review puts refusal-to-acceptance flips before obligation and declaration changes', async () => {
+    const allow = WAIVER_STEP.replace('never (o.invoiceWaived && i becomes Paid)', 'allow i.pay while o.invoiceWaived');
+    const before = billing(WAIVER_STEP);
+    const after = billing(allow);
+    await reviewModel(before, after, (report, review, [show, ask, check]) => {
+        expect(review.changes[0]).toMatchObject({ kind: 'decision', before: 'refused', after: 'accepted', question: 'admission' });
+        expect(review.changes).toContainEqual(
+            expect.objectContaining({
+                kind: 'refusalCatalog',
+                change: 'removed',
+                command: pay,
+                rule: 'Sales.NoPaymentOnWaivedInvoice',
+            }),
+        );
+        const clauses = review.ruleChanges[0].clauses;
+        expect(clauses.map(({ form, change }) => [form, change])).toEqual([
+            ['never', 'removed'],
+            ['allow', 'added'],
+        ]);
+        expect(clauses[0].before?.reading).toContain('cannot enter');
+        expect(clauses[1].after?.reading).toContain('accepted');
+        const admission = review.topics
+            .flatMap(({ orders }) => orders)
+            .find(({ first, second }) => first === waive && second === pay)!
+            .items.find(({ question }) => question === 'admission')!;
+        expect(evaluationOf(review, admission.after)?.row).toEqual({
+            order: { first: waive, second: pay },
+            guard: [],
+            attempt: pay,
+            decision: 'accepted',
+            basis: 'evaluated',
+            requiredEffect: null,
+            timing: 'attempt',
+            obligations: [],
+        });
+        expect(show).toContain('Clause allow · added');
+        expect(ask.indexOf('Decision flips')).toBeLessThan(ask.indexOf('Refusal catalog changes'));
+        expect(check.slice(check.indexOf('changed:'), check.indexOf('next:'))).toMatchSnapshot('refusal changes to acceptance');
+        expect(report.categories.failing).toBe(0);
+    });
+});
+
+const ALLOW_UNWAIVED = `rule PayOnlyUnwaived "Pay only unwaived invoices" {
+  for o: Order, i: Invoice by order
+  allow i.pay while !o.invoiceWaived
+}`;
+const changeWaiver = (model: string, value: string) =>
+    model.replace('changes invoiceWaived = true emits', value ? `changes invoiceWaived = ${value} emits` : 'emits');
+const refusalRule = 'Sales.NoPaymentOnWaivedInvoice';
+const allowRule = 'Sales.PayOnlyUnwaived';
+const stepModel = billing(WAIVER_STEP);
+const allowsModel = billing(ALLOW_UNWAIVED);
+const bothRules = billing(`${ALLOW_UNWAIVED}
+${WAIVER_STEP}`);
+const refusalToAllow = billing(WAIVER_STEP.replace('never (o.invoiceWaived && i becomes Paid)', 'allow i.pay while o.invoiceWaived'));
+
+test.each([
+    ['e1', stepModel, refusalToAllow, 'refused', 'accepted', true, false],
+    ['e2', stepModel, changeWaiver(stepModel, ''), 'refused', 'open', false, false],
+    ['e2f', stepModel, changeWaiver(stepModel, ''), 'refused', 'open', false, true],
+    ['e3', stepModel, changeWaiver(stepModel, '').replace(/\bWaived\b/g, 'Forgiven'), 'refused', 'open', false, false],
+    ['e5', changeWaiver(allowsModel, 'false'), allowsModel, 'accepted', 'open', false, false],
+    ['e5f', changeWaiver(allowsModel, 'false'), allowsModel, 'accepted', 'open', false, true],
+    ['e6', changeWaiver(stepModel, 'false'), stepModel, 'open', 'refused', false, false],
+    ['e7', stepModel, changeWaiver(stepModel, 'false'), 'refused', 'open', false, false],
+    ['f1', bothRules, changeWaiver(bothRules, 'false'), 'refused', 'accepted', false, false],
+    ['f2', bothRules, changeWaiver(bothRules, 'false').replace(/\bWaived\b/g, 'Forgiven'), 'refused', 'accepted', false, false],
+] as const)('review case %s reports the admission transition', async (name, before, after, old, next, editedRule, failOpen) => {
+    await reviewModel(
+        before,
+        after,
+        async (report, review, [show, ask, check], askJapanese) => {
+            const change = { kind: 'decision', question: 'admission', order: { first: waive, second: pay }, before: old, after: next, editedRule };
+            expect(review.changes).toContainEqual(expect.objectContaining(change));
+            expect(check).toContain(`${old} → ${next}  waiveInvoice → pay (admission)`);
+            const requester = ask.split('## For the developer (not for the requester)')[0];
+            expect(requester.match(/Is that intended\?/g) ?? []).toHaveLength(['e6', 'f1', 'f2'].includes(name) ? 1 : 0);
+            for (const decision of review.changes.filter((change) => change.kind === 'decision')) {
+                expect(review.changes).not.toContainEqual(expect.objectContaining({ kind: 'coverage', item: decision.item, evidence: decision.evidence }));
+            }
+            expect(report.categories.failing).toBe(failOpen ? 4 : 0);
+            if (name === 'e3' || name === 'f2') {
+                const order = review.topics.flatMap(({ orders }) => orders).find(({ first, second }) => first === waive && second === pay)!;
+                const admission = order.items.find(({ question }) => question === 'admission')!;
+                expect(admission.before?.evidence[0].findingId).not.toBe(admission.after?.evidence[0].findingId);
+                expect(admission).toMatchObject({ before: { status: 'answered' }, after: { status: next === 'open' ? 'open' : 'answered' } });
+            }
+            if (name === 'e6') {
+                expect(review.changes[0]).toMatchObject(change);
+                expect(show).toContain('Untouched rule now decides');
+                expect(requester).toContain('had no settled answer; now it is refused (rule “A waived invoice cannot be paid”). Is that intended?');
+            }
+            if (name === 'f1' || name === 'f2') {
+                expect(review.changes[0]).toMatchObject({ ...change, beforeRule: refusalRule, afterRule: allowRule });
+                expect(check).toContain('no edited rule clause');
+                expect(requester).toMatch(
+                    /^\d+\. Before this change, .*was refused \(rule “A waived invoice cannot be paid”\); now it is accepted \(rule “Pay only unwaived invoices”\)\. Is that intended\?/m,
+                );
+                expect(ask).toContain('refused → accepted');
+                const japanese = (await askJapanese()).split('## 開発者向け')[0];
+                expect(japanese).toContain(
+                    '拒否（ルール「A waived invoice cannot be paid」）でしたが、現在は許可（ルール「Pay only unwaived invoices」）です。',
+                );
+                expect(japanese.match(/この変更は意図どおりですか？/g)).toHaveLength(1);
+            }
+        },
+        failOpen ? 1 : 0,
+        failOpen,
+    );
+});
+
+test('review case nf does not fail for unchanged open decisions', async () => {
+    await reviewModel(
+        stepModel,
+        stepModel,
+        (report, review, [, , check]) => {
+            expect(report.categories.failing).toBe(0);
+            expect(report.persistent).toHaveLength(2);
+            expect(review.changes).toEqual([]);
+            expect(check).not.toContain('changed:');
+        },
+        0,
+        true,
+    );
+});
+
+const renamedStep = WAIVER_STEP.replace('NoPaymentOnWaivedInvoice', 'NoPayOnWaived');
+
+test.each([
+    [
+        'e4',
+        stepModel.replace(/\bWaived\b/g, 'InvoiceWaived').replace('NoPaymentOnWaivedInvoice', 'NoPaymentOnInvoiceWaivedInvoice'),
+        'NoPaymentOnInvoiceWaivedInvoice',
+    ],
+    ['r1', billing(renamedStep.replace('for o:', 'for order:').replace('o.invoiceWaived', 'order.invoiceWaived')), 'NoPayOnWaived'],
+    ['r2', billing(renamedStep.replace('o.invoiceWaived && i becomes Paid', 'i becomes Paid && o.invoiceWaived')), 'NoPayOnWaived'],
+] as const)('review case %s tracks the refusal reason identity', async (_name, after, id) => {
+    await reviewModel(stepModel, after, (_report, review, [show, , check]) => {
+        expect(review.changes).toContainEqual({
+            kind: 'refusalIdentity',
+            rule: refusalRule,
+            renamedTo: `Sales.${id}`,
+            commands: [pay],
+        });
+        expect(review.changes.some(({ kind }) => kind === 'refusalCatalog' || kind === 'refusalReplacement')).toBe(false);
+        expect(show).toContain(`Refusal reason renamed: ${refusalRule} → Sales.${id}`);
+        expect(check).toContain(`${refusalRule} → Sales.${id}`);
+    });
+});
+
+test.each([
+    ['fr1', 'NoPaymentOnUnwaived', 'An unwaived invoice cannot be paid', '!o.invoiceWaived && i becomes Paid', 'not (Order is invoiceWaived)'],
+    ['fr2', 'NoRefundOnWaived', 'x', 'o.invoiceWaived && i becomes Paid && i is Issued', 'Order is invoiceWaived and 請求書 is Issued'],
+] as const)('review case %s reports changed refusal meaning as a replacement with both readings', async (_name, id, label, body, condition) => {
+    const replacement = WAIVER_STEP.replace('NoPaymentOnWaivedInvoice', id)
+        .replace('A waived invoice cannot be paid', label)
+        .replace('o.invoiceWaived && i becomes Paid', body);
+    const beforeReading = '請求書 cannot enter 支払済み while Order is invoiceWaived';
+    const afterReading = `請求書 cannot enter 支払済み while ${condition}`;
+    await reviewModel(stepModel, billing(replacement), (_report, review, texts) => {
+        expect(review.changes).toContainEqual({
+            kind: 'refusalReplacement',
+            command: pay,
+            before: refusalRule,
+            after: `Sales.${id}`,
+            beforeReading,
+            afterReading,
+        });
+        expect(review.changes.some(({ kind }) => kind === 'refusalIdentity')).toBe(false);
+        for (const text of texts) {
+            expect(text).toContain(`Refusal reason replaced: ${refusalRule} → Sales.${id}`);
+            expect(text).toContain(`“${beforeReading}” → “${afterReading}”`);
+            expect(text).not.toContain('renamed');
+        }
+    });
+});
+
+test('review case r3 shows the replacement reason for each command', async () => {
+    const dispatch = `rule NoDispatchWaived "x" {
+      for o: Order, s: Shipment by order
+      never (o.invoiceWaived && s becomes Dispatched)
+    }`;
+    const swapped = `${WAIVER_STEP.replace('NoPaymentOnWaivedInvoice', 'NoDispatchWaived')}
+${dispatch.replace('NoDispatchWaived', 'NoPaymentOnWaivedInvoice')}`;
+    await reviewModel(
+        billing(`${WAIVER_STEP}
+${dispatch}`),
+        billing(swapped),
+        (_report, review, [show, ask, check]) => {
+            expect(review.changes).toContainEqual(
+                expect.objectContaining({ kind: 'refusalReplacement', command: pay, before: refusalRule, after: 'Sales.NoDispatchWaived' }),
+            );
+            expect(show).toContain(`Refusal reason replaced: ${refusalRule} → Sales.NoDispatchWaived · Sales.Invoice.pay`);
+            expect(check).toContain(`Refusal reason replaced: Sales.NoDispatchWaived → ${refusalRule} · Sales.Shipment.dispatch`);
+            expect(ask).toContain('Refusal catalog changes');
+        },
+    );
+});
+
+const FLAGGED_INVOICE = `context Sales {
+  id InvoiceId: UUID
+  event Flagged { references invoiceId: InvoiceId -> Invoice from emitter }
+  aggregate Invoice {
+    id: InvoiceId
+    state Issued
+    state Held
+    state Paid
+    state Voided
+    create command issue(id: InvoiceId) -> Issued changes id = id
+    command flag() Issued -> Issued emits Flagged
+    command pay() Issued | Held -> Paid
+    command void() Issued | Held -> Voided
+  }
+  policy VoidOnFlag when Flagged -> Invoice.void
+}`;
+
+test('review case s1 detects a state-machine flip and lists the lost obligation', async () => {
+    const after = FLAGGED_INVOICE.replace('flag() Issued -> Issued', 'flag() Issued -> Held').replace('pay() Issued | Held', 'pay() Issued');
+    await reviewModel(FLAGGED_INVOICE, after, (_report, review, [, ask, check]) => {
+        expect(review.changes[0]).toMatchObject({ kind: 'decision', before: 'availability', after: 'refused', editedRule: false });
+        expect(check).toContain('availability → refused  flag → pay (admission)');
+        expect(ask).toContain('Obligation removed');
+    });
+});
+
+test('base review reports delivering policies changed for an unchanged reaction command', async () => {
+    const before = FLAGGED_INVOICE.replace('command void()', 'reaction command void()');
+    const after = before.replace('VoidOnFlag', 'VoidOnInvoiceFlag');
+    await reviewModel(before, after, (report, review, [show, ask, check]) => {
+        const change = {
+            command: 'Sales.Invoice:void',
+            before: expect.objectContaining({ policies: ['Sales.VoidOnFlag'] }),
+            after: expect.objectContaining({ policies: ['Sales.VoidOnInvoiceFlag'] }),
+        };
+        expect(report.reactionChanges).toEqual([expect.objectContaining(change)]);
+        expect(review.changes).toContainEqual(expect.objectContaining({ kind: 'reactionMarker', ...change }));
+        for (const text of [show, ask, check]) expect(text).toContain('Sales.VoidOnFlag → Sales.VoidOnInvoiceFlag');
+    });
+});
+
+test('base review isolates a change to one clause of a paired rule', async () => {
+    const withAllow = WAIVER_SETTLED.replace('  settled', '  allow i.pay while !o.invoiceWaived\n  settled');
+    const edited = withAllow.replace('!o.invoiceWaived\n', 'o.invoiceWaived\n');
+    await reviewModel(billing(withAllow), billing(edited), (_report, review, [show]) => {
+        expect(review.ruleChanges[0].clauses).toMatchObject([
+            { form: 'allow', change: 'changed', before: { reading: expect.any(String) }, after: { reading: expect.any(String) } },
+        ]);
+        expect(show).not.toContain('Clause settled');
+    });
+});
+
+test('base review puts obligation losses before coverage changed by an unchanged rule', async () => {
+    await reviewModel(shipping(LINE_STEP), shipping(LINE_STEP, 'before.lines'), (_report, review, [show]) => {
+        expect(review.ruleChanges).toEqual([]);
+        const { changes } = review;
+        expect(changes[0]).toMatchObject({ kind: 'decision', before: 'refusedOnChange', after: 'open' });
+        expect(changes).toContainEqual(
+            expect.objectContaining({
+                kind: 'obligation',
+                change: 'removed',
+                before: expect.objectContaining({ kind: 'equalValue' }),
+            }),
+        );
+        expect(changes.at(-1)).toMatchObject({
+            kind: 'coverage',
+            rule: 'Shipping.NoLineChangeAfterDispatch',
+            metric: 'necessaryChange',
+            before: [null],
+            after: [false],
+        });
+        expect(show.indexOf('Decision flip')).toBeLessThan(show.indexOf('Obligation removed'));
+        expect(show.indexOf('Obligation removed')).toBeLessThan(show.indexOf('Coverage changed'));
+    });
+});
+
+test('base review reports the newly decided admission when a write makes an untouched guard bear', async () => {
+    const after = billing(WAIVER_STEP)
+        .replace('waiveInvoice()', 'waiveInvoice(flag: Bool)')
+        .replace('invoiceWaived = true emits', 'invoiceWaived = flag emits');
+    const before = after.replace(' changes invoiceWaived = flag emits', ' emits');
+    await reviewModel(before, after, (_report, review, [, ask]) => {
+        expect(review.ruleChanges).toEqual([]);
+        expect(review.changes).toMatchObject([
+            { kind: 'decision', question: 'admission', before: 'open', after: 'refusedWhen', editedRule: false, afterRule: refusalRule },
+        ]);
+        expect(ask).toContain('now it is refused under certain conditions (rule “A waived invoice cannot be paid”). Is that intended?');
     });
 });
 
@@ -1784,13 +2121,18 @@ test('base review shows unmatched, removed and label-only rules and keeps unrela
         expect(check).toContain('unmatched rules 1 Sales.NoDispatchOnWaivedOrder\nnext: `dt show Sales.NoDispatchOnWaivedOrder`');
         expect(reportText).toContain('“Refund a paid invoice when waived” — once settled');
         expect(reportText).toContain('“Waived invoices must be refunded” — once settled');
-        expect(reportText).not.toContain('Sales.NoDispatchOnWaivedOrder');
-        expect(reportText).not.toContain('Sales.OldRule');
+        expect(review.changes[0]).toMatchObject({
+            kind: 'refusalIdentity',
+            rule: 'Sales.OldRule',
+            renamedTo: 'Sales.NoDispatchOnWaivedOrder',
+            commands: expect.arrayContaining(['Sales.Shipment:dispatch']),
+        });
+        expect(reportText).toContain('Refusal reason renamed: Sales.OldRule → Sales.NoDispatchOnWaivedOrder, returned by');
         expect(reportText).toContain('2 open, 2 answered.');
         expect(reportText).not.toContain('cannot be stated yet');
-        expect(ask).toBe(
-            'No open business questions for this change.\n\n## For the developer (not for the requester)\n\n- Persistent open items outside this change: 2.',
-        );
+        expect(ask).toStartWith('No open business questions for this change.');
+        expect(ask).toContain('Refusal reason renamed: Sales.OldRule → Sales.NoDispatchOnWaivedOrder, returned by');
+        expect(ask).toEndWith('- Persistent open items outside this change: 2.');
     });
 });
 
@@ -2057,6 +2399,27 @@ test('N4 requires a bindable restore target and a settled equality on the writte
         expect(decoy).toMatchObject({ closable: true, nearMisses: [{ id: 'Shipping.CreditAfterCancel' }] });
         expect(decoy?.dischargedBy).toBeUndefined();
         expect(repeated(itemFor(await read(rule('c.used == 0'))))?.dischargedBy?.id).toBe('Shipping.CreditAfterCancel');
+        await reviewModel(rule('c.used >= 0'), rule('c.used == 0'), (_report, review, [show]) => {
+            expect(review.changes).toContainEqual(
+                expect.objectContaining({
+                    kind: 'obligation',
+                    change: 'changed',
+                    before: expect.objectContaining({ kind: 'repeatedEffect', closable: true }),
+                    after: expect.objectContaining({ dischargedBy: expect.objectContaining({ id: 'Shipping.CreditAfterCancel' }) }),
+                }),
+            );
+            expect(show).toContain('open → Shipping.CreditAfterCancel#settled');
+        });
+        await reviewModel(unbound, model, (_report, review) => {
+            expect(review.changes).toContainEqual(
+                expect.objectContaining({
+                    kind: 'obligation',
+                    change: 'changed',
+                    before: expect.objectContaining({ kind: 'repeatedEffect', closable: false }),
+                    after: expect.objectContaining({ kind: 'repeatedEffect', closable: true }),
+                }),
+            );
+        });
 
         const tautology = itemFor(await read(rule('c.used == c.used + 0')));
         expect(tautology.status).toBe('open');
@@ -2544,7 +2907,7 @@ test('N1: direct consume needs an answer even when dispatch is refused', async (
         expect((await run(...args)).out.join('\n')).toContain('1 reaction command relied on');
         await reviewModel(model, marked, (report, _review, [, ask, check]) => {
             expect(report.reactionChanges?.map(({ command }) => command)).toEqual([consume]);
-            expect(check).toContain('1 reaction assumption changed');
+            expect(check).toContain('1 direct path no longer asked because Stock.Allocation.consume became a reaction command');
             expect(ask).toContain('Stock.Allocation.consume');
         });
         await reviewModel(marked, marked, (report, _review, [, ask, check]) => {
@@ -2731,6 +3094,10 @@ test('truncated reaction traces stay open and S035 retains direct starts in chec
             '  policy CancelShipmentOnOrderCancelled',
             '  policy DispatchOnCancellation when Ordering.OrderCancelled -> Shipment.dispatch\n  policy DispatchAgain when Ordering.OrderCancelled -> Shipment.dispatch\n  policy CancelShipmentOnOrderCancelled',
         ).replace('command dispatch()', 'reaction command dispatch()');
+        const direct = model.replace('reaction command dispatch()', 'command dispatch()');
+        await read(ORDER + direct);
+        const [, root] = args;
+        commitBaseline(root);
         const report = await read(ORDER + model);
         const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
         const reason = 'Dispatch.Shipment.dispatch is a reaction command but the model cannot trace it to one initiating command';
@@ -2745,11 +3112,21 @@ test('truncated reaction traces stay open and S035 retains direct starts in chec
         expect(ask.developer.pathNotes).toContainEqual(expect.stringContaining(reason));
         expect(ask.developer.reactionAssumptions).toBeUndefined();
         expect((await runAsk(args, '--lang', 'ja')).out.join('\n')).toContain('モデルから起点となるコマンドを一つに特定できません');
-        const [, root] = args;
+        const truncated = JSON.parse((await runDecisions(...args, '--base', 'HEAD')).out[0]!) as ClosureReport;
+        expect(truncated.review?.changes).toContainEqual(expect.objectContaining({ kind: 'unresolved', topic, change: 'added' }));
+        const japaneseReview = (await run(...args, '--base', 'HEAD', '--lang', 'ja')).out.join('\n');
+        expect(japaneseReview).toContain('リアクション指定を追加');
+        expect(japaneseReview).not.toContain('直接実行の経路を 0 件');
         expect((await run('-r', root, 'show', topic)).out.filter((line) => line.includes(reason))).toHaveLength(1);
         const showJa = (await run('-r', root, 'show', topic, '--lang', 'ja')).out.join('\n');
         expect(showJa).toContain('シナリオをスキップ');
         expect(showJa).toContain('モデルから起点となるコマンドを一つに特定できません');
+        commitBaseline(root);
+        await read(ORDER + direct);
+        const restored = JSON.parse((await runDecisions(...args, '--base', 'HEAD')).out[0]!) as ClosureReport;
+        expect(restored.review?.changes).toContainEqual(expect.objectContaining({ kind: 'unresolved', topic, change: 'removed' }));
+        expect(restored.review?.changes).toContainEqual(expect.objectContaining({ kind: 'reactionMarker', command: 'Dispatch.Shipment:dispatch' }));
+        await read(ORDER + model);
         await writeFile(
             join(root, 'flow.dtes'),
             `storming Fulfilment {
@@ -2758,15 +3135,22 @@ test('truncated reaction traces stay open and S035 retains direct starts in chec
           hotspot DispatchHandling "Confirm dispatch handling" { on Dispatch }
         }`,
         );
-        const contradicted = await runDecisions(...args);
+        const contradicted = await runDecisions(...args, '--base', 'HEAD');
         expect(contradicted.code).toBe(2);
-        for (const raw of [contradicted, await run('-r', root, 'show', topic, '--json')]) {
+        for (const raw of [contradicted, await run('-r', root, 'show', topic, '--base', 'HEAD', '--json')]) {
             const updated: ClosureReport = JSON.parse(raw.out[0]!);
+            await expectReportSchema(updated);
             expect(updated.questions.find(({ policy }) => policy === 'Dispatch.CancelShipmentOnOrderCancelled')?.findings[0].paths).toMatchObject([
                 { kind: 'direct', initiator: { id: 'Dispatch.Shipment:dispatch' } },
             ]);
             expect(updated.prunedPaths).toEqual([]);
-            expect(raw.out[0]).not.toContain('truncatedTrace');
+            expect(updated.review?.changes).toContainEqual(
+                expect.objectContaining({
+                    kind: 'stormingConflict',
+                    command: 'Dispatch.Shipment:dispatch',
+                }),
+            );
+            expect(updated.review?.changes).toContainEqual(expect.objectContaining({ kind: 'unresolved', topic, change: 'removed' }));
         }
         await read(ORDER + model.replace('reaction command dispatch()', 'command dispatch()'));
         expect((await runAsk(args)).out.join('\n')).toContain('After Warehouse clerk does “dispatch”');

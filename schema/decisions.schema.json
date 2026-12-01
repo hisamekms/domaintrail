@@ -11,6 +11,277 @@
     }
   ],
   "definitions": {
+    "ruleClause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["form", "body", "source", "reading"],
+      "properties": {
+        "form": {
+          "enum": ["never", "settled", "allow"]
+        },
+        "body": {
+          "type": "object",
+          "required": ["k"],
+          "properties": {
+            "k": { "type": "string" }
+          }
+        },
+        "source": { "type": "string" },
+        "reading": { "type": "string" },
+        "participant": { "type": "string" },
+        "command": { "type": "string" }
+      }
+    },
+    "clauseChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["form", "change"],
+      "properties": {
+        "form": {
+          "enum": ["never", "settled", "allow"]
+        },
+        "change": {
+          "enum": ["added", "removed", "changed"]
+        },
+        "before": { "$ref": "#/definitions/ruleClause" },
+        "after": { "$ref": "#/definitions/ruleClause" }
+      }
+    },
+    "decisionOrder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["first", "second"],
+      "properties": {
+        "first": { "type": "string" },
+        "second": { "type": "string" }
+      }
+    },
+    "decisionRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["order", "guard", "attempt", "decision", "basis", "requiredEffect", "timing", "obligations"],
+      "properties": {
+        "order": { "$ref": "#/definitions/decisionOrder" },
+        "guard": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Guard terms left unknown by static evaluation."
+        },
+        "attempt": { "type": "string", "description": "The second command ID or qualified external event name." },
+        "decision": {
+          "enum": ["refused", "refusedWhen", "refusedOnChange", "accepted", "acceptedWhen", "availability", "required", "notApplicable", "open"]
+        },
+        "basis": {
+          "enum": ["evaluated", "stated", null]
+        },
+        "requiredEffect": {
+          "type": ["string", "null"]
+        },
+        "timing": {
+          "enum": ["attempt", "afterFollowUps"]
+        },
+        "obligations": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/obligation" }
+        }
+      }
+    },
+    "reviewChangeEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findingId", "pathId", "order"],
+      "properties": {
+        "findingId": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+        "pathId": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+        "order": {
+          "enum": ["pathFirst", "emitterFirst"]
+        }
+      }
+    },
+    "orderedReviewChange": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "topic", "item", "order", "question", "evidence", "before", "after", "editedRule"],
+          "properties": {
+            "kind": { "const": "decision" },
+            "topic": { "type": "string" },
+            "item": { "type": "string" },
+            "order": { "$ref": "#/definitions/decisionOrder" },
+            "question": {
+              "enum": ["admission", "outcome"]
+            },
+            "evidence": { "$ref": "#/definitions/reviewChangeEvidence" },
+            "editedRule": { "type": "boolean" },
+            "beforeRule": { "type": "string" },
+            "afterRule": { "type": "string" },
+            "before": {
+              "enum": ["refused", "refusedWhen", "refusedOnChange", "accepted", "acceptedWhen", "availability", "required", "notApplicable", "open"]
+            },
+            "after": {
+              "enum": ["refused", "refusedWhen", "refusedOnChange", "accepted", "acceptedWhen", "availability", "required", "notApplicable", "open"]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "rule", "commands"],
+          "properties": {
+            "kind": { "const": "refusalIdentity" },
+            "rule": { "type": "string" },
+            "renamedTo": { "type": "string" },
+            "commands": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "rule", "command", "change"],
+          "properties": {
+            "kind": { "const": "refusalCatalog" },
+            "rule": { "type": "string" },
+            "command": { "type": "string" },
+            "change": {
+              "enum": ["added", "removed"]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "command", "before", "after", "beforeReading", "afterReading"],
+          "properties": {
+            "kind": { "const": "refusalReplacement" },
+            "command": { "type": "string" },
+            "before": { "type": "string" },
+            "after": { "type": "string" },
+            "beforeReading": { "type": "string" },
+            "afterReading": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "topic", "item", "order", "question", "evidence", "change"],
+          "properties": {
+            "kind": { "const": "obligation" },
+            "topic": { "type": "string" },
+            "item": { "type": "string" },
+            "order": { "$ref": "#/definitions/decisionOrder" },
+            "question": {
+              "enum": ["admission", "outcome"]
+            },
+            "evidence": { "$ref": "#/definitions/reviewChangeEvidence" },
+            "change": {
+              "enum": ["added", "removed", "changed"]
+            },
+            "before": { "$ref": "#/definitions/obligation" },
+            "after": { "$ref": "#/definitions/obligation" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "topic", "policy", "change"],
+          "properties": {
+            "kind": { "const": "obligation" },
+            "topic": { "type": "string" },
+            "policy": { "type": "string" },
+            "change": {
+              "enum": ["added", "removed", "changed"]
+            },
+            "before": { "$ref": "#/definitions/obligation" },
+            "after": { "$ref": "#/definitions/obligation" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "command"],
+          "properties": {
+            "kind": { "const": "reactionMarker" },
+            "command": { "type": "string" },
+            "before": { "$ref": "#/definitions/reactionAssumption" },
+            "after": { "$ref": "#/definitions/reactionAssumption" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "topic", "change", "findingId", "pathId"],
+          "properties": {
+            "kind": { "const": "unresolved" },
+            "topic": { "type": "string" },
+            "change": {
+              "enum": ["added", "removed"]
+            },
+            "findingId": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+            "pathId": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+            "reason": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "command", "message"],
+          "properties": {
+            "kind": { "const": "stormingConflict" },
+            "command": { "type": "string" },
+            "elementId": { "type": "string" },
+            "message": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "topic", "item", "order", "question", "evidence", "rule", "clause", "metric", "before", "after"],
+          "properties": {
+            "kind": { "const": "coverage" },
+            "topic": { "type": "string" },
+            "item": { "type": "string" },
+            "order": { "$ref": "#/definitions/decisionOrder" },
+            "question": {
+              "enum": ["admission", "outcome"]
+            },
+            "evidence": { "$ref": "#/definitions/reviewChangeEvidence" },
+            "rule": { "type": "string" },
+            "clause": { "type": "string" },
+            "metric": {
+              "enum": ["necessaryChange", "bears"]
+            },
+            "before": {
+              "oneOf": [
+                { "type": "boolean" },
+                { "type": "null" },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": ["boolean", "null"]
+                  }
+                }
+              ]
+            },
+            "after": {
+              "oneOf": [
+                { "type": "boolean" },
+                { "type": "null" },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": ["boolean", "null"]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
     "itemCounts": {
       "type": "object",
       "additionalProperties": false,
@@ -344,6 +615,10 @@
           "items": {
             "$ref": "#/definitions/sheetTopic"
           }
+        },
+        "decisionQuestions": {
+          "type": "array",
+          "items": { "type": "string" }
         },
         "externalReactions": {
           "type": "array",
@@ -1096,6 +1371,7 @@
       "additionalProperties": false,
       "required": ["findingId", "pathId", "order"],
       "properties": {
+        "row": { "$ref": "#/definitions/decisionRow" },
         "findingId": {
           "type": "string",
           "pattern": "^[0-9a-f]{16}$"
@@ -1418,40 +1694,7 @@
             }
           }
         },
-        "clauses": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["form", "body", "source", "reading"],
-            "properties": {
-              "form": {
-                "enum": ["never", "settled", "allow"]
-              },
-              "body": {
-                "type": "object",
-                "required": ["k"],
-                "properties": {
-                  "k": {
-                    "type": "string"
-                  }
-                }
-              },
-              "source": {
-                "type": "string"
-              },
-              "reading": {
-                "type": "string"
-              },
-              "participant": {
-                "type": "string"
-              },
-              "command": {
-                "type": "string"
-              }
-            }
-          }
-        },
+        "clauses": { "type": "array", "items": { "$ref": "#/definitions/ruleClause" } },
         "reading": {
           "type": "string"
         },
@@ -1463,8 +1706,9 @@
     "ruleChange": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "change", "fields"],
+      "required": ["id", "change", "fields", "clauses"],
       "properties": {
+        "clauses": { "type": "array", "items": { "$ref": "#/definitions/clauseChange" } },
         "id": {
           "type": "string"
         },
@@ -1675,8 +1919,9 @@
     "baseReview": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["ruleChanges", "rules", "topics", "routes", "edges", "evaluations"],
+      "required": ["changes", "ruleChanges", "rules", "topics", "routes", "edges", "evaluations"],
       "properties": {
+        "changes": { "type": "array", "items": { "$ref": "#/definitions/orderedReviewChange" } },
         "ruleChanges": {
           "type": "array",
           "items": {
@@ -1944,14 +2189,16 @@
     "reviewEvaluation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id"],
+      "required": ["id", "row"],
       "properties": {
+        "row": { "$ref": "#/definitions/decisionRow" },
         "id": {
           "type": "string",
           "pattern": "^[0-9a-f]{16}$"
         },
         "result": {
-          "$ref": "#/definitions/reviewQuestionResult"
+          "$ref": "#/definitions/reviewQuestionResult",
+          "description": "Compact result. The decision row carries the obligations for this evaluation."
         },
         "review": {
           "$ref": "#/definitions/reviewScenario"

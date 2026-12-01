@@ -118,7 +118,8 @@ export function checkReactionCommands(linked: ReadonlyMap<Storming, ReadonlyMap<
     const contradicted = new Set<string>();
     const actors = new Map<string, string>();
     const diagnostics: Diagnostic[] = [];
-    if (!linked.size) return { diagnostics, commandIssuance: { contradicted, actors } };
+    const reactionConflicts: { command: string; issuer: string; diagnostic: Diagnostic }[] = [];
+    if (!linked.size) return { diagnostics, commandIssuance: { contradicted, actors, reactionConflicts } };
     const commands = new Map<string, CommandModel>();
     const targeted = new Set<string>();
     for (const element of model.elements) {
@@ -162,15 +163,15 @@ export function checkReactionCommands(linked: ReadonlyMap<Storming, ReadonlyMap<
                     if (!command.reaction) continue;
                     const { file, line } = command.location;
                     contradicted.add(id);
-                    diagnostics.push(
-                        esDiagnostic(
-                            'error',
-                            'S035',
-                            `The storming says ${issuerLabel} starts '${label}', declared as a reaction command at ${file}:${line}. To resolve this, remove \`reaction\` from the .dt command, or model the manual start as its own .dt command.`,
-                            by.range,
-                            { elementId },
-                        ),
+                    const diagnostic = esDiagnostic(
+                        'error',
+                        'S035',
+                        `The storming says ${issuerLabel} starts '${label}', declared as a reaction command at ${file}:${line}. To resolve this, remove \`reaction\` from the .dt command, or model the manual start as its own .dt command.`,
+                        by.range,
+                        { elementId },
                     );
+                    diagnostics.push(diagnostic);
+                    reactionConflicts.push({ command: id, issuer: issuer.id, diagnostic });
                 }
             }
             if (!command.reaction && targeted.has(command.id) && (issuers.length > 0 || policyIssued)) {
@@ -196,7 +197,7 @@ export function checkReactionCommands(linked: ReadonlyMap<Storming, ReadonlyMap<
     for (const [id, candidates] of actorEvidence) {
         if (candidates.size === 1) actors.set(id, [...candidates.values()][0]);
     }
-    return { diagnostics, commandIssuance: { contradicted, actors } };
+    return { diagnostics, commandIssuance: { contradicted, actors, reactionConflicts } };
 }
 
 function validateStorming(storming: Storming): Diagnostic[] {

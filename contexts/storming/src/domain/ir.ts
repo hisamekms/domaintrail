@@ -150,6 +150,8 @@ export interface StormingAnalysis {
 export interface CommandIssuance {
     /** Reaction commands contradicted by S035, keyed by resolved command ID. */
     contradicted: ReadonlySet<string>;
+    /** The S035 diagnostics paired with their resolved command and stable issuer identity. */
+    reactionConflicts: readonly { command: string; issuer: string; diagnostic: Diagnostic }[];
     /** Actor label when the resolved command has one distinct actor across the stormings. */
     actors: ReadonlyMap<string, string>;
 }
