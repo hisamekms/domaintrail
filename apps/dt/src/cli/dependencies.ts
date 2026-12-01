@@ -73,16 +73,25 @@ function entryText(entry: DependencyEntry): string {
     return `${aggregate} via ${key.via} → ${key.root} (${cardinality}) · mover via ${from.via} · states [${reads.states.join(', ')}] · fields [${reads.fields.join(', ')}] · changedBy [${changedBy.join(', ')}] · ${coordination}`;
 }
 
-export function dependenciesText(command: string, dependencies: readonly Dependency[], lang: Lang): string[] {
+export function dependenciesText(command: string, dependencies: readonly Dependency[], lang: Lang, full = false): string[] {
     if (!dependencies.length) return [lang === 'ja' ? '依存関係なし' : 'Dependencies · none'];
     return [
         lang === 'ja' ? '依存関係' : 'Dependencies',
         ...dependencies.flatMap((dependency) => {
-            const { entry } = dependency;
+            const { entry, peers } = dependency;
+            const name = `${entry.rule} · ${entry.clause}/${entry.purpose} · ${entry.participant}`;
+            const { aggregate, from, key, cardinality, coordination } = entry;
             const { pairs, protection, hint } = dependencyNotes(command, dependency, lang);
+            const summary = full
+                ? entryText(entry)
+                : `${aggregate} via ${key.via} → ${key.root} (${cardinality}) · mover via ${from.via} · ${coordination}${peers.length ? ` · ↔ ${peers.join(', ')}` : ''}`;
             return [
-                `  ${entry.rule} · ${entry.clause}/${entry.purpose} · ${entry.participant} · ${entryText(entry)}`,
-                ...pairs.map(([first, second]) => `    ${lang === 'ja' ? '調整が必要になる可能性' : 'Potential coordination conflict'} · ${first} ↔ ${second}`),
+                `  ${name} · ${summary}`,
+                ...(full
+                    ? pairs.map(
+                          ([first, second]) => `    ${lang === 'ja' ? '調整が必要になる可能性' : 'Potential coordination conflict'} · ${first} ↔ ${second}`,
+                      )
+                    : []),
                 ...(protection ? [`    ${protection}`] : []),
                 ...(hint ? [`    ${hint}`] : []),
             ];

@@ -80,6 +80,62 @@ describe('dt check', () => {
         expect(await run(await outside(X4Q), 'show', 'Billing.Invoice.pay~Ordering.PurchaseOrder.cancel')).toMatchSnapshot();
     });
 
+    test('X4q trial: only open decisions', async () => {
+        const root = await outside(X4Q);
+        await writeFile(path.join(root, 'domaintrail.jsonc'), '{"sources":["*.dt"],"rules":{"contexts":{"Dispatch":{"level":"questions","open":"fail"}}}}');
+        const json = async (...args: string[]) => {
+            const result = await run(root, 'check', ...args, '--json');
+            return { code: result.code, report: JSON.parse(result.lines[0].slice('out: '.length)) };
+        };
+        const full = await json();
+        const filtered = await json('--only-open');
+        expect(filtered.code).toBe(full.code);
+        expect(filtered.code).toBe(1);
+        expect(filtered.report.diagnostics).toEqual(full.report.diagnostics);
+        expect(filtered.report.summary).toEqual(full.report.summary);
+        expect(filtered.report.decisions).toEqual({
+            onlyOpen: true,
+            open: full.report.decisions.categories.open,
+            failing: full.report.decisions.categories.failing,
+            items: full.report.decisions.findingGroups.flatMap(
+                ({
+                    id,
+                    topic,
+                    first,
+                    second,
+                    question,
+                    status,
+                    alternative,
+                }: {
+                    id: string;
+                    topic: string;
+                    first: string;
+                    second: string;
+                    question: string;
+                    status: string;
+                    alternative?: string;
+                }) => (status === 'open' ? [{ id, topic, first, second, question, ...(alternative && { alternative }) }] : []),
+            ),
+            lines: expect.any(Array),
+            persistent: [],
+        });
+        const compact = await run(root, 'check', '--only-open');
+        expect(compact.code).toBe(1);
+        expect(compact.lines.join('\n')).toContain('[fail]');
+        expect(compact.lines.join('\n')).not.toMatch(/reported|answered|changed:/);
+
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
+        git('init', '--quiet');
+        git('add', '.');
+        git('-c', 'user.name=DomainTrail Test', '-c', 'user.email=dt@example.test', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'baseline');
+        const fromBase = await json('--base', 'HEAD', '--only-open');
+        expect(fromBase.code).toBe(0);
+        expect(fromBase.report.decisions).toMatchObject({ base: 'HEAD', open: [], failing: 0, items: [] });
+        expect(fromBase.report.decisions.persistent).toEqual(expect.arrayContaining(filtered.report.decisions.items));
+        const scoped = await run(root, 'check', '--base', 'HEAD', '--only-open');
+        expect(scoped.lines.join('\n')).toContain('outside this change');
+    });
+
     test('X4q trial: check against a base with decisions off', async () => {
         const root = await outside(X4Q);
         const config = path.join(root, 'domaintrail.jsonc');

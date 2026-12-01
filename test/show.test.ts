@@ -82,7 +82,7 @@ describe('dt show', () => {
     });
 
     test('a command: its full contract, with events per outcome and the fields each outcome sets', async () => {
-        const r = await shop('Order.confirm');
+        const r = await shop('Order.confirm', '--full');
         expect(r.code).toBe(0);
         expect(r.out.slice(0, tsIndex(r.out) - 1)).toEqual([
             'command Sales.Order.confirm(at: Timestamp "日時" (from term)) "注文を確定する"  // sales/order.dt:52',
@@ -99,10 +99,19 @@ describe('dt show', () => {
             '    EmptyOrder "明細なし"  // sales/order.dt:110',
             'Dependencies · none',
         ]);
-        const cancel = await shop('Sales.Order.cancel');
+        const cancel = await shop('Sales.Order.cancel', '--full');
         expect(cancel.out).toContain('    Draft -> Cancelled: emits OrderCancelled');
         expect(cancel.out).toContain('      sets reason; carries id, items, customer, note; drops confirmedAt');
         expect(cancel.out).toContain('    NoteRequired "備考なし"  // sales/order.dt:121');
+    });
+
+    test('a command summary keeps requirements, outcomes and errors', async () => {
+        const result = await shop('Sales.Order.confirm');
+        expect(result.out).toContain('  requires hasItems "明細が1件以上" { items.length > 0 } else EmptyOrder');
+        expect(result.out).toContain('    Draft -> Confirmed: emits OrderConfirmed');
+        expect(result.out).toContain('      sets confirmedAt');
+        expect(result.out).toContain('  errors EmptyOrder');
+        expect(result.out).not.toContain('  events');
     });
 
     test('a state: its fields, invariants and the commands that enter and leave it', async () => {
@@ -357,8 +366,15 @@ describe('dt show generated TypeScript', () => {
     };
 
     test('a command shows exports and compact declarations including the policy input', async () => {
-        const r = await shop('Invoice.issue');
+        const compact = await shop('Invoice.issue');
+        const compactText = tsText(compact.out);
+        expect(compactText).toMatch(/function decideIssueInvoice :\d+/);
+        expect(compactText).toMatch(/type IssueInvoiceDecision :\d+/);
+        expect(compactText).not.toContain('export type IssueInvoiceDecision =');
+        expect(compact.out.at(-1)).toBe('Add --full for payloads, declarations and dependency detail.');
+        const r = await shop('Invoice.issue', '--full');
         const text = tsText(r.out);
+        expect(compactText.length).toBeLessThan(text.length);
         expect(text).toMatch(/domain .+\/Billing\.ts/);
         expect(text).toMatch(/function decideIssueInvoice :\d+/);
         expect(text).toContain('export interface IssueInvoiceParams {');
@@ -388,7 +404,7 @@ describe('dt show generated TypeScript', () => {
         expect(text).not.toContain('ConfirmOrderUnavailable');
         expect(text).not.toContain('ConfirmOrderFromAnyState');
         expect(text).toContain('All exports in --format json.');
-        const commandText = tsText((await shop('Order.confirm')).out);
+        const commandText = tsText((await shop('Order.confirm', '--full')).out);
         expect(commandText).toMatch(/type ConfirmOrderUnavailable :\d+, type ConfirmOrderFromAnyState :\d+/);
         expect(text).toMatch(/tests .+\/tests\/Sales\.ts/);
         expect(text).toMatch(/specs: const OrderModelSpec :\d+/);
@@ -484,7 +500,7 @@ describe('dt show generated TypeScript', () => {
         expect(aggregate.exports).toContainEqual(expect.objectContaining({ name: 'DeliverRequestNotForKind', element: 'Delivery.Request.deliver' }));
         const text = tsText((await run('-r', dir, 'show', 'Request')).out);
         expect(text).not.toContain('DeliverRequestNotForKind');
-        const command = tsText((await run('-r', dir, 'show', 'Request.deliver')).out);
+        const command = tsText((await run('-r', dir, 'show', 'Request.deliver', '--full')).out);
         expect(command).toMatch(/type DeliverRequestNotForKind :\d+/);
     });
 

@@ -460,54 +460,53 @@ const emitsText = (o: Outcome, ctx: string): string =>
     o.emits.length ? `emits ${o.emits.map((e) => `${nameFrom(ctx, e.event)}${e.multiplicity}`).join(', ')}` : 'emits nothing';
 
 /**
- * A command as in the DSL, then what it resolves to: the events per outcome (when `when` makes them differ, or always
- * with `detail`), and the full error union. With `detail`, also the fields each outcome sets, carries over and drops,
- * and the payload of the events and errors.
+ * The compact command contract focuses on requirements, writes, outcomes and error names.
+ * Full detail adds the DSL clauses, carried and dropped fields, and event and error payloads.
  */
-function commandLines(model: DomainModel, agg: AggregateModel, c: CommandModel, indent: string, detail: boolean): string[] {
+function commandLines(model: DomainModel, agg: AggregateModel, c: CommandModel, indent: string, detail: 'aggregate' | 'compact' | 'full'): string[] {
     const ctx = agg.context;
     const i2 = `${indent}  `;
     const lines = [
-        ...docLines(c.doc, indent),
+        ...(detail === 'compact' ? [] : docLines(c.doc, indent)),
         `${indent}${c.reaction ? 'reaction ' : ''}${c.factory ? 'create ' : ''}command ${signature(c, ctx)}${quoted(c.label)}${c.kind ? ` (kind ${c.kind})` : ''}${at(c.location)}`,
     ];
     const policies = policiesRunning(model, agg.id, c.name);
-    if (c.reaction && policies.length)
+    if (detail !== 'compact' && c.reaction && policies.length)
         lines.push(
             `${i2}// ${c.label || c.name} runs only as the reaction of ${policies.map((p) => nameFrom(ctx, p.id)).join(', ')}; nobody starts it directly.`,
         );
     for (const p of policies)
         lines.push(`${i2}// triggered by policy ${nameFrom(ctx, p.id)}${quoted(p.label)} when ${nameFrom(ctx, p.policy.event)}`.trimEnd());
-    for (const t of c.transitions) lines.push(`${i2}${[t.from.join(' | '), '->', t.to.join(' | ')].filter(Boolean).join(' ')}`);
+    if (detail !== 'compact') for (const t of c.transitions) lines.push(`${i2}${[t.from.join(' | '), '->', t.to.join(' | ')].filter(Boolean).join(' ')}`);
     for (const r of c.requires) {
         lines.push(
-            ...docLines(r.doc, i2),
+            ...(detail === 'compact' ? [] : docLines(r.doc, i2)),
             `${i2}requires ${r.name}${quoted(r.label)} ${r.source ? `{ ${r.source} }` : '(not expressed in the DSL)'} else ${nameFrom(ctx, r.error)}`,
         );
     }
     if (c.changes.length) lines.push(`${i2}changes ${c.changes.join(', ')}`);
-    if (c.emits.length)
+    if (detail !== 'compact' && c.emits.length)
         lines.push(
             `${i2}emits ${c.emits.map((e) => `${nameFrom(ctx, e.event)}${e.multiplicity}${e.when ? ` when ${outcomePatternText(e.when)}` : ''}`).join(', ')}`,
         );
     const outcomes = outcomesOf(agg, c);
-    if (detail || c.emits.some((e) => e.when) || outcomes.some((o) => o.name)) {
+    if (detail !== 'aggregate' || c.emits.some((e) => e.when) || outcomes.some((o) => o.name)) {
         lines.push(`${i2}outcomes`);
         for (const o of outcomes) {
             lines.push(
                 `${i2}  ${outcomeName(o)}${o.kinds ? ` for ${o.kinds.join(' | ')}` : ''}: ${emitsText(o, ctx)}${o.selection && o.selection !== 'single' ? `; select ${o.selection}${o.selectionText ? ` (${o.selectionText})` : ''}` : ''}`,
             );
-            if (detail) {
+            if (detail === 'full') {
                 const parts = [
                     `sets ${o.sets.join(', ') || '-'}`,
                     `carries ${o.carries.join(', ') || '-'}`,
                     ...(o.drops.length ? [`drops ${o.drops.join(', ')}`] : []),
                 ];
                 lines.push(`${i2}    ${parts.join('; ')}`);
-            }
+            } else if (detail === 'compact' && o.sets.length) lines.push(`${i2}    sets ${o.sets.join(', ')}`);
         }
     }
-    if (!detail) {
+    if (detail !== 'full') {
         if (c.errors.length) lines.push(`${i2}errors ${c.errors.map((e) => nameFrom(ctx, e)).join(', ')}`);
         return lines;
     }
@@ -644,7 +643,7 @@ function elementText(model: DomainModel, el: ElementModel, bindingHint?: string)
     if (el.kind === 'aggregate' && el.states.length) lines.push('', ...el.states.flatMap((s) => stateLines(s, ctx, '  ')));
     if (el.kind === 'aggregate' && el.validStates.length)
         lines.push('', ...el.validStates.map((v) => `  kind ${v.kind}: valid states ${v.states.join(', ') || 'none'}`));
-    if (el.kind === 'aggregate' && el.commands.length) lines.push('', ...el.commands.flatMap((c) => commandLines(model, el, c, '  ', false)));
+    if (el.kind === 'aggregate' && el.commands.length) lines.push('', ...el.commands.flatMap((c) => commandLines(model, el, c, '  ', 'aggregate')));
     lines.push('', ...usedByLines(model, el));
     return lines;
 }
@@ -664,7 +663,7 @@ function stateText(agg: AggregateModel, s: StateModel): string[] {
 }
 
 /** The text of `dt show`: compact, close to the DSL, with names, labels, field sets and outcomes resolved. */
-export function showText(model: DomainModel, target: ShowTarget | undefined, bindingHint?: string): string[] {
+export function showText(model: DomainModel, target: ShowTarget | undefined, bindingHint?: string, full = false): string[] {
     if (!target) return overviewText(model);
     switch (target.kind) {
         case 'context':
@@ -676,9 +675,10 @@ export function showText(model: DomainModel, target: ShowTarget | undefined, bin
         case 'state':
             return stateText(target.agg, target.state);
         case 'command': {
-            const [first, ...rest] = commandLines(model, target.agg, target.command, '', true).slice(docLines(target.command.doc, '').length);
-            const qualified = first.replace(/^(create )?command /, `$1command ${target.agg.id}.`);
-            return [...docLines(target.command.doc, ''), qualified, ...rest];
+            const docs = full ? docLines(target.command.doc, '') : [];
+            const [first, ...rest] = commandLines(model, target.agg, target.command, '', full ? 'full' : 'compact').slice(docs.length);
+            const qualified = first.replace(full ? /^(create )?command / : /^((?:reaction )?(?:create )?)command /, `$1command ${target.agg.id}.`);
+            return [...docs, qualified, ...rest];
         }
     }
 }

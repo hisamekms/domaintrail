@@ -387,6 +387,66 @@
         }
       }
     },
+    "openTopics": {
+      "description": "Open items and their unresolved closable obligation lines by topic within the requested scope.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["topic", "items", "lines", "fail"],
+        "additionalProperties": false,
+        "properties": {
+          "topic": { "type": "string" },
+          "items": { "type": "integer", "minimum": 0 },
+          "lines": { "type": "integer", "minimum": 0 },
+          "fail": { "type": "boolean" }
+        }
+      }
+    },
+    "openReport": {
+      "description": "Decision report for dt check --only-open.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["onlyOpen", "open", "failing", "items", "lines", "persistent"],
+      "properties": {
+        "onlyOpen": { "const": true },
+        "base": { "type": "string" },
+        "open": { "$ref": "#/definitions/openTopics" },
+        "failing": { "type": "integer", "minimum": 0 },
+        "items": { "type": "array", "items": { "$ref": "#/definitions/openItem" } },
+        "lines": {
+          "description": "Unresolved closable obligation lines within the requested scope, including lines on orders with an answer.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["topic", "itemId", "obligation"],
+            "additionalProperties": false,
+            "properties": {
+              "topic": { "type": "string" },
+              "itemId": { "$ref": "#/definitions/findingGroup/properties/id" },
+              "obligation": { "$ref": "#/definitions/obligation" }
+            }
+          }
+        },
+        "persistent": {
+          "description": "Open items outside the change.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/openItem" }
+        }
+      }
+    },
+    "openItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "topic", "first", "second", "question"],
+      "properties": {
+        "id": { "$ref": "#/definitions/findingGroup/properties/id" },
+        "topic": { "$ref": "#/definitions/findingGroup/properties/topic" },
+        "first": { "$ref": "#/definitions/findingGroup/properties/first" },
+        "second": { "$ref": "#/definitions/findingGroup/properties/second" },
+        "question": { "$ref": "#/definitions/findingGroup/properties/question" },
+        "alternative": { "$ref": "#/definitions/findingGroup/properties/alternative" }
+      }
+    },
     "report": {
       "type": "object",
       "additionalProperties": false,
@@ -397,21 +457,7 @@
           "additionalProperties": false,
           "required": ["open", "reported", "answered", "stated", "failing"],
           "properties": {
-            "open": {
-              "description": "Open items and their unresolved closable obligation lines by topic within the requested scope.",
-              "type": "array",
-              "items": {
-                "type": "object",
-                "required": ["topic", "items", "lines", "fail"],
-                "additionalProperties": false,
-                "properties": {
-                  "topic": { "type": "string" },
-                  "items": { "type": "integer", "minimum": 0 },
-                  "lines": { "type": "integer", "minimum": 0 },
-                  "fail": { "type": "boolean" }
-                }
-              }
-            },
+            "open": { "$ref": "#/definitions/openTopics" },
             "reported": {
               "type": "array",
               "items": {

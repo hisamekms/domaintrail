@@ -105,7 +105,7 @@ describe('dt guide', () => {
             message = String(error);
         }
         const overview = await runGuide();
-        const changeLoopHint = overview.match(/For contract input generation failures, see .+/)?.[0] ?? '';
+        const changeLoopHint = overview.match(/Test help: .+/)?.[0] ?? '';
         for (const hint of [message, changeLoopHint]) {
             const topic = /`npx dt guide ([a-z0-9-]+)`/.exec(hint)?.[1];
             expect(topic).toBeString();
