@@ -124,7 +124,7 @@ function emissionsOf(model: DomainModel): Map<string, CommandStep[]> {
     return new Map([...emissions].map(([event, entries]) => [event, [...entries.values()]]));
 }
 
-function policyEdge(
+export function policyEdge(
     model: DomainModel,
     { id, policy }: PolicyElement,
     emitter: CommandStep | null,

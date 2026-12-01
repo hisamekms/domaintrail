@@ -138,7 +138,7 @@ change the DSL, not the implementation: never emit an event or set a field only 
 | Step | Command and action |
 |---|---|
 | Written | Edit the model first, run `dt fmt`, then `dt check` and fix static errors. Use `--base <ref>` against the starting commit when changing an existing model. |
-| Answered | Use `dt ask` with the same base to put every numbered question to the requester. Use `dt show <topic> --full` for the evidence behind an order. Record the answers you receive and quote reported lines in the requester's words. |
+| Answered | Send the sheet with `dt ask --base <base> --record asked.json`. Use `dt show <topic> --full` for the evidence behind an order. Record the answers you receive and quote reported lines in the requester's words. |
 | Holds in the model | Rerun `dt check` to review stated answers and obligations. `dt verify` currently runs the static prerequisite and reports that TLA+ rule verification is unavailable. |
 | Holds in the implementation | Run `dt generate ts`, implement the contracts and type-check the code. `dt` does not run the TypeScript compiler. Contract tests need `generate.ts.tests` configured unless you generate rule scenarios with the `tests` rule level. Run the generated tests with your test runner. A passing scenario covers the binding and schedule it exercised. |
 
@@ -1949,10 +1949,17 @@ Tracing stops when a command has zero or multiple triggering policies, when a tr
 modeled emitting commands, or before revisiting a command. Related topics link conflicts across these boundaries.
 For `B -> P1 -> M -> P2 -> K`, the paths are from `B`, directly via `M` with `P2 -> K`, and directly via `K`.
 
-Run `npx dt check --base <base>` and fix errors first. Use `npx dt ask --base <base>` to put every numbered
-question to the requester, including existing affected topics. If nobody is reachable, paste the sheet into the PR
-description and wait for answers before recording them. Use `--lang ja` for Japanese or `--lang en` for English,
-the default.
+Run `npx dt check --base <base>` and fix errors first. Send the sheet with
+`npx dt ask --base <base> --record asked.json`, including existing affected topics. If nobody is reachable, paste the
+sheet into the PR description and wait for the answers before recording them. Use `--lang ja` for Japanese or `--lang en` for English, the default.
+
+After recording the answers, run `npx dt ask --base <base> --asked asked.json`. Ask the new questions. Use the
+answers you already have for previously recorded rows, and ask again whenever an earlier answer left any part open.
+Report every row that stays open. Use `--record asked.json` when sending the complete generated sheet. The ledger
+stores the wording for each identity. A text row can cover several orders or delivery paths. The row is New if
+any of its identities is new. The numbers beside a New row refer to positions in the `--json` `rows` array,
+starting at 1. The workspace root, config paths (including any local override), model selection and resolved base
+must match the ledger’s scope.
 
 **Admission** asks whether the second action may succeed after the first. **Outcome** asks what should hold if both
 succeed. Record each answer as behaviour when one aggregate can express it, or as a [cross-aggregate rule](#cross-aggregate-rules).
@@ -2088,7 +2095,9 @@ before and after entries in `review.routes`, whose edge IDs resolve in `review.e
 `review.rules` or `review.ruleChanges`. Dependency changes appear last in `review.changes`,
 with the command ID and before or after entries as applicable. The report also includes `affectedItemIds`, `removedItems`,
 `bindingChanges`, `persistent`, `gone`, and `topicChanges`. `dt ask --json` gives each requester question
-as an object with its rendered `text` and covered `itemIds`. The topic's `followUps` supplies the shared context.
+as an object with its rendered `text` and covered `itemIds`. The top-level `rows` array gives each exact `identity` its
+own wording, including identities that share a displayed prompt. With `--asked`, each row carries its `annotation`
+and the sheet includes annotation totals. The topic's `followUps` supplies the shared context.
 `developer` includes open direct alternatives, unresolved traces, reaction assumptions, missing facts and the
 persistent count. The `paths`, `details` and `persistent` fields provide further
 detail. See `schema/decisions.schema.json` in the package.

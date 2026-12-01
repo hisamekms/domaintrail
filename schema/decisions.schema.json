@@ -723,10 +723,25 @@
         }
       }
     },
+    "sheetIdentity": {
+      "type": "string",
+      "pattern": "^dtq/1[|](admission|outcome|equalValue|commitTime|skippedEffect|repeatedEffect|lostReaction|externalLostReaction|review)[|]"
+    },
+    "sheetRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic", "identity", "text"],
+      "properties": {
+        "topic": { "type": "string" },
+        "identity": { "$ref": "#/definitions/sheetIdentity" },
+        "text": { "type": "string" },
+        "annotation": { "enum": ["new", "previously recorded, still open"] }
+      }
+    },
     "sheet": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["items"],
+      "required": ["items", "rows"],
       "properties": {
         "omittedTopics": { "$ref": "#/definitions/omittedTopics" },
         "items": {
@@ -735,18 +750,27 @@
             "$ref": "#/definitions/sheetTopic"
           }
         },
+        "rows": {
+          "type": "array",
+          "description": "Every requester-visible identity and its full wording. An order prompt can represent multiple identities.",
+          "items": { "$ref": "#/definitions/sheetRow" }
+        },
+        "totals": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["new", "previouslyRecorded"],
+          "properties": {
+            "new": { "type": "integer", "minimum": 0 },
+            "previouslyRecorded": { "type": "integer", "minimum": 0 }
+          }
+        },
         "decisionQuestions": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": { "$ref": "#/definitions/sheetRow" }
         },
         "externalReactions": {
           "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["topic", "text"],
-            "properties": { "topic": { "type": "string" }, "text": { "type": "string" } }
-          }
+          "items": { "$ref": "#/definitions/sheetRow" }
         },
         "developer": {
           "type": "object",
@@ -1287,8 +1311,9 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["text", "itemIds"],
+            "required": ["text", "itemIds", "identity"],
             "properties": {
+              "identity": { "$ref": "#/definitions/sheetIdentity" },
               "text": { "type": "string" },
               "itemIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true }
             }
@@ -1299,8 +1324,14 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["text", "itemIds"],
+            "required": ["text", "itemIds", "identities"],
             "properties": {
+              "identities": {
+                "type": "array",
+                "items": { "$ref": "#/definitions/sheetIdentity" },
+                "minItems": 1,
+                "uniqueItems": true
+              },
               "text": { "type": "string" },
               "itemIds": {
                 "type": "array",

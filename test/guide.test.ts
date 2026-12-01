@@ -46,6 +46,15 @@ function workspace(): Record<string, string> {
 }
 
 describe('dt guide', () => {
+    test('decisions explains recording and using a requester ledger', async () => {
+        const lines: string[] = [];
+        expect(await runCli(['guide', 'decisions'], { out: (line) => lines.push(line), err: (line) => lines.push(line) }, cliDeps())).toBe(0);
+        const topic = lines.join('\n');
+        expect(topic).toContain('dt ask --base <base> --record asked.json');
+        expect(topic).toContain('dt ask --base <base> --asked asked.json');
+        expect(topic).toContain('Report every row that stays');
+    });
+
     test('rule-scenarios opens the adapter contract and its example', async () => {
         const lines: string[] = [];
         expect(await runCli(['guide', 'rule-scenarios'], { out: (line) => lines.push(line), err: (line) => lines.push(line) }, cliDeps())).toBe(0);

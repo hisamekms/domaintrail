@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
+import { rejects } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cliDeps, runCli, type decisions } from '@domaintrail/dt';
-import { analyzeDomain, ruleObservations } from '@domaintrail/modeling';
+import { cliDeps, decisions, runCli } from '@domaintrail/dt';
+import { analyzeDomain, commandId, policyQuestions, questionAnswers, questionOccurrences, ruleObservations } from '@domaintrail/modeling';
 import Ajv from 'ajv';
 
 const ORDER = `context Ordering {
@@ -233,6 +234,7 @@ test('dt check shows both orders until the model removes the conflict', async ()
         expect(sheet.items[0].questions).toHaveLength(2);
         expect(sheet.items[0].questions[0]).toEqual({
             text: 'After “dispatch”, may “cancel” still go ahead, and what should happen if both succeed?',
+            identities: [expect.stringMatching(/^dtq\/1\|admission\|/), expect.stringMatching(/^dtq\/1\|outcome\|/)],
             itemIds: report.findingGroups
                 .slice(0, 2)
                 .map(({ id }: { id: string }) => id)
@@ -329,7 +331,7 @@ test('dt check omits an all-off topic and keeps a topic with an active target or
         const sheet = await runAsk(args, '--json');
         expect(sheet.code).toBe(0);
         expect(sheet.err).toEqual(off.err);
-        expect(JSON.parse(sheet.out.join('\n'))).toEqual({ items: [], omittedTopics });
+        expect(JSON.parse(sheet.out.join('\n'))).toEqual({ items: [], rows: [], omittedTopics });
         await expectReportSchema(JSON.parse(sheet.out.join('\n')));
         const hidden = await run('-r', root, 'show', omittedTopics.ids[0], '--json');
         expect(hidden.code).toBe(1);
@@ -1218,12 +1220,22 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
             await expectReportSchema(sheet);
             expect(sheet.items).toHaveLength(6);
             const { out } = await run(...args);
-            const prompts = out.filter((line) => /^ {3}(?:- |\d+\. )/.test(line)).map((line) => line.trim().replace(/^(?:- |\d+\. )/, ''));
+            const topicPrompts = new Map<string, string[]>();
+            let prompts: string[] | undefined;
+            for (const line of out) {
+                if (line.startsWith('## ')) break;
+                const topic = /^\d+\. (.+)$/.exec(line)?.[1];
+                if (topic) {
+                    prompts = [];
+                    topicPrompts.set(topic, prompts);
+                }
+                const prompt = /^ {3,}(?:- |\d+\. )(.+)$/.exec(line)?.[1];
+                if (prompt) prompts?.push(prompt);
+            }
             const directLines = out.filter((line) => line.includes('reaction command'));
             expect(directLines.length).toBeGreaterThan(0);
             expect(directLines.every((line) => line.startsWith('- '))).toBe(true);
             expect(sheet.developer.pathNotes).toEqual(directLines.map((line) => line.slice(2)));
-            const rendered: string[] = [];
             const quoted = language === 'en' ? /“[^”]+”/g : /「[^」]+」/g;
             for (const { topic, questions, followUps, obligations } of sheet.items) {
                 expect(questions.length).toBeLessThanOrEqual(2);
@@ -1244,9 +1256,12 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
                 );
                 if (questions.length) expect(orderedCommands[0]?.toSorted()).toEqual(commands);
                 if (questions.length === 2) expect(orderedCommands[1]).toEqual(orderedCommands[0]?.toReversed());
-                for (const { text } of [...questions, ...(obligations ?? [])]) rendered.push(text);
+                const obligationTexts = new Set<string>((obligations ?? []).map(({ text }: { text: string }) => text));
+                const expected = [...questions.map(({ text }: { text: string }) => text), ...obligationTexts];
+                const rendered = topicPrompts.get(topic.label) ?? [];
+                const baseText = rendered.map((prompt) => expected.find((text) => prompt === text || prompt.startsWith(`${text} [`)));
+                expect([...new Set(baseText)]).toEqual(expected);
             }
-            expect(rendered).toEqual(prompts);
         }
     } finally {
         await rm(root, { recursive: true, force: true });
@@ -1416,7 +1431,14 @@ test('adding an allow clause preserves the paired settled outcomes', async () =>
             expect.objectContaining({ clause: 'Sales.WaivedInvoiceIsNotCharged#allow', kind: 'partial' }),
         ]);
         expect(await run(...args)).toEqual(report);
-        expect(await runAsk(args, '--json')).toEqual(sheet);
+        const after = await runAsk(args, '--json');
+        const rows = (result: typeof sheet) => JSON.parse(result.out[0]!).rows as LedgerRow[];
+        expect(rows(after)).toContainEqual(
+            expect.objectContaining({ text: expect.stringContaining('Remaining conditions · it is not true that (invoice waived of Order)') }),
+        );
+        expect(rows(after).filter(({ identity }) => !identity.includes('|admission|'))).toEqual(
+            rows(sheet).filter(({ identity }) => !identity.includes('|admission|')),
+        );
     });
 });
 
@@ -1459,6 +1481,7 @@ test('waiver settlement projects both orders and a step refuses only payment aft
                 [waive, pay, 'After “Waive order invoice”, may “支払を記録する” still go ahead?'],
             ].map(([first, second, text]) => ({
                 text: expect.stringContaining(text),
+                identities: [expect.stringMatching(/^dtq\/1\|admission\|/)],
                 itemIds: [closureItem(settled, first, second, 'admission').id],
             })),
         );
@@ -1940,6 +1963,34 @@ test.each([
     );
 });
 
+test('ask retains the decision flip when multiple policy paths are renamed', async () => {
+    const before = bothRules.replace(
+        'policy VoidOnWaiver when Waived -> Invoice.void',
+        'policy VoidOnWaiver when Waived -> Invoice.void\n  policy VoidOnWaiverAgain when Waived -> Invoice.void',
+    );
+    const after = changeWaiver(before, 'false').replaceAll('VoidOnWaiver', 'CancelVoidedInvoice');
+    await reviewModel(before, after, (_report, review, [, ask]) => {
+        expect(review.changes).toContainEqual(
+            expect.objectContaining({
+                kind: 'decision',
+                question: 'admission',
+                order: { first: waive, second: pay },
+                before: 'refused',
+                after: 'accepted',
+                editedRule: false,
+            }),
+        );
+        const order = review.topics.flatMap(({ orders }) => orders).find(({ first, second }) => first === waive && second === pay)!;
+        const admission = order.items.find(({ question }) => question === 'admission')!;
+        const prior = admission.before!.evidence.map(({ findingId }) => findingId);
+        const next = admission.after!.evidence.map(({ findingId }) => findingId);
+        expect(new Set(prior).size).toBeGreaterThan(1);
+        expect(new Set(next).size).toBeGreaterThan(1);
+        expect(next.every((id) => !prior.includes(id))).toBe(true);
+        expect(ask.split('## For the developer')[0]).toMatch(/was refused .*now it is accepted .*Is that intended\?/);
+    });
+});
+
 test('review case nf does not fail for unchanged open decisions', async () => {
     await reviewModel(
         stepModel,
@@ -2271,6 +2322,290 @@ const quantities = (model: string) =>
         .replace('changes lines = [1]', 'changes lines = [1], units = count')
         .replace('command removeLine() Requested -> Requested', 'command removeLine(count: Int) Requested -> Requested changes units = count');
 
+type LedgerRow = { topic: string; identity: string; text: string; annotation?: 'new' | 'previously recorded, still open' };
+
+async function ledgerRows(args: string[], ...options: string[]) {
+    const result = await runAsk(args, ...options, '--json');
+    expect(result.err).toEqual([]);
+    expect(result.code).toBe(0);
+    const sheet = JSON.parse(result.out[0]!);
+    await expectReportSchema(sheet);
+    return sheet.rows as LedgerRow[];
+}
+
+async function evaluatedObligations(source: string) {
+    const { model, sourceModel } = await analyzeDomain([{ path: 'model.dt', text: source }]);
+    expect(model).toBeDefined();
+    const occurrences = questionOccurrences();
+    const coverage = questionAnswers(model!, sourceModel, undefined, occurrences);
+    const open = (topic: string, lines: Parameters<typeof occurrences.obligations>[0]) =>
+        occurrences.obligations(lines).flatMap(({ identity, obligation }) => (obligation.dischargedBy ? [] : [{ topic, identity }]));
+    const obligations = policyQuestions(model!).flatMap(({ topics, findings }) =>
+        topics.flatMap(({ id, emitter }) => {
+            const command = emitter && commandId(emitter.aggregate, emitter.command);
+            return findings
+                .filter(({ edge }) => edge.emitter?.id === command)
+                .flatMap((finding) =>
+                    finding.paths.flatMap((path) =>
+                        (['pathFirst', 'emitterFirst'] as const).flatMap((order) => {
+                            const { admission, outcome } = coverage.evaluate(finding, path, order);
+                            return [...open(id, admission.obligations), ...open(id, outcome.obligations)];
+                        }),
+                    ),
+                );
+        }),
+    );
+    for (const { topic, obligation } of coverage.externalReactions()) obligations.push(...open(topic, [obligation]));
+    return obligations;
+}
+
+async function expectExactObligations(source: string, rows: LedgerRow[]) {
+    const key = ({ topic, identity }: Pick<LedgerRow, 'topic' | 'identity'>) => JSON.stringify([topic, identity]);
+    const expected = [...new Set((await evaluatedObligations(source)).map(key))].sort();
+    const exact = rows
+        .filter(({ identity }) => !/^dtq\/1\|(admission|outcome|review)\|/.test(identity))
+        .map(key)
+        .sort();
+    expect(exact).toEqual(expected);
+}
+
+test('the asked ledger preserves distinct commit relations, mixed reads and open conditionals', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const file = join(args[1], 'asked.json');
+        const equality = shipmentRule('AfterDispatch', 'settled (!(s is Dispatched) || s.units == o.units)');
+        const inequality = shipmentRule('BoundAtDispatch', 'settled (!(s is Dispatched) || s.units <= o.units)');
+        const source = quantities(shipping(equality));
+        await read(source);
+        const first = await ledgerRows(args, '--record', file);
+        await expectExactObligations(source, first);
+        const commitWith = (rows: LedgerRow[], op: string) =>
+            rows.find(
+                ({ identity }) =>
+                    identity.includes('|commitTime|') && JSON.parse(decodeURIComponent(identity.split('|').at(-1)!))[6][0].includes(`"op":"${op}"`),
+            );
+        const firstCommit = commitWith(first, '==');
+        expect(firstCommit).toBeDefined();
+        const renamed = source
+            .replace(/\bfor o:/g, 'for order:')
+            .replace(/\bs: Shipment/g, 'shipment: Shipment')
+            .replaceAll('o.units', 'order.units')
+            .replaceAll('s.units', 'shipment.units')
+            .replace('(s is Dispatched)', '(shipment is Dispatched)')
+            .replace('aggregate Shipment {', 'aggregate Shipment "出荷" {');
+        await read(renamed);
+        const localized = await ledgerRows(args, '--asked', file, '--lang', 'ja');
+        expect(localized.map(({ identity }) => identity).sort()).toEqual(first.map(({ identity }) => identity).sort());
+        expect(localized.every(({ annotation }) => annotation === 'previously recorded, still open')).toBe(true);
+        expect(localized.find(({ identity }) => identity === firstCommit?.identity)?.text).toContain('後続処理');
+
+        const expanded = quantities(shipping(equality + inequality + shipmentRule('DispatchAfterLineChange', 'allow s.dispatch while o.lines.length > 0')));
+        await read(expanded);
+        const later = await ledgerRows(args, '--asked', file);
+        await expectExactObligations(expanded, later);
+        expect(later).toContainEqual({ ...firstCommit!, annotation: 'previously recorded, still open' });
+        const newCommit = commitWith(later, '<=');
+        expect(newCommit).toMatchObject({ text: expect.stringContaining('“BoundAtDispatch”'), annotation: 'new' });
+        expect(firstCommit!.text).toContain('“AfterDispatch”');
+        const admissions = (rows: LedgerRow[]) => rows.filter(({ identity }) => identity.includes('|admission|'));
+        expect(admissions(later).length).toBeLessThan(admissions(first).length);
+        expect(admissions(later).length).toBeGreaterThan(0);
+        expect(admissions(later).every(({ annotation }) => annotation === 'previously recorded, still open')).toBe(true);
+        const text = (await runAsk(args, '--asked', file)).out.join('\n');
+        const [newSection, presentedSection] = text.split('## Previously recorded, still open');
+        expect(newSection).toContain('“BoundAtDispatch”');
+        expect(presentedSection).toContain('“AfterDispatch”');
+        expect(presentedSection).toContain('skipped under a condition');
+    });
+});
+
+test('an equal-value obligation becomes new when its side effect changes', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const ledger = join(args[1], 'asked.json');
+        const source = (units: number) =>
+            quantities(shipping(LINE_STEP)).replace(
+                'changes lines = before.lines.filter(l => l != line) emits LineCancelled',
+                `changes lines = before.lines.filter(l => l != line), units = ${units} emits LineCancelled`,
+            );
+        await read(source(0));
+        const initial = (await ledgerRows(args, '--record', ledger)).filter(({ identity }) => identity.includes('|equalValue|'));
+        expect(initial.length).toBeGreaterThan(0);
+        expect(initial.every(({ text }) => !text.includes('units = 0'))).toBe(true);
+        await read(source(1));
+        const rows = await ledgerRows(args, '--asked', ledger);
+        const changed = rows.filter(({ identity }) => identity.includes('|equalValue|'));
+        expect(changed).toHaveLength(initial.length);
+        expect(changed.every(({ text, annotation }) => !text.includes('units = 1') && annotation === 'new')).toBe(true);
+        await expectExactObligations(source(1), rows);
+    });
+});
+
+test('opposite commit predicates survive the evaluator merge with distinct requester wording', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const source = quantities(
+            shipping(
+                shipmentRule('MatchWhenDispatched', 'settled (!(s is Dispatched) || (s.units == o.units))') +
+                    shipmentRule('DifferWhenDispatched', 'settled (!(s is Dispatched) || !(s.units == o.units))'),
+            ),
+        );
+        const report = await read(source);
+        const item = closureItem(report, lineOrder, dispatchShipment, 'outcome');
+        expect(results(item)[0]?.obligations?.filter(({ kind }) => kind === 'commitTime')).toHaveLength(1);
+        const rows = await ledgerRows(args);
+        await expectExactObligations(source, rows);
+        const commits = rows.filter(({ identity }) => identity.includes('|commitTime|'));
+        expect(commits.some(({ text }) => text.includes('“MatchWhenDispatched”'))).toBe(true);
+        expect(commits.some(({ text }) => text.includes('“DifferWhenDispatched”'))).toBe(true);
+        expect(commits.map(({ text }) => text).join('\n')).not.toContain('s.units');
+    });
+});
+
+test('state-only skipped effects, new writes and new orders change only their own rows', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const ledger = join(args[1], 'asked.json');
+        const original = billing('', '', 'create command archive(id: InvoiceId, order: OrderId) -> Refunded changes id = id, order = order');
+        await read(original);
+        const first = await ledgerRows(args, '--record', ledger);
+        await expectExactObligations(original, first);
+        const skipped = first.filter(({ identity }) => identity.includes('|skippedEffect|'));
+        expect(skipped.length).toBeGreaterThan(0);
+        expect(
+            skipped.some(({ identity }) => {
+                const payload = JSON.parse(decodeURIComponent(identity.split('|').at(-1)!))[6];
+                return payload[1].some(([, writes, emits]: [unknown, unknown[], unknown[]]) => !writes.length && !emits.length) && payload[2] === true;
+            }),
+        ).toBe(true);
+
+        const newWrite = original
+            .replace('    state Issued', '    voided: Bool\n    state Issued')
+            .replace('changes id = id, order = order\n    command pay', 'changes id = id, order = order, voided = false\n    command pay')
+            .replace('-> Refunded changes id = id, order = order', '-> Refunded changes id = id, order = order, voided = false')
+            .replace('command void() Issued -> Voided', 'command void() Issued -> Voided changes voided = true');
+        await read(newWrite);
+        const afterWrite = await ledgerRows(args, '--asked', ledger);
+        await expectExactObligations(newWrite, afterWrite);
+        const changed = afterWrite.filter(({ annotation }) => annotation === 'new');
+        expect(changed).toHaveLength(skipped.length);
+        expect(changed.every(({ identity }) => identity.includes('|skippedEffect|') && decodeURIComponent(identity).includes('"voided"'))).toBe(true);
+        expect(
+            afterWrite
+                .filter(({ annotation }) => annotation !== 'new')
+                .map(({ identity }) => identity)
+                .sort(),
+        ).toEqual(
+            first
+                .filter(({ identity }) => !identity.includes('|skippedEffect|'))
+                .map(({ identity }) => identity)
+                .sort(),
+        );
+
+        const newOrder = original.replace('    command void()', '    command settle() Issued -> Paid\n    command void()');
+        await read(newOrder);
+        const afterOrder = await ledgerRows(args, '--asked', ledger);
+        expect(
+            afterOrder
+                .filter(({ annotation }) => annotation !== 'new')
+                .map(({ identity }) => identity)
+                .sort(),
+        ).toEqual(first.map(({ identity }) => identity).sort());
+        const newRows = afterOrder.filter(({ annotation }) => annotation === 'new');
+        expect(newRows.length).toBeGreaterThan(0);
+        expect(newRows.every(({ identity }) => decodeURIComponent(identity).includes('Sales.Invoice:settle'))).toBe(true);
+        await read(newOrder.replace('command settle()', 'command settleInvoice()'));
+        const afterRename = await ledgerRows(args, '--asked', ledger);
+        expect(
+            afterRename
+                .filter(({ annotation }) => annotation === 'new')
+                .map(({ identity }) => identity)
+                .sort(),
+        ).toEqual(
+            newRows
+                .map(({ identity }) => identity.replaceAll(encodeURIComponent('Sales.Invoice:settle'), encodeURIComponent('Sales.Invoice:settleInvoice')))
+                .sort(),
+        );
+    });
+});
+
+test('the asked ledger keeps base review rows and binds to the resolved base, model root and config path', async () => {
+    await withQuestionsModel(async (read, args) => {
+        await read(billing(WAIVER_STEP).replace('changes invoiceWaived = true emits', 'changes invoiceWaived = false emits'));
+        const { git } = commitBaseline(args[1]);
+        const sha = git('rev-parse', 'HEAD');
+        const current = billing(WAIVER_STEP);
+        await read(current);
+        const file = join(args[1], 'asked.json');
+        const against = [...args, '--base', 'HEAD'];
+        const plain = await ledgerRows(against);
+        await rejects(readFile(file, 'utf8'), /ENOENT/);
+        const recorded = await ledgerRows(against, '--record', file);
+        expect(recorded).toEqual(plain);
+        const review = recorded.find(({ identity }) => identity.includes('|review|'));
+        expect(review?.text).toContain('Is that intended?');
+        const later = await ledgerRows([...args, '--base', sha], '--asked', file, '--record', file);
+        expect(later).toContainEqual({ ...review!, annotation: 'previously recorded, still open' });
+        const saved = await readFile(file, 'utf8');
+        const ledger = JSON.parse(saved);
+        expect(ledger.scope.base).toBe(sha);
+        expect(ledger.scope.root).toBe(await realpath(args[1]));
+        expect(ledger.sheets.map(({ seq }: { seq: number }) => seq)).toEqual([1, 2]);
+        expect(ledger.sheets[0].rows).toEqual(recorded.map(({ identity, text }) => ({ identity, text, tier: 'exact' })));
+
+        expect(ledger.scope).toMatchObject({ config: null, localConfig: null });
+        await writeFile(file + '.lock', '');
+        const conflict = await runAsk(against, '--record', file);
+        expect(conflict).toMatchObject({ code: 3, out: [] });
+        expect(conflict.err.join('\n')).toContain(file + '.lock');
+        expect(conflict.err.join('\n')).toContain('Check its age and the recorded PID');
+        expect(await readFile(file, 'utf8')).toBe(saved);
+        await rm(file + '.lock');
+
+        const project = join(args[1], 'domaintrail.jsonc');
+        const localConfig = join(args[1], 'domaintrail.local.jsonc');
+        const scopedLedger = join(args[1], 'scoped-asked.json');
+        await writeFile(project, '{}');
+        await ledgerRows(args, '--record', scopedLedger);
+        await writeFile(project, '{"language":1}');
+        const changedLanguage = await ledgerRows(args, '--asked', scopedLedger);
+        expect(changedLanguage.length).toBeGreaterThan(0);
+        expect(changedLanguage.every(({ annotation }) => annotation === 'previously recorded, still open')).toBe(true);
+        await writeFile(localConfig, '{}');
+        expect(await runAsk(args, '--asked', scopedLedger)).toMatchObject({ code: 3, out: [] });
+        await writeFile(localConfig, '{"sources":["model.dt"]}');
+        await ledgerRows(args, '--record', scopedLedger + '.local');
+        await writeFile(localConfig, '{"sources":["*.dt"]}');
+        expect(await runAsk(args, '--asked', scopedLedger + '.local')).toMatchObject({ code: 3, out: [] });
+        await rm(project);
+        await rm(localConfig);
+
+        const config = join(args[1], 'other.jsonc');
+        await writeFile(config, '{}');
+        const otherRoot = await mkdtemp(join(tmpdir(), 'dt-ledger-other-'));
+        try {
+            await writeFile(join(otherRoot, 'model.dt'), current);
+            const local = join(otherRoot, 'local-asked.json');
+            expect((await run('-r', otherRoot, 'ask', '--record', local)).code).toBe(0);
+            const rejected = [
+                [args, file, 'scope differs'],
+                [['--config', config, ...against], file, 'scope differs'],
+                [args, local, 'scope differs'],
+            ] as const;
+            for (const [check, path, reason] of rejected) {
+                const result = await runAsk([...check], '--asked', path, '--record', path);
+                expect(result).toMatchObject({ code: 3, out: [] });
+                expect(result.err.join('\n')).toContain(reason);
+            }
+        } finally {
+            await rm(otherRoot, { recursive: true, force: true });
+        }
+        for (const contents of ['{', JSON.stringify({ ...ledger, digest: 'bad' }), JSON.stringify({ ...ledger, format: 'dt-asked/2' })]) {
+            await writeFile(file, contents);
+            for (const flag of ['--asked', '--record']) {
+                expect(await runAsk(against, flag, file)).toMatchObject({ code: 3, out: [] });
+                expect(await readFile(file, 'utf8')).toBe(contents);
+            }
+        }
+    });
+});
+
 test('N3 requires the same commit-time relation and preserves a skipped event with a subscriber', async () => {
     await withQuestionsModel(async (read, args) => {
         const rule = (name: string, body: string) => `rule ${name} "${name}" { for o: Order, s: Shipment by order ${body} }`;
@@ -2394,7 +2729,7 @@ test.each(['!o.waived || s.units == o.units', 's.units == o.units || !o.waived']
 });
 
 test('N4 requires a bindable restore target and a settled equality on the written field', async () => {
-    await withQuestionsModel(async (read) => {
+    await withQuestionsModel(async (read, args) => {
         const model = shipping('')
             .replace(
                 'event OrderCancelled',
@@ -2426,6 +2761,21 @@ test('N4 requires a bindable restore target and a settled equality on the writte
                 'order: OrderId, alternate: OrderId) -> Active changes id = id, order = order, alternate = alternate',
             )
             .replace('when Shipped -> CreditLine.restore by order', 'when Shipped -> CreditLine.restore by alternate');
+        const ledger = join(args[1], 'asked.json');
+        await read(model);
+        const rows = await ledgerRows(args, '--record', ledger);
+        const repeatedDelivery = (entries: LedgerRow[]) =>
+            entries.find(
+                ({ identity }) =>
+                    identity.includes('|repeatedEffect|') && decodeURIComponent(identity).includes('"Shipping.Order:cancel","Shipping.Shipment:dispatch"'),
+            );
+        const original = repeatedDelivery(rows);
+        expect(decodeURIComponent(original!.identity)).toContain('"Shipping.RestoreOnCancel","Shipping.OrderCancelled","Shipping.CreditLine:restore"');
+        expect(decodeURIComponent(original!.identity)).toContain('"Shipping.RestoreOnDispatch","Shipping.Shipped","Shipping.CreditLine:restore"');
+        await read(differing);
+        const rerouted = repeatedDelivery(await ledgerRows(args, '--asked', ledger));
+        expect(rerouted?.annotation).toBe('new');
+        expect(decodeURIComponent(rerouted!.identity)).toContain('"Shipping.Order","alternate"');
         for (const source of [unbound, differing]) {
             const report = await read(source);
             const item = itemFor(report);
@@ -2732,10 +3082,47 @@ test('a refused external delivery is reported even without a competing command',
         expect(report.categories.failing).toBe(0);
         expect(report.categories.reported).toContainEqual({ kind: 'lines', topic: 'Shipping.ExternalCancellation~Shipping.Order.cancel', lines: 1 });
         expect((await run('-r', args[1], 'show', 'Shipping.ExternalCancellation~Shipping.Order.cancel')).out.join('\n')).toContain('lostReaction · reported');
-        const sheet = await runAsk(args, '--json');
-        expect(sheet.code).toBe(0);
-        await expectReportSchema(JSON.parse(sheet.out[0]!));
+        const file = join(args[1], 'asked.json');
+        const recorded = await ledgerRows(args, '--record', file);
+        await expectExactObligations(model, recorded);
+        const prior = recorded.find(({ identity }) => identity.startsWith('dtq/1|externalLostReaction|'));
+        expect(prior).toBeDefined();
+        expect(prior!.text).toContain('Placed → Cancelled');
+        expect(await ledgerRows(args, '--asked', file)).toContainEqual({ ...prior!, annotation: 'previously recorded, still open' });
+        expect((await runAsk(args, '--asked', file)).out.join('\n')).toContain(prior!.text);
         await expectReportSchema(report);
+    });
+});
+
+test('base ask finds a changed external delivery even when the legacy obligation wording is identical', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const source = shipping(NO_DISPATCH)
+            .replace(
+                'policy RemoveLine when LineCancelled -> Shipment.removeLine',
+                `
+                event ExternalCancellation {
+                    references orderId: OrderId -> Order
+                    references alternate: OrderId -> Order
+                }
+                policy CancelExternally when ExternalCancellation -> Order.cancel by id = orderId
+            `,
+            )
+            .replace('policy CancelShipment when OrderCancelled -> Shipment.cancel', '');
+        await read(source);
+        commitBaseline(args[1]);
+        const against = [...args, '--base', 'HEAD'];
+        expect((await ledgerRows(against)).filter(({ identity }) => identity.includes('|externalLostReaction|'))).toEqual([]);
+        const changed = source.replace('by id = orderId', 'by id = alternate');
+        await read(changed);
+        const check: ClosureReport = JSON.parse((await runDecisions(...against)).out[0]!);
+        expect(check.externalReactions ?? []).toEqual([]);
+        const rows = await ledgerRows(against);
+        const external = rows.filter(({ identity }) => identity.includes('|externalLostReaction|'));
+        expect(external).toHaveLength(1);
+        expect(external[0]?.text).not.toContain('alternate → id');
+        const before = new Set((await evaluatedObligations(source)).map(({ identity }) => identity));
+        const expected = (await evaluatedObligations(changed)).filter(({ identity }) => identity.includes('|externalLostReaction|') && !before.has(identity));
+        expect(external.map(({ identity, topic }) => ({ identity, topic }))).toEqual(expected);
     });
 });
 
@@ -2808,7 +3195,7 @@ test('state rules answer only when lasting states, every success and the binding
         const report = await read(closed);
         expect(report.topicResults).toEqual([expect.objectContaining({ openItems: 0, answeredItems: 4 })]);
         expect((await run(...args)).code).toBe(0);
-        expect((await runAsk(args, '--json')).out[0]).toBe('{\n  "items": []\n}');
+        expect((await runAsk(args, '--json')).out[0]).toBe('{\n  "items": [],\n  "rows": []\n}');
         expect((await showTopics(args)).out.join('\n')).toContain('0 open, 4 answered.');
         const fanOut = await read(
             closed

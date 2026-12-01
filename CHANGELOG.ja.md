@@ -20,6 +20,10 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 
 ### 追加
 
+- **依頼者向けの質問票**で、`dt ask --record asked.json` を使って質問の識別子を記録できます。
+  `--asked asked.json` で、新しい質問と記録済みで未解決の質問を区別できます。台帳は質問票の注記に使い、
+  `dt check` はすべての未解決項目を引き続き報告します。
+
 - `dt check --only-open` は診断と終了コードを維持し、未解決の判断だけをテキストまたは JSON で表示します。
   トピック内の判断がすべて回答済みでも、未解決の追加判断は JSON の `lines` 配列に含まれます。
 
@@ -33,6 +37,10 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 
 ### 変更
 
+- `dt ask --json` に、識別子ごとに 1 件を含む必須の `rows` 配列を追加しました。
+  `decisionQuestions` は文字列の代わりに行オブジェクトを含み、`externalReactions` の各行には
+  `identity` が付きます。テキストの質問票では順序や配信経路が異なる同じ質問をまとめ、
+  JSON と台帳にはすべての識別子を保持します。
 - 生成されるルールシナリオテストの診断に、対応するアダプターのフックやオプション、短い TypeScript の例、
   完全なアダプター例を掲載した `npx dt guide rule-scenarios` への案内を追加しました。
 - 複数行のヒントは、`ruleScenarioSummary()` の `unsupported`、`modelGaps`、`unsupportedComparisons` と、
