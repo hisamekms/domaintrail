@@ -103,7 +103,7 @@ describe('config file', () => {
             tsContexts: {},
             tsModules: {},
             tsPolicies: { project: 'optional', contexts: {} },
-            rules: { default: 'questions', contexts: {} },
+            rules: { default: 'questions', contexts: {}, dependencies: false },
             open: { port: 4321, host: '127.0.0.1' },
             collab: COLLAB_DEFAULTS,
             agent: AGENT_DEFAULTS,
@@ -150,7 +150,7 @@ describe('config file', () => {
             tsContexts: { C: 'shared/gen' },
             tsModules: {},
             tsPolicies: { project: 'optional', contexts: {} },
-            rules: { default: 'questions', contexts: {} },
+            rules: { default: 'questions', contexts: {}, dependencies: false },
             open: { port: 8080, host: '127.0.0.1' },
             collab: {
                 ...COLLAB_DEFAULTS,
@@ -483,6 +483,7 @@ describe('schema/domaintrail.schema.json', () => {
             expect(resolveConfig(JSON.stringify({ rules: { default: level, contexts: { Sales: level } } }), FILE).rules).toEqual({
                 default: level,
                 contexts: { Sales: level },
+                dependencies: false,
             });
         }
     });
@@ -499,6 +500,13 @@ describe('rule levels', () => {
         expect(() => checkRuleContexts(resolveConfigWithLocal(undefined, local), [])).toThrow(
             `${localFile}: 'rules.contexts' names unknown contexts: Missing (contexts: none).`,
         );
+    });
+
+    test('dependency descriptors default off and can be enabled independently of the rule level', () => {
+        expect(resolveConfig('{}', FILE).rules.dependencies).toBe(false);
+        expect(resolveConfig('{"rules":{"default":"off","dependencies":true}}', FILE).rules.dependencies).toBe(true);
+        const local = { text: '{"rules":{"dependencies":false}}', file: path.join(ROOT, 'domaintrail.local.json') };
+        expect(resolveConfigWithLocal({ text: '{"rules":{"dependencies":true}}', file: FILE }, local).rules.dependencies).toBe(false);
     });
 
     test('context overrides take precedence over the merged default', () => {
@@ -534,6 +542,7 @@ describe('rule levels', () => {
     test.each([
         ['null', "'rules' must be an object"],
         ['{"level":"off"}', "unknown key 'rules.level'"],
+        ['{"dependencies":"true"}', "'rules.dependencies' must be a boolean"],
         ['{"default":"on"}', "'rules.default' must be one of off, questions, tests"],
         ['{"contexts":[]}', "'rules.contexts' must be an object keyed by context name"],
         ['{"contexts":{"Sales":true}}', "'rules.contexts.Sales' must be one of off, questions, tests"],

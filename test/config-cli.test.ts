@@ -53,6 +53,7 @@ describe('CLI with a config', () => {
         expect(checked.out.some((line) => line.startsWith('rule Dispatch.CancelOrDispatch'))).toBe(true);
         expect((await generate()).code).toBe(0);
         expect(await readdir(generated)).not.toContain('tests');
+        expect(await readdir(generated)).not.toContain('Ordering.dependencies.ts');
         expect(await verify()).toMatchObject({ code: 0, out: expect.arrayContaining(['TLA+ rule verification is not available yet.']) });
 
         await writeFile(config, JSON.stringify({ rules: { default: 'tests', contexts: { Dispatch: 'tests', Stock: 'off', Ordering: 'questions' } } }));
@@ -77,14 +78,19 @@ describe('CLI with a config', () => {
         expect(await scenarios('Billing')).toContain('export function scenarios(');
         expect(await readdir(tests)).toContain('_register.ts');
 
-        await writeFile(config, JSON.stringify({ rules: { default: 'off' } }));
+        await writeFile(config, JSON.stringify({ rules: { default: 'off', dependencies: true } }));
         const off = await run('-r', dir, 'check', '--explain');
         expect(off.code).toBe(0);
         expect(off.out).toContain('decisions: 0 open, 0 reported, 0 answered (0 stated).');
         expect(off.err).toEqual([expect.stringContaining('level off')]);
         expect((await generate()).code).toBe(0);
         expect(await readdir(generated)).not.toContain('tests');
+        expect(await readFile(path.join(generated, 'Ordering.dependencies.ts'), 'utf8')).toContain('export const PurchaseOrderCancelDependencies');
         expect((await verify()).code).toBe(0);
+
+        await writeFile(config, JSON.stringify({ rules: { default: 'off' } }));
+        expect((await generate()).code).toBe(0);
+        expect(await readdir(generated)).not.toContain('Ordering.dependencies.ts');
 
         await writeFile(path.join(dir, 'rules.dt'), rules.replace('Ordering.PurchaseOrder', 'Ordering.Missing'));
         expect((await run('-r', dir, 'check')).code).toBe(2);

@@ -10,6 +10,7 @@ import {
     type Obligation,
     type PolicyQuestion,
 } from '@domaintrail/modeling';
+import { dependencyCommandName as displayCommand } from '@domaintrail/generation';
 import type { StormingAnalysis } from '@domaintrail/storming';
 import { ruleLevel, ruleOpenPolicy, type ResolvedConfig } from '../config/config.js';
 import {
@@ -24,6 +25,7 @@ import {
 } from './question-items.js';
 import { bindingChangeText, bindingStatusText, compareBindings } from './question-bindings.js';
 import { compareQuestions, questionKey, type ReportQuestion, type TouchReason } from './question-baseline.js';
+import { compareDependencies, dependencyCatalog, dependencyChangeText, type DependencyChange } from './dependencies.js';
 import { compactEvidence, compareReview, obligationChanges, refusalChanges } from './question-review.js';
 
 type QuestionModel = Parameters<typeof compareQuestions>[0] & {
@@ -476,8 +478,14 @@ export function decisions(
                   externalChanges.some((change) => change.topic === topic && change.policy === policy && change.after === obligation),
               )
             : currentExternal;
-    const changes =
-        baseline && reviewDiff && orderedReviewChanges(current, baseline, reviewDiff, reactionChanges ?? [], externalChanges, selectedCommands, options.topic);
+    const dependencies =
+        baseline &&
+        compareDependencies(dependencyCatalog(baseline, baseline.rules?.dependencies), dependencyCatalog(current, rules?.dependencies), selectedCommands);
+    const changes = baseline &&
+        reviewDiff && [
+            ...orderedReviewChanges(current, baseline, reviewDiff, reactionChanges ?? [], externalChanges, selectedCommands, options.topic),
+            ...(dependencies ?? []),
+        ];
     const review =
         baseline && reviewDiff && bindingChanges && changes && buildReview(baseline.model, topics, reviewDiff, bindingChanges, changes, lang, options.topic);
     const topicResults = topics.map(({ topic, findings }) => {
@@ -773,7 +781,7 @@ function buildReview(
     topics: ReturnType<typeof groupTopics>,
     diff: ReviewDiff,
     bindingChanges: BindingChanges,
-    changes: ReturnType<typeof orderedReviewChanges>,
+    changes: (ReturnType<typeof orderedReviewChanges>[number] | DependencyChange)[],
     lang: Lang,
     selectedTopic?: string,
 ) {
@@ -859,12 +867,13 @@ function buildReview(
                 },
             ];
         });
-    const refusalRules = changes.flatMap((change) => {
+    const changedRuleIds = changes.flatMap((change) => {
         if (change.kind === 'refusalIdentity') return change.renamedTo ? [change.rule, change.renamedTo] : [change.rule];
         if (change.kind === 'refusalReplacement') return [change.before, change.after];
+        if (change.kind === 'dependency') return [(change.change === 'removed' ? change.before : change.after).rule];
         return change.kind === 'refusalCatalog' ? [change.rule] : [];
     });
-    const relevantRules = new Set([...refusalRules, ...reviewTopics.flatMap(({ ruleIds }) => ruleIds)]);
+    const relevantRules = new Set([...changedRuleIds, ...reviewTopics.flatMap(({ ruleIds }) => ruleIds)]);
     return {
         changes,
         ruleChanges: diff.ruleChanges.filter(({ id }) => selectedTopic === undefined || relevantRules.has(id)),
@@ -930,8 +939,6 @@ function routeText({ bindings }: Pick<ReturnType<typeof routeChange>, 'bindings'
             : `${policy} → ${target} · ${status}${equality}`;
     });
 }
-
-const displayCommand = (id: string) => id.replace(':', '.');
 
 function decisionReading(
     answer: Pick<NonNullable<NonNullable<Evidence['result']>['answer']>, 'decision' | 'assurance' | 'witness' | 'basis' | 'unknownTerms' | 'reach'> & {
@@ -1957,6 +1964,7 @@ function requesterReviewText({ changes }: Review, lang: Lang) {
         refusalCatalog: ['Refusal catalog changes', '拒否理由一覧の変更'],
         obligation: ['Obligation changes', '追加判断の変更'],
         coverage: ['Coverage changes', '適用範囲の変更'],
+        dependency: ['Dependency changes', '依存関係の変更'],
     } as const;
     const groups = new Map<string, Set<string>>();
     for (const change of changes) {
@@ -2007,6 +2015,8 @@ function reviewChangeText(change: Review['changes'][number], lang: Lang, compact
             const order = 'order' in change ? `${shown(change.order.first)} → ${shown(change.order.second)}` : shown(change.policy);
             return `${ja ? '追加判断' : 'Obligation'} ${changeLabel(change.change, lang)} · ${order} · ${obligationText(line, lang, compact)}${transition}${previousDetail}`;
         }
+        case 'dependency':
+            return dependencyChangeText(change, lang, compact);
         case 'reactionMarker':
             return reactionChangeText(change, lang);
         case 'unresolved':
@@ -2283,6 +2293,18 @@ function decisionReviewSummary(report: ReturnType<typeof decisions>, review: Rev
         '適用範囲の変更',
         review.changes.flatMap((change) => (change.kind === 'coverage' ? [`${identifier(change.clause, lang)} · ${identifier(change.topic, lang)}`] : [])),
     );
+    for (const action of ['added', 'removed', 'changed'] as const) {
+        add(
+            `dependency entry ${action}`,
+            `依存関係の${changeLabel(action, lang)}`,
+            review.changes.flatMap((change) => {
+                if (change.kind !== 'dependency' || change.change !== action) return [];
+                const entry = change.change === 'removed' ? change.before : change.after;
+                return [`${identifier(displayCommand(change.command), lang)} · ${entry.rule} · ${entry.clause} · ${entry.participant}`];
+            }),
+            { plural: `dependency entries ${action}`, separator: ' / ' },
+        );
+    }
     const topics = [
         ...report.questions.map(({ topic }) => topic.id),
         ...review.topics.map(({ id }) => id),

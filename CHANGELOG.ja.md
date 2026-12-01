@@ -10,6 +10,19 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 従ってください。このファイルはパッケージに含まれています: `node_modules/domaintrail/CHANGELOG.ja.md`（英語版は
 `CHANGELOG.md`）。
 
+## [Unreleased]
+
+### 追加
+
+- `rules.dependencies` を有効にすると、コマンドの依存関係を示す TypeScript ファイルが生成されます。
+  `dt show <command>` で読み取り対象、調整が必要になる可能性のあるコマンドの組み合わせ、
+  アダプター実装のヒントを確認できます。`dt check --base` または `dt show --base` で追加・削除・変更を確認できます。
+
+### 変更
+
+- ルールが参加者の不在だけを判定する場合（例 `i == null`）、その参加者の作成コマンドは
+  `commandRuleRefusals` の対象から外れます。作成によって `i != null` などの存在条件は成立し得ます。
+
 ## [0.16.0] - 2026-12-01
 
 ### 追加
@@ -1348,6 +1361,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 - Live View（`dt view`）: コンテキストマップ、構造図（3 段階）、カタログ、状態遷移図、ソースを表示するインスペクタ、問題と
   変更の一覧。保存のたびに更新されます。日本語と英語、ライトとダーク。
 
+[Unreleased]: https://github.com/hisamekms/domaintrail/compare/v0.16.0...main
 [0.16.0]: https://github.com/hisamekms/domaintrail/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hisamekms/domaintrail/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hisamekms/domaintrail/compare/v0.13.1...v0.14.0

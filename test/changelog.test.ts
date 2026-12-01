@@ -37,8 +37,10 @@ const newer = (a: string, b: string): boolean => {
 };
 
 describe('changelogs', () => {
-    test('list the released versions from the newest, each with a date (no Unreleased section)', () => {
-        const versions = en;
+    test('list the released versions from the newest, optionally preceded by an undated Unreleased section', () => {
+        const unreleased = en[0]?.version === 'Unreleased' ? en[0] : undefined;
+        if (unreleased) expect(unreleased.date).toBeUndefined();
+        const versions = unreleased ? en.slice(1) : en;
         expect(versions.length).toBeGreaterThanOrEqual(5);
         for (const s of versions) {
             expect(s.version).toMatch(/^\d+\.\d+\.\d+$/);

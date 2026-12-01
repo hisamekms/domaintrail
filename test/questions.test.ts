@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cliDeps, runCli, type decisions } from '@domaintrail/dt';
 import { analyzeDomain, ruleObservations } from '@domaintrail/modeling';
+import Ajv from 'ajv';
 
 const ORDER = `context Ordering {
   id OrderId: UUID
@@ -134,6 +135,19 @@ async function expectReportSchema(report: Record<string, unknown>) {
         if (shape.type === 'integer') expect(typeof value === 'number' && Number.isInteger(value) && value >= (shape.minimum ?? -Infinity)).toBe(true);
     };
     check(report, 'items' in report ? shapes.sheet : shapes.report);
+}
+
+async function showCommandValidator() {
+    const [decisions, showCommand] = await Promise.all(
+        ['decisions', 'show-command'].map(async (name) => JSON.parse(await readFile(join(import.meta.dir, `../schema/${name}.schema.json`), 'utf8'))),
+    );
+    // The decisions schema uses Draft 7 conditionals whose types are declared in their enclosing schemas.
+    const ajv = new Ajv({ strictTypes: false });
+    ajv.addSchema(decisions);
+    const validate = ajv.compile(showCommand);
+    return (output: unknown) => {
+        if (!validate(output)) throw new Error(ajv.errorsText(validate.errors));
+    };
 }
 
 test('dt check shows both orders until the model removes the conflict', async () => {
@@ -3277,4 +3291,168 @@ test('cancelLine then cancel projects each target and leaves a blocked line writ
         expect(invoice.flatMap(({ result }) => result?.answer?.reach ?? []).sort()).toEqual(['Refunded', 'Voided']);
         expect(closureItem(report, 'Billing.Invoice:pay', second, 'admission').status).toBe('open');
     });
+});
+
+test('show and baseline review report the same command dependency entries', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-base-dependencies-'));
+    try {
+        const config = join(root, 'domaintrail.json');
+        const dispatch = join(root, 'dispatch.dt');
+        const shipments = SHIPMENT.replace(
+            'id: ShipmentId',
+            'id: ShipmentId\n    references order: Ordering.OrderId -> Ordering.Order unique\n    references previousOrder: Ordering.OrderId -> Ordering.Order unique',
+        ).replace(
+            'request(id: ShipmentId) -> Requested changes id = id',
+            'request(id: ShipmentId, order: Ordering.OrderId) -> Requested changes id = id, order = order, previousOrder = order',
+        );
+        const rule = (name: string, state: string) => `context Dispatch {
+          rule ${name} "${name}: cancelled orders cannot ship" {
+            for o: Ordering.Order, s: Shipment by order
+            never (o is Cancelled && s is ${state})
+          }
+        }`;
+        const keep = 'NoCancelledDispatch';
+        const removed = 'RemoveOnReview';
+        const added = 'AddOnReview';
+        await writeFile(config, '{"rules":{"dependencies":false}}');
+        await writeFile(join(root, 'ordering.dt'), ORDER);
+        await writeFile(dispatch, [shipments, rule(keep, 'Dispatched'), rule(removed, 'Dispatched')].join('\n'));
+        const repo = commitBaseline(root);
+
+        const check = (...args: string[]) => runDecisions('-r', root, 'check', '--base', 'HEAD', ...args);
+        const show = (...args: string[]) => run('-r', root, 'show', 'Order.cancel', ...args);
+        const disabledReview = await show('--base', 'HEAD');
+        expect(disabledReview.code).toBe(0);
+        expect(disabledReview.out).toContain('  rules.dependencies is off on both sides');
+        await writeFile(config, '{"rules":{"dependencies":true}}');
+        repo.git('add', '.');
+        repo.commit('enable dependencies');
+
+        const expectShowCommandSchema = await showCommandValidator();
+        const baseView = await show('--json');
+        expect(baseView.code).toBe(0);
+        const baseEntries = JSON.parse(baseView.out[0]!);
+        expectShowCommandSchema(baseEntries);
+        expect(baseEntries.dependencies[0]).toEqual({
+            rule: 'Dispatch.NoCancelledDispatch',
+            clause: 'never',
+            purpose: 'refuse',
+            participant: 's',
+            aggregate: 'Dispatch.Shipment',
+            from: { via: 'id' },
+            key: { via: 'order', root: 'Ordering.Order' },
+            cardinality: 'one',
+            reads: { states: ['Dispatched'], fields: [] },
+            changedBy: ['Dispatch.Shipment.dispatch', 'Dispatch.Shipment.request'],
+            coordination: 'bothMove',
+        });
+        expect(baseEntries.dependencyNotes[0]).toEqual({
+            pairs: [['Ordering.Order.cancel', 'Dispatch.Shipment.dispatch']],
+            hint: 'If a late correction is acceptable, state allow + settled.',
+        });
+        const text = (await show()).out.join('\n');
+        expect(text).toContain('Dispatch.Shipment via order → Ordering.Order (one) · mover via id');
+        expect(text).toContain('Potential coordination conflict · Ordering.Order.cancel ↔ Dispatch.Shipment.dispatch');
+        expect(text).toContain('If a late correction is acceptable, state allow + settled.');
+        expect(text).not.toContain('redrawing');
+        const unchanged = JSON.parse((await show('--base', 'HEAD', '--json')).out[0]!);
+        expectShowCommandSchema(unchanged);
+        expect(unchanged.dependencyChanges).toEqual([]);
+
+        await writeFile(dispatch, [shipments, rule(keep, 'Dispatched').replace('by order', 'by previousOrder'), rule(removed, 'Dispatched')].join('\n'));
+        const moverReview = await run('-r', root, 'show', 'Shipment.dispatch', '--base', 'HEAD', '--json');
+        expect(moverReview.code).toBe(0);
+        const moverOutput = JSON.parse(moverReview.out[0]!);
+        expectShowCommandSchema(moverOutput);
+        const changedMoverEntry = moverOutput.dependencies[0];
+        expect(changedMoverEntry.from).toEqual({ via: 'previousOrder' });
+        expect(moverOutput.dependencyChanges).toEqual([
+            {
+                kind: 'dependency',
+                command: 'Dispatch.Shipment:dispatch',
+                change: 'changed',
+                before: { ...changedMoverEntry, from: { via: 'order' } },
+                after: changedMoverEntry,
+            },
+        ]);
+
+        await writeFile(dispatch, [shipments, rule(keep, 'Dispatched | Requested'), rule(added, 'Dispatched')].join('\n'));
+        const report = await check();
+        expect(report.code).toBe(0);
+        const json = JSON.parse(report.out[0]!);
+        await expectReportSchema(json);
+        const orderChanges = json.review.changes.filter(
+            ({ kind, command }: { kind: string; command?: string }) => kind === 'dependency' && command === 'Ordering.Order:cancel',
+        );
+        expect(orderChanges).toEqual([
+            {
+                kind: 'dependency',
+                command: 'Ordering.Order:cancel',
+                change: 'changed',
+                before: baseEntries.dependencies[0],
+                after: expect.objectContaining({ reads: { states: ['Dispatched', 'Requested'], fields: [] } }),
+            },
+            { kind: 'dependency', command: 'Ordering.Order:cancel', change: 'added', after: expect.objectContaining({ rule: `Dispatch.${added}` }) },
+            { kind: 'dependency', command: 'Ordering.Order:cancel', change: 'removed', before: expect.objectContaining({ rule: `Dispatch.${removed}` }) },
+        ]);
+        const changed = JSON.parse((await show('--base', 'HEAD', '--json')).out[0]!);
+        expectShowCommandSchema(changed);
+        expect(changed.dependencyChanges).toEqual(orderChanges);
+        const review = (await show('--base', 'HEAD')).out.join('\n');
+        expect(review).toContain('Dependency changed · Ordering.Order.cancel · Dispatch.NoCancelledDispatch');
+        expect(review).toContain('states [Dispatched, Requested]');
+        const summary = (await run('-r', root, 'check', '--base', 'HEAD')).out.join('\n');
+        for (const action of ['added', 'removed', 'changed']) expect(summary).toMatch(new RegExp(`dependency entr(?:y|ies) ${action} .*Ordering.Order.cancel`));
+
+        const current = JSON.parse((await runDecisions('-r', root, 'check')).out[0]!) as ReturnType<typeof decisions>;
+        expect(current.topicResults.length).toBeGreaterThan(0);
+        const topics = await Promise.all(current.topicResults.map(({ topic }) => run('-r', root, 'show', topic, '--base', 'HEAD')));
+        expect(topics.flatMap(({ out }) => out).join('\n')).toContain('Dependency changed · Ordering.Order.cancel · Dispatch.NoCancelledDispatch');
+
+        await writeFile(config, '{"rules":{"default":"off"}}');
+        expect(JSON.parse((await show('--json')).out[0]!)).not.toHaveProperty('dependencies');
+        const disabled = JSON.parse((await show('--base', 'HEAD', '--json')).out[0]!);
+        expect(disabled.dependencyChanges.map(({ change }: { change: string }) => change)).toEqual(['removed', 'removed']);
+
+        await writeFile(join(root, 'ordering.dt'), ORDER.replace('    command cancel() Placed -> Cancelled\n      emits OrderCancelled\n', ''));
+        const removedCommand = await show('--base', 'HEAD', '--json');
+        expect(removedCommand.code).toBe(0);
+        const removedOutput = JSON.parse(removedCommand.out[0]!);
+        expectShowCommandSchema(removedOutput);
+        expect(removedOutput).toMatchObject({ removed: true, dependencyChanges: disabled.dependencyChanges });
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('show suggests a boundary change only for a pair in the same context and protects all matches', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-dependency-boundary-'));
+    try {
+        const shipments = SHIPMENT.slice(SHIPMENT.indexOf('\n'), SHIPMENT.indexOf('  policy'))
+            .replace('id: ShipmentId', 'id: ShipmentId\n    references order: OrderId -> Order')
+            .replace(
+                'request(id: ShipmentId) -> Requested changes id = id',
+                'request(id: ShipmentId, order: OrderId) -> Requested changes id = id, order = order',
+            );
+        await writeFile(join(root, 'domaintrail.json'), '{"rules":{"default":"off","dependencies":true}}');
+        await writeFile(
+            join(root, 'order.dt'),
+            `${ORDER.trimEnd().slice(0, -1)}${shipments}
+          rule NoCancelledDispatch "Cancelled orders cannot ship" {
+            for o: Order, s: Shipment by order
+            never (o is Cancelled && s is Dispatched)
+          }
+        }`,
+        );
+        const result = await run('-r', root, 'show', 'Order.cancel');
+        expect(result.code).toBe(0);
+        expect(result.err).toEqual([]);
+        const output = result.out.join('\n');
+        expect(output).toContain('Ordering.Order.cancel ↔ Ordering.Shipment.dispatch');
+        expect(output).toContain('Protect the whole matching set.');
+        expect(output).toContain('Consider redrawing the aggregate boundary');
+        expect(output).not.toContain('late correction');
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
 });

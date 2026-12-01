@@ -11,6 +11,62 @@
     }
   ],
   "definitions": {
+    "dependencyEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "clause", "purpose", "participant", "aggregate", "from", "key", "cardinality", "reads", "changedBy", "coordination"],
+      "properties": {
+        "rule": { "type": "string" },
+        "clause": { "enum": ["never", "allow"] },
+        "purpose": { "enum": ["refuse", "accept"] },
+        "participant": { "type": "string" },
+        "aggregate": { "type": "string" },
+        "from": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["via"],
+          "properties": { "via": { "type": "string" } }
+        },
+        "key": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["via", "root"],
+          "properties": {
+            "via": { "type": "string" },
+            "root": { "type": "string" }
+          }
+        },
+        "cardinality": { "enum": ["one", "optional", "many"] },
+        "reads": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["states", "fields"],
+          "properties": {
+            "states": { "type": "array", "items": { "type": "string" } },
+            "fields": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "changedBy": { "type": "array", "items": { "type": "string" } },
+        "coordination": { "enum": ["bothMove", "staleRead", "none"] }
+      }
+    },
+    "dependencyChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "command", "change"],
+      "properties": {
+        "kind": { "const": "dependency" },
+        "command": { "type": "string" },
+        "change": { "enum": ["added", "removed", "changed"] },
+        "before": { "$ref": "#/definitions/dependencyEntry" },
+        "after": { "$ref": "#/definitions/dependencyEntry" }
+      },
+      "oneOf": [
+        { "properties": { "change": { "const": "added" } }, "required": ["after"], "not": { "required": ["before"] } },
+        { "properties": { "change": { "const": "removed" } }, "required": ["before"], "not": { "required": ["after"] } },
+        { "properties": { "change": { "const": "changed" } }, "required": ["before", "after"] }
+      ]
+    },
     "ruleClause": {
       "type": "object",
       "additionalProperties": false,
@@ -100,6 +156,7 @@
     },
     "orderedReviewChange": {
       "oneOf": [
+        { "$ref": "#/definitions/dependencyChange" },
         {
           "type": "object",
           "additionalProperties": false,
