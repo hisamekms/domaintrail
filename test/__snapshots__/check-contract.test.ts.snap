@@ -127,6 +127,8 @@ exports[`dt check dt only: json 1`] = `
       "stated": 0,
       "failing": 0
     },
+    "prunedPaths": [],
+    "reactionAssumptions": [],
     "questions": [],
     "findingGroups": [],
     "totals": {
@@ -241,6 +243,8 @@ exports[`dt check dtes only: json 1`] = `
       "stated": 0,
       "failing": 0
     },
+    "prunedPaths": [],
+    "reactionAssumptions": [],
     "questions": [],
     "findingGroups": [],
     "totals": {
@@ -286,6 +290,8 @@ exports[`dt check dt and dtes: json 1`] = `
       "stated": 0,
       "failing": 0
     },
+    "prunedPaths": [],
+    "reactionAssumptions": [],
     "questions": [],
     "findingGroups": [],
     "totals": {
@@ -422,6 +428,8 @@ exports[`dt check broken refs: json 1`] = `
       "stated": 0,
       "failing": 0
     },
+    "prunedPaths": [],
+    "reactionAssumptions": [],
     "questions": [],
     "findingGroups": [],
     "totals": {
@@ -491,6 +499,8 @@ exports[`dt check dt syntax error: json 1`] = `
       "stated": 0,
       "failing": 0
     },
+    "prunedPaths": [],
+    "reactionAssumptions": [],
     "questions": [],
     "findingGroups": [],
     "totals": {
@@ -560,6 +570,8 @@ exports[`dt check dtes syntax error: json 1`] = `
       "stated": 0,
       "failing": 0
     },
+    "prunedPaths": [],
+    "reactionAssumptions": [],
     "questions": [],
     "findingGroups": [],
     "totals": {
@@ -618,6 +630,8 @@ exports[`dt check examples/shop: json 1`] = `
       "stated": 4,
       "failing": 0
     },
+    "prunedPaths": [],
+    "reactionAssumptions": [],
     "questions": [
       {
         "policy": "Billing.VoidCancelledInvoice",
@@ -872,7 +886,16 @@ exports[`dt check examples/shop: json 1`] = `
         "label": "“支払う” / “注文を取り消す”",
         "openItems": 0,
         "answeredItems": 4,
-        "scenarios": 1
+        "scenarios": 1,
+        "rootOrders": {
+          "open": 0,
+          "answered": 4
+        },
+        "directAlternatives": {
+          "open": 0,
+          "answered": 0
+        },
+        "reactionAssumptions": []
       }
     ],
     "unmatchedRules": []
@@ -910,7 +933,6 @@ exports[`dt check X4q trial: ask 1`] = `
     "out: ",
     "out: 1. “与信を断る” / “出荷する”",
     "out:    Follow-up steps that may still be pending · “出荷済みにする”, “注文を取り消す”",
-    "out:    Also applies when “出荷済みにする” is run directly.",
     "out:    - After “出荷する”, may “与信を断る” still go ahead, and what should happen if both succeed?",
     "out:    - After “与信を断る”, may “出荷する” still go ahead, and what should happen if both succeed?",
     "out: ",
@@ -924,32 +946,27 @@ exports[`dt check X4q trial: ask 1`] = `
     "out:    - After “支払を記録する”, may “確定した明細を取り消す” still go ahead, and what should happen if both succeed?",
     "out:    - After “確定した明細を取り消す”, may “支払を記録する” still go ahead, and what should happen if both succeed?",
     "out: ",
-    "out: 4. “出荷する” / “注文を取り消す”",
-    "out:    Follow-up steps that may still be pending · “出荷指示を取り消す”, “出荷済みにする”, “引当を出庫にする”, “引当を解除する”",
-    "out:    Also applies when “引当を出庫にする” or “引当を解除する” are run directly.",
-    "out:    - Already decided in applicable cases · the second action is refused. Still to decide · After “出荷する”, may “注文を取り消す” still go ahead, and what should happen if both succeed?",
-    "out:    - Already decided in applicable cases · the second action is refused. Still to decide · After “注文を取り消す”, may “出荷する” still go ahead, and what should happen if both succeed?",
-    "out: ",
-    "out: 5. “出荷する” / “確定した明細を取り消す”",
+    "out: 4. “出荷する” / “確定した明細を取り消す”",
     "out:    Follow-up steps that may still be pending · “出荷明細を外す”, “引当を出庫にする”, “明細の引当を解除する”",
-    "out:    Also applies when “引当を出庫にする” is run directly.",
     "out:    - After “出荷する”, may “確定した明細を取り消す” still go ahead, and what should happen if both succeed?",
     "out:    - After “確定した明細を取り消す”, may “出荷する” still go ahead, and what should happen if both succeed?",
     "out: ",
-    "out: 6. “出荷する” / “引当を断る”",
+    "out: 5. “出荷する” / “引当を断る”",
     "out:    Follow-up steps that may still be pending · “出荷済みにする”, “注文を取り消す”",
-    "out:    Also applies when “出荷済みにする” is run directly.",
     "out:    - After “出荷する”, may “引当を断る” still go ahead, and what should happen if both succeed?",
     "out:    - After “引当を断る”, may “出荷する” still go ahead, and what should happen if both succeed?",
     "out: ",
-    "out: 7. “注文を取り消す” / “確定した明細を取り消す”",
+    "out: 6. “注文を取り消す” / “確定した明細を取り消す”",
     "out:    Follow-up steps that may still be pending · “出荷指示を取り消す”, “出荷明細を外す”, “引当を解除する”, “支払済みの明細を返金する”, “明細の引当を解除する”, “未払いの明細を取り消す”, “請求書を無効にする”, “返金する”",
-    "out:    Also applies when “出荷指示を取り消す”, “引当を解除する”, “請求書を無効にする”, or “返金する” are run directly.",
-    "out:    - Already decided in applicable cases · the second action is refused. Still to decide · After “注文を取り消す”, may “確定した明細を取り消す” still go ahead, and what should happen if both succeed?",
     "out:    - After “確定した明細を取り消す”, may “注文を取り消す” still go ahead, and what should happen if both succeed?",
     "out: ",
     "out: ## For the developer (not for the requester)",
     "out: ",
+    "out: - Ordering.PurchaseOrder.cancel~Ordering.PurchaseOrder.cancelLine · Open direct alternatives: “Billing.Invoice.void” → “Ordering.PurchaseOrder.cancelLine”, “Ordering.PurchaseOrder.cancelLine” → “Billing.Invoice.void”, “Billing.Invoice.refund” → “Ordering.PurchaseOrder.cancelLine”, “Ordering.PurchaseOrder.cancelLine” → “Billing.Invoice.refund”, “Dispatch.Shipment.cancel” → “Ordering.PurchaseOrder.cancelLine”, “Ordering.PurchaseOrder.cancelLine” → “Dispatch.Shipment.cancel”, “Stock.Allocation.release” → “Ordering.PurchaseOrder.cancelLine”, “Ordering.PurchaseOrder.cancelLine” → “Stock.Allocation.release”. If only policies start a command, declare it \`reaction command\`.",
+    "out: - Dispatch.Shipment.dispatch~Stock.Allocation.refuse · Open direct alternatives: “Ordering.PurchaseOrder.markShipped” → “Stock.Allocation.refuse”, “Stock.Allocation.refuse” → “Ordering.PurchaseOrder.markShipped”. If only policies start a command, declare it \`reaction command\`.",
+    "out: - Billing.CreditLine.refuse~Dispatch.Shipment.dispatch · Open direct alternatives: “Ordering.PurchaseOrder.markShipped” → “Billing.CreditLine.refuse”, “Billing.CreditLine.refuse” → “Ordering.PurchaseOrder.markShipped”. If only policies start a command, declare it \`reaction command\`.",
+    "out: - Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel · Open direct alternatives: “Stock.Allocation.consume” → “Ordering.PurchaseOrder.cancel”, “Ordering.PurchaseOrder.cancel” → “Stock.Allocation.consume”, “Stock.Allocation.release” → “Dispatch.Shipment.dispatch”, “Dispatch.Shipment.dispatch” → “Stock.Allocation.release”. If only policies start a command, declare it \`reaction command\`.",
+    "out: - Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine · Open direct alternatives: “Stock.Allocation.consume” → “Ordering.PurchaseOrder.cancelLine”, “Ordering.PurchaseOrder.cancelLine” → “Stock.Allocation.consume”. If only policies start a command, declare it \`reaction command\`.",
     "out: - The model cannot tell which “注文” the event “与信不可” concerns.",
   ],
 }

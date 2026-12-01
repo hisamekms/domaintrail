@@ -1,6 +1,14 @@
 import { rejects } from 'node:assert/strict';
 import { expect, test } from 'bun:test';
-import { cases, ruleScenarioSuite, type RuleInvocation, type RuleReaction, type RuleScenarioAdapter, type RuleScenarioItem } from '../testing/index.js';
+import {
+    cases,
+    ruleScenarioSuite,
+    UnsupportedRuleScope,
+    type RuleInvocation,
+    type RuleReaction,
+    type RuleScenarioAdapter,
+    type RuleScenarioItem,
+} from '../testing/index.js';
 
 const cancel = 'Sales.Order:cancel';
 const dispatch = 'Dispatch.Shipment:dispatch';
@@ -283,6 +291,128 @@ test('requires scenarios unless the unmatched rule explicitly opts out', async (
         skip: 'no policy path',
         name: expect.stringContaining('skipped: no policy path'),
     });
+});
+
+test('reports a skipped path without opening a scenario', () => {
+    const reason = 'Dispatch.Shipment.dispatch is a reaction emitter with no delivering policy on this path.';
+    const rule = { ...descriptor, items: [{ ...item, skip: reason }] };
+    const adapter: RuleScenarioAdapter = {
+        open: () => {
+            throw new Error('skipped scenario opened');
+        },
+    };
+    const [entry] = cases(ruleScenarioSuite(rule, adapter, [policy]));
+    expect(entry).toMatchObject({ skip: reason, name: expect.stringContaining(reason) });
+});
+
+test('N1: serial schedules run the two-edge prefix in pending-delivery order', async () => {
+    const prepare = 'Sales.PrepareCancellation';
+    const route = 'Sales.CancelOrder';
+    const prepareCommand = 'Sales.DispatchLog:prepare';
+    const root = { command: dispatch, outcomes: [{ outcome: 'Sent' }] };
+    const normal = fixture({ settle: true });
+    for (const order of ['emitterFirst', 'pathFirst'] as const) {
+        const emitterFirst = order === 'emitterFirst';
+        const scenarioItem = {
+            ...item,
+            order,
+            first: emitterFirst ? item.first : root,
+            second: emitterFirst ? root : item.first,
+            pathPolicies: [prepare, route],
+            pathCommands: [dispatch, prepareCommand, cancel],
+            emitterDelivery: { side: emitterFirst ? 'first' : 'second', policy: route } as const,
+            credit: { kind: 'zero' },
+        };
+        const rule = { ...descriptor, items: [scenarioItem], holds: () => true };
+        const trace: { family: string; step: string }[] = [];
+        let mismatch = false;
+        const adapter: RuleScenarioAdapter = {
+            async open(request, observe) {
+                const session = await normal.open(request, observe);
+                const pending = new Map<string, RuleReaction>();
+                const origins = new Map<string, string>();
+                const seen = new Set<string>();
+                return {
+                    ...session,
+                    target(command, family, attempt) {
+                        if (command === cancel) throw new Error('reaction emitter resolved via direct target');
+                        return session.target(command, family, attempt);
+                    },
+                    async run(call) {
+                        if (call.command === cancel) throw new Error('reaction emitter invoked directly');
+                        trace.push({ family: call.family, step: call.command });
+                        const result = await session.run(call);
+                        pending.set(call.family, { id: `${call.attempt}-prepare`, policy: prepare, origin: call.attempt });
+                        return result;
+                    },
+                    async work(family) {
+                        const work = await session.work(family);
+                        if ('unsupportedScope' in work) return work;
+                        const next = pending.get(family);
+                        const regular = work.pending.map((reaction) => ({ ...reaction, origin: origins.get(reaction.origin) ?? reaction.origin }));
+                        return { ...work, pending: next ? [...regular, next] : regular };
+                    },
+                    async deliver(family, reaction) {
+                        if (reaction.policy !== prepare && reaction.policy !== route) return session.deliver(family, reaction);
+                        trace.push({ family, step: reaction.policy });
+                        if (seen.has(reaction.id)) return;
+                        seen.add(reaction.id);
+                        pending.delete(family);
+                        if (reaction.policy === prepare) {
+                            await observe({
+                                at: 'commit',
+                                aggregate: 'Sales.DispatchLog',
+                                command: prepareCommand,
+                                family,
+                                id: family,
+                                attempt: reaction.id,
+                                before: undefined,
+                                outcome: 'Prepared',
+                            });
+                            pending.set(family, { ...reaction, id: `${reaction.id}-cancel`, policy: route });
+                        } else if (mismatch) {
+                            await observe({
+                                at: 'refusedAttempt',
+                                aggregate: 'Sales.Order',
+                                command: cancel,
+                                family,
+                                id: family,
+                                attempt: 'different attempt',
+                                error: 'Unavailable',
+                            });
+                        } else {
+                            origins.set(reaction.id, reaction.origin);
+                            await session.run({ attempt: reaction.id, command: cancel, family, id: family });
+                        }
+                    },
+                };
+            },
+        };
+        expect(scenarioItem.pathPolicies).toEqual([prepare, route]);
+        const entries = cases(ruleScenarioSuite(rule, adapter, [policy, prepare, route]));
+        expect(entries.find(({ skip }) => skip)?.name).toContain('overlapping reads');
+        expect(entries.filter(({ skip }) => !skip)).toHaveLength(5);
+        for (const entry of entries) {
+            trace.length = 0;
+            await entry.run();
+            if (entry.skip) continue;
+            const steps = trace.filter(({ family }) => family === trace[0]?.family).map(({ step }) => step);
+            const prefix = entry.name.endsWith('duplicate delivery') ? [dispatch, prepare, prepare, route, route] : [dispatch, prepare, route];
+            expect(entry.name.endsWith(' alone') ? steps : steps.slice(0, prefix.length)).toEqual(prefix);
+        }
+
+        const settled = { ...rule, form: 'settled', observationPoints: [{ at: 'familyQuiescence' }], holds: () => false } as const;
+        await rejects(async () => scenario(emitterFirst ? 'second alone' : 'first alone', adapter, settled).run(), /familyQuiescence of /);
+
+        mismatch = true;
+        const alone = emitterFirst ? 'first alone' : 'second alone';
+        await rejects(async () => scenario(alone, adapter, rule).run(), UnsupportedRuleScope);
+
+        const invalid = { ...rule, items: [{ ...scenarioItem, pathPolicies: [] }] };
+        const skipped = cases(ruleScenarioSuite(invalid, adapter, [policy]));
+        expect(skipped).toHaveLength(6);
+        expect(skipped.filter(({ skip }) => skip?.includes('no path prefix'))).toHaveLength(5);
+    }
 });
 
 test('runs a refusal only once when the matching outcome is not applicable', () => {

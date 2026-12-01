@@ -591,7 +591,11 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
             const policies = policyModes(cfg, contextNames(a.model));
             const ir = semanticIROf(a);
             if (tests) for (const w of testsWarnings(a.model, ir, tests.types)) io.err(`Warning: ${w}`);
-            const files = generateTypeScript(a.model, dirs, tests, policies, cfg.tsModules, { ir, source: a.sourceModel }).map((f) => ({
+            const files = generateTypeScript(a.model, dirs, tests, policies, cfg.tsModules, {
+                ir,
+                source: a.sourceModel,
+                directlyIssued: a.stormings.commandIssuance.contradicted,
+            }).map((f) => ({
                 ...f,
                 file: path.resolve(cfg.root, f.path),
             }));
@@ -1581,7 +1585,13 @@ Examples:
             if (name?.includes('~')) {
                 operationalErrorCode = 3;
                 const cfg = await config();
-                const { analysis, model, errors } = await analyzeModel(cfg, opts.base !== undefined);
+                const sources = await loadCheckSources(cfg, deps);
+                if (opts.base === undefined && !sources.some(isModelSource))
+                    throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`, 3);
+                const analysis = await analyze(sources, cfg);
+                const { model } = analysis;
+                if (!model) throw new CliError('The model has syntax errors; run `dt check` and fix them first.', 2);
+                const errors = analysis.diagnostics.filter(({ severity }) => severity === 'error').length;
                 const base = opts.base === undefined ? undefined : await resolveQuestionBase(cfg, opts.base);
                 const result = await decisionReport(cfg, analysis, model, { ...opts, topic: name }, base);
                 if (!result.totals.topics && !result.gone?.length) {
@@ -1809,10 +1819,9 @@ Examples:
         return deps.loadConfig({ start, configPath: program.opts().config });
     };
 
-    const analyzeModel = async (cfg: ResolvedConfig, allowEmpty = false) => {
+    const analyzeModel = async (cfg: ResolvedConfig) => {
         const sources = (await deps.loadWorkspace(cfg.root, cfg.sources, cfg.respectGitignore)).filter(isModelSource);
-        if (!allowEmpty && sources.length === 0)
-            throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`, operationalErrorCode);
+        if (sources.length === 0) throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`, operationalErrorCode);
         const analysis = await analyze(sources, cfg);
         if (!analysis.model) throw new CliError('The model has syntax errors; run `dt check` and fix them first.', operationalErrorCode === 3 ? 2 : 1);
         return { analysis, model: analysis.model, errors: analysis.diagnostics.filter((d) => d.severity === 'error').length };

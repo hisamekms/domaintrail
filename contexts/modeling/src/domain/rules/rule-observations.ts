@@ -33,6 +33,8 @@ function observation(topic: string, finding: QuestionFinding, path: QuestionPath
     const unknown = result.relatedRules?.find(({ kind }) => kind === 'unknownTerm');
     const refused = result.answer?.decision === 'refused';
     const region = (node: typeof scenario.target) => scenario.statesAt(scenario.region, node).map(record);
+    const reaction = path.reactionEmitter;
+    const skip = path.unresolvedReason ?? (reaction && 'reason' in reaction ? reaction.reason : undefined);
     return {
         id: stableQuestionId([finding.id, path.id, order, question]),
         groupId: questionItemId(topic, first.id, second.id, question),
@@ -43,21 +45,29 @@ function observation(topic: string, finding: QuestionFinding, path: QuestionPath
         pathPolicies: path.edges.map(({ policy }) => policy),
         pathCommands: [path.initiator.id, ...path.edges.map(({ target }) => target.id)],
         targetCommand: finding.edge.target.id,
+        ...(skip
+            ? { skip }
+            : reaction &&
+              'policy' in reaction && {
+                  emitterDelivery: { side: order === 'emitterFirst' ? ('first' as const) : ('second' as const), policy: reaction.policy },
+              }),
         order,
         question,
         first: attempt(first, scenario.firstSuccesses),
         second: { ...attempt(second, secondOutcomes), pathOutcomes: outcomes(second, scenario.causal) },
-        credit: result.answer
-            ? { kind: 'answered' as const, decision: result.answer.decision, reading: result.answer.reading }
-            : {
-                  kind: 'zero' as const,
-                  reason:
-                      unknown?.detail ??
-                      result.openReason ??
-                      result.relatedRules?.[0]?.detail ??
-                      `No lasting success of ${second.command} is excluded by the rule.`,
-                  ...(unknown?.term && { unknownTerm: unknown.term }),
-              },
+        credit: skip
+            ? { kind: 'zero' as const, reason: skip }
+            : result.answer
+              ? { kind: 'answered' as const, decision: result.answer.decision, reading: result.answer.reading }
+              : {
+                    kind: 'zero' as const,
+                    reason:
+                        unknown?.detail ??
+                        result.openReason ??
+                        result.relatedRules?.[0]?.detail ??
+                        `No lasting success of ${second.command} is excluded by the rule.`,
+                    ...(unknown?.term && { unknownTerm: unknown.term }),
+                },
         observationPoints: ['commit', ...(refused ? ['refusedAttempt'] : [])],
         positiveControls: {
             alone: [first.id, second.id],
@@ -82,11 +92,11 @@ function observation(topic: string, finding: QuestionFinding, path: QuestionPath
     };
 }
 
-export function ruleObservations(model: DomainModel, source: SourceModel) {
+export function ruleObservations(model: DomainModel, source: SourceModel, directlyIssued?: ReadonlySet<string>) {
     type Observation = ReturnType<typeof observation>;
     const byClause = new Map<string, Map<string, Observation>>();
     const coverage = questionAnswers(model, source);
-    for (const { findings, topics } of policyQuestions(model)) {
+    for (const { findings, topics } of policyQuestions(model, directlyIssued)) {
         for (const { id, emitter } of topics) {
             if (!emitter) continue;
             for (const finding of findings) {

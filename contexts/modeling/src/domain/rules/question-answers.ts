@@ -461,6 +461,10 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
         { review, observe }: { review?: Record<'admission' | 'outcome', QuestionReview>; observe?: (match: RuleMatch) => void } = {},
     ): { admission: QuestionResult; outcome: QuestionResult } {
         if (review) review.outcome.region = [];
+        if (path.unresolvedReason && !observe) {
+            const result = { openReason: path.unresolvedReason };
+            return { admission: result, outcome: result };
+        }
         if (!source || !scenarios) return { admission: {}, outcome: {} };
         if (path.targetRelation.kind === 'unknown') {
             const reason = `The model cannot identify which ${finding.edge.target.aggregate.split('.').at(-1)} instance ${finding.edge.event.split('.').at(-1)} concerns for this order of actions.`;

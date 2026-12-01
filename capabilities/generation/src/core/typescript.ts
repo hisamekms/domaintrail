@@ -835,11 +835,11 @@ export function generateTypeScript(
     tests?: TestsOptions,
     policies: Readonly<Record<string, PolicyMode>> = {},
     modules: Readonly<Record<string, string>> = {},
-    options: { ir?: SemanticIR; source?: SourceModel } = {},
+    options: { ir?: SemanticIR; source?: SourceModel; directlyIssued?: ReadonlySet<string> } = {},
 ): GeneratedFile[] {
     if (!options.ir) throw new Error('generateTypeScript needs the Semantic IR (options.ir)');
     const ir = options.ir;
-    const rules = ruleGeneration(model, ir, options.source);
+    const rules = ruleGeneration(model, ir, options.source, options.directlyIssued);
     const dirOf = (ctx: string): string => posix.normalize(dirs[ctx] || '.');
     // a context of another package by its module, one of the same directory by relative path
     const moduleOf = (from: string, ctx: string): string => (modules[ctx] && dirOf(ctx) !== from ? modules[ctx] : moduleSpecifier(from, dirOf(ctx), ctx));

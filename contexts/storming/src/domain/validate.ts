@@ -114,16 +114,19 @@ export function validateStormings(stormings: readonly Storming[]): Diagnostic[] 
 }
 
 /** S035 and S036 use resolved command refs and consider issuance across the workspace. */
-export function checkReactionCommands(linked: ReadonlyMap<Storming, ReadonlyMap<NodeElement, string>>, model: DomainModel): Diagnostic[] {
-    if (!linked.size) return [];
+export function checkReactionCommands(linked: ReadonlyMap<Storming, ReadonlyMap<NodeElement, string>>, model: DomainModel) {
+    const contradicted = new Set<string>();
+    const actors = new Map<string, string>();
+    const diagnostics: Diagnostic[] = [];
+    if (!linked.size) return { diagnostics, commandIssuance: { contradicted, actors } };
     const commands = new Map<string, CommandModel>();
     const targeted = new Set<string>();
     for (const element of model.elements) {
         if (element.kind === 'aggregate') for (const command of element.commands) commands.set(command.id, command);
         if (element.kind === 'policy') targeted.add(commandId(element.policy.aggregate, element.policy.command));
     }
-    const out: Diagnostic[] = [];
     const evidence = new Map<string, { policyOnly: boolean; range: SourceRange; elementId: string }>();
+    const actorEvidence = new Map<string, Map<string, string>>();
     for (const [storming, commandRefs] of linked) {
         const nodes = nodeElements(storming);
         const byId = new Map<string, AnyDeclaration>();
@@ -147,24 +150,30 @@ export function checkReactionCommands(linked: ReadonlyMap<Storming, ReadonlyMap<
             );
             const policyIssued = byId.get(sticky.id) === sticky && issued.has(sticky.id);
             const label = command.label?.trim() || ref.path;
-            if (command.reaction) {
-                // S025 already reports each `by` on this policy-issued sticky.
-                if (policyIssued) continue;
+            // S025 already reports each `by` on a policy-issued sticky.
+            if (!policyIssued) {
                 for (const by of issuers) {
                     const issuer = byId.get(by.target);
                     if (issuer?.kind !== 'actor' && issuer?.kind !== 'external') continue;
+                    const issuerLabel = issuer.label?.trim() || issuer.id;
+                    const candidates = actorEvidence.get(id) ?? new Map<string, string>();
+                    candidates.set(JSON.stringify([issuer.kind, issuer.id, issuerLabel]), issuerLabel);
+                    actorEvidence.set(id, candidates);
+                    if (!command.reaction) continue;
                     const { file, line } = command.location;
-                    out.push(
+                    contradicted.add(id);
+                    diagnostics.push(
                         esDiagnostic(
                             'error',
                             'S035',
-                            `The storming says ${issuer.label?.trim() || issuer.id} starts '${label}', declared as a reaction command at ${file}:${line}. To resolve this, remove \`reaction\` from the .dt command, or model the manual start as its own .dt command.`,
+                            `The storming says ${issuerLabel} starts '${label}', declared as a reaction command at ${file}:${line}. To resolve this, remove \`reaction\` from the .dt command, or model the manual start as its own .dt command.`,
                             by.range,
                             { elementId },
                         ),
                     );
                 }
-            } else if (targeted.has(command.id) && (issuers.length > 0 || policyIssued)) {
+            }
+            if (!command.reaction && targeted.has(command.id) && (issuers.length > 0 || policyIssued)) {
                 const entry = evidence.get(command.id) ?? { policyOnly: true, range: ref.range, elementId };
                 entry.policyOnly &&= issuers.length === 0 && policyIssued;
                 evidence.set(command.id, entry);
@@ -174,7 +183,7 @@ export function checkReactionCommands(linked: ReadonlyMap<Storming, ReadonlyMap<
     for (const [id, { policyOnly, range, elementId }] of evidence) {
         if (!policyOnly) continue;
         const label = commands.get(id)?.label?.trim() || id.replace(':', '.');
-        out.push(
+        diagnostics.push(
             esDiagnostic(
                 'info',
                 'S036',
@@ -184,7 +193,10 @@ export function checkReactionCommands(linked: ReadonlyMap<Storming, ReadonlyMap<
             ),
         );
     }
-    return out;
+    for (const [id, candidates] of actorEvidence) {
+        if (candidates.size === 1) actors.set(id, [...candidates.values()][0]);
+    }
+    return { diagnostics, commandIssuance: { contradicted, actors } };
 }
 
 function validateStorming(storming: Storming): Diagnostic[] {

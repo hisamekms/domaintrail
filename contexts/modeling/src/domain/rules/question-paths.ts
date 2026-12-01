@@ -48,6 +48,16 @@ export interface QuestionPath {
     initiator: CommandStep;
     edges: QuestionEdge[];
     targetRelation: TargetRelation;
+    unresolved?: 'truncatedTrace';
+    unresolvedReason?: string;
+    reactionEmitter?: { policy: string } | { reason: string };
+}
+
+export interface PrunedPath {
+    findingId: string;
+    pathId: string;
+    command: string;
+    policies: string[];
 }
 
 export interface QuestionFinding {
@@ -56,6 +66,7 @@ export interface QuestionFinding {
     competing: CommandStep;
     transitions: PolicyQuestion['pairs'];
     paths: QuestionPath[];
+    prunedPaths?: PrunedPath[];
 }
 
 /** 64-bit FNV-1a over the serialized structural key. */
@@ -206,8 +217,18 @@ export interface TraceStep {
     emitter: { aggregate: string; command: string };
 }
 
-export function questionFindings(model: DomainModel) {
+export function questionFindings(model: DomainModel, directlyIssued: ReadonlySet<string>, lang: 'en' | 'ja') {
     const emitters = emissionsOf(model);
+    const reactions = new Map<string, string[]>(
+        model.elements.flatMap((element) =>
+            element.kind === 'aggregate'
+                ? element.commands.filter(({ id, reaction }) => reaction && !directlyIssued.has(id)).map(({ id }) => [id, [] as string[]] as const)
+                : [],
+        ),
+    );
+    for (const element of model.elements) {
+        if (element.kind === 'policy') reactions.get(commandId(element.policy.aggregate, element.policy.command))?.push(element.id);
+    }
     const edgeFor = (policy: PolicyElement, emitter: CommandStep | null, target: CommandStep) =>
         policyEdge(
             model,
@@ -217,7 +238,7 @@ export function questionFindings(model: DomainModel) {
             (emitters.get(policy.policy.event) ?? []).filter(({ id }) => id === emitter?.id),
         );
 
-    return (question: Omit<PolicyQuestion, 'findings'>, targetPolicy: PolicyElement, chain: TraceStep[]): QuestionFinding[] => {
+    return (question: Omit<PolicyQuestion, 'findings' | 'topics'>, targetPolicy: PolicyElement, chain: TraceStep[]): QuestionFinding[] => {
         const { aggregate, command, event, after, pairs, emittedBy } = question;
         const target = step(aggregate, command);
         const opponent = step(aggregate, after);
@@ -253,12 +274,54 @@ export function questionFindings(model: DomainModel) {
             });
             return [...transitions.values()].map((variants) => {
                 const { from, to } = variants[0];
+                const id = stableQuestionId([event, emitter?.id, edge.policy, target.id, opponent.id, from, to]);
+                const retained = paths.filter(({ initiator }) => !reactions.has(initiator.id));
+                const hasStart = retained.length > 0;
+                const prunedPaths = hasStart
+                    ? paths.flatMap((path): PrunedPath[] => {
+                          const policies = reactions.get(path.initiator.id);
+                          return path.kind === 'direct' && policies ? [{ findingId: id, pathId: path.id, command: path.initiator.id, policies }] : [];
+                      })
+                    : [];
+                // With no startable path, retain the shortest witness of the conflict.
+                const traceStart = paths[0].initiator.id;
+                const policies = reactions.get(traceStart) ?? [];
+                const traceCommand = traceStart.replace(':', '.');
+                const resolvedPaths: QuestionPath[] = hasStart
+                    ? retained
+                    : [
+                          {
+                              ...paths.at(-1)!,
+                              unresolved: 'truncatedTrace',
+                              unresolvedReason:
+                                  lang === 'ja'
+                                      ? `${traceCommand} はリアクションコマンドですが、モデルから起点となるコマンドを一つに特定できません（ポリシー: ${policies.join('、') || 'なし'}）。`
+                                      : `${traceCommand} is a reaction command but the model cannot trace it to one initiating command (policies: ${policies.join(', ') || 'none'}).`,
+                          },
+                      ];
                 return {
-                    id: stableQuestionId([event, emitter?.id, edge.policy, target.id, opponent.id, from, to]),
+                    id,
                     edge,
                     competing: { ...opponent, from, to },
                     transitions: variants,
-                    paths,
+                    paths:
+                        emitter && reactions.has(emitter.id)
+                            ? resolvedPaths.map((path) => {
+                                  const delivery = path.edges.find(({ target }) => target.id === emitter.id);
+                                  return {
+                                      ...path,
+                                      reactionEmitter: delivery
+                                          ? { policy: delivery.policy }
+                                          : {
+                                                reason:
+                                                    lang === 'ja'
+                                                        ? `${emitter.id.replace(':', '.')} はイベントを発行するリアクションコマンドですが、この経路にはそれを実行するポリシーがありません。`
+                                                        : `${emitter.id.replace(':', '.')} is a reaction emitter with no delivering policy on this path.`,
+                                            },
+                                  };
+                              })
+                            : resolvedPaths,
+                    ...(prunedPaths.length && { prunedPaths }),
                 };
             });
         });

@@ -11,6 +11,36 @@
     }
   ],
   "definitions": {
+    "itemCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["open", "answered"],
+      "properties": {
+        "open": { "type": "integer", "minimum": 0 },
+        "answered": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "prunedPath": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findingId", "pathId", "command", "policies"],
+      "properties": {
+        "findingId": { "$ref": "#/definitions/pathReference/properties/findingId" },
+        "pathId": { "$ref": "#/definitions/pathReference/properties/pathId" },
+        "command": { "type": "string" },
+        "policies": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "reactionAssumption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "policies", "paths"],
+      "properties": {
+        "command": { "type": "string" },
+        "policies": { "type": "array", "items": { "type": "string" } },
+        "paths": { "type": "array", "items": { "$ref": "#/definitions/pathReference" } }
+      }
+    },
     "omittedTopics": {
       "type": "object",
       "description": "Distinct topics hidden by the rule level in the current model or in the baseline with --base.",
@@ -32,7 +62,7 @@
     "report": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["categories", "questions", "totals", "findingGroups", "topicResults", "unmatchedRules"],
+      "required": ["categories", "questions", "totals", "findingGroups", "topicResults", "unmatchedRules", "prunedPaths", "reactionAssumptions"],
       "properties": {
         "categories": {
           "type": "object",
@@ -53,7 +83,18 @@
                 }
               }
             },
-            "reported": { "type": "array", "items": { "type": "string" } },
+            "reported": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "command"],
+                "properties": {
+                  "kind": { "const": "reactionAssumption" },
+                  "command": { "type": "string" }
+                }
+              }
+            },
             "stated": { "type": "integer", "minimum": 0 },
             "failing": {
               "description": "Open items in fail-configured contexts, including persistent open items outside a base review.",
@@ -63,6 +104,27 @@
           }
         },
         "topic": { "description": "The requested topic, for dt show only.", "type": "string" },
+        "prunedPaths": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/prunedPath" }
+        },
+        "reactionAssumptions": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/reactionAssumption" }
+        },
+        "reactionChanges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["command"],
+            "properties": {
+              "command": { "type": "string" },
+              "before": { "$ref": "#/definitions/reactionAssumption" },
+              "after": { "$ref": "#/definitions/reactionAssumption" }
+            }
+          }
+        },
         "omittedTopics": { "$ref": "#/definitions/omittedTopics" },
         "questions": {
           "description": "Topic scenarios with structural findings, outcomes, bindings and paths.",
@@ -178,7 +240,7 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["topic", "label", "scenarios", "openItems", "answeredItems"],
+            "required": ["topic", "label", "scenarios", "openItems", "answeredItems", "rootOrders", "directAlternatives", "reactionAssumptions"],
             "properties": {
               "topic": {
                 "type": "string"
@@ -193,6 +255,12 @@
               "openItems": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "rootOrders": { "$ref": "#/definitions/itemCounts" },
+              "directAlternatives": { "$ref": "#/definitions/itemCounts" },
+              "reactionAssumptions": {
+                "type": "array",
+                "items": { "$ref": "#/definitions/reactionAssumption" }
               },
               "answeredItems": {
                 "type": "integer",
@@ -271,6 +339,8 @@
               "uniqueItems": true,
               "description": "Distinct missing facts across the sheet, including persistent open items."
             },
+            "pathNotes": { "type": "array", "items": { "type": "string" } },
+            "reactionAssumptions": { "type": "array", "items": { "type": "string" } },
             "persistentOpenItems": {
               "type": "integer",
               "minimum": 0,
@@ -684,6 +754,17 @@
             "$ref": "#/definitions/edge"
           }
         },
+        "unresolved": { "const": "truncatedTrace" },
+        "unresolvedReason": { "type": "string" },
+        "reactionEmitter": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "policy": { "type": "string" },
+            "reason": { "type": "string" }
+          },
+          "oneOf": [{ "required": ["policy"] }, { "required": ["reason"] }]
+        },
         "targetRelation": {
           "oneOf": [
             {
@@ -736,6 +817,7 @@
         "competing": {
           "$ref": "#/definitions/step"
         },
+        "prunedPaths": { "$ref": "#/definitions/report/properties/prunedPaths" },
         "paths": {
           "type": "array",
           "items": {
@@ -805,13 +887,6 @@
           "items": {
             "type": "string"
           }
-        },
-        "directSteps": {
-          "type": "array",
-          "items": { "type": "string" },
-          "minItems": 1,
-          "uniqueItems": true,
-          "description": "Additional commands that the topic also covers when invoked directly."
         },
         "paths": {
           "type": "array",
@@ -1027,6 +1102,7 @@
         "question": {
           "enum": ["admission", "outcome"]
         },
+        "alternative": { "const": "direct" },
         "status": {
           "enum": ["open", "answered"]
         },
@@ -1813,6 +1889,7 @@
         "question": {
           "enum": ["admission", "outcome"]
         },
+        "alternative": { "const": "direct" },
         "status": {
           "enum": ["open", "answered"]
         },

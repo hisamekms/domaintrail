@@ -144,6 +144,14 @@ export interface StormingAnalysis {
     diagnostics: Diagnostic[];
     /** True when every `.dtes` file parsed. */
     syntaxOk: boolean;
+    commandIssuance: CommandIssuance;
+}
+
+export interface CommandIssuance {
+    /** Reaction commands contradicted by S035, keyed by resolved command ID. */
+    contradicted: ReadonlySet<string>;
+    /** Actor label when the resolved command has one distinct actor across the stormings. */
+    actors: ReadonlyMap<string, string>;
 }
 
 /** Every declaration of a storming, stages, their timelines and groups included, in source order. */

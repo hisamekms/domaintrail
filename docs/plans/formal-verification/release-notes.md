@@ -9,6 +9,11 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
 
 ## Changed
 
+- Decision analysis keeps the full policy path and excludes direct starts for commands marked `reaction`.
+  Direct alternatives remain open when the model has no answer for them. The developer section of `dt ask`
+  lists those alternatives and traces that stop at a reaction command. Requester questions use an actor's label
+  when the storming references identify one actor for the command.
+
 - `dt check` includes compact decision counts alongside diagnostics. With `--base <ref>` it reviews the resolved
   Git base and working models. `dt check --base <ref> --json` and `dt show <topic> --base <ref>` group binding and
   decision changes by topic and use IDs to refer to shared evidence. Coverage includes unchanged rules that gain
@@ -211,6 +216,10 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   comparison kind for entities is `entityStructural` (was `entityId`). Compare IDs to compare identity: `a.id == b.id`.
 
 ## Added
+
+- `dt check` counts the reaction commands assumed to be policy-only. JSON and `dt show <topic>` include the
+  delivering policies and the affected paths. The developer section of `dt ask` includes one line per
+  assumption. Base summaries highlight changed assumptions.
 
 - `dt ask` asks up to two business questions per topic using its initiating and emitting commands.
   Follow-up steps and alternate direct steps appear separately, and partially answered orders summarize the

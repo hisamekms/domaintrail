@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cliDeps, runCli, type decisions } from '@domaintrail/dt';
+import { analyzeDomain, ruleObservations } from '@domaintrail/modeling';
 
 const ORDER = `context Ordering {
   id OrderId: UUID
@@ -222,6 +223,8 @@ test('dt check shows both orders until the model removes the conflict', async ()
         expect(clean.code).toBe(0);
         expect(JSON.parse(clean.out[0]!)).toEqual({
             categories: { open: [], reported: [], stated: 0, failing: 0 },
+            prunedPaths: [],
+            reactionAssumptions: [],
             questions: [],
             findingGroups: [],
             topicResults: [],
@@ -1192,19 +1195,20 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
             expect(sheet.items).toHaveLength(6);
             const { out } = await run(...args);
             const prompts = out.filter((line) => line.startsWith('   - ')).map((line) => line.trim().slice(2));
-            const directLines = out.filter((line) =>
-                language === 'en' ? line.includes('Also applies when ') : line.endsWith('を直接実行する場合も同様です。'),
-            );
-            const directTopics = sheet.items.filter(({ directSteps }: { directSteps?: string[] }) => directSteps);
-            expect(directTopics.length).toBeGreaterThan(0);
-            expect(directLines).toHaveLength(directTopics.length);
+            const directLines = out.filter((line) => line.includes('reaction command'));
+            expect(directLines.length).toBeGreaterThan(0);
+            expect(directLines.every((line) => line.startsWith('- '))).toBe(true);
+            expect(sheet.developer.pathNotes).toEqual(directLines.map((line) => line.slice(2)));
             const rendered: string[] = [];
             const quoted = language === 'en' ? /“[^”]+”/g : /「[^」]+」/g;
             for (const { topic, questions, followUps } of sheet.items) {
-                expect(questions).toHaveLength(2);
+                expect(questions.length).toBeGreaterThan(0);
+                expect(questions.length).toBeLessThanOrEqual(2);
                 expect(new Set(followUps).size).toBe(followUps.length);
                 const covered = new Set<string>(questions.flatMap(({ itemIds }: { itemIds: string[] }) => itemIds));
-                const open = (report.findingGroups as Item[]).filter(({ topic: id, status }) => id === topic.id && status === 'open');
+                const open = (report.findingGroups as (Item & { alternative?: 'direct' })[]).filter(
+                    ({ topic: id, status, alternative }) => id === topic.id && status === 'open' && !alternative,
+                );
                 expect([...covered].sort()).toEqual(open.map(({ id }) => id).sort());
                 const commands = (topic.label as string).match(quoted)!.sort();
                 const orderedCommands = questions.map(({ text }: { text: string }) =>
@@ -1214,10 +1218,9 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
                         .match(quoted),
                 );
                 expect(orderedCommands[0]?.toSorted()).toEqual(commands);
-                expect(orderedCommands[1]).toEqual(orderedCommands[0]?.toReversed());
+                if (questions.length === 2) expect(orderedCommands[1]).toEqual(orderedCommands[0]?.toReversed());
                 for (const { text } of questions) rendered.push(text);
             }
-            for (const [index, { directSteps }] of directTopics.entries()) expect(directLines[index]?.match(quoted)).toEqual(directSteps);
             expect(rendered).toEqual(prompts);
         }
     } finally {
@@ -1958,8 +1961,8 @@ test('shipping and cancelling leave outcome open when either blocked reaction ch
     });
 });
 
-test('direct consume needs a rule on allocation even when dispatch is refused for the same topic', async () => {
-    await withQuestionsModel(async (read) => {
+test('N1: direct consume needs an answer even when dispatch is refused', async () => {
+    await withQuestionsModel(async (read, args) => {
         const x4 = await readFile(join(import.meta.dir, 'fixtures/questions-x4/model.dt'), 'utf8');
         const rules = NO_DISPATCH.replace('o: Order, s: Shipment by order', 'o: Ordering.PurchaseOrder, s: Shipment by order');
         const model = x4.replace('context Dispatch {', `context Dispatch { ${rules}`);
@@ -1979,7 +1982,7 @@ test('direct consume needs a rule on allocation even when dispatch is refused fo
             [cancel, consume],
         ]) {
             for (const question of ['admission', 'outcome'] as const) {
-                expect(closureItem(before, first, second, question, topic).status).toBe('open');
+                expect(closureItem(before, first, second, question, topic)).toMatchObject({ status: 'open', alternative: 'direct' });
             }
         }
         const after = await read(
@@ -2004,6 +2007,275 @@ test('direct consume needs a rule on allocation even when dispatch is refused fo
                 (item) => item.first === 'Billing.CreditLine:refuse' && results(item).some((result) => result?.openReason?.includes('CreditRefused')),
             ),
         ).toBe(true);
+        const marked = model.replace('command consume()', 'reaction command consume()');
+        const pruned = await read(marked);
+        await expectReportSchema(pruned);
+        const paths = (report: ClosureReport) =>
+            report.questions.find(({ topic: current, policy }) => current.id === topic && policy === 'Stock.ReleaseStockOnOrderCancelled')!.findings[0].paths;
+        const [rootPath, directPath] = paths(before);
+        expect(paths(pruned)).toEqual([rootPath]);
+        expect(rootPath).toMatchObject({ initiator: { id: dispatch }, edges: [{ policy: 'Stock.ConsumeStockOnDispatch', target: { id: consume } }] });
+        const removed = pruned.prunedPaths.find(({ command, pathId }) => command === consume && pathId === directPath.id)!;
+        expect(removed.policies).toEqual(['Stock.ConsumeStockOnDispatch']);
+        expect(pruned.categories.reported).toContainEqual({ kind: 'reactionAssumption', command: consume });
+        for (const [first, second, order] of [
+            [dispatch, cancel, 'pathFirst'],
+            [cancel, dispatch, 'emitterFirst'],
+        ] as const) {
+            expect(closureItem(pruned, first, second, 'admission', topic).evidence).toContainEqual(expect.objectContaining({ pathId: rootPath.id, order }));
+        }
+        const { model: typed, sourceModel } = await analyzeDomain([{ path: 'model.dt', text: marked }]);
+        const scenarios = ruleObservations(typed!, sourceModel!).get('Dispatch.CancelOrDispatch#never')!;
+        expect(scenarios.filter(({ pathId, topic: id, question }) => pathId === rootPath.id && id === topic && question === 'admission')).toMatchObject([
+            { order: 'pathFirst', pathPolicies: ['Stock.ConsumeStockOnDispatch'], policy: 'Stock.ReleaseStockOnOrderCancelled' },
+            { order: 'emitterFirst', pathPolicies: ['Stock.ConsumeStockOnDispatch'], policy: 'Stock.ReleaseStockOnOrderCancelled' },
+        ]);
+        const sheet = JSON.parse((await runAsk(args, '--json')).out[0]!);
+        await expectReportSchema(sheet);
+        expect(sheet.developer.reactionAssumptions.filter((line: string) => line.includes('Stock.Allocation.consume'))).toHaveLength(1);
+        expect((await run(...args)).out.join('\n')).toContain('1 reaction command relied on');
+        await reviewModel(model, marked, (report, _review, [, ask, check]) => {
+            expect(report.reactionChanges?.map(({ command }) => command)).toEqual([consume]);
+            expect(check).toContain('1 reaction assumption changed');
+            expect(ask).toContain('Stock.Allocation.consume');
+        });
+        await reviewModel(marked, marked, (report, _review, [, ask, check]) => {
+            expect(report.reactionChanges).toEqual([]);
+            expect(check).not.toContain('reaction assumption');
+            expect(ask).not.toContain('Reaction assumption');
+        });
+    });
+});
+
+test('repeated path evidence counts once and leaves the reaction marker unchanged in base review', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const x4 = await readFile(join(import.meta.dir, 'fixtures/questions-x4/model.dt'), 'utf8');
+        const marked = x4.replace('command consume()', 'reaction command consume()');
+        const newEmitter = marked.replace('    command cancel()', '    command abort() Placed -> Cancelled emits OrderCancelled\n    command cancel()');
+        const extraEvidence = await read(newEmitter);
+        expect(extraEvidence.prunedPaths.filter(({ command }) => command === 'Stock.Allocation:consume').length).toBeGreaterThan(1);
+        expect((await run(...args)).out.join('\n')).toContain('1 direct path excluded');
+        await reviewModel(marked, newEmitter, (report) => expect(report.reactionChanges).toEqual([]));
+    });
+});
+
+test('N1: a two-edge trace preserves policy order in generated scenarios', async () => {
+    const x4 = await readFile(join(import.meta.dir, 'fixtures/questions-x4/model.dt'), 'utf8');
+    const model = x4
+        .replace(
+            'context Dispatch {',
+            `context Dispatch { ${NO_DISPATCH.replace('o: Order, s: Shipment by order', 'o: Ordering.PurchaseOrder, s: Shipment by order')}`,
+        )
+        .replace(
+            '    command removeLine() Requested',
+            '    reaction command confirmDispatch() Dispatched -> Dispatched emits DispatchConfirmed\n    command removeLine() Requested',
+        )
+        .replace(
+            '  policy RequestShipmentForInvoicedOrder',
+            `  event DispatchConfirmed {
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder from emitter
+  }
+  policy ConfirmDispatch when ShipmentDispatched -> Shipment.confirmDispatch
+  policy RequestShipmentForInvoicedOrder`,
+        )
+        .replace('StockOnDispatch when Dispatch.ShipmentDispatched', 'StockOnDispatch when Dispatch.DispatchConfirmed')
+        .replace('command consume()', 'reaction command consume()');
+    const { model: typed, sourceModel, diagnostics } = await analyzeDomain([{ path: 'model.dt', text: model }]);
+    expect(diagnostics.filter(({ severity }) => severity === 'error')).toEqual([]);
+    const scenarios = ruleObservations(typed!, sourceModel!).get('Dispatch.CancelOrDispatch#never')!;
+    const orders = scenarios.filter(
+        ({ topic, question, policy }) =>
+            topic === 'Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel' && question === 'admission' && policy === 'Stock.ReleaseStockOnOrderCancelled',
+    );
+    expect(orders.map(({ order, pathPolicies }) => ({ order, pathPolicies }))).toEqual([
+        { order: 'pathFirst', pathPolicies: ['Dispatch.ConfirmDispatch', 'Stock.ConsumeStockOnDispatch'] },
+        { order: 'emitterFirst', pathPolicies: ['Dispatch.ConfirmDispatch', 'Stock.ConsumeStockOnDispatch'] },
+    ]);
+});
+
+test('N6: a step rule keeps the reverse root order when direct release is pruned', async () => {
+    await withQuestionsModel(async (read) => {
+        const x4 = await readFile(join(import.meta.dir, 'fixtures/questions-x4/model.dt'), 'utf8');
+        const rule = `rule DispatchedCannotCancel "A dispatched order cannot be cancelled" {
+            for o: Ordering.PurchaseOrder, s: Shipment by order
+            never (s is Dispatched && o becomes Cancelled)
+        }`;
+        const model = x4.replace('context Dispatch {', `context Dispatch { ${rule}`);
+        const topic = 'Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel';
+        const cancel = 'Ordering.PurchaseOrder:cancel';
+        const dispatch = 'Dispatch.Shipment:dispatch';
+        const release = 'Stock.Allocation:release';
+        const before = await read(model);
+        expect(closureItem(before, dispatch, release, 'admission', topic)).toMatchObject({ status: 'open', alternative: 'direct' });
+        const marked = model.replace('command release()', 'reaction command release()');
+        const after = await read(marked);
+        expect(closureItem(after, cancel, dispatch, 'admission', topic).status).toBe('open');
+        expect(after.findingGroups.some(({ topic: id, second }) => id === topic && second === release)).toBe(false);
+        const { findings } = after.questions.find(({ topic: current, policy }) => current.id === topic && policy === 'Stock.ConsumeStockOnDispatch')!;
+        expect(findings[0].paths).toMatchObject([
+            { initiator: { id: cancel }, edges: [{ policy: 'Stock.ReleaseStockOnOrderCancelled', target: { id: release } }] },
+        ]);
+        const [finding] = findings;
+        const [path] = finding.paths;
+        const policies = ['Stock.ReleaseStockOnOrderCancelled'];
+        const direct = before.questions
+            .find(({ policy, topic: current }) => policy === 'Stock.ConsumeStockOnDispatch' && current.id === topic)!
+            .findings[0].paths.find(({ initiator }) => initiator.id === release)!;
+        expect(finding.prunedPaths).toContainEqual({ findingId: finding.id, pathId: direct.id, command: release, policies });
+        expect(after.categories.reported).toContainEqual({ kind: 'reactionAssumption', command: release });
+        expect(after.reactionAssumptions).toContainEqual({
+            command: release,
+            policies,
+            paths: expect.arrayContaining([{ findingId: finding.id, pathId: direct.id }]),
+        });
+        const { model: typed, sourceModel } = await analyzeDomain([{ path: 'model.dt', text: marked }]);
+        const items = ruleObservations(typed!, sourceModel!).get('Dispatch.DispatchedCannotCancel#never')!;
+        expect(items.filter(({ findingId, pathId, question }) => findingId === finding.id && pathId === path.id && question === 'admission')).toMatchObject([
+            { order: 'emitterFirst', pathPolicies: policies },
+        ]);
+        expect(closureItem(after, dispatch, cancel, 'admission', topic).evidence).toContainEqual(
+            expect.objectContaining({ pathId: path.id, order: 'emitterFirst' }),
+        );
+        expect(closureItem(after, cancel, dispatch, 'admission', topic).evidence).toContainEqual(
+            expect.objectContaining({ pathId: path.id, order: 'pathFirst' }),
+        );
+    });
+});
+
+test('a reaction emitter retains static answers and reports the missing scenario delivery', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const model = shipping(NO_DISPATCH)
+            .replace('    command cancel() Placed', '    reaction command cancel() Placed')
+            .replace(
+                '  policy CancelShipment when',
+                '  event CancellationRequested { references orderId: OrderId -> Order }\n  policy CancelOrder when CancellationRequested -> Order.cancel\n  policy CancelShipment when',
+            );
+        const report = await read(model);
+        const cancel = 'Shipping.Order:cancel';
+        const topic = 'Shipping.Order.cancel~Shipping.Shipment.dispatch';
+        const admission = closureItem(report, dispatchShipment, cancel, 'admission', topic);
+        expect(admission.status).toBe('answered');
+        const reason = 'Shipping.Order.cancel is a reaction emitter with no delivering policy on this path.';
+        expect(report.questions.find(({ topic: current }) => current.id === topic)?.findings[0].paths[0].reactionEmitter).toEqual({ reason });
+        const japanese = (await runAsk(args, '--lang', 'ja')).out.join('\n');
+        expect(japanese).toContain('シナリオをスキップ · Shipping.Order.cancel');
+        expect(japanese).toContain('この経路にはそれを実行するポリシーがありません');
+        const { model: typed, sourceModel } = await analyzeDomain([{ path: 'model.dt', text: model }]);
+        const items = ruleObservations(typed!, sourceModel!).get('Shipping.CancelOrDispatch#never')!;
+        expect(items.filter(({ topic: id }) => id === topic)).toMatchObject([
+            { skip: reason, credit: { kind: 'zero', reason } },
+            { skip: reason, credit: { kind: 'zero', reason } },
+            { skip: reason, credit: { kind: 'zero', reason } },
+            { skip: reason, credit: { kind: 'zero', reason } },
+        ]);
+    });
+});
+
+test('a startable dispatch stays a root order when its trace reaches a reaction with multiple triggers', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const model = SHIPMENT.replace(
+            '  policy CancelShipmentOnOrderCancelled',
+            `  id PickingId: UUID
+  aggregate Picking {
+    id: PickingId
+    create command open(id: PickingId) changes id = id
+    reaction command pick() emits Picked
+  }
+  event Picked { shipmentId: ShipmentId }
+  event PickRequested { shipmentId: ShipmentId }
+  event PickRetried { shipmentId: ShipmentId }
+  policy StartPicking when PickRequested -> Picking.pick by application
+  policy RetryPicking when PickRetried -> Picking.pick by application
+  policy DispatchPicked when Picked -> Shipment.dispatch by application
+  policy CancelShipmentOnOrderCancelled`,
+        );
+        const report = await read(ORDER + model);
+        const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
+        const dispatch = 'Dispatch.Shipment:dispatch';
+        const cancel = 'Ordering.Order:cancel';
+        const orders = [
+            [dispatch, cancel],
+            [cancel, dispatch],
+        ] as const;
+        for (const [first, second] of orders) {
+            const decision = closureItem(report, first, second, 'admission', topic);
+            expect(decision.status).toBe('open');
+            expect(decision.alternative).toBeUndefined();
+        }
+        expect(report.questions.find(({ policy }) => policy === 'Dispatch.CancelShipmentOnOrderCancelled')?.findings[0].paths).toMatchObject([
+            { kind: 'direct', initiator: { id: dispatch }, edges: [] },
+        ]);
+        expect(JSON.stringify(report)).not.toContain('truncatedTrace');
+        const ask = JSON.parse((await runAsk(args, '--json')).out[0]!);
+        const item = ask.items.find((item: { topic: { id: string } }) => item.topic.id === topic);
+        expect(item.questions).toHaveLength(2);
+        expect(item.questions.map(({ text }: { text: string }) => text.match(/“[^”]+”/g)?.slice(0, 2))).toEqual([
+            ['“dispatch”', '“cancel”'],
+            ['“cancel”', '“dispatch”'],
+        ]);
+        expect(ask.developer?.pathNotes?.join('\n') ?? '').not.toContain('Dispatch.Shipment.dispatch');
+    });
+});
+
+test('truncated reaction traces stay open and S035 retains direct starts in check and show', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const model = SHIPMENT.replace(
+            '  policy CancelShipmentOnOrderCancelled',
+            '  policy DispatchOnCancellation when Ordering.OrderCancelled -> Shipment.dispatch\n  policy DispatchAgain when Ordering.OrderCancelled -> Shipment.dispatch\n  policy CancelShipmentOnOrderCancelled',
+        ).replace('command dispatch()', 'reaction command dispatch()');
+        const report = await read(ORDER + model);
+        const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
+        const reason = 'Dispatch.Shipment.dispatch is a reaction command but the model cannot trace it to one initiating command';
+        expect(report.questions.find(({ policy }) => policy === 'Dispatch.CancelShipmentOnOrderCancelled')?.findings[0].paths).toMatchObject([
+            { unresolved: 'truncatedTrace', unresolvedReason: expect.stringContaining(reason) },
+        ]);
+        expect(closureItem(report, 'Dispatch.Shipment:dispatch', 'Ordering.Order:cancel', 'admission', topic).status).toBe('open');
+        expect(report.prunedPaths).toEqual([]);
+        expect(report.categories.reported).toEqual([]);
+        expect(report.reactionAssumptions).toEqual([]);
+        const ask = JSON.parse((await runAsk(args, '--json')).out[0]!);
+        expect(ask.developer.pathNotes).toContainEqual(expect.stringContaining(reason));
+        expect(ask.developer.reactionAssumptions).toBeUndefined();
+        expect((await runAsk(args, '--lang', 'ja')).out.join('\n')).toContain('モデルから起点となるコマンドを一つに特定できません');
+        const [, root] = args;
+        expect((await run('-r', root, 'show', topic)).out.filter((line) => line.includes(reason))).toHaveLength(1);
+        const showJa = (await run('-r', root, 'show', topic, '--lang', 'ja')).out.join('\n');
+        expect(showJa).toContain('シナリオをスキップ');
+        expect(showJa).toContain('モデルから起点となるコマンドを一つに特定できません');
+        await writeFile(
+            join(root, 'flow.dtes'),
+            `storming Fulfilment {
+          actor Clerk "Warehouse clerk"
+          command Dispatch { ref Dispatch.Shipment.dispatch by Clerk }
+          hotspot DispatchHandling "Confirm dispatch handling" { on Dispatch }
+        }`,
+        );
+        const contradicted = await runDecisions(...args);
+        expect(contradicted.code).toBe(2);
+        for (const raw of [contradicted, await run('-r', root, 'show', topic, '--json')]) {
+            const updated: ClosureReport = JSON.parse(raw.out[0]!);
+            expect(updated.questions.find(({ policy }) => policy === 'Dispatch.CancelShipmentOnOrderCancelled')?.findings[0].paths).toMatchObject([
+                { kind: 'direct', initiator: { id: 'Dispatch.Shipment:dispatch' } },
+            ]);
+            expect(updated.prunedPaths).toEqual([]);
+            expect(raw.out[0]).not.toContain('truncatedTrace');
+        }
+        await read(ORDER + model.replace('reaction command dispatch()', 'command dispatch()'));
+        expect((await runAsk(args)).out.join('\n')).toContain('After Warehouse clerk does “dispatch”');
+        expect((await runAsk(args, '--lang', 'ja')).out.join('\n')).toContain('Warehouse clerkが「dispatch」');
+        await writeFile(
+            join(root, 'other.dtes'),
+            `storming Shipping {
+          external Coordinator
+          command Dispatch { ref Dispatch.Shipment.dispatch by Coordinator }
+          hotspot DispatchHandling "Confirm dispatch handling" { on Dispatch }
+        }`,
+        );
+        const ambiguous = await runAsk(args);
+        expect(ambiguous.code).toBe(0);
+        expect(ambiguous.out.join('\n')).not.toMatch(/Warehouse clerk|Coordinator/);
+        await rm(join(root, 'flow.dtes'));
+        expect((await runAsk(args)).out.join('\n')).toContain('After Coordinator does “dispatch”');
     });
 });
 

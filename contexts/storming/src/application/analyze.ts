@@ -2,7 +2,7 @@ import type { SourceFile } from '@domaintrail/kernel';
 import { compareDiagnostics } from '@domaintrail/kernel';
 import type { DomainModel } from '@domaintrail/modeling';
 import type { StormingAnalysis } from '../domain/ir.js';
-import { linkStormings } from '../domain/link.js';
+import { analyzeStormingLinks } from '../domain/link.js';
 import { parseStormings } from '../infrastructure/syntax/parse.js';
 import { validateStormings } from '../domain/validate.js';
 
@@ -15,7 +15,8 @@ export type { StormingAnalysis } from '../domain/ir.js';
  */
 export async function analyzeStormings(sources: readonly SourceFile[], model: DomainModel | undefined): Promise<StormingAnalysis> {
     const parsed = await parseStormings(sources);
-    const diagnostics = [...parsed.diagnostics, ...validateStormings(parsed.stormings), ...linkStormings(parsed.stormings, model)];
+    const links = analyzeStormingLinks(parsed.stormings, model);
+    const diagnostics = [...parsed.diagnostics, ...validateStormings(parsed.stormings), ...links.diagnostics];
     diagnostics.sort(compareDiagnostics);
-    return { files: sources.map((s) => s.path), stormings: parsed.stormings, diagnostics, syntaxOk: parsed.syntaxOk };
+    return { files: sources.map((s) => s.path), stormings: parsed.stormings, diagnostics, syntaxOk: parsed.syntaxOk, commandIssuance: links.commandIssuance };
 }
