@@ -12,6 +12,7 @@ import {
     tupleSet,
     type QuestionDelivery,
 } from './question-identity.js';
+import { deliveryPreview, previewRole, windowField, windowPreview, windowScope, windowTiming } from './question-preview.js';
 import type { AskEvaluation, QuestionOccurrences } from './question-occurrences.js';
 import { fieldOf, fieldsRead, logicalLeaves, necessaryChange, negate, reads, terms, truth, type Row, type Step } from './question-expressions.js';
 import { policyEdge, type CommandStep, type QuestionFinding, type QuestionPath } from './question-paths.js';
@@ -531,7 +532,7 @@ function effectRoles(node: Instance, instances: Instance[]) {
 // Compare rules in the same participant roles, independent of alias spelling.
 export function participantRoles(binding: Binding, instances: Instance[]) {
     return new Map(
-        [...binding].map(([alias, { node, aggregate, key, optional }]) => [alias, JSON.stringify([aggregate, key, optional, node && instances.indexOf(node)])]),
+        [...binding].map(([alias, { node, aggregate, key, optional }]) => [alias, previewRole(aggregate, key, optional, node && instances.indexOf(node))]),
     );
 }
 
@@ -620,6 +621,16 @@ function commitObligations(
                 ruleLabel: bound.rule.reference.label,
                 predicate: { expression: predicate, participants },
                 ruleCondition: { expression: bound.rule.body, participants },
+                windowRelation: {
+                    kind: 'window',
+                    scope: windowScope(context),
+                    timing: windowTiming(scenario),
+                    roles: [...roles.values()],
+                    events: [],
+                    fields: [...roles].flatMap(([name, role]) =>
+                        [...(byAlias.get(name) ?? []), ...(reads(term, name, 'state') ? ['state'] : [])].map((field) => windowField(role, field)),
+                    ),
+                },
                 transitions: tupleSet(scenario.causal.map(transitionIdentity)),
                 ...obligationIdentity('commitTime', context, roles, [
                     predicateShape(predicate, roles),
@@ -692,7 +703,7 @@ function skippedObligation(
     scenario: Pick<QuestionScenario, 'region' | 'statesAt' | 'allStates'>,
     source: SourceModel,
     policy?: string,
-    ask?: AskEvaluation & { delivery: QuestionDelivery; attempts: Success[]; enteredState?: string },
+    ask?: AskEvaluation & { model: DomainModel; delivery: QuestionDelivery; attempts: Success[]; enteredState?: string },
 ): Obligation[] {
     const fields = unique(effects.flatMap(({ changes }) => changes.map(({ name }) => name)));
     const events = emittedEvents(effects);
@@ -721,6 +732,7 @@ function skippedObligation(
         occurrences.record(obligation, {
             context,
             deliveries: [delivery],
+            deliveryEffect: deliveryPreview(ask.model, policies, context, delivery, attempts, [kind === 'skippedEffect' ? 'local' : 'rule'], enteredState),
             transitions: tupleSet(attempts.map(transitionIdentity)),
             enteredState,
             ...obligationIdentity(kind, context, effectRoles(node, [node]), [
@@ -1006,6 +1018,7 @@ function externalLostReactions(
             id,
             occurrences && {
                 occurrences,
+                model,
                 context: { topic, first: event, second: target.id },
                 delivery: edgeIdentity(policyEdge(model, entry, null, target, [])),
                 attempts: refused,
@@ -1047,6 +1060,34 @@ export function questionAnswers(
     }
     const matched = new Set<string>();
     const scenarios = source && questionScenarios(model, source);
+    function deliveryCases(finding: QuestionFinding, path: QuestionPath, scenario: QuestionScenario) {
+        const deliveries = [...path.edges, finding.edge];
+        return scenario.reactions.map(({ command, node }, index) => ({
+            command,
+            node,
+            edge: deliveries[index],
+            successes:
+                deliveries[index] === finding.edge
+                    ? [...scenario.successes(command, scenario.statesAt(scenario.region, node)), ...scenario.skipped]
+                    : (scenario.pathAttempts[index] ?? []),
+        }));
+    }
+
+    function recordFailurePreviews(ask: AskEvaluation, cases: ReturnType<typeof deliveryCases>, scenario: QuestionScenario, enteredState?: string) {
+        return cases.flatMap(
+            ({ command, node, edge, successes }) =>
+                deliveryPreview(
+                    model,
+                    policies,
+                    ask.context,
+                    edgeIdentity(edge),
+                    successes.length ? successes : scenario.successes(command, scenario.allStates(node)),
+                    ['local', 'rule'],
+                    edge === cases.at(-1)?.edge && scenario.skipped.length ? enteredState : undefined,
+                ) ?? [],
+        );
+    }
+
     function evaluate(
         finding: QuestionFinding,
         path: QuestionPath,
@@ -1061,7 +1102,18 @@ export function questionAnswers(
         if (!source || !scenarios) return { admission: noCredit, outcome: noCredit };
         if (path.targetRelation.kind === 'unknown') {
             const reason = `The model cannot identify which ${finding.edge.target.aggregate.split('.').at(-1)} instance ${finding.edge.event.split('.').at(-1)} concerns for this order of actions.`;
-            return { admission: { ...noCredit, openReason: reason }, outcome: { ...noCredit, openReason: reason } };
+            const admission = { ...noCredit, openReason: reason };
+            const outcome = { ...noCredit, openReason: reason };
+            if (occurrences) {
+                const scenario = scenarios.evaluate(finding, path, order);
+                const deliveries = recordFailurePreviews(
+                    { occurrences, context: orderIdentityContext(finding, path, order) },
+                    deliveryCases(finding, path, scenario),
+                    scenario,
+                );
+                occurrences.setPreviews(finding.id, path.id, order, { deliveries });
+            }
+            return { admission, outcome };
         }
         const scenario = scenarios.evaluate(finding, path, order);
         const ask = occurrences && { occurrences, context: orderIdentityContext(finding, path, order) };
@@ -1158,6 +1210,10 @@ export function questionAnswers(
                 openReason: difference ?? 'The model does not establish a both-succeeded region for this path.',
             };
             observeOpenOutcomes(result);
+            if (ask) {
+                const deliveries = recordFailurePreviews(ask, deliveryCases(finding, path, scenario), scenario);
+                ask.occurrences.setPreviews(finding.id, path.id, order, { deliveries });
+            }
             return { admission: decision, outcome: result };
         }
         const reach = [...new Set(targets.flatMap(({ state }) => (state ? [state] : [])))];
@@ -1210,18 +1266,14 @@ export function questionAnswers(
                           scenario,
                           source,
                           undefined,
-                          ask && { ...ask, delivery: edgeIdentity(finding.edge), attempts: scenario.skipped, enteredState: state },
+                          ask && { ...ask, model, delivery: edgeIdentity(finding.edge), attempts: scenario.skipped, enteredState: state },
                       ),
                   ]
                 : []),
             repeatedObligations(scenario, byEvent, rules, source, model, ask),
         ];
-        const deliveries = [...path.edges, finding.edge];
-        for (const [index, { command, node }] of scenario.reactions.entries()) {
-            const successes =
-                deliveries[index] === finding.edge
-                    ? [...scenario.successes(command, scenario.statesAt(scenario.region, node)), ...scenario.skipped]
-                    : (scenario.pathAttempts[index] ?? []);
+        const cases = deliveryCases(finding, path, scenario);
+        for (const { command, node, edge, successes } of cases) {
             const candidates = boundFor(node);
             const records = (instance: Instance) => scenario.statesAt(scenario.region, instance);
             const refused = successes.filter((attempt) =>
@@ -1243,13 +1295,22 @@ export function questionAnswers(
                         policies,
                         scenario,
                         source,
-                        deliveries[index].policy,
-                        ask && { ...ask, delivery: edgeIdentity(deliveries[index]), attempts: refused },
+                        edge.policy,
+                        ask && { ...ask, model, delivery: edgeIdentity(edge), attempts: refused },
                     ),
                 );
         }
         const combined = unionObligations(obligations, occurrences);
         if (combined.length) result.obligations = combined;
+        if (ask) {
+            const outcomeOpen =
+                !result.answer || ask.occurrences.obligations(result.obligations).some(({ obligation }) => obligation.closable && !obligation.dischargedBy);
+            const admissionOpen = !decision.answer;
+            const deliveryPreviews = recordFailurePreviews(ask, cases, scenario, dependsOnRejection ? state : undefined);
+            const conditional = admissions.some(({ answer }) => answer?.decision === 'refusedWhen' || answer?.decision === 'refusedOnChange');
+            const window = outcomeOpen || admissionOpen ? windowPreview(model, policies, finding, path, order, scenario, ask.context, conditional) : undefined;
+            ask.occurrences.setPreviews(finding.id, path.id, order, { window, deliveries: deliveryPreviews });
+        }
         return { admission: decision, outcome: result };
     }
     return {

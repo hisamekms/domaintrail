@@ -12,7 +12,9 @@ type QuestionKind =
     | 'repeatedEffect'
     | 'lostReaction'
     | 'externalLostReaction'
-    | 'review';
+    | 'review'
+    | 'previewWindow'
+    | 'previewDelivery';
 
 export function tupleSet<T>(values: readonly T[]): T[] {
     return [...new Map(values.map((value) => [JSON.stringify(value), value])).entries()]
@@ -104,7 +106,7 @@ export function questionIdentity(
 
 /** Keep the exact identity and a separate key for grouping business prompts. */
 export function obligationIdentity(
-    kind: Exclude<QuestionKind, 'admission' | 'outcome' | 'review'>,
+    kind: Exclude<QuestionKind, 'admission' | 'outcome' | 'review' | 'previewWindow' | 'previewDelivery'>,
     context: QuestionIdentityContext,
     roles: ReadonlyMap<string, string> | undefined,
     payload: readonly unknown[],
@@ -124,7 +126,9 @@ export function isQuestionIdentity(identity: string): boolean {
     const [version, kind, encoded, extra] = identity.split('|');
     if (
         version !== 'dtq/1' ||
-        !/^(admission|outcome|equalValue|commitTime|skippedEffect|repeatedEffect|lostReaction|externalLostReaction|review)$/.test(kind ?? '') ||
+        !/^(admission|outcome|equalValue|commitTime|skippedEffect|repeatedEffect|lostReaction|externalLostReaction|review|previewWindow|previewDelivery)$/.test(
+            kind ?? '',
+        ) ||
         !encoded ||
         extra !== undefined
     )

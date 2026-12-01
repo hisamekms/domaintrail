@@ -725,7 +725,36 @@
     },
     "sheetIdentity": {
       "type": "string",
-      "pattern": "^dtq/1[|](admission|outcome|equalValue|commitTime|skippedEffect|repeatedEffect|lostReaction|externalLostReaction|review)[|]"
+      "pattern": "^dtq/1[|](admission|outcome|equalValue|commitTime|skippedEffect|repeatedEffect|lostReaction|externalLostReaction|review|previewWindow|previewDelivery)[|]"
+    },
+    "previewCoverage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "scope", "timing", "roles", "fields", "events"],
+          "properties": {
+            "kind": { "const": "window" },
+            "scope": { "$ref": "#/definitions/sheetIdentity" },
+            "timing": { "type": "string" },
+            "roles": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+            "events": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+            "fields": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "scope", "cases", "causes", "enteredStates"],
+          "properties": {
+            "kind": { "const": "delivery" },
+            "scope": { "$ref": "#/definitions/sheetIdentity" },
+            "cases": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true },
+            "causes": { "type": "array", "items": { "enum": ["local", "rule"] }, "minItems": 1, "uniqueItems": true },
+            "enteredStates": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+          }
+        }
+      ]
     },
     "sheetRow": {
       "type": "object",
@@ -735,7 +764,18 @@
         "topic": { "type": "string" },
         "identity": { "$ref": "#/definitions/sheetIdentity" },
         "text": { "type": "string" },
-        "annotation": { "enum": ["new", "previously recorded, still open"] }
+        "covers": { "$ref": "#/definitions/previewCoverage" },
+        "annotation": { "enum": ["new", "covered by an earlier preview", "related to an earlier preview", "previously recorded, still open"] },
+        "earlierPreview": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["identity", "text", "relation"],
+          "properties": {
+            "identity": { "$ref": "#/definitions/sheetIdentity" },
+            "text": { "type": "string" },
+            "relation": { "enum": ["related", "covered"] }
+          }
+        }
       }
     },
     "sheet": {
@@ -761,6 +801,8 @@
           "required": ["new", "previouslyRecorded"],
           "properties": {
             "new": { "type": "integer", "minimum": 0 },
+            "covered": { "type": "integer", "minimum": 1 },
+            "related": { "type": "integer", "minimum": 1 },
             "previouslyRecorded": { "type": "integer", "minimum": 0 }
           }
         },
@@ -775,7 +817,7 @@
         "developer": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["missingFacts"],
+          "required": ["missingFacts", "readiness"],
           "properties": {
             "missingFacts": {
               "type": "array",
@@ -783,7 +825,19 @@
               "uniqueItems": true,
               "description": "Distinct missing facts across the sheet, including persistent open items."
             },
-            "pathNotes": { "type": "array", "items": { "type": "string" } },
+            "readiness": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "subject", "effect"],
+                "properties": {
+                  "kind": { "enum": ["binding", "directAlternative", "unresolvedPath", "emitter", "storming"] },
+                  "subject": { "type": "string" },
+                  "effect": { "type": "string" }
+                }
+              }
+            },
             "reactionAssumptions": { "type": "array", "items": { "type": "string" } },
             "persistentOpenItems": {
               "type": "integer",
@@ -1306,6 +1360,22 @@
         "topic": {
           "$ref": "#/definitions/topic"
         },
+        "topicOrders": { "type": "array", "items": { "type": "string" }, "maxItems": 2 },
+        "deliveryPreviews": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["identity", "delivery", "covers", "preview", "text"],
+            "properties": {
+              "identity": { "$ref": "#/definitions/sheetIdentity" },
+              "delivery": { "type": "string" },
+              "covers": { "$ref": "#/definitions/previewCoverage" },
+              "preview": { "type": "object" },
+              "text": { "type": "string" }
+            }
+          }
+        },
         "obligations": {
           "type": "array",
           "items": {
@@ -1315,6 +1385,7 @@
             "properties": {
               "identity": { "$ref": "#/definitions/sheetIdentity" },
               "text": { "type": "string" },
+              "delivery": { "type": "string" },
               "itemIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true }
             }
           }
@@ -1333,6 +1404,19 @@
                 "uniqueItems": true
               },
               "text": { "type": "string" },
+              "previews": { "type": "array", "items": { "type": "object" } },
+              "relationQuestions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["identity", "text"],
+                  "properties": {
+                    "identity": { "$ref": "#/definitions/sheetIdentity" },
+                    "text": { "type": "string" }
+                  }
+                }
+              },
               "itemIds": {
                 "type": "array",
                 "items": { "type": "string" },

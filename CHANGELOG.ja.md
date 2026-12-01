@@ -24,6 +24,12 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
   `--asked asked.json` で、新しい質問と記録済みで未解決の質問を区別できます。台帳は質問票の注記に使い、
   `dt check` はすべての未解決項目を引き続き報告します。
 
+- 質問票は、後続処理によって結果が変わる場合に、操作完了時と後続処理完了後の両方を尋ねます。
+  後続処理が実行されない場合は、配信ごとに処理自体の条件とルールによる拒否を区別します。
+  `--asked` は、以前の質問の範囲に含まれる配信失敗を確認済みの範囲として示し、未解決の時点・結果の行を関連する以前の質問に結び付けます。
+  関連する行には、その行が示す関係についての回答が必要です。
+  開発者向けの欄には、質問に影響するモデル上の事実を表示します。
+
 - `dt check --only-open` は診断と終了コードを維持し、未解決の判断だけをテキストまたは JSON で表示します。
   トピック内の判断がすべて回答済みでも、未解決の追加判断は JSON の `lines` 配列に含まれます。
 
@@ -40,7 +46,9 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 - `dt ask --json` に、識別子ごとに 1 件を含む必須の `rows` 配列を追加しました。
   `decisionQuestions` は文字列の代わりに行オブジェクトを含み、`externalReactions` の各行には
   `identity` が付きます。テキストの質問票では順序や配信経路が異なる同じ質問をまとめ、
-  JSON と台帳にはすべての識別子を保持します。
+  JSON と台帳にはすべての識別子を保持します。`developer.pathNotes` は `kind`、`subject`、`effect` を持つ
+  `developer.readiness` に置き換わります。以前の質問に関連する行には `related to an earlier preview` の注記が付き、
+  `related` と `covered` の件数が 1 件以上の場合は、それぞれ JSON の `totals` に表示します。
 - 生成されるルールシナリオテストの診断に、対応するアダプターのフックやオプション、短い TypeScript の例、
   完全なアダプター例を掲載した `npx dt guide rule-scenarios` への案内を追加しました。
 - 複数行のヒントは、`ruleScenarioSummary()` の `unsupported`、`modelGaps`、`unsupportedComparisons` と、

@@ -1559,7 +1559,7 @@ Examples:
                 });
             const scope = opts.asked === undefined && opts.record === undefined ? undefined : await ledger(ledgerScope(cfg, base?.hash));
             const asked = opts.asked !== undefined && scope ? await ledger(readQuestionLedger(opts.asked, scope)) : undefined;
-            const requester = requesterEvaluation(asked?.identities);
+            const requester = requesterEvaluation(asked?.identities, asked?.previews);
             const result = await decisionReport(cfg, analysis, model, { ...opts, ask: true }, base, requester);
             const sheet = questionSheet(model, result, requester, opts.lang);
             if (opts.record !== undefined && scope) await ledger(recordQuestionLedger(opts.record, scope, sheet.rows, asked));

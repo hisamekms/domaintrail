@@ -1,0 +1,33 @@
+{
+  "trial-full": {
+    "pr1New": 14,
+    "rules": {
+      "dispatch.dt": "\n  rule A \"A\" {\n    for o: Ordering.PurchaseOrder, s: Shipment by order\n    never (o is Cancelled && s is Dispatched)\n  }\n\n  rule B \"B\" {\n    for o: Ordering.PurchaseOrder, s: Shipment by order\n    never (s is Dispatched && o is Placed && o.lines changes)\n  }\n\n  rule C \"C\" {\n    for o: Ordering.PurchaseOrder, s: Shipment by order\n    settled (!(s is Dispatched) || (s.lines.length == o.lines.length && s.lines.every(l => o.lines.some(ol => ol.sku == l.sku && ol.quantity + ol.freeQuantity == l.quantity))))\n  }\n",
+      "stock.dt": "\n  rule E \"E\" {\n    for o: Ordering.PurchaseOrder, s: Dispatch.Shipment by order, a: Allocation by order\n    settled (!(s is Dispatched) || (a is Consumed && a.lines.length == o.lines.length && a.lines.every(l => o.lines.some(ol => ol.sku == l.sku && ol.quantity + ol.freeQuantity == l.quantity))))\n  }\n"
+    }
+  },
+  "settled-ship-lines": {
+    "pr1New": 6,
+    "rules": {
+      "dispatch.dt": "\n  rule C \"C\" {\n    for o: Ordering.PurchaseOrder, s: Shipment by order\n    settled (!(s is Dispatched) || s.lines.length == o.lines.length)\n  }\n"
+    }
+  },
+  "never-immediate-ship-lines": {
+    "pr1New": 10,
+    "rules": {
+      "dispatch.dt": "\n  rule C2 \"C2\" {\n    for o: Ordering.PurchaseOrder, s: Shipment by order\n    never (s is Dispatched && s.lines.length != o.lines.length)\n  }\n"
+    }
+  },
+  "never-cancel-after-dispatch": {
+    "pr1New": 10,
+    "rules": {
+      "dispatch.dt": "\n  rule A \"A\" {\n    for o: Ordering.PurchaseOrder, s: Shipment by order\n    never (o is Cancelled && s is Dispatched)\n  }\n"
+    }
+  },
+  "refuse-cancel-shipped": {
+    "pr1New": 10,
+    "rules": {
+      "dispatch.dt": "\n  rule G \"G\" {\n    for o: Ordering.PurchaseOrder, s: Shipment by order\n    never (s is Dispatched && o is Cancelled)\n  }\n"
+    }
+  }
+}
