@@ -23,55 +23,92 @@ exports[`shop report and ask sheet group opposite findings: shop report 1`] = `
 exports[`shop report and ask sheet group opposite findings: ask sheet 1`] = `
 "Ask every topic below.
 
+For follow-up failures, give a common answer and say what differs when the step’s own conditions fail or a rule refuses it.
+
 1. “Dispatch shipment” / “Cancel order”
-   Follow-up steps that may still be pending · “Cancel shipment”, “Mark order shipped”
-   - After “Dispatch shipment”, may “Cancel order” still go ahead, and what should happen if both succeed?
-   - After “Cancel order”, may “Dispatch shipment” still go ahead, and what should happen if both succeed?
+   1. After “Dispatch shipment”, may “Cancel order” still go ahead, and what should happen if both succeed?
+   2. After “Cancel order”, may “Dispatch shipment” still go ahead, and what should happen if both succeed?
+   3. If a follow-up step does not run, what should happen?
+      A leading status is the status already reached. Steps listed at the end are in the order they happen.
+      1) “Cancel shipment on order cancelled” → “Cancel shipment” · Requested → Cancelled
+      2) “Mark the dispatched order shipped” → “Mark order shipped” · Placed → Shipped
 
 ## For the developer (not for the requester)
 
-- The model cannot tell which “Shipment” the event “Order cancelled” concerns.
-- The model cannot tell which “Order” the event “Shipment dispatched” concerns."
+These facts can change the questions above. Change the model only where the fact is true.
+- The model cannot tell which “Shipment” the event “Order cancelled” concerns. Record the binding if the target is known. Otherwise ask the requester.
+- The model cannot tell which “Order” the event “Shipment dispatched” concerns. Record the binding if the target is known. Otherwise ask the requester.
+
+Use \`settled\` for expressible state and data repairs after a failed follow-up. Quote answers about lost subscribed events in the report.
+"
 `;
 
 exports[`shop report and ask sheet group opposite findings: Japanese ask sheet 1`] = `
 "すべてのトピックを確認してください。
 
+後続処理の失敗には共通の対応を教えてください。処理自体の条件を満たさない場合と、ルールで拒否される場合で対応が異なるなら、その違いも教えてください。
+
 1. 「Dispatch shipment」 / 「Cancel order」
-   まだ完了していない可能性がある後続処理 · 「Cancel shipment」、「Mark order shipped」
-   - 「Dispatch shipment」の後に「Cancel order」を行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
-   - 「Cancel order」の後に「Dispatch shipment」を行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   1. 「Dispatch shipment」の後に「Cancel order」を行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   2. 「Cancel order」の後に「Dispatch shipment」を行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   3. 後続処理が実行されない場合、どうすべきですか？
+      先頭の状態はすでに到達した状態です。末尾の順序は処理が行われる順番です。
+      1) 「Cancel shipment on order cancelled」 → 「Cancel shipment」 · 「Requested」 → 「Cancelled」
+      2) 「Mark the dispatched order shipped」 → 「Mark order shipped」 · 「Placed」 → 「Shipped」
 
 ## 開発者向け（依頼者への質問ではありません）
 
-- 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。
-- 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。"
+次の事実で質問が変わる可能性があります。事実を確認できた箇所だけモデルを変更してください。
+- 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。 対象が分かっている場合は紐付けを記録し、不明な場合は依頼者に確認してください。
+- 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。 対象が分かっている場合は紐付けを記録し、不明な場合は依頼者に確認してください。
+
+後続処理の失敗は状態やデータの修復を \`settled\` で記録できます。失われた通知を待つ処理がある場合は、回答を報告に引用してください。
+"
 `;
 
 exports[`shop report and ask sheet group opposite findings: Japanese ask sheet with several findings 1`] = `
 "すべてのトピックを確認してください。
 
+後続処理の失敗には共通の対応を教えてください。処理自体の条件を満たさない場合と、ルールで拒否される場合で対応が異なるなら、その違いも教えてください。
+
 1. 「Dispatch shipment」 / 「Dispatch shipment」
-   まだ完了していない可能性がある後続処理 · 「Mark order shipped」、「Record dispatch」
-   - 「Dispatch shipment」を2回行い、最初の操作が2回目の後続処理に影響する場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
-   - 「Dispatch shipment」を最初の後続処理が終わる前にもう一度行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   1. 「Dispatch shipment」を2回行い、最初の操作が2回目の後続処理に影響する場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   2. 「Dispatch shipment」を最初の後続処理が終わる前にもう一度行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   3. 後続処理が実行されない場合、どうすべきですか？
+      先頭の状態はすでに到達した状態です。末尾の順序は処理が行われる順番です。
+      1) 「Record dispatch」 → 「Record dispatch」 · 「Placed」 → 「Shipped」 · 順序 1 · 「Mark order shipped」 · 競合する処理 「Record dispatch」／順序 2 · 「Mark order shipped」 · 競合する処理 「Record dispatch」／順序 1 · 「Mark order shipped」 · 競合する処理 「Mark order shipped」／順序 2 · 「Mark order shipped」 · 競合する処理 「Mark order shipped」
+      2) 「Mark the dispatched order shipped」 → 「Mark order shipped」 · 「Placed」 → 「Shipped」 · 順序 1 · 「Record dispatch」 · 競合する処理 「Record dispatch」／順序 2 · 「Record dispatch」 · 競合する処理 「Record dispatch」／順序 1 · 「Record dispatch」 · 競合する処理 「Mark order shipped」／順序 2 · 「Record dispatch」 · 競合する処理 「Mark order shipped」
 
 2. 「Dispatch shipment」 / 「Cancel order」
-   まだ完了していない可能性がある後続処理 · 「Cancel shipment」、「Mark order shipped」、「Record dispatch」、「Void request」
-   - 「Dispatch shipment」の後に「Cancel order」を行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
-   - 「Cancel order」の後に「Dispatch shipment」を行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   1. 「Dispatch shipment」の後に「Cancel order」を行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   2. 「Cancel order」の後に「Dispatch shipment」を行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   3. 後続処理が実行されない場合、どうすべきですか？
+      先頭の状態はすでに到達した状態です。末尾の順序は処理が行われる順番です。
+      1) 「Cancel shipment on order cancelled」 → 「Cancel shipment」 · 「Requested」 → 「Cancelled」
+      2) 「Void request」 → 「Void request」 · 「Requested」 → 「Cancelled」
+      3) 「Mark the dispatched order shipped」 → 「Mark order shipped」 · 「Placed」 → 「Shipped」
+      4) 「Record dispatch」 → 「Record dispatch」 · 「Placed」 → 「Shipped」
 
 3. 「Cancel order」 / 「Cancel order」
-   まだ完了していない可能性がある後続処理 · 「Cancel shipment」、「Void request」
-   - 「Cancel order」を2回行い、最初の操作が2回目の後続処理に影響する場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
-   - 「Cancel order」を最初の後続処理が終わる前にもう一度行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   1. 「Cancel order」を2回行い、最初の操作が2回目の後続処理に影響する場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   2. 「Cancel order」を最初の後続処理が終わる前にもう一度行う場合、後の操作を受け付けるか、両方が成功したら最終的にどうなるべきか、どう決めますか？
+   3. 後続処理が実行されない場合、どうすべきですか？
+      先頭の状態はすでに到達した状態です。末尾の順序は処理が行われる順番です。
+      1) 「Void request」 → 「Void request」 · 「Requested」 → 「Cancelled」 · 順序 1 · 「Cancel shipment」 · 競合する処理 「Void request」／順序 2 · 「Cancel shipment」 · 競合する処理 「Void request」／順序 1 · 「Cancel shipment」 · 競合する処理 「Cancel shipment」／順序 2 · 「Cancel shipment」 · 競合する処理 「Cancel shipment」
+      2) 「Cancel shipment on order cancelled」 → 「Cancel shipment」 · 「Requested」 → 「Cancelled」 · 順序 1 · 「Void request」 · 競合する処理 「Void request」／順序 2 · 「Void request」 · 競合する処理 「Void request」／順序 1 · 「Void request」 · 競合する処理 「Cancel shipment」／順序 2 · 「Void request」 · 競合する処理 「Cancel shipment」
 
 ## 開発者向け（依頼者への質問ではありません）
 
-- 「Ordering.Order.cancel~Ordering.Order.cancel」 · 直接実行の順序 「Dispatch.Shipment.voidRequest」 → 「Ordering.Order.cancel」、「Ordering.Order.cancel」 → 「Dispatch.Shipment.voidRequest」、「Dispatch.Shipment.cancel」 → 「Ordering.Order.cancel」、「Ordering.Order.cancel」 → 「Dispatch.Shipment.cancel」。ポリシーだけが実行するなら「reaction command」を宣言してください。
-- 「Dispatch.Shipment.dispatch~Dispatch.Shipment.dispatch」 · 直接実行の順序 「Ordering.Order.recordDispatch」 → 「Dispatch.Shipment.dispatch」、「Dispatch.Shipment.dispatch」 → 「Ordering.Order.recordDispatch」、「Ordering.Order.ship」 → 「Dispatch.Shipment.dispatch」、「Dispatch.Shipment.dispatch」 → 「Ordering.Order.ship」。ポリシーだけが実行するなら「reaction command」を宣言してください。
-- 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。
-- 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。"
+次の事実で質問が変わる可能性があります。事実を確認できた箇所だけモデルを変更してください。
+- 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。 対象が分かっている場合は紐付けを記録し、不明な場合は依頼者に確認してください。
+- 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。 対象が分かっている場合は紐付けを記録し、不明な場合は依頼者に確認してください。
+- 「Cancel shipment」は直接実行されることも想定しています。ポリシーからだけ実行されるなら、\`reaction command\`で直接実行の順序が2件減ります。
+- 「Void request」は直接実行されることも想定しています。ポリシーからだけ実行されるなら、\`reaction command\`で直接実行の順序が2件減ります。
+- 「Record dispatch」は直接実行されることも想定しています。ポリシーからだけ実行されるなら、\`reaction command\`で直接実行の順序が2件減ります。
+- 「Mark order shipped」は直接実行されることも想定しています。ポリシーからだけ実行されるなら、\`reaction command\`で直接実行の順序が2件減ります。
+
+後続処理の失敗は状態やデータの修復を \`settled\` で記録できます。失われた通知を待つ処理がある場合は、回答を報告に引用してください。
+"
 `;
 
 exports[`base review puts refusal-to-acceptance flips before obligation and declaration changes: refusal changes to acceptance 1`] = `

@@ -1,3 +1,4 @@
+import type { DeliveryPreview, WindowPreview, WindowScope } from './question-preview.js';
 import type { Obligation, QuestionResult } from './question-answers.js';
 import type { QuestionDelivery, QuestionIdentityContext, transitionIdentity } from './question-identity.js';
 import type { Expr } from '../source-model.js';
@@ -18,6 +19,8 @@ export interface RequesterObligation {
     transitions?: readonly ReturnType<typeof transitionIdentity>[];
     predicate?: RequesterPredicate;
     ruleCondition?: RequesterPredicate;
+    deliveryEffect?: DeliveryPreview;
+    windowRelation?: WindowScope;
 }
 
 export interface AdmissionResidual {
@@ -31,6 +34,7 @@ export interface AdmissionResidual {
 export function questionOccurrences() {
     const details = new WeakMap<Obligation, RequesterObligation>();
     const merged = new WeakMap<Obligation[], Obligation[]>();
+    const previews = new Map<string, { window?: WindowPreview; deliveries: DeliveryPreview[] }>();
     const residuals = new WeakMap<QuestionResult, AdmissionResidual[]>();
     const raw = (obligations: Obligation[]) => merged.get(obligations) ?? obligations;
     return {
@@ -42,6 +46,12 @@ export function questionOccurrences() {
         },
         obligations(obligations: Obligation[] = []) {
             return raw(obligations).map((obligation) => details.get(obligation)!);
+        },
+        setPreviews(finding: string, path: string, order: string, evidence: { window?: WindowPreview; deliveries: DeliveryPreview[] }) {
+            previews.set(`${finding}/${path}/${order}`, evidence);
+        },
+        previews(finding: string, path: string, order: string) {
+            return previews.get(`${finding}/${path}/${order}`);
         },
         setResidual(result: QuestionResult, residual: AdmissionResidual[]) {
             residuals.set(result, residual);

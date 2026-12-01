@@ -213,6 +213,14 @@ export { elementIdOf } from './infrastructure/syntax/element-id.js';
 export { policyQuestions, type PolicyQuestion } from './domain/rules/policy-questions.js';
 export { questionAnswers, type Obligation, type QuestionResult } from './domain/rules/question-answers.js';
 export { orderIdentityContext, questionIdentity, isQuestionIdentity, tupleSet } from './domain/rules/question-identity.js';
+export {
+    askDeliveryFailures,
+    deliveryGroup,
+    previewCovers,
+    type PreviewCoverage,
+    type DeliveryPreview,
+    type WindowPreview,
+} from './domain/rules/question-preview.js';
 export { questionOccurrences, type QuestionOccurrences, type RequesterObligation, type RequesterPredicate } from './domain/rules/question-occurrences.js';
 export { questionItemId, stableQuestionId } from './domain/rules/question-paths.js';
 export { expressionDeclarationKey, expressionReferences } from './infrastructure/syntax/expression-references.js';

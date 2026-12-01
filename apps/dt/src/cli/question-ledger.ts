@@ -1,4 +1,4 @@
-import { isQuestionIdentity } from '@domaintrail/modeling';
+import { isQuestionIdentity, type PreviewCoverage } from '@domaintrail/modeling';
 import { createHash, randomUUID } from 'node:crypto';
 import { open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -16,11 +16,17 @@ interface Scope {
 
 interface Sheet {
     seq: number;
-    rows: { identity: string; text: string; tier: 'exact' }[];
+    rows: RecordedRow[];
 }
 
-type RecordedRow = Pick<Sheet['rows'][number], 'identity' | 'text'>;
-export type QuestionAnnotation = 'new' | 'previously recorded, still open';
+interface RowText {
+    identity: string;
+    text: string;
+}
+export type PreviewRow = RowText & { tier: 'preview'; covers: PreviewCoverage };
+type RecordedRow = (RowText & { tier: 'exact' }) | PreviewRow;
+export type SheetRow = RowText & { covers?: PreviewCoverage };
+export type QuestionAnnotation = 'new' | 'covered by an earlier preview' | 'related to an earlier preview' | 'previously recorded, still open';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const digest = (sheets: Sheet[]) => hash(JSON.stringify(sheets));
@@ -54,6 +60,34 @@ function object(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function previewCoverage(value: unknown): value is PreviewCoverage {
+    if (!object(value)) return false;
+    const strings = (entries: unknown): entries is string[] => Array.isArray(entries) && entries.every((entry: unknown) => typeof entry === 'string');
+    const { scope } = value;
+    if (typeof scope !== 'string' || !isQuestionIdentity(scope)) return false;
+    if (value.kind === 'window') {
+        return (
+            Object.keys(value).length === 6 &&
+            scope.startsWith('dtq/1|previewWindow|') &&
+            typeof value.timing === 'string' &&
+            strings(value.roles) &&
+            strings(value.fields) &&
+            strings(value.events)
+        );
+    }
+    return (
+        value.kind === 'delivery' &&
+        Object.keys(value).length === 5 &&
+        scope.startsWith('dtq/1|previewDelivery|') &&
+        strings(value.cases) &&
+        value.cases.length > 0 &&
+        strings(value.enteredStates) &&
+        strings(value.causes) &&
+        value.causes.length > 0 &&
+        value.causes.every((cause) => cause === 'local' || cause === 'rule')
+    );
+}
+
 function readSheets(document: unknown, scope: Scope): Sheet[] {
     if (!object(document) || document.format !== format) throw new Error('unknown or missing ledger format');
     const { scope: actual, sheets, digest: checksum } = document;
@@ -73,19 +107,16 @@ function readSheets(document: unknown, scope: Scope): Sheet[] {
         return {
             seq: sheet.seq,
             rows: sheet.rows.map((row: unknown) => {
-                if (
-                    !object(row) ||
-                    Object.keys(row).length !== 3 ||
-                    row.tier !== 'exact' ||
-                    typeof row.text !== 'string' ||
-                    !row.text.trim() ||
-                    typeof row.identity !== 'string' ||
-                    !isQuestionIdentity(row.identity)
-                )
+                if (!object(row) || typeof row.text !== 'string' || !row.text.trim() || typeof row.identity !== 'string' || !isQuestionIdentity(row.identity))
                     throw new Error('invalid ledger row');
                 if (seen.has(row.identity)) throw new Error('duplicate identity in a sheet');
                 seen.add(row.identity);
-                return { identity: row.identity, text: row.text, tier: 'exact' };
+                const preview = /^dtq\/1\|preview(Window|Delivery)\|/.exec(row.identity)?.[1];
+                const { identity, text, covers } = row;
+                if (!preview && row.tier === 'exact' && Object.keys(row).length === 3) return { identity, text, tier: 'exact' };
+                if (preview && row.tier === 'preview' && Object.keys(row).length === 4 && previewCoverage(covers) && covers.kind === preview.toLowerCase())
+                    return { identity, text, tier: 'preview', covers };
+                throw new Error('invalid ledger row');
             }),
         };
     });
@@ -124,15 +155,16 @@ async function load(file: string, scope: Scope, create = false) {
 export async function readQuestionLedger(file: string, scope: Scope) {
     const destination = await canonicalPath(file);
     const { sheets, contents } = await load(destination, scope);
-    return { destination, version: hash(contents!), identities: new Set(sheets.flatMap(({ rows }) => rows.map(({ identity }) => identity))) };
+    const rows = sheets.flatMap(({ rows }) => rows);
+    return {
+        destination,
+        version: hash(contents!),
+        identities: new Set(rows.map(({ identity }) => identity)),
+        previews: rows.filter((row): row is PreviewRow => row.tier === 'preview'),
+    };
 }
 
-export async function recordQuestionLedger(
-    file: string,
-    scope: Scope,
-    rows: readonly RecordedRow[],
-    observed?: Awaited<ReturnType<typeof readQuestionLedger>>,
-) {
+export async function recordQuestionLedger(file: string, scope: Scope, rows: readonly SheetRow[], observed?: Awaited<ReturnType<typeof readQuestionLedger>>) {
     const destination = await canonicalPath(file);
     const lock = `${destination}.lock`;
     const conflict = () => new Error(`Asked ledger '${file}': conflicting append. Rerun dt ask.`);
@@ -149,12 +181,14 @@ export async function recordQuestionLedger(
         await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }) + '\n');
         const { sheets, contents } = await load(destination, scope, true);
         if (observed?.destination === destination && (contents === undefined || observed.version !== hash(contents))) throw conflict();
-        const unique = new Map<string, string>();
-        for (const { identity, text } of rows) {
-            if (unique.has(identity) && unique.get(identity) !== text) throw new Error('Conflicting text for one question in the sheet');
-            unique.set(identity, text);
+        const unique = new Map<string, RecordedRow>();
+        for (const { identity, text, covers } of rows) {
+            const row: RecordedRow = covers ? { identity, text, tier: 'preview', covers } : { identity, text, tier: 'exact' };
+            const prior = unique.get(identity);
+            if (prior && JSON.stringify(prior) !== JSON.stringify(row)) throw new Error('Conflicting text for one question in the sheet');
+            unique.set(identity, row);
         }
-        sheets.push({ seq: sheets.length + 1, rows: [...unique].map(([identity, text]) => ({ identity, text, tier: 'exact' })) });
+        sheets.push({ seq: sheets.length + 1, rows: [...unique.values()] });
         const output = await open(draft, 'wx', 0o600);
         try {
             await output.writeFile(JSON.stringify({ format, scope, sheets, digest: digest(sheets) }, null, 2) + '\n');

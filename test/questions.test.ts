@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
 import { rejects } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cliDeps, decisions, runCli } from '@domaintrail/dt';
-import { analyzeDomain, commandId, policyQuestions, questionAnswers, questionOccurrences, ruleObservations } from '@domaintrail/modeling';
+import { analyzeDomain, commandId, policyQuestions, questionAnswers, questionOccurrences, ruleObservations, type PreviewCoverage } from '@domaintrail/modeling';
 import Ajv from 'ajv';
 
 const ORDER = `context Ordering {
@@ -568,13 +569,16 @@ test('dt check --base reports new, gone and touched scenarios from working tree 
             '',
             '## For the developer (not for the requester)',
             '',
-            '- The model cannot tell which “Shipment” the event “OrderCancelled” concerns.',
+            'These facts can change the questions above. Change the model only where the fact is true.',
+            '- The model cannot tell which “Shipment” the event “OrderCancelled” concerns. Record the binding if the target is known. Otherwise ask the requester.',
+            '',
             '- Persistent open items outside this change: 4.',
         ]);
         const unchangedSheet = JSON.parse((await runAsk(base, '--json')).out[0]!);
         await expectReportSchema(unchangedSheet);
         expect(unchangedSheet.persistent[0].orders[0].missingFacts).toHaveLength(1);
-        expect(unchangedSheet.developer).toEqual({ missingFacts: unchangedSheet.persistent[0].orders[0].missingFacts, persistentOpenItems: 4 });
+        expect(unchangedSheet.developer).toMatchObject({ missingFacts: unchangedSheet.persistent[0].orders[0].missingFacts, persistentOpenItems: 4 });
+        expect(unchangedSheet.developer.readiness).toContainEqual(expect.objectContaining({ kind: 'binding' }));
         expect((await run(...args)).code).toBe(0);
 
         await writeFile(
@@ -642,7 +646,9 @@ test('dt check --base tags introduced and existing topics in one requester list 
                     ? [`1. 「reroute」 / 「cancel」 [${newTag}]`, `2. 「dispatch」 / 「cancel」 [${existingTag}]`]
                     : [`1. “reroute” / “cancel” [${newTag}]`, `2. “dispatch” / “cancel” [${existingTag}]`],
             );
-            expect(out.filter((line) => line.startsWith('   - '))).toHaveLength(4);
+            expect(
+                out.filter((line) => /^ {3}\d+\. /.test(line) && !line.includes('If a follow-up step') && !line.includes('後続処理が実行されない場合')),
+            ).toHaveLength(4);
         }
         const sheet = JSON.parse((await runAsk(args, '--json')).out[0]!);
         await expectReportSchema(sheet);
@@ -1221,6 +1227,7 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
             expect(sheet.items).toHaveLength(6);
             const { out } = await run(...args);
             const topicPrompts = new Map<string, string[]>();
+            const topicCounts: [number, number][] = [];
             let prompts: string[] | undefined;
             for (const line of out) {
                 if (line.startsWith('## ')) break;
@@ -1228,14 +1235,27 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
                 if (topic) {
                     prompts = [];
                     topicPrompts.set(topic, prompts);
+                    topicCounts.push([0, 0]);
                 }
-                const prompt = /^ {3,}(?:- |\d+\. )(.+)$/.exec(line)?.[1];
+                if (topicCounts.length && /^ {3}\d+\. /.test(line)) topicCounts.at(-1)![0]++;
+                if (topicCounts.length && /^ {6}\d+\) /.test(line)) topicCounts.at(-1)![1]++;
+                const prompt = /^ {3,}(?:- |\d+\. |\s+)(.+)$/.exec(line)?.[1];
                 if (prompt) prompts?.push(prompt);
             }
-            const directLines = out.filter((line) => line.includes('reaction command'));
+            expect(topicCounts).toEqual([
+                [3, 2],
+                [3, 1],
+                [3, 4],
+                [3, 2],
+                [3, 2],
+                [2, 5],
+            ]);
+            const directLines = out.filter((line) => line.startsWith('- ') && line.includes('reaction command'));
             expect(directLines.length).toBeGreaterThan(0);
             expect(directLines.every((line) => line.startsWith('- '))).toBe(true);
-            expect(sheet.developer.pathNotes).toEqual(directLines.map((line) => line.slice(2)));
+            expect(
+                sheet.developer.readiness.filter(({ kind }: { kind: string }) => kind === 'directAlternative').map(({ effect }: { effect: string }) => effect),
+            ).toEqual(directLines.map((line) => line.slice(2)));
             const quoted = language === 'en' ? /“[^”]+”/g : /「[^」]+」/g;
             for (const { topic, questions, followUps, obligations } of sheet.items) {
                 expect(questions.length).toBeLessThanOrEqual(2);
@@ -1250,17 +1270,35 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
                 const commands = (topic.label as string).match(quoted)!.sort();
                 const orderedCommands = questions.map(({ text }: { text: string }) =>
                     text
+                        .split('\n')[0]
                         .split(language === 'en' ? 'Still to decide · ' : '残る判断 · ')
                         .at(-1)!
-                        .match(quoted),
+                        .match(quoted)
+                        ?.slice(0, 2),
                 );
                 if (questions.length) expect(orderedCommands[0]?.toSorted()).toEqual(commands);
                 if (questions.length === 2) expect(orderedCommands[1]).toEqual(orderedCommands[0]?.toReversed());
-                const obligationTexts = new Set<string>((obligations ?? []).map(({ text }: { text: string }) => text));
-                const expected = [...questions.map(({ text }: { text: string }) => text), ...obligationTexts];
-                const rendered = topicPrompts.get(topic.label) ?? [];
-                const baseText = rendered.map((prompt) => expected.find((text) => prompt === text || prompt.startsWith(`${text} [`)));
-                expect([...new Set(baseText)]).toEqual(expected);
+                const rendered = (topicPrompts.get(topic.label) ?? []).map((prompt) => prompt.trimStart());
+                const expectedOrders = questions.flatMap(({ text }: { text: string }) => text.split('\n'));
+                expect(rendered.slice(0, expectedOrders.length)).toEqual(expectedOrders);
+                const rows = (sheet.rows as LedgerRow[]).filter((row) => row.topic === topic.id);
+                const wording = rows.flatMap(({ text }) => text.split('\n'));
+                const followUp =
+                    language === 'en'
+                        ? `Follow-up steps that may still be pending · ${followUps.join(', ')}`
+                        : `まだ完了していない可能性がある後続処理 · ${followUps.join('、')}`;
+                for (const line of rendered) {
+                    const content = line.replace(/^\d+\) /, '');
+                    expect(content === followUp || wording.some((text) => content === text || content.startsWith(`${text} [`))).toBe(true);
+                }
+                for (const row of rows) {
+                    const [, failureQuestion, firstCase] = row.text.split('\n');
+                    const line =
+                        row.identity.includes('|previewDelivery|') || row.identity.includes('|skippedEffect|') || row.identity.includes('|lostReaction|')
+                            ? (firstCase ?? failureQuestion ?? row.text)
+                            : row.text.split('\n')[0];
+                    expect(rendered.some((text) => text.replace(/^\d+\) /, '').startsWith(line))).toBe(true);
+                }
             }
         }
     } finally {
@@ -1277,6 +1315,7 @@ test('X4 event role removals keep the base review compact and the requester shee
         commitBaseline(root);
         const args = ['-r', root, 'check', '--base', 'HEAD'];
         const unchangedJson = await runDecisions(...args);
+        const sizes = [];
         for (const event of ['OrderCancelled', 'OrderLineCancelled', 'ShipmentDispatched']) {
             const changed = model.replace(new RegExp(`(event ${event} \\{[^}]*?)references (order(?:Id)?: [\\w.]+) -> [\\w.]+ from emitter`), '$1$2');
             expect(changed).not.toBe(model);
@@ -1295,7 +1334,7 @@ test('X4 event role removals keep the base review compact and the requester shee
             expect(text.out.length - flipLines.length).toBeLessThanOrEqual(14);
             expect(flipLines.filter((line) => line.includes(' · ')).length).toBeLessThanOrEqual(5);
             expect(text.out.join('\n')).not.toMatch(/Route equality|Reachable states/);
-            expect(ask.out.join('\n').length).toBeLessThanOrEqual(4_000);
+            sizes.push(ask.out.join('\n').length);
             expect(ask.out.filter((line) => /^\s+- /.test(line)).length).toBeLessThanOrEqual(2 * ask.out.filter((line) => /^\d+\. /.test(line)).length);
             // Changed reports include the decision rows and their review entries for the orders affected by the binding edit.
             expect(Buffer.byteLength(json.out[0]!)).toBeLessThanOrEqual(Buffer.byteLength(unchangedJson.out[0]!) * 2.1);
@@ -1314,6 +1353,7 @@ test('X4 event role removals keep the base review compact and the requester shee
                 ),
             ).toBe(true);
         }
+        expect(sizes).toEqual([5070, 3985, 5549]);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -1436,8 +1476,8 @@ test('adding an allow clause preserves the paired settled outcomes', async () =>
         expect(rows(after)).toContainEqual(
             expect.objectContaining({ text: expect.stringContaining('Remaining conditions · it is not true that (invoice waived of Order)') }),
         );
-        expect(rows(after).filter(({ identity }) => !identity.includes('|admission|'))).toEqual(
-            rows(sheet).filter(({ identity }) => !identity.includes('|admission|')),
+        expect(rows(after).filter((row) => !row.identity.includes('|admission|') && !isPreview(row))).toEqual(
+            rows(sheet).filter((row) => !row.identity.includes('|admission|') && !isPreview(row)),
         );
     });
 });
@@ -1524,7 +1564,8 @@ test('waiver settlement projects both orders and a step refuses only payment aft
         }
         const remaining = (await runAsk(args)).out.join('\n');
         expect(remaining).toContain('After “支払を記録する”, may “Waive order invoice” still go ahead?');
-        expect(remaining.match(/\?/g)).toHaveLength(1);
+        expect(remaining.match(/may .* still go ahead\?/g)).toHaveLength(1);
+        expect(remaining).toContain('If a follow-up step does not run, what should happen?');
         expect((await showTopics(args)).code).toBe(0);
     });
 });
@@ -2322,7 +2363,16 @@ const quantities = (model: string) =>
         .replace('changes lines = [1]', 'changes lines = [1], units = count')
         .replace('command removeLine() Requested -> Requested', 'command removeLine(count: Int) Requested -> Requested changes units = count');
 
-type LedgerRow = { topic: string; identity: string; text: string; annotation?: 'new' | 'previously recorded, still open' };
+const isPreview = ({ identity }: { identity: string }) => /^dtq\/1\|preview(?:Window|Delivery)\|/.test(identity);
+
+type LedgerRow = {
+    topic: string;
+    identity: string;
+    text: string;
+    covers?: PreviewCoverage;
+    annotation?: 'new' | 'covered by an earlier preview' | 'related to an earlier preview' | 'previously recorded, still open';
+    earlierPreview?: { identity: string; text: string; relation: 'related' | 'covered' };
+};
 
 async function ledgerRows(args: string[], ...options: string[]) {
     const result = await runAsk(args, ...options, '--json');
@@ -2333,13 +2383,13 @@ async function ledgerRows(args: string[], ...options: string[]) {
     return sheet.rows as LedgerRow[];
 }
 
-async function evaluatedObligations(source: string) {
-    const { model, sourceModel } = await analyzeDomain([{ path: 'model.dt', text: source }]);
+async function evaluatedObligations(source: string | { path: string; text: string }[]) {
+    const { model, sourceModel } = await analyzeDomain(typeof source === 'string' ? [{ path: 'model.dt', text: source }] : source);
     expect(model).toBeDefined();
     const occurrences = questionOccurrences();
     const coverage = questionAnswers(model!, sourceModel, undefined, occurrences);
     const open = (topic: string, lines: Parameters<typeof occurrences.obligations>[0]) =>
-        occurrences.obligations(lines).flatMap(({ identity, obligation }) => (obligation.dischargedBy ? [] : [{ topic, identity }]));
+        occurrences.obligations(lines).flatMap((entry) => (entry.obligation.dischargedBy ? [] : [{ topic, ...entry }]));
     const obligations = policyQuestions(model!).flatMap(({ topics, findings }) =>
         topics.flatMap(({ id, emitter }) => {
             const command = emitter && commandId(emitter.aggregate, emitter.command);
@@ -2363,11 +2413,282 @@ async function expectExactObligations(source: string, rows: LedgerRow[]) {
     const key = ({ topic, identity }: Pick<LedgerRow, 'topic' | 'identity'>) => JSON.stringify([topic, identity]);
     const expected = [...new Set((await evaluatedObligations(source)).map(key))].sort();
     const exact = rows
-        .filter(({ identity }) => !/^dtq\/1\|(admission|outcome|review)\|/.test(identity))
+        .filter(({ identity }) => !/^dtq\/1\|(admission|outcome|review|previewWindow|previewDelivery)\|/.test(identity))
         .map(key)
         .sort();
     expect(exact).toEqual(expected);
 }
+
+test('X4q first-sheet ledger relates timing and outcomes and covers delivery failures across five rule sets', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-x4q-asked-'));
+    try {
+        const fixture = join(import.meta.dir, 'fixtures/decisions-x4q');
+        const cases = join(fixture, 'rounds');
+        const names = (await readdir(fixture)).filter((name) => name.endsWith('.dt')).sort();
+        const originals = await Promise.all(
+            names.map(async (path) => ({
+                path,
+                text: await readFile(
+                    join(['dispatch.dt', 'stock.dt'].includes(path) ? cases : fixture, ['dispatch.dt', 'stock.dt'].includes(path) ? `${path}.txt` : path),
+                    'utf8',
+                ),
+            })),
+        );
+        await writeFile(join(root, 'domaintrail.jsonc'), await readFile(join(fixture, 'domaintrail.jsonc')));
+        const write = (sources: typeof originals) => Promise.all(sources.map(({ path, text }) => writeFile(join(root, path), text)));
+        await write(originals);
+        const args = ['-r', root, 'ask'];
+        const file = join(root, 'asked.json');
+        const english = await run(...args, '--record', file);
+        const japanese = await run(...args, '--lang', 'ja');
+        const recorded = JSON.parse(await readFile(file, 'utf8')).sheets[0].rows as LedgerRow[];
+        expect(recorded).toHaveLength(140);
+        for (const [sheet, chars, guide] of [
+            [english, 8_800, 'A leading status is the status already reached. Steps listed at the end are in the order they happen.'],
+            [japanese, 6_400, '先頭の状態はすでに到達した状態です。末尾の順序は処理が行われる順番です。'],
+        ] as const) {
+            expect(sheet.code).toBe(0);
+            expect(sheet.err).toEqual([]);
+            const text = sheet.out.join('\n').split('\n## ')[0].trimEnd();
+            expect(text.match(/^ +\d+\. /gm)).toHaveLength(23);
+            expect(text.match(/^ +\d+\) /gm)).toHaveLength(21);
+            expect(text).not.toMatch(/^\s*(?:Order [12]|順序 [12]|“[^”]+” → “[^”]+”|「[^」]+」 → 「[^」]+」)\s*$/m);
+            expect(text.split('\n').filter((line) => line.trim() === guide)).toHaveLength(7);
+            expect(text.length).toBeLessThanOrEqual(chars);
+        }
+        expect(english.out.join('\n')).not.toContain('In another case');
+        const unchanged = (await run(...args, '--asked', file)).out.join('\n');
+        expect(unchanged).not.toMatch(/Covered by an earlier preview|Related to an earlier question/);
+        expect(english.out.join('\n')).toMatch(
+            /Already decided in applicable cases · [^\n]* ends in [^\n]*Still to decide · [^\n]*\n(?:[^\n]*\n)?[^\n]*\(a\) when/,
+        );
+        const firstSheetLines = english.out.map((line) => line.trimStart().replace(/^\d+[.)] /, ''));
+        for (const { text, covers } of recorded) {
+            if (!covers) continue;
+            for (const line of text.split('\n')) expect(firstSheetLines).toContain(line);
+        }
+        const scenarioSpecs = JSON.parse(await readFile(join(cases, 'rules.json'), 'utf8')) as Record<
+            string,
+            {
+                rules: Record<string, string>;
+            }
+        >;
+        const withRules = (rules: Record<string, string>) =>
+            originals.map(({ path, text }) => {
+                const end = text.lastIndexOf('}');
+                return { path, text: text.slice(0, end) + (rules[path] ?? '') + text.slice(end) };
+            });
+
+        // Hand-checked identities from the X4q exchange. Hash the full keys to keep
+        // the expectations readable. The optional third value identifies the earlier prompt.
+        type ExpectedRow = [string, string, string?];
+        const expected: Record<string, { count: number; fresh: ExpectedRow[]; related: ExpectedRow[]; covered: ExpectedRow[] }> = {
+            'trial-full': {
+                count: 109,
+                fresh: [
+                    ['cb5209c298641dca', 'admission'],
+                    ['8452554613bd0acc', 'admission'],
+                    ['5d952ee82e2964e2', 'admission'],
+                    ['1905a9b86949f86e', 'admission'],
+                    ['27facd2e2f215adb', 'admission'],
+                    ['c703b075f4840bda', 'admission'],
+                ],
+                related: [
+                    ['a809870e4660288a', 'commitTime', '76f18254cb66cc5e'],
+                    ['e30f095918caff9e', 'commitTime', '76f18254cb66cc5e'],
+                    ['12cdfe57f4dd62dd', 'commitTime', 'dac03fbe9c03e4fd'],
+                    ['99024b3e7ca54c82', 'commitTime', 'dac03fbe9c03e4fd'],
+                    ['47cf32b7c7378e52', 'previewWindow', 'ad6c11270a0bd673'],
+                    ['bda769651fa5c745', 'previewWindow', 'ad6c11270a0bd673'],
+                ],
+                covered: [
+                    ['3f9e979fdc3a3f15', 'lostReaction', '0d2bf015c1827eb2'],
+                    ['5c3be0f0ade5b8d8', 'lostReaction', '6baa50a493dda5dd'],
+                    ['c722254cf9aa6f38', 'lostReaction', '68d162963ead30da'],
+                    ['262fdee99dda04b2', 'lostReaction', '10af71418d155397'],
+                ],
+            },
+            'settled-ship-lines': {
+                count: 146,
+                fresh: [],
+                related: [
+                    ['efce1eca43f3c252', 'outcome', '65c41d19b877936a'],
+                    ['89d034a1950a3f01', 'outcome', '2e043ddee3367eb1'],
+                    ['21dd4d7b05268ce2', 'outcome', '4fb54a85c38a6206'],
+                    ['24a55d7a9c470e03', 'outcome', 'e2428c092eab153f'],
+                    ['c097b63b5ee2be46', 'commitTime', 'a55768b9537e37a9'],
+                    ['915ef8dabd9603d6', 'commitTime', '76f18254cb66cc5e'],
+                ],
+                covered: [],
+            },
+            'never-immediate-ship-lines': {
+                count: 149,
+                fresh: [
+                    ['d52404b5352f5c20', 'admission'],
+                    ['d2423688ff1190b5', 'admission'],
+                    ['edb61e50d71fea1e', 'admission'],
+                    ['a18c22c5393a9f02', 'admission'],
+                ],
+                related: [
+                    ['efce1eca43f3c252', 'outcome', '65c41d19b877936a'],
+                    ['89d034a1950a3f01', 'outcome', '2e043ddee3367eb1'],
+                    ['21dd4d7b05268ce2', 'outcome', '4fb54a85c38a6206'],
+                    ['24a55d7a9c470e03', 'outcome', 'e2428c092eab153f'],
+                    ['7bc5683d30550dda', 'outcome', 'a55768b9537e37a9'],
+                    ['067c1d1f44c19ca9', 'outcome', '76f18254cb66cc5e'],
+                    ['47cf32b7c7378e52', 'previewWindow', 'ad6c11270a0bd673'],
+                    ['bda769651fa5c745', 'previewWindow', 'ad6c11270a0bd673'],
+                ],
+                covered: [],
+            },
+            'never-cancel-after-dispatch': {
+                count: 114,
+                fresh: [
+                    ['cb5209c298641dca', 'admission'],
+                    ['8452554613bd0acc', 'admission'],
+                    ['5d952ee82e2964e2', 'admission'],
+                    ['1905a9b86949f86e', 'admission'],
+                    ['27facd2e2f215adb', 'admission'],
+                    ['c703b075f4840bda', 'admission'],
+                ],
+                related: [
+                    ['47cf32b7c7378e52', 'previewWindow', 'ad6c11270a0bd673'],
+                    ['bda769651fa5c745', 'previewWindow', 'ad6c11270a0bd673'],
+                ],
+                covered: [
+                    ['3f9e979fdc3a3f15', 'lostReaction', '0d2bf015c1827eb2'],
+                    ['5c3be0f0ade5b8d8', 'lostReaction', '6baa50a493dda5dd'],
+                    ['c722254cf9aa6f38', 'lostReaction', '68d162963ead30da'],
+                    ['262fdee99dda04b2', 'lostReaction', '10af71418d155397'],
+                ],
+            },
+            'refuse-cancel-shipped': {
+                count: 114,
+                fresh: [
+                    ['2d144d82ac60fb51', 'admission'],
+                    ['67046cd26a8576ee', 'admission'],
+                    ['9c990fad66be54ce', 'admission'],
+                    ['649fe8b2a098c935', 'admission'],
+                    ['819bff98881a0583', 'admission'],
+                    ['07a25a1028c19446', 'admission'],
+                ],
+                related: [
+                    ['47cf32b7c7378e52', 'previewWindow', 'ad6c11270a0bd673'],
+                    ['bda769651fa5c745', 'previewWindow', 'ad6c11270a0bd673'],
+                ],
+                covered: [
+                    ['3f9e979fdc3a3f15', 'lostReaction', '0d2bf015c1827eb2'],
+                    ['5c3be0f0ade5b8d8', 'lostReaction', '6baa50a493dda5dd'],
+                    ['c722254cf9aa6f38', 'lostReaction', '68d162963ead30da'],
+                    ['262fdee99dda04b2', 'lostReaction', '10af71418d155397'],
+                ],
+            },
+        };
+        expect(Object.keys(scenarioSpecs)).toEqual(Object.keys(expected));
+        const identityKey = (identity: string) => createHash('sha256').update(identity).digest('hex').slice(0, 16);
+        const recordedByKey = new Map(recorded.map((row) => [identityKey(row.identity), row]));
+        const oneLine = (text: string) => text.replaceAll(/\s+/g, ' ').trim();
+        for (const [name, { rules }] of Object.entries(scenarioSpecs)) {
+            await write(withRules(rules));
+            const rows = await ledgerRows(args, '--asked', file);
+            const rendered = await run(...args, '--asked', file);
+            expect(rendered.code).toBe(0);
+            expect(rendered.err).toEqual([]);
+            const text = rendered.out.join('\n');
+            const relatedSection = text.split('## Related to an earlier question\n')[1]?.split('\n## ')[0] ?? '';
+            const { count, fresh, related, covered } = expected[name];
+            expect(rows, name).toHaveLength(count);
+            const toAsk = fresh.length + related.length;
+            expect(rendered.out[0]).toBe(
+                `To ask or check: ${toAsk} (new ${fresh.length} + related ${related.length}) · covered: ${covered.length} · total: ${count}`,
+            );
+            const renderedJapanese = await run(...args, '--asked', file, '--lang', 'ja');
+            expect(renderedJapanese.code).toBe(0);
+            expect(renderedJapanese.out[0]).toBe(
+                `質問・確認が必要: ${toAsk} 件（新規 ${fresh.length} 件 + 以前の質問に関連 ${related.length} 件） · 確認済みの範囲: ${covered.length} 件 · 合計: ${count} 件`,
+            );
+            const rowsByKey = new Map(rows.map((row) => [identityKey(row.identity), row]));
+            for (const [annotation, expectedRows, relation] of [
+                ['new', fresh, undefined],
+                ['related to an earlier preview', related, 'related'],
+                ['covered by an earlier preview', covered, 'covered'],
+            ] as const) {
+                expect(
+                    rows
+                        .filter((row) => row.annotation === annotation)
+                        .map((row) => identityKey(row.identity))
+                        .sort(),
+                    `${name}: ${annotation}`,
+                ).toEqual(expectedRows.map(([key]) => key).sort());
+                for (const [key, kind, earlier] of expectedRows) {
+                    const row = rowsByKey.get(key)!;
+                    expect(row.identity.split('|')[1]).toBe(kind);
+                    if (relation === 'related') expect(oneLine(relatedSection)).toContain(oneLine(row.text));
+                    if (earlier && relation) {
+                        const prompt = recordedByKey.get(earlier)!;
+                        expect(row.earlierPreview).toEqual({ identity: prompt.identity, text: prompt.text, relation });
+                        const quote = ` · “${oneLine(prompt.text)}”`;
+                        expect(rendered.out.filter((line) => line.includes(quote))).toHaveLength(1);
+                    }
+                }
+            }
+            expect(rows.filter(({ annotation }) => annotation === 'previously recorded, still open')).toHaveLength(
+                count - fresh.length - related.length - covered.length,
+            );
+            if (related.length) expect(relatedSection).toContain('If the earlier answer states it, record it without asking again.');
+            if (!covered.length) expect(text).not.toContain('Covered by an earlier preview');
+        }
+
+        const settledRule = (relation: string) =>
+            withRules({
+                'dispatch.dt': `\n  rule Adversarial "Adversarial" {\n    for o: Ordering.PurchaseOrder, s: Shipment by order\n    settled (!(s is Dispatched) || ${relation})\n  }\n`,
+            });
+        for (const [relation, kind, count] of [
+            ['s.lines.length <= o.lines.length', 'commitTime', 2],
+            ['s.lines.length == 0', 'commitTime', 2],
+            ['o.lines.every(ol => s.lines.some(l => l.sku != ol.sku))', 'commitTime', 2],
+            ['o.lines.length > 1', 'outcome', 6],
+        ] as const) {
+            await write(settledRule(relation));
+            const rows = await ledgerRows(args, '--asked', file);
+            const reopened = rows.filter(({ identity, annotation }) => identity.includes(`|${kind}|`) && annotation !== 'previously recorded, still open');
+            expect(reopened, relation).toHaveLength(count);
+            for (const row of reopened)
+                expect(row).toMatchObject({
+                    annotation: 'related to an earlier preview',
+                    earlierPreview: { relation: 'related' },
+                });
+            expect(
+                rows.some(({ annotation }) => annotation === 'covered by an earlier preview'),
+                relation,
+            ).toBe(false);
+        }
+
+        const changedFollowUps = settledRule('s.lines.length == o.lines.length').map(({ path, text }) => ({
+            path,
+            text: path === 'stock.dt' ? text.replace(/^ *policy ConsumeStockOnDispatch .*\n/m, '') : text,
+        }));
+        await write(changedFollowUps);
+        const commits = (await ledgerRows(args, '--asked', file)).filter(({ identity }) => identity.includes('|commitTime|'));
+        expect(commits).toHaveLength(2);
+        for (const row of commits)
+            expect(row).toMatchObject({
+                annotation: 'related to an earlier preview',
+                earlierPreview: { relation: 'related', text: expect.stringContaining('引当を出庫にする') },
+            });
+
+        const renamed = originals.map(({ path, text }) => ({
+            path,
+            text: path === 'stock.dt' ? text.replace(/(value AllocationLine[\s\S]*?\b)quantity: Quantity/, '$1pieceCount: Quantity') : text,
+        }));
+        expect(renamed).not.toEqual(originals);
+        await write(renamed);
+        const alternate = await ledgerRows(args);
+        expect(alternate.some(({ text }) => text.includes('units per line for “引当を出庫にする” from “引当明細”'))).toBe(true);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
 
 test('the asked ledger preserves distinct commit relations, mixed reads and open conditionals', async () => {
     await withQuestionsModel(async (read, args) => {
@@ -2404,17 +2725,122 @@ test('the asked ledger preserves distinct commit relations, mixed reads and open
         await expectExactObligations(expanded, later);
         expect(later).toContainEqual({ ...firstCommit!, annotation: 'previously recorded, still open' });
         const newCommit = commitWith(later, '<=');
-        expect(newCommit).toMatchObject({ text: expect.stringContaining('“BoundAtDispatch”'), annotation: 'new' });
+        expect(newCommit).toMatchObject({ text: expect.stringContaining('“BoundAtDispatch”'), annotation: 'related to an earlier preview' });
         expect(firstCommit!.text).toContain('“AfterDispatch”');
         const admissions = (rows: LedgerRow[]) => rows.filter(({ identity }) => identity.includes('|admission|'));
         expect(admissions(later).length).toBeLessThan(admissions(first).length);
         expect(admissions(later).length).toBeGreaterThan(0);
         expect(admissions(later).every(({ annotation }) => annotation === 'previously recorded, still open')).toBe(true);
         const text = (await runAsk(args, '--asked', file)).out.join('\n');
-        const [newSection, presentedSection] = text.split('## Previously recorded, still open');
-        expect(newSection).toContain('“BoundAtDispatch”');
+        const [earlierSections, presentedSection] = text.split('## Previously recorded, still open');
+        expect(earlierSections.split('## Related to an earlier question')[1]).toContain('“BoundAtDispatch”');
         expect(presentedSection).toContain('“AfterDispatch”');
         expect(presentedSection).toContain('skipped under a condition');
+    });
+});
+
+test('an open timing preview relates to new commit predicates over the same fields', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const ledger = join(args[1], 'asked.json');
+        const before = quantities(shipping(''));
+        await read(before);
+        const first = await ledgerRows(args, '--record', ledger);
+        expect(first.some(({ identity }) => identity.includes('|previewWindow|'))).toBe(true);
+
+        const later = quantities(
+            shipping(
+                shipmentRule('MatchUnits', 'settled (!(s is Dispatched) || s.units == o.units)') +
+                    shipmentRule('LimitUnits', 'settled (!(s is Dispatched) || s.units <= o.units)'),
+            ),
+        );
+        await read(later);
+        const rows = await ledgerRows(args, '--asked', ledger);
+        await expectExactObligations(later, rows);
+        const commits = rows.filter(({ identity }) => identity.includes('|commitTime|'));
+        expect(commits.length).toBeGreaterThanOrEqual(2);
+        expect(commits.every(({ annotation }) => annotation !== 'covered by an earlier preview')).toBe(true);
+        for (const title of ['MatchUnits', 'LimitUnits']) {
+            expect(commits).toContainEqual(
+                expect.objectContaining({
+                    text: expect.stringContaining(title),
+                    annotation: 'related to an earlier preview',
+                    earlierPreview: expect.objectContaining({ relation: 'related', text: expect.stringContaining('(a) when') }),
+                }),
+            );
+        }
+    });
+});
+
+test('delivery credit requires the same case, transition, writes, emitted event and subscribers', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const ledger = join(args[1], 'asked.json');
+        const before = quantities(shipping(''))
+            .replace('command cancel() Requested -> Cancelled', 'command cancel() Requested -> Cancelled\n    command returnShipment() Dispatched -> Cancelled')
+            .replace('Requested -> Requested changes units = count', 'Requested -> Requested changes units = count emits LineRemoved')
+            .replace('  policy RemoveLine', '  event LineRemoved {}\n  policy RemoveLine');
+        await read(before);
+        const recorded = await ledgerRows(args, '--record', ledger);
+        expect(recorded.some(({ identity }) => identity.includes('|previewDelivery|'))).toBe(true);
+
+        const withRule = before.replace(
+            '  event LineRemoved',
+            `
+          rule RefuseRemoval "The reaction cannot update the shipment" {
+            for o: Order, s: Shipment by order
+            never (o is Placed && s.units changes)
+          }
+          event LineRemoved`,
+        );
+        await read(withRule);
+        const rows = await ledgerRows(args, '--asked', ledger);
+        await expectExactObligations(withRule, rows);
+        expect(rows.filter(({ identity }) => identity.includes('|lostReaction|')).map(({ identity: _, ...row }) => row)).toContainEqual(
+            expect.objectContaining({
+                annotation: 'covered by an earlier preview',
+                earlierPreview: expect.objectContaining({ relation: 'covered', text: expect.stringContaining('Line removed') }),
+            }),
+        );
+
+        const withSubscriber = withRule.replace('  policy RemoveLine', '  policy FollowRemoval when LineRemoved -> Shipment.cancel\n  policy RemoveLine');
+        await read(withSubscriber);
+        const changed = await ledgerRows(args, '--asked', ledger);
+        await expectExactObligations(withSubscriber, changed);
+        expect(changed).toContainEqual(
+            expect.objectContaining({
+                identity: expect.stringContaining('|lostReaction|'),
+                annotation: 'new',
+                text: expect.stringContaining('would not reach'),
+            }),
+        );
+    });
+});
+
+test('evaluated refusal removes the window and conditional refusal preserves the equal-value row', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const previews = (rows: LedgerRow[]) =>
+            rows.filter(({ identity }) => {
+                if (!identity.includes('|previewWindow|')) return false;
+                const [, first, second] = JSON.parse(decodeURIComponent(identity.split('|')[2]));
+                return first === dispatchShipment && second === lineOrder;
+            });
+        const withEffects = (rule: string, write?: string) => quantities(shipping(rule, write));
+        const open = withEffects('');
+        await read(open);
+        expect(previews(await ledgerRows(args)).length).toBeGreaterThan(0);
+
+        const conditional = withEffects(LINE_STEP);
+        await read(conditional);
+        const conditionalRows = await ledgerRows(args);
+        await expectExactObligations(conditional, conditionalRows);
+        expect(previews(conditionalRows).some(({ text }) => text.includes('goes ahead'))).toBe(true);
+        expect(conditionalRows.some(({ identity }) => identity.includes('|equalValue|'))).toBe(true);
+
+        const refused = withEffects(LINE_STEP, '[...before.lines, line]');
+        const report = await read(refused);
+        expect(results(closureItem(report, dispatchShipment, lineOrder, 'outcome'))[0]?.answer?.decision).toBe('notApplicable');
+        const rows = await ledgerRows(args);
+        expect(previews(rows)).toEqual([]);
+        await expectExactObligations(refused, rows);
     });
 });
 
@@ -2464,7 +2890,7 @@ test('state-only skipped effects, new writes and new orders change only their ow
         const ledger = join(args[1], 'asked.json');
         const original = billing('', '', 'create command archive(id: InvoiceId, order: OrderId) -> Refunded changes id = id, order = order');
         await read(original);
-        const first = await ledgerRows(args, '--record', ledger);
+        const first = (await ledgerRows(args, '--record', ledger)).filter((row) => !isPreview(row));
         await expectExactObligations(original, first);
         const skipped = first.filter(({ identity }) => identity.includes('|skippedEffect|'));
         expect(skipped.length).toBeGreaterThan(0);
@@ -2481,7 +2907,7 @@ test('state-only skipped effects, new writes and new orders change only their ow
             .replace('-> Refunded changes id = id, order = order', '-> Refunded changes id = id, order = order, voided = false')
             .replace('command void() Issued -> Voided', 'command void() Issued -> Voided changes voided = true');
         await read(newWrite);
-        const afterWrite = await ledgerRows(args, '--asked', ledger);
+        const afterWrite = (await ledgerRows(args, '--asked', ledger)).filter((row) => !isPreview(row));
         await expectExactObligations(newWrite, afterWrite);
         const changed = afterWrite.filter(({ annotation }) => annotation === 'new');
         expect(changed).toHaveLength(skipped.length);
@@ -2500,7 +2926,7 @@ test('state-only skipped effects, new writes and new orders change only their ow
 
         const newOrder = original.replace('    command void()', '    command settle() Issued -> Paid\n    command void()');
         await read(newOrder);
-        const afterOrder = await ledgerRows(args, '--asked', ledger);
+        const afterOrder = (await ledgerRows(args, '--asked', ledger)).filter((row) => !isPreview(row));
         expect(
             afterOrder
                 .filter(({ annotation }) => annotation !== 'new')
@@ -2511,7 +2937,7 @@ test('state-only skipped effects, new writes and new orders change only their ow
         expect(newRows.length).toBeGreaterThan(0);
         expect(newRows.every(({ identity }) => decodeURIComponent(identity).includes('Sales.Invoice:settle'))).toBe(true);
         await read(newOrder.replace('command settle()', 'command settleInvoice()'));
-        const afterRename = await ledgerRows(args, '--asked', ledger);
+        const afterRename = (await ledgerRows(args, '--asked', ledger)).filter((row) => !isPreview(row));
         expect(
             afterRename
                 .filter(({ annotation }) => annotation === 'new')
@@ -2547,7 +2973,9 @@ test('the asked ledger keeps base review rows and binds to the resolved base, mo
         expect(ledger.scope.base).toBe(sha);
         expect(ledger.scope.root).toBe(await realpath(args[1]));
         expect(ledger.sheets.map(({ seq }: { seq: number }) => seq)).toEqual([1, 2]);
-        expect(ledger.sheets[0].rows).toEqual(recorded.map(({ identity, text }) => ({ identity, text, tier: 'exact' })));
+        expect(ledger.sheets[0].rows).toEqual(
+            recorded.map(({ identity, text, covers }) => (covers ? { identity, text, tier: 'preview', covers } : { identity, text, tier: 'exact' })),
+        );
 
         expect(ledger.scope).toMatchObject({ config: null, localConfig: null });
         await writeFile(file + '.lock', '');
@@ -3089,7 +3517,9 @@ test('a refused external delivery is reported even without a competing command',
         expect(prior).toBeDefined();
         expect(prior!.text).toContain('Placed → Cancelled');
         expect(await ledgerRows(args, '--asked', file)).toContainEqual({ ...prior!, annotation: 'previously recorded, still open' });
-        expect((await runAsk(args, '--asked', file)).out.join('\n')).toContain(prior!.text);
+        const annotated = (await runAsk(args, '--asked', file)).out.map((line) => line.trimStart()).join('\n');
+        expect(annotated).toContain('External follow-up failures identified after rules are written');
+        expect(annotated).toContain(prior!.text);
         await expectReportSchema(report);
     });
 });
@@ -3121,7 +3551,9 @@ test('base ask finds a changed external delivery even when the legacy obligation
         expect(external).toHaveLength(1);
         expect(external[0]?.text).not.toContain('alternate → id');
         const before = new Set((await evaluatedObligations(source)).map(({ identity }) => identity));
-        const expected = (await evaluatedObligations(changed)).filter(({ identity }) => identity.includes('|externalLostReaction|') && !before.has(identity));
+        const expected = (await evaluatedObligations(changed))
+            .filter(({ identity }) => identity.includes('|externalLostReaction|') && !before.has(identity))
+            .map(({ identity, topic }) => ({ identity, topic }));
         expect(external.map(({ identity, topic }) => ({ identity, topic }))).toEqual(expected);
     });
 });
@@ -3528,7 +3960,7 @@ test('a startable dispatch stays a root order when its trace reaches a reaction 
             ['“dispatch”', '“cancel”'],
             ['“cancel”', '“dispatch”'],
         ]);
-        expect(ask.developer?.pathNotes?.join('\n') ?? '').not.toContain('Dispatch.Shipment.dispatch');
+        expect(ask.developer?.readiness.map(({ effect }: { effect: string }) => effect).join('\n') ?? '').not.toContain('Dispatch.Shipment.dispatch');
     });
 });
 
@@ -3553,7 +3985,7 @@ test('truncated reaction traces stay open and S035 retains direct starts in chec
         expect(report.categories.reported).toEqual([]);
         expect(report.reactionAssumptions).toEqual([]);
         const ask = JSON.parse((await runAsk(args, '--json')).out[0]!);
-        expect(ask.developer.pathNotes).toContainEqual(expect.stringContaining(reason));
+        expect(ask.developer.readiness).toContainEqual(expect.objectContaining({ kind: 'unresolvedPath', effect: expect.stringContaining(reason) }));
         expect(ask.developer.reactionAssumptions).toBeUndefined();
         expect((await runAsk(args, '--lang', 'ja')).out.join('\n')).toContain('モデルから起点となるコマンドを一つに特定できません');
         const truncated = JSON.parse((await runDecisions(...args, '--base', 'HEAD')).out[0]!) as ClosureReport;

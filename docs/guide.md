@@ -1954,10 +1954,14 @@ Run `npx dt check --base <base>` and fix errors first. Send the sheet with
 sheet into the PR description and wait for the answers before recording them. Use `--lang ja` for Japanese or `--lang en` for English, the default.
 
 After recording the answers, run `npx dt ask --base <base> --asked asked.json`. Ask the new questions. Use the
-answers you already have for previously recorded rows, and ask again whenever an earlier answer left any part open.
+answers you already have for rows previously recorded or covered by an earlier preview. Ask again whenever an
+earlier answer left any part open. Only delivery failures within the earlier question's scope qualify as covered.
+A related row needs the requester's answer to address the specific relation in that row. If the earlier answer
+states it, record it without asking again. Otherwise, ask the requester. A commit-time row can stay related
+to an earlier timing question even when the pending follow-ups change.
 Report every row that stays open. Use `--record asked.json` when sending the complete generated sheet. The ledger
-stores the wording for each identity. A text row can cover several orders or delivery paths. The row is New if
-any of its identities is new. The numbers beside a New row refer to positions in the `--json` `rows` array,
+stores the wording for each identity. A text row can cover several orders or delivery paths with the same
+annotation. The numbers beside a New row refer to positions in the `--json` `rows` array,
 starting at 1. The workspace root, config paths (including any local override), model selection and resolved base
 must match the ledger’s scope.
 
@@ -1966,6 +1970,11 @@ succeed. Record each answer as behaviour when one aggregate can express it, or a
 Use a state or step `never` for refusal (with `becomes` or `changes` for a step). Use `allow p.command while …`
 with the condition left by the first action for acceptance. Use `settled` for the final outcome, in the same rule
 as the `allow` it compensates. For what must hold at commit, use a state `never` stating the same relation.
+The timing question asks what must hold when the second action completes and what should hold once its follow-ups
+finish. Quote permission to catch up later in the report and leave the corresponding question open. For a missed
+follow-up, ask for a common response and any exceptions, distinguishing local eligibility from refusal by a rule.
+Use `settled` for expressible state and data repairs. Quote the answer in the report when a subscribed event is lost.
+The developer section names facts that can change the questions. Update the model when those facts are established.
 Write a rule only for what the requester answered. Mark a reaction command only with requester or storming evidence.
 
 Implement and test the rule, returning `RuleRefused` when the application refuses because of a rule. Use `--only-open`

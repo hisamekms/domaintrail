@@ -19,42 +19,39 @@ test('policy narrowing previews three lost routes and links to the complete JSON
     ]);
 });
 
-test('X4q groups order and path variants and names only fresh identities in mixed prompts', async () => {
+test('X4q groups order and path variants and retains every exact row', async () => {
     const fixture = new URL('../../../../test/fixtures/decisions-x4q/', import.meta.url);
     const files = (await readdir(fixture)).filter((name) => name.endsWith('.dt')).sort();
     const sources = await Promise.all(files.map(async (path) => ({ path, text: await readFile(new URL(path, fixture), 'utf8') })));
     const analysis = await analyzeDomain(sources);
     expect(analysis.model).toBeDefined();
     const current = { ...analysis, model: analysis.model! };
-    const sheet = (asked?: ReadonlySet<string>, lang: 'en' | 'ja' = 'en') => {
+    const sheet = (lang: 'en' | 'ja' = 'en') => {
         const options = { ask: true, lang };
-        const requester = requesterEvaluation(asked);
+        const requester = requesterEvaluation();
         const report = decisions(current, options, undefined, undefined, requester);
         const json = questionSheet(current.model, report, requester, lang);
         return { json, text: sheetText(json, current.model, requester, options) };
     };
     const draft = sheet();
     const identities = draft.json.rows.map(({ identity }) => identity);
-    expect(identities).toHaveLength(60);
-    expect(new Set(identities).size).toBe(60);
+    expect(draft.json.rows.filter(({ covers }) => !covers)).toHaveLength(60);
+    expect(new Set(identities).size).toBe(identities.length);
+    const timing = draft.json.items.find(({ topic }) => topic.id === 'Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine')?.questions[0];
+    expect(timing?.text).toContain('entries and values in “出荷明細”');
+    expect(timing?.text).toContain('units per line for “引当を出庫にする” from “引当明細”');
+    expect(timing?.text).toContain('completes');
+    expect(timing?.text).toContain('“出荷明細を外す”');
+    expect(timing?.text).toContain('“明細の引当を解除する”');
+    expect(timing?.text).toContain('(b) after follow-ups');
+    expect(draft.text.join('\n')).toContain(timing!.text.split('\n')[1]);
+    expect(draft.json.developer?.readiness).toContainEqual(expect.objectContaining({ kind: 'directAlternative', subject: 'Stock.Allocation:consume' }));
+    expect(draft.text.join('\n')).toContain('“引当明細解除” would not reach “引当を戻す” (cannot be recorded in the model — quote the answer in your report)');
     const bare = draft.text.join('\n').split('## For the developer')[0];
-    const prompts = bare.match(/^ +(?:\d+\.|-) /gm) ?? [];
-    expect(prompts).toHaveLength(33);
-    const index = draft.json.rows.findIndex(({ identity }) => identity.includes('|skippedEffect|'));
-    expect(index).toBeGreaterThanOrEqual(0);
-    const prior = new Set(identities.filter((_, at) => at !== index));
-    const annotated = sheet(prior);
-    expect(annotated.json.rows.map(({ identity }) => identity)).toEqual(identities);
-    expect(annotated.json.totals).toEqual({ new: 1, previouslyRecorded: 59 });
-    expect(annotated.text[0]).toBe(`New: 1 prompts, 1 identities · Previously recorded, still open: ${prompts.length - 1} prompts, 59 identities`);
-    const [fresh, recorded] = annotated.text.join('\n').split('## Previously recorded, still open');
-    const question = draft.json.rows[index].text;
-    expect(fresh).toContain(question);
-    expect(fresh).toContain(`[New identities: #${index + 1}]`);
-    expect(recorded).not.toContain(question);
-    const japanese = sheet(prior, 'ja').text.join('\n').split('## 開発者向け')[0];
-    expect(japanese).toContain('新規: 質問 1 件、識別子 1 件');
-    expect(japanese).toContain(`[新規の識別子: #${index + 1}]`);
+    expect(bare.match(/^ +(?:\d+\.|-) /gm)).toHaveLength(20);
+    expect(bare.match(/^ +\d+\) /gm)).toHaveLength(19);
+    expect(draft.text.join('\n').length).toBeLessThanOrEqual(9_800);
+    const japanese = sheet('ja').text.join('\n').split('## 開発者向け')[0];
     expect(japanese).toContain('出庫済み');
     expect(japanese).toContain('「解除済み」の時刻');
     expect(japanese).toContain('「取消理由」');

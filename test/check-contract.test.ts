@@ -11,6 +11,7 @@ import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { cliDeps, runCli } from '@domaintrail/dt';
+import type { PreviewCoverage } from '@domaintrail/modeling';
 import { EXAMPLES } from './helpers.js';
 
 const FIXTURES = path.join(import.meta.dir, 'fixtures');
@@ -56,6 +57,53 @@ async function run(root: string, ...args: string[]): Promise<{ code: number; lin
     return { code, lines: lines.map((l) => l.replaceAll(root, '<root>')) };
 }
 
+const modelFixtures = new Set(
+    [...new Bun.Glob('**/*.{dt,dtes}').scanSync(FIXTURES)].map((file) => {
+        const parts = file.split(path.sep);
+        return path.join(FIXTURES, ...parts.slice(0, ['check', 'migrate'].includes(parts[0]) ? 2 : 1));
+    }),
+);
+
+test.each([...modelFixtures, EXAMPLES, path.resolve(EXAMPLES, '../lifecycle-review')].sort())(
+    '%s keeps the report instruction on every lost subscribed event',
+    async (fixture) => {
+        const root = await outside(fixture);
+        for (const [lang, lost, marker] of [
+            ['en', ' would not reach ', '(cannot be recorded in the model — quote the answer in your report)'],
+            ['ja', 'は未送信', '（モデルに記録できません。回答を報告に引用してください）'],
+        ] as const) {
+            const ledger = path.join(root, `asked-${lang}.json`);
+            const args = ['ask', '--lang', lang];
+            const sheet = await run(root, ...args);
+            if (sheet.code === 2) continue; // Invalid models have no requester sheet.
+            expect(sheet.code).toBe(0);
+            const json = await run(root, ...args, '--json', '--record', ledger);
+            expect(json.code).toBe(0);
+            const { rows } = JSON.parse(json.lines[0].slice('out: '.length)) as {
+                rows: { identity: string; text: string; covers?: PreviewCoverage }[];
+            };
+            const saved = JSON.parse(await readFile(ledger, 'utf8')).sheets[0].rows as { identity: string; text: string }[];
+            const savedText = new Map(saved.map(({ identity, text }) => [identity, text]));
+            const lostLines = sheet.lines.filter((line) => line.includes(lost));
+            if (fixture === X4Q) expect(lostLines.length).toBeGreaterThan(0);
+            for (const line of lostLines) expect(line).toContain(marker);
+            for (const { identity, text, covers } of rows) {
+                const [, kind, key] = identity.split('|');
+                const subscribed =
+                    covers?.kind === 'delivery'
+                        ? covers.cases.some((entry) => {
+                              const [, , events] = JSON.parse(entry) as [unknown, unknown, { subscribers: unknown[] }[]];
+                              return events.some(({ subscribers }) => subscribers.length);
+                          })
+                        : ['skippedEffect', 'lostReaction', 'externalLostReaction'].includes(kind) && JSON.parse(decodeURIComponent(key))[6][4].length > 0;
+                if (subscribed) expect(text).toContain(marker);
+                for (const line of text.split('\n').filter((line) => line.includes(lost))) expect(line).toContain(marker);
+                expect(savedText.get(identity)).toBe(text);
+            }
+        }
+    },
+);
+
 describe('dt check', () => {
     for (const [name, root] of Object.entries(CASES)) {
         test(`${name}: text`, async () => {
@@ -70,7 +118,7 @@ describe('dt check', () => {
 
     test.each(
         Object.entries({ ...CASES, X4: path.join(FIXTURES, 'questions-x4'), X4q: X4Q, 'lifecycle review': path.resolve(EXAMPLES, '../lifecycle-review') }),
-    )('%s: check streams and exit code are byte-identical with an asked ledger', async (_name, fixture) => {
+    )('%s: check streams and exit code are byte-identical with an asked ledger', async (name, fixture) => {
         const root = await outside(fixture);
         const ledger = path.join(root, 'asked.json');
         const capture = async (...args: string[]) => {
@@ -95,7 +143,8 @@ describe('dt check', () => {
             expect(recorded.code).toBe(0);
             const annotated = await capture('ask', '--asked', ledger);
             expect(annotated.code).toBe(0);
-            expect(annotated.bytes.toString()).toMatch(/^out: New: 0 prompts, 0 identities · Previously recorded, still open: \d+ prompts, \d+ identities/);
+            const identities = name === 'X4q' ? 109 : name === 'X4' ? 85 : 0;
+            expect(annotated.bytes.toString().split('\n')[0]).toBe(`out: To ask or check: 0 (new 0 + related 0) · covered: 0 · total: ${identities}`);
         }
         expect(JSON.parse(await readFile(ledger, 'utf8')).format).toBe('dt-asked/1');
         expect(await checks()).toEqual(before);
@@ -128,7 +177,7 @@ describe('dt check', () => {
                     prompts = [];
                     topics.set(topic, prompts);
                 }
-                const text = /^out: {3,}(?:\d+\.|-) (.+)$/.exec(line)?.[1];
+                const text = /^out: {3,}(?:(?:\d+\.|-) |\s+)(.*[?？]) ?(.*)$/.exec(line)?.slice(1).filter(Boolean).join(' ');
                 if (text) prompts?.push(text);
             }
             if (name === 'X4' || name === 'X4q') expect(topics.size).toBeGreaterThan(0);
@@ -192,6 +241,7 @@ describe('dt check', () => {
         expect(sheet.developer.persistentOpenItems).toBe(golden.persistent);
         const wording = (text: string) =>
             text
+                .split('\n')[0]
                 .replace(/^Already decided in applicable cases · .*?Still to decide · /, '')
                 .replace(/ \[.*?\]/g, '')
                 .replaceAll('“releasedAt”', '“released at”')
@@ -209,24 +259,30 @@ describe('dt check', () => {
                 prompts = [];
                 rendered.set(topic, prompts);
             }
-            const prompt = /^out: {3,}(?:\d+\.|-) (.+)$/.exec(line)?.[1];
-            if (prompt) prompts?.push(wording(prompt));
+            const prompt = /^out: {3,}(?:(?:\d+\.|-) |\s+)(.+)$/.exec(line)?.[1];
+            if (prompt) prompts?.push(wording(prompt.replace(/^\d+\) /, '')));
         }
         for (const [topic, expected] of Object.entries(golden.topics)) {
             const item = sheet.items.find(({ topic: { id } }: { topic: { id: string } }) => id === topic);
             expect(item).toBeDefined();
             const printed = [...(rendered.get(item.topic.label) ?? [])];
-            for (const text of [...expected.questions, ...expected.obligations]) {
-                const index = printed.indexOf(wording(text));
-                expect(index, `${topic}: ${text}`).toBeGreaterThanOrEqual(0);
-                printed.splice(index, 1);
-            }
             for (const kind of ['questions', 'obligations'] as const) {
-                const actual: string[] = (item[kind] ?? []).map(({ text }: { text: string }) => wording(text));
+                const actual = [...(item[kind] ?? [])] as { text: string; identity?: string; delivery?: string }[];
                 for (const text of expected[kind]) {
-                    const index = actual.indexOf(wording(text));
+                    const index = actual.findIndex((entry) => wording(entry.text) === wording(text));
                     expect(index, `${topic}: ${text}`).toBeGreaterThanOrEqual(0);
-                    actual.splice(index, 1);
+                    const [row] = actual.splice(index, 1);
+                    if (row.delivery) {
+                        const block = sheet.rows.find(({ identity }: { identity: string }) => identity === row.identity);
+                        expect(block).toBeDefined();
+                        for (const line of block.text.split('\n').slice(2)) {
+                            expect(printed, `${topic}: ${line}`).toContain(wording(line));
+                        }
+                    } else {
+                        const printedIndex = printed.indexOf(wording(text));
+                        expect(printedIndex, `${topic}: ${text}`).toBeGreaterThanOrEqual(0);
+                        printed.splice(printedIndex, 1);
+                    }
                 }
             }
         }

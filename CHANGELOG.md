@@ -23,6 +23,12 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
   `--asked asked.json` to distinguish new rows from questions previously recorded and still open. The ledger is
   advisory. `dt check` continues to report every open obligation.
 
+- Requester sheets ask about immediate and settled outcomes where follow-ups can change the result. The sheet
+  groups failure questions by delivery and distinguishes local conditions from rule refusal. With `--asked`,
+  it marks matching delivery failures as covered and links open timing and outcome rows to related earlier
+  questions. Each related row still needs an answer to the specific relation it asks about.
+  The developer section lists model facts that can change the questions.
+
 - `dt check --only-open` lists remaining open decisions in text or JSON and preserves diagnostics and exit codes.
   The JSON `lines` array includes unresolved obligations even when every decision in the topic has an answer.
 
@@ -38,6 +44,9 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 - `dt ask --json` now requires a `rows` array with one entry per exact identity. `decisionQuestions` contains row
   objects instead of strings, and `externalReactions` entries include an `identity`. The text sheet groups
   equivalent questions across orders and delivery paths while retaining every identity in JSON and the ledger.
+  `developer.readiness` replaces `developer.pathNotes` with structured facts containing `kind`, `subject` and `effect`.
+  `rows` can include the annotation `related to an earlier preview` for current questions linked to earlier
+  wording. The JSON totals include `related` and `covered` when those counts are positive.
 - Generated rule scenario diagnostics name the adapter hook or option, show a short TypeScript example, and link
   to `npx dt guide rule-scenarios`, which includes a complete adapter.
 - Multiline hints appear in `ruleScenarioSummary()` under `unsupported`, `modelGaps`, and `unsupportedComparisons`,

@@ -1,0 +1,163 @@
+/// 商品ごとの在庫数と、注文ごとの引当を扱う。
+context Stock "在庫" {
+  id StockItemId "在庫品目ID": UUID
+  id AllocationId "引当ID": UUID
+
+  /// ほかの在庫品目に使われていないことを、登録のときに確かめた商品コード。
+  verified UnregisteredSku "未登録の商品コード" of Sku errors SkuAlreadyRegistered
+
+  primitive StockCount "在庫数": Int {
+    invariant nonNegative "0以上" { value >= 0 }
+  }
+
+  value AllocationLine "引当明細" {
+    sku: Sku
+    quantity: Quantity
+  }
+
+  /// 商品コードごとの在庫。引当中の数は手元の数を超えない。
+  aggregate StockItem "在庫品目" {
+    id: StockItemId
+    sku: Sku
+    onHand: StockCount "手元数"
+    reserved: StockCount "引当数"
+
+    invariant reservedOnHand "引当数は手元の数まで" { reserved <= onHand }
+
+    create command register(id: StockItemId, sku: UnregisteredSku, onHand: StockCount) "在庫品目を登録する"
+      changes id = id, sku = sku, onHand = onHand, reserved = 0
+
+    command receive(quantity: Quantity) "入荷する"
+      changes onHand = before.onHand + quantity
+      emits StockReceived
+
+    command reserve(quantity: Quantity) "引き当てる"
+      requires available "引当できる数がある" { onHand - reserved - quantity >= 0 } else InsufficientStock
+      changes reserved = before.reserved + quantity
+
+    command unreserve(quantity: Quantity) "引当を戻す"
+      requires reservedEnough "その数が引当中" { reserved - quantity >= 0 } else NotReserved
+      changes reserved = before.reserved - quantity
+
+    command pick(quantity: Quantity) "出庫する"
+      requires reservedEnough "その数が引当中" { reserved - quantity >= 0 } else NotReserved
+      changes onHand = before.onHand - quantity, reserved = before.reserved - quantity
+  }
+
+  /// 1件の注文のための引当。全明細を引き当てるか、1件も引き当てずに失敗する。
+  aggregate Allocation "引当" {
+    id: AllocationId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder unique
+    lines: AllocationLine[1..*]
+
+    state Held "引当中"
+    state Released "解除済み" {
+      releasedAt: Timestamp
+    }
+    state Consumed "出庫済み" {
+      consumedAt: Timestamp
+    }
+    state Failed "引当不可" {
+      shortages: Sku[1..*]
+    }
+
+    create command hold(id: AllocationId, order: Ordering.OrderId, lines: AllocationLine[1..*]) "引き当てる"
+      -> Held
+      changes id = id, order = order, lines = lines
+      emits AllocationHeld
+
+    create command refuse(id: AllocationId, order: Ordering.OrderId, lines: AllocationLine[1..*], shortages: Sku[1..*]) "引当を断る"
+      -> Failed
+      changes id = id, order = order, lines = lines, shortages = shortages
+      emits AllocationFailed
+
+    command release(at: Timestamp) "引当を解除する"
+      Held -> Released
+      changes releasedAt = at
+      emits AllocationReleased
+
+    command releaseLine(sku: Sku) "明細の引当を解除する"
+      Held -> Held
+      requires removable "取消後に他の引当明細が残る" {
+        lines.some(l => l.sku == sku) && lines.some(l => l.sku != sku)
+      } else AllocationLineUnavailable
+      changes lines = before.lines.filter(l => l.sku != sku)
+      emits AllocationLineReleased
+
+    command consume(at: Timestamp) "引当を出庫にする"
+      Held -> Consumed
+      changes consumedAt = at
+      emits AllocationConsumed
+  }
+
+  event StockReceived "入荷" {
+    stockItemId: StockItemId
+    sku: Sku
+    quantity: Quantity
+  }
+
+  event AllocationHeld "引当完了" {
+    allocationId: AllocationId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder from emitter
+  }
+
+  event AllocationFailed "引当失敗" {
+    allocationId: AllocationId
+    references order: Ordering.OrderId -> Ordering.PurchaseOrder from emitter
+    shortages: Sku[1..*]
+  }
+
+  event AllocationReleased "引当解除" {
+    allocationId: AllocationId
+    order: Ordering.OrderId
+  }
+
+  event AllocationLineReleased "引当明細解除" {
+    allocationId: AllocationId
+    order: Ordering.OrderId
+    sku: Sku
+    quantity: Quantity
+  }
+
+  event AllocationConsumed "引当消費" {
+    allocationId: AllocationId
+    order: Ordering.OrderId
+  }
+
+  error AllocationLineUnavailable "取り消せる引当明細がない"
+
+  error InsufficientStock "在庫不足" {
+    sku: Sku
+  }
+
+  error NotReserved "引当されていない" {
+    sku: Sku
+  }
+
+  /// ほかの在庫品目がすでに使っている商品コード。
+  error SkuAlreadyRegistered "登録済みの商品コード" {
+    sku: Sku
+  }
+
+  /// 確定した注文の全明細を引き当てる（足りる場合）。明細ごとに有償と無償の数の合計を引き当てる。
+  policy HoldStockForPlacedOrder "確定した注文の在庫を引き当てる"
+    when Ordering.OrderPlaced -> Allocation.hold by order = orderId
+
+  /// 確定した注文の明細のどれかが足りなければ、何も引き当てずに断る。
+  policy RefuseAllocationOnShortage "足りない注文の引当を断る"
+    when Ordering.OrderPlaced -> Allocation.refuse by order = orderId
+
+  /// 取り消した注文の引当を解除する（引当中の場合）。
+  policy ReleaseStockOnOrderCancelled "取り消した注文の引当を解除する"
+    when Ordering.OrderCancelled -> Allocation.release
+
+  policy ReleaseAllocationLineOnOrderLineCancelled "取り消した明細の引当を解除する"
+    when Ordering.OrderLineCancelled -> Allocation.releaseLine
+
+  policy UnreserveStockOnAllocationLineReleased "解除した明細の在庫数を戻す"
+    when AllocationLineReleased -> StockItem.unreserve
+
+
+  /// 出荷した注文の引当を出庫にする。
+  policy ConsumeStockOnDispatch "出荷した注文の引当を出庫にする" when Dispatch.ShipmentDispatched -> Allocation.consume
+}
