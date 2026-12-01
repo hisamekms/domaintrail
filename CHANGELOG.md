@@ -9,6 +9,168 @@ code).
 **After upgrading domaintrail**, read the **Upgrading** section of every version between the one you had and the new
 one, oldest first, and follow its steps. This file is in the package: `node_modules/domaintrail/CHANGELOG.md`.
 
+## [0.16.0] - 2026-12-01
+
+### Added
+
+- Cross-aggregate rules describe what must hold for instances sharing a root. Use `never` to forbid coexistence,
+  state entry or a field change, `allow p.command while guard` for conditional acceptance, and `settled` for conditions
+  at quiescence. A rule can pair `allow` with `settled`. The checker reports invalid bindings, impossible guards and
+  conflicting clauses. Rule readings appear in `dt show <Rule>`, `dt check --explain` and the Live View.
+- Declare correlation with `references order: OrderId -> Order unique` and event roles such as
+  `references orderId: OrderId -> Order from emitter`. Policies can infer a to-one route, select one with
+  `by order = orderId`, fan out with `by order all`, or delegate selection with `by application`. Generated decisions
+  check emitted roles and factory assignments. Required policy contract tests check membership and fan-out completeness.
+- Mark policy-only commands with `reaction command` or `reaction create command`. Decision analysis excludes direct
+  starts for these commands and reports the assumed delivery paths. The checker flags missing delivering policies
+  and linked Storming actors or external systems that start the command. Generated contexts export `reactionCommands`.
+- `dt check` reports open, reported and answered decisions, including obligations around equal values, commit timing,
+  skipped or repeated effects and lost reactions. `dt ask` produces requester questions by topic and ordering, with
+  missing facts for developers. `dt ask --json` includes question text and covered item IDs, and `--lang ja` gives
+  Japanese prompts. `dt show <topic>` shows the findings, evidence and missing facts. With `--base <ref>`, the commands
+  prioritize acceptance or refusal changes, lost answers and changed refusal reasons. Configure `rules.default` or
+  `rules.contexts` with `off`, `questions` (default) or `tests`. Set `open: "fail"` to gate in-scope open decisions.
+- Generated TypeScript exposes pure `holds<Rule>` predicates, clause-aware descriptors, and typed
+  `ruleRefused` constructors with a `commandRuleRefusals` catalog. With rule tests enabled, `scenarios(adapter)`
+  checks actual refusal reasons, eligible acceptances, policy delivery, duplicate delivery and paired commits.
+  Schedules cover checks before and after draining reactions and overlapping reads. The suite reports unsupported
+  cases and fails clauses that receive no required exercise. See `dt guide rule-scenarios`.
+- Outcome contracts support `changes field = expr` and `ensures { … }` over parameters, `before`, `after` and,
+  in `ensures`, `emitted.Event.field`. Generated checks enforce these contracts and preserve unlisted fields.
+  Generated bound decisions run postconditions automatically and throw on a violation. Generated contract tests
+  include T7 for postconditions.
+- Generated `validate<Aggregate>Transition` checks one observed transition against availability, requirements,
+  choices, postconditions, invariants and event contracts. Generated specs and an application adapter also drive
+  model-based tests of reachable sequences and invalid attempts, with shrinking and seed/path replay. Coverage
+  reports distinguish verified, failed, unverified and unreachable transitions, outcomes and checks, with optional
+  JSON output. See `dt guide model-based`.
+- Expressions support optional chaining, null coalescing, ternaries, list literals and spread, `map`, `filter`,
+  `sum`, Int and exact Decimal arithmetic, half-even rounding, and `match` on unions and aggregate states or kinds.
+  Contexts can define pure typed functions, including functions taking an aggregate of that context.
+- `dt migrate domain` updates legacy syntax, completes missing `changes` entries and preserves owned-entity
+  identity comparisons. A successful workspace-wide run records the model language version in `domaintrail.jsonc`.
+  Set `generate.ts.domain` to generate an opt-in `oxlint.domain.json` that checks the selected domain code for
+  effectful imports, clock/randomness/I/O globals and unsafe type assertions.
+
+### Changed
+
+- Outcomes must list every required field they make exist, including `id` on creation. Unlisted newly available
+  optional fields start as null. Owned-entity equality compares all fields, including in generated equality helpers,
+  membership and uniqueness checks. Generated equality short-circuits on identical references.
+- Generated command function types end in `Command`. Contexts expose bound constructors that run model requirements
+  and outcome choices and build declared errors when their fields can be inferred. Int-backed IDs and primitives
+  return a `Result` even without declared invariants.
+- `dt check` and `dt generate ts` distinguish model errors from operational errors. Generation reports changed
+  TypeScript exports after the first run. With an implicit root, generation stops if config discovery finds a
+  nested workspace, and suggests how to select it.
+- `dt guide` and `dt init` share a model-first workflow. `dt init --apply` writes agent guidance for new workspaces
+  and prints additions for existing files. With TypeScript generation configured, `dt show <Element>` lists
+  generated exports and flags missing or stale modules.
+
+### Removed
+
+- The DSL drops `and`, `or`, `not`, `implies`, `exists` and the function forms of collection and string operations.
+  Dot access to a field named `length` is also removed.
+- Generated public indexes drop the generic `decide`, `decideNamed` and `decideByKind` constructors in favor of
+  command-specific constructors.
+
+### Fixed
+
+- Generated checks reject fractional Int values and validate inline Int fields and transition inputs and events.
+- M029 and M030 show a named-outcome conversion for commands with alternative target states. M006 explains
+  when to use one transition per source state or split the outcomes by choice.
+
+### Upgrading
+
+1. Preview with `dt migrate domain --dry-run`, then run `dt migrate domain` without file arguments in each workspace.
+   Save the resulting `"language": 1` with the model. Review missing fields added to `changes` and assign a value
+   when the model determines it. Apply these replacements manually wherever migration reports an unrewritten use.
+
+   - `ready and not blocked or override` → `ready && !blocked || override`
+   - `p implies q` → `!(p) || q`
+   - `exists(note)` / `!exists(note)` → `note != null` / `note == null`
+   - `count(xs)`, `length(text)`, `matches(text, "r")` → `xs.length`, `text.length`, `text.matches("r")`
+   - `all(xs, x => p)`, `any(xs, x => p)` → `xs.every(x => p)`, `xs.some(x => p)`
+   - `contains(xs, x)`, `unique(xs, x => key)` → `xs.includes(x)`, `xs.unique(x => key)`
+   - Entity identity `a == b`, `xs.unique()`, `xs.includes(e)` → `a.id == b.id`, `xs.unique(x => x.id)`, `xs.some(x => x.id == e.id)`
+   - Create or transition omitting a newly required field → Add `changes field = field` if a same-named parameter supplies it, or `changes field` if the implementation supplies it.
+
+   For identity-based distinct keys, use `key.id` when the key is an entity. Rename fields accessed as `record.length`
+   to a name such as `record.size`. Rename a user-declared `integer` invariant on an Int-backed type and any
+   declaration colliding with the generated `check<Command><Aggregate>Ensures`, `<Aggregate>Transition` or
+   `validate<Aggregate>Transition` names. Rename collisions with `TransitionViolation`, `TransitionValidation`
+   or `EventContract` as well.
+
+2. Update scripts that branch on exit status. Both commands return `0` on success.
+
+   - `dt check` model errors (`1` → `2`)
+   - `dt check` missing sources (`1` → `3`)
+   - `dt check` invalid config (`2` → `3`)
+   - `dt check` in-scope open decisions configured to fail (No gate → `1`)
+   - `dt generate ts` model errors (`1` → `2`)
+   - `dt generate ts` missing sources or blocked output (`1` → `3`)
+   - `dt generate ts` invalid config (`2` → `3`)
+
+   If a script reads the last line of `dt check` as the diagnostic summary, switch to `dt check --json` and read
+   `.summary`. Text now appends a `decisions:` block with counts, topic rows and a possible `next:` line. Read
+   `.decisions.categories` for the decision data. For example, replace `dt check | tail -n 1` with
+   `dt check --json | jq '{summary, decisions: .decisions.categories}'`. Set a context's entry to
+   `{ "level": "tests", "open": "fail" }` to gate open items. With `--base <ref>`, only introduced or affected
+   open items can trigger the gate. Reported lines do not trigger it.
+
+3. Run `dt check`, then `dt generate ts` to refresh TypeScript and configured contract tests. Update handwritten
+   command types and `declared` keys from `AddItemOrder` to `AddItemOrderCommand`. Replace generic runtime calls
+   with their generated bound constructors and remove duplicate expression-backed checks from handlers.
+
+   ```ts
+   // Before
+   const add = decide<Shop.AddItemOrderDecision>(Shop.OrderShape, { Draft: addItem })
+   // After
+   const add = Shop.decideAddItemOrder({ Draft: addItem })
+   ```
+
+   Pass body-less requirements or external choices in the second argument, for example
+   `{ checks: { externalRule: predicate } }`. Supply `rejects: { requirementName: buildError }` there if a required
+   error field cannot be inferred. Handle Int-backed constructors as results, for example replace
+   `const id = makeOrderId(raw)` with `const id = unwrap(makeOrderId(raw))` in a fixture using your test helper.
+   In application code, branch on `result.ok` before reading `result.value`. Pass the full aggregate to
+   `checkOrderCommon` when a common invariant matches on `this`. If an assignment from a development model fails
+   M021, move `changes x = e` to the named outcomes that have `x` and make `e` match each target type. Use fresh
+   lambda and match binding names in outcome contracts in place of `before`, `after` or `emitted`.
+
+4. When adopting rules, set `rules.contexts.<Context>` to `"tests"` to emit scenarios and register
+   `register(Billing.scenarios(adapter))` with the generated test runner. In resolved-model JSON, read each
+   `rule.clauses[]` entry's `form` and `body`. For readers built against the development format, change
+   `read(rule.form, rule.body)` to `for (const { form, body } of rule.clauses) read(form, body)`.
+   An `allow` paired with `settled` has two entries.
+
+5. For an application guard modeled as a `never` clause, replace the old application error with the generated
+   reason. Use the offending command, the rule ID and the root key, and keep the rule ID for API error mapping.
+
+   ```ts
+   // Before
+   if (cancelled) return { ok: false, error: { type: 'OrderCancelled' } }
+   // After
+   if (cancelled) return { ok: false, error: Billing.ruleRefused('Invoice.pay', 'Billing.CancelOrPay', orderId) }
+   ```
+
+   In a scenario adapter, pass the application's actual error and decision input to the awaited observer.
+   For adapters built against the development format, replace the bare `error` field.
+
+   ```ts
+   // Before
+   await observe({ ...attempt, at: 'refusedAttempt', error: result.error })
+   // After
+   await observe({ ...attempt, at: 'refusedAttempt', input, reason: { kind: 'domain', error: result.error } })
+   ```
+
+   Include actual `input` on commit observations too. Report operational refusals with
+   `reason: { kind: 'technical', reason }` and retry or absorb recoverable conflicts in success controls so they
+   can commit. Supply `netEffect(family, item)` for comparisons with a fresh post-drain baseline and
+   `equalValueInput(command, family)` for equal-value cases. Pass the invocation's explicit input through to the
+   application. A refusal with an unrelated error earns no credit, and the suite fails a clause when no case
+   supplies the evidence it requires. See `dt guide rule-scenarios` for adapter hooks and evidence requirements.
+
 ## [0.15.0] - 2026-11-22
 
 ### Added
@@ -1176,6 +1338,7 @@ The first published version.
 - The Live View (`dt view`): the context map, the structure diagram (three levels), the catalog, the state diagram,
   the inspector with the source, problems and changes, updated on every save; in Japanese or English, light or dark.
 
+[0.16.0]: https://github.com/hisamekms/domaintrail/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hisamekms/domaintrail/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hisamekms/domaintrail/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/hisamekms/domaintrail/compare/v0.13.0...v0.13.1

@@ -10,6 +10,173 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 従ってください。このファイルはパッケージに含まれています: `node_modules/domaintrail/CHANGELOG.ja.md`（英語版は
 `CHANGELOG.md`）。
 
+## [0.16.0] - 2026-12-01
+
+### 追加
+
+- 同じルートに属する複数の集約インスタンスにまたがるルールを宣言できます。`never` は状態の共存や状態への遷移、
+  フィールド値の変更を禁止し、`allow p.command while guard` は条件付きでコマンドを許可します。`settled` は
+  保留中の処理が完了した時点の条件を定めます。一つのルールで `allow` と `settled` を組み合わせられます。
+  チェッカーは不正なバインディング、成立しないガード、矛盾する節を報告します。ルールの読み下しは
+  `dt show <Rule>`、`dt check --explain`、Live View で確認できます。
+- `references order: OrderId -> Order unique` で相関を、`references orderId: OrderId -> Order from emitter`
+  などでイベントのロールを宣言できます。ポリシーは単一対象への経路を推論するほか、`by order = orderId` で経路を
+  選択し、`by order all` で全対象に配信し、`by application` で対象選択をアプリケーションに委ねられます。
+  生成された決定関数は実際に発行したイベントのロールと作成時の代入を検査します。必須ポリシーの契約テストは、
+  対象が候補に含まれることと、全対象への配信に漏れがないことを確認します。
+- ポリシーからのみ起動するコマンドは `reaction command` または `reaction create command` で宣言します。
+  判断の分析では直接起動の経路を除き、前提とした配信経路を報告します。チェッカーは、配信元ポリシーがない場合や、
+  紐づけられたイベントストーミングでアクターまたは外部システムがコマンドを起動している場合に報告します。
+  生成されたコンテキストは `reactionCommands` を公開します。
+- `dt check` は未解決、報告、回答済みの判断を表示し、値が同じ場合、コミット時点、効果の未実行・重複、
+  リアクションの欠落について検討すべき項目も示します。`dt ask` はトピックと実行順ごとに依頼者への質問を作り、
+  開発者向けに不足情報を示します。`dt ask --json` には質問文と対象項目の ID が含まれ、`--lang ja` で日本語の
+  質問を出力できます。`dt show <topic>` は指摘、根拠、不足情報を表示します。`--base <ref>` を指定すると、
+  許可・拒否の変化、回答の消失、拒否理由の変化を優先して表示します。`rules.default` または `rules.contexts`
+  で `off`、`questions`（既定）、`tests` を設定できます。`open: "fail"` で対象範囲内の未解決項目をエラーにできます。
+- 生成された TypeScript は純粋な `holds<Rule>` 述語、節ごとの記述子、型付きの `ruleRefused` コンストラクターと
+  `commandRuleRefusals` 一覧を公開します。ルールテストを有効にすると、`scenarios(adapter)` が実際の拒否理由、
+  実行条件を満たす試行の成功、ポリシー配信と重複配信、対になるコミットを検査します。保留中の処理を完了する前後や、
+  読み取りが重なる場合も扱います。検証できないケースを報告し、必要な証拠が得られない節はテストに失敗します。
+  `dt guide rule-scenarios` を参照してください。
+- 結果の契約に `changes field = expr` と `ensures { … }` を書けます。パラメーターや `before`、`after` を参照でき、
+  `ensures` では `emitted.Event.field` も使えます。生成されたチェックは契約を検証し、列挙されていないフィールドの
+  値が維持されることを確認します。生成されたコマンド専用の決定関数は事後条件を自動で検査し、違反時に例外を
+  投げます。生成された契約テストには事後条件を検査する T7 が含まれます。
+- 生成された `validate<Aggregate>Transition` は、観測した一つの遷移を、コマンドの実行可否、事前条件、結果の選択、
+  事後条件、不変条件、イベント契約に照らして検証します。生成された仕様とアプリケーションのアダプターを使う
+  モデルベーステストでは、到達可能なコマンド列と不正な試行を検査し、失敗例の縮小やシードとパスによる再現ができます。
+  遷移、結果、検査項目のカバレッジは、検証済み、失敗、未検証、到達不能を区別し、JSON にも出力できます。
+  `dt guide model-based` を参照してください。
+- 式でオプショナルチェーン、null 合体演算子、三項演算子、リストリテラルとスプレッド、`map`、`filter`、`sum`、
+  Int と正確な Decimal の算術演算、最近接偶数への丸め、直和型や集約の状態・種類を対象とする `match` が使えます。
+  コンテキストには、同じコンテキストの集約を引数に取る関数を含め、型付きの純粋関数を定義できます。
+- `dt migrate domain` は旧構文を変換し、不足する `changes` を補い、所有エンティティの同一性比較を維持します。
+  ワークスペース全体の移行に成功すると、モデルの言語バージョンを `domaintrail.jsonc` に記録します。
+  `generate.ts.domain` を設定すると `oxlint.domain.json` が生成され、対象のドメインコードに対して副作用を伴う
+  インポート、時刻・乱数・I/O のグローバル API、安全でない型アサーションを検査できます。
+
+### 変更
+
+- 各結果の `changes` に、その結果で新たに存在する必須フィールドをすべて列挙します。作成時は `id` も含みます。
+  新たに利用可能になるオプショナルフィールドは、列挙しなければ null から始まります。所有エンティティの等価性は
+  全フィールドで判定し、生成された等価性関数、包含判定、一意性判定にも適用されます。生成された等価性関数は
+  同じ参照なら即座に等しいと判定します。
+- 生成されるコマンド関数型の末尾に `Command` が付きます。コンテキストはコマンド専用のコンストラクターを
+  公開します。事前条件と結果の選択を検査し、フィールド値を推論できる宣言済みエラーを組み立てます。
+  Int ベースの ID とドメインプリミティブのコンストラクターは、宣言済みの不変条件がなくても `Result` を返します。
+- `dt check` と `dt generate ts` はモデルのエラーと実行上のエラーを区別します。2 回目以降の生成では
+  TypeScript のエクスポートの差分を報告します。ルートを明示せずに配下のワークスペースの設定が見つかった場合、
+  生成を停止して対象の指定方法を案内します。
+- `dt guide` と `dt init` はモデルから始める共通の作業手順を案内します。`dt init --apply` は新しいワークスペースに
+  エージェント向けの案内を書き込み、既存ファイルがある場合は追記内容を表示します。TypeScript 生成の設定がある場合、
+  `dt show <Element>` は生成されたエクスポートの一覧を表示し、モジュールの欠落や古さを指摘します。
+
+### 削除
+
+- DSL の `and`、`or`、`not`、`implies`、`exists` と、コレクション・文字列操作の関数形式を削除しました。
+  `length` という名前のフィールドへのドットアクセスも廃止しました。
+- 生成コードの公開エントリーポイントから汎用コンストラクター `decide`、`decideNamed`、`decideByKind` を削除し、
+  コマンド専用のコンストラクターに置き換えました。
+
+### 修正
+
+- 生成されたチェックは整数でない Int 値を拒否し、インライン Int フィールドや遷移の入力とイベントを検査します。
+- 複数の遷移先を持つコマンドに対して、M029 と M030 は名前付きの結果への変換例を表示します。M006 は、
+  遷移元ごとに遷移を一つにする場合と、選択条件で結果を分ける場合を案内します。
+
+### アップグレード手順
+
+1. 各ワークスペースで `dt migrate domain --dry-run` を実行して内容を確認し、ファイル引数を付けずに
+   `dt migrate domain` を実行します。追加された `"language": 1` をモデルと一緒に保存してください。
+   `changes` に追加された項目を見直し、モデルで値が決まる場合は代入式を記述します。変換できなかった箇所は
+   次のように手動で置き換えます。
+
+   - `ready and not blocked or override` → `ready && !blocked || override`
+   - `p implies q` → `!(p) || q`
+   - `exists(note)` / `!exists(note)` → `note != null` / `note == null`
+   - `count(xs)`、`length(text)`、`matches(text, "r")` → `xs.length`、`text.length`、`text.matches("r")`
+   - `all(xs, x => p)`、`any(xs, x => p)` → `xs.every(x => p)`、`xs.some(x => p)`
+   - `contains(xs, x)`、`unique(xs, x => key)` → `xs.includes(x)`、`xs.unique(x => key)`
+   - エンティティの同一性比較 `a == b`、`xs.unique()`、`xs.includes(e)` → `a.id == b.id`、`xs.unique(x => x.id)`、`xs.some(x => x.id == e.id)`
+   - 作成または遷移で新たに必要になるフィールドの記載がない → 同名のパラメーターから値を取るなら `changes field = field`、実装で値を決めるなら `changes field` を追加
+
+   一意性判定のキーがエンティティで、同一性を比較する場合は `key.id` を使います。`record.length` で参照する
+   フィールドは `record.size` などに改名します。Int ベースの型で宣言した不変条件 `integer` や、生成名
+   `check<Command><Aggregate>Ensures`、`<Aggregate>Transition`、`validate<Aggregate>Transition` と衝突する宣言も
+   改名します。`TransitionViolation`、`TransitionValidation`、`EventContract` との衝突も解消してください。
+
+2. 終了コードで分岐するスクリプトを更新します。成功時は両コマンドとも `0` を返します。
+
+   - `dt check` のモデルエラー (`1` → `2`)
+   - `dt check` のソース不足 (`1` → `3`)
+   - `dt check` の設定エラー (`2` → `3`)
+   - `dt check` で失敗扱いに設定した範囲内の未解決項目 (該当なし → `1`)
+   - `dt generate ts` のモデルエラー (`1` → `2`)
+   - `dt generate ts` のソース不足または出力先への書き込み拒否 (`1` → `3`)
+   - `dt generate ts` の設定エラー (`2` → `3`)
+
+   `dt check` の最終行を診断の要約として読んでいたスクリプトは、`dt check --json` の `.summary` を読むよう変更します。
+   英語のテキスト出力では、件数、該当トピック、必要に応じた `next:` 行を含む `decisions:` ブロックが末尾に付きます。
+   判断データは `.decisions.categories` から読めます。たとえば `dt check | tail -n 1` を
+   `dt check --json | jq '{summary, decisions: .decisions.categories}'` に置き換えます。対象コンテキストに
+   `{ "level": "tests", "open": "fail" }` を設定すると、対象範囲内の未解決項目で失敗します。`--base <ref>` を
+   使った場合は、追加または影響を受けた未解決項目が対象です。報告行は終了コードに影響しません。
+
+3. `dt check`、`dt generate ts` の順に実行して、TypeScript と設定済みの契約テストを再生成します。手書きの
+   コマンド型と `declared` のキーを `AddItemOrder` から `AddItemOrderCommand` に変更します。
+   汎用コンストラクターを生成された専用コンストラクターに置き換え、式で定義済みの事前条件の重複チェックを
+   ハンドラーから削除します。
+
+   ```ts
+   // 変更前
+   const add = decide<Shop.AddItemOrderDecision>(Shop.OrderShape, { Draft: addItem })
+   // 変更後
+   const add = Shop.decideAddItemOrder({ Draft: addItem })
+   ```
+
+   式のない事前条件や外部の結果選択は、第 2 引数に `{ checks: { externalRule: predicate } }` などで渡します。
+   必須のエラーフィールドを推論できない場合は `rejects: { requirementName: buildError }` も指定します。
+   Int ベースのコンストラクターは結果型として扱います。たとえばテストの `const id = makeOrderId(raw)` は
+   テスト用ヘルパーで `const id = unwrap(makeOrderId(raw))` に変更し、アプリケーションでは `result.ok` で分岐して
+   `result.value` を読みます。共通の不変条件が `this` を使う `match` を含む場合、`checkOrderCommon(common)` に
+   集約全体を渡すよう変更します。開発版モデルの代入で M021 が出る場合は、`changes x = e` を `x` を持つ
+   名前付きの結果に移し、各遷移先の型に `e` を合わせます。結果の契約でラムダ引数や `match` の束縛に `before`、
+   `after`、`emitted` を使っている場合は、別の名前に変更します。
+
+4. ルールを導入する場合は、`rules.contexts.<Context>` に `"tests"` を設定してシナリオを生成し、生成された
+   テストランナーで `register(Billing.scenarios(adapter))` を登録します。解決済みモデルの JSON では、
+   `rule.clauses[]` の各要素から `form` と `body` を読みます。開発版向けの読み取り処理では
+   `read(rule.form, rule.body)` を `for (const { form, body } of rule.clauses) read(form, body)`
+   に変更します。`allow` と `settled` を組み合わせたルールには 2 要素が入ります。
+
+5. `never` 節としてモデル化したアプリケーションのガードでは、既存のエラーを生成された拒否理由に置き換えます。
+   拒否したコマンド、ルール ID、ルートキーを渡し、API エラーへの変換にはルール ID を使えるようにします。
+
+   ```ts
+   // 変更前
+   if (cancelled) return { ok: false, error: { type: 'OrderCancelled' } }
+   // 変更後
+   if (cancelled) return { ok: false, error: Billing.ruleRefused('Invoice.pay', 'Billing.CancelOrPay', orderId) }
+   ```
+
+   シナリオのアダプターでは、アプリケーションが実際に返したエラーと決定時の入力を監視コールバックに渡し、
+   完了を待ちます。開発版向けのアダプターでは、直接渡していた `error` を次のように置き換えます。
+
+   ```ts
+   // 変更前
+   await observe({ ...attempt, at: 'refusedAttempt', error: result.error })
+   // 変更後
+   await observe({ ...attempt, at: 'refusedAttempt', input, reason: { kind: 'domain', error: result.error } })
+   ```
+
+   コミットの観測にも実際の `input` を含めます。実行上の拒否は `reason: { kind: 'technical', reason }` で報告し、
+   成功を確認する対照ケースでは回復可能な競合を再試行または吸収してコミットまで進めます。処理を完了した新しい
+   比較対象と照合するには `netEffect(family, item)`、値が同じ場合を試すには `equalValueInput(command, family)`
+   を提供します。呼び出しに含まれる明示的な入力をアプリケーションに渡してください。ルールと無関係なエラーでの
+   拒否は検証の証拠に数えず、必要な証拠がどのケースからも得られない節はテストに失敗します。アダプターのフックと
+   必要な証拠については `dt guide rule-scenarios` を参照してください。
+
 ## [0.15.0] - 2026-11-22
 
 ### 追加
@@ -1181,6 +1348,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 - Live View（`dt view`）: コンテキストマップ、構造図（3 段階）、カタログ、状態遷移図、ソースを表示するインスペクタ、問題と
   変更の一覧。保存のたびに更新されます。日本語と英語、ライトとダーク。
 
+[0.16.0]: https://github.com/hisamekms/domaintrail/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hisamekms/domaintrail/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hisamekms/domaintrail/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/hisamekms/domaintrail/compare/v0.13.0...v0.13.1
