@@ -57,10 +57,12 @@ import {
     emptyDecisions,
     openDecisionReport,
     questionSheet,
+    requesterEvaluation,
     sheetText,
     topicText,
     type DecisionOptions,
 } from './decisions.js';
+import { ledgerScope, readQuestionLedger, recordQuestionLedger } from './question-ledger.js';
 import { isModelSource, questionBaseline, QuestionBaselineError, resolveQuestionBase } from './question-baseline.js';
 import { compareDependencies, dependenciesText, dependencyCatalog, dependencyChangeText, dependencyNotes } from './dependencies.js';
 import { lookup, showJson, showText } from './show.js';
@@ -1535,23 +1537,34 @@ Examples:
         .exitOverride(usageErrorWithExitThree)
         .addOption(baseOption())
         .addOption(langOption())
+        .option('--asked <file>', 'annotate questions recorded in an earlier requester sheet')
+        .option('--record <file>', 'append this sheet to the ledger when sending it to the requester')
         .option('--json', 'print the requester sheet as JSON')
         .addHelpText(
             'after',
             '\nOutputs Markdown for the requester or a PR description. See `dt guide decisions`.\nExit codes: 0 when the sheet was produced, 2 for model or storming errors, 3 for configuration, I/O or usage errors.',
         )
-        .action(async (opts: DecisionOptions & { json?: boolean }) => {
+        .action(async (opts: DecisionOptions & { json?: boolean; asked?: string; record?: string }) => {
             operationalErrorCode = 3;
             const cfg = await config();
             const sources = await loadCheckSources(cfg, deps);
             if (sources.length === 0 && opts.base === undefined) throw new CliError(noSourcesMessage(cfg), 3);
             const analysis = await analyze(sources, cfg);
-            if (!analysis.ok || !analysis.model) throw new CliError('The model or storming has errors; run `dt check` and fix them first.', 2);
+            const { model } = analysis;
+            if (!analysis.ok || !model) throw new CliError('The model or storming has errors; run `dt check` and fix them first.', 2);
             const base = opts.base === undefined ? undefined : await resolveQuestionBase(cfg, opts.base);
-            const result = await decisionReport(cfg, analysis, analysis.model, { ...opts, ask: true }, base);
-            const sheet = questionSheet(analysis.model, result, opts.lang);
+            const ledger = <T>(operation: Promise<T>) =>
+                operation.catch((error: unknown) => {
+                    throw new CliError(error instanceof Error ? error.message : String(error), 3);
+                });
+            const scope = opts.asked === undefined && opts.record === undefined ? undefined : await ledger(ledgerScope(cfg, base?.hash));
+            const asked = opts.asked !== undefined && scope ? await ledger(readQuestionLedger(opts.asked, scope)) : undefined;
+            const requester = requesterEvaluation(asked?.identities);
+            const result = await decisionReport(cfg, analysis, model, { ...opts, ask: true }, base, requester);
+            const sheet = questionSheet(model, result, requester, opts.lang);
+            if (opts.record !== undefined && scope) await ledger(recordQuestionLedger(opts.record, scope, sheet.rows, asked));
             if (opts.json) io.out(JSON.stringify(sheet, null, 2));
-            else for (const line of sheetText(sheet, opts)) io.out(line);
+            else for (const line of sheetText(sheet, model, requester, opts)) io.out(line);
         });
 
     program
@@ -1893,10 +1906,11 @@ Examples:
         model: DomainModel,
         opts: DecisionOptions,
         base: Awaited<ReturnType<typeof resolveQuestionBase>> | undefined,
+        requester?: ReturnType<typeof requesterEvaluation>,
     ) => {
         if (analysis.syntaxOk) checkRuleContexts(cfg, contextNames(model));
         const baseline = base && (await questionBaseline(cfg, base, program.opts().root, program.opts().config));
-        const result = decisions({ ...analysis, model }, opts, baseline, cfg.rules);
+        const result = decisions({ ...analysis, model }, opts, baseline, cfg.rules, requester);
         if (baseline && !isDeepStrictEqual(baseline.rules, cfg.rules)) {
             io.err(`note: rules configuration at '${opts.base}' differs from the working tree.`);
         }

@@ -19,6 +19,10 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ### Added
 
+- **Requester sheets** can record exact question identities with `dt ask --record asked.json`. Use
+  `--asked asked.json` to distinguish new rows from questions previously recorded and still open. The ledger is
+  advisory. `dt check` continues to report every open obligation.
+
 - `dt check --only-open` lists remaining open decisions in text or JSON and preserves diagnostics and exit codes.
   The JSON `lines` array includes unresolved obligations even when every decision in the topic has an answer.
 
@@ -31,6 +35,9 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ### Changed
 
+- `dt ask --json` now requires a `rows` array with one entry per exact identity. `decisionQuestions` contains row
+  objects instead of strings, and `externalReactions` entries include an `identity`. The text sheet groups
+  equivalent questions across orders and delivery paths while retaining every identity in JSON and the ledger.
 - Generated rule scenario diagnostics name the adapter hook or option, show a short TypeScript example, and link
   to `npx dt guide rule-scenarios`, which includes a complete adapter.
 - Multiline hints appear in `ruleScenarioSummary()` under `unsupported`, `modelGaps`, and `unsupportedComparisons`,

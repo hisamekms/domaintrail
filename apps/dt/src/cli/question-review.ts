@@ -1,6 +1,8 @@
 import { ruleCommandCatalogs } from '@domaintrail/generation';
 import {
     elementOf,
+    orderIdentityContext,
+    questionIdentity,
     ruleClauseId,
     ruleReading,
     semanticIROf,
@@ -313,6 +315,64 @@ function coverageValue(entry: Evidence) {
     return JSON.stringify(compactEvidence(entry), (_key, value: unknown) => (typeof value === 'string' ? value.replace(/[ \t]+/g, ' ').trim() : value));
 }
 
+function editedRuleClauses(ruleChanges: RuleChange[]) {
+    return new Set(
+        ruleChanges.flatMap(({ id, clauses, fields, before, after }) =>
+            fields.includes('participants')
+                ? [...(before?.clauses ?? []), ...(after?.clauses ?? [])].map(({ form }) => ruleClauseId(id, form))
+                : clauses.map(({ form }) => ruleClauseId(id, form)),
+        ),
+    );
+}
+
+/** Compare each before/after pair before the check review collapses equivalent decision changes. */
+export function compareRequesterDecisions(
+    current: ReadonlyMap<string, FindingGroup>,
+    baseline: ReadonlyMap<string, FindingGroup>,
+    {
+        beforePaths,
+        afterPaths,
+        ruleChanges,
+        requesterPairs,
+    }: Pick<ReturnType<typeof compareReview>, 'beforePaths' | 'afterPaths' | 'ruleChanges' | 'requesterPairs'>,
+    selectedTopic?: string,
+) {
+    const editedClauses = editedRuleClauses(ruleChanges);
+    return [...current.values()].flatMap(({ id, topic, first, second, question, status }) => {
+        const old = baseline.get(id);
+        if (!old || (selectedTopic !== undefined && topic !== selectedTopic)) return [];
+        const pathContext = (entry: Evidence, paths: typeof beforePaths) => {
+            const match = paths.get(topic)?.get(`${entry.findingId}/${entry.pathId}`);
+            return match && orderIdentityContext(match.finding, match.path, entry.order);
+        };
+        const answerValue = (entry: Evidence) => {
+            const answer = entry.result?.answer;
+            return answer && [answer.decision, answer.basis, answer.rule?.clause ?? null, answer.reach?.slice().sort() ?? []];
+        };
+        return (requesterPairs?.get(id) ?? []).flatMap(({ prior, entry, statusFallback }) => {
+            const change = statusFallback
+                ? decisionChange(prior, entry, editedClauses, true)
+                : (decisionChange(prior, entry, editedClauses) ?? (status !== old.status ? decisionChange(prior, entry, editedClauses, true) : undefined));
+            if (!change) return [];
+            const before = pathContext(prior, beforePaths);
+            const after = pathContext(entry, afterPaths);
+            return [
+                {
+                    ...change,
+                    topic,
+                    question,
+                    order: { first, second },
+                    identity: questionIdentity('review', after ?? before ?? { topic, first, second }, undefined, [
+                        question,
+                        [change.before, before ?? null, answerValue(prior) ?? null],
+                        [change.after, after ?? null, answerValue(entry) ?? null],
+                    ]),
+                },
+            ];
+        });
+    });
+}
+
 export function compareReview(
     current: DomainModel,
     baseline: DomainModel,
@@ -322,16 +382,11 @@ export function compareReview(
     items: ReadonlyMap<string, FindingGroup>,
     previousItems: ReadonlyMap<string, FindingGroup>,
     comparison: ReturnType<typeof compareQuestions>,
+    forRequester = false,
 ) {
     const ruleChanges = compareRules(current, baseline, coverage, previousCoverage);
     const changedRules = new Set<string>(ruleChanges.map(({ id }) => id));
-    const editedClauses = new Set(
-        ruleChanges.flatMap(({ id, clauses, fields, before, after }) =>
-            fields.includes('participants')
-                ? [...(before?.clauses ?? []), ...(after?.clauses ?? [])].map(({ form }) => ruleClauseId(id, form))
-                : clauses.map(({ form }) => ruleClauseId(id, form)),
-        ),
-    );
+    const editedClauses = editedRuleClauses(ruleChanges);
     const changes: ({
         topic: string;
         item: string;
@@ -339,6 +394,7 @@ export function compareReview(
         question: FindingGroup['question'];
         evidence: Pick<Evidence, 'findingId' | 'pathId' | 'order'>;
     } & (ReturnType<typeof evidenceChanges>[number] | ReturnType<typeof obligationChanges>[number]))[] = [];
+    const requesterPairs = forRequester ? new Map<string, { prior: Evidence; entry: Evidence; statusFallback?: true }[]>() : undefined;
     const beforePaths = pathsByTopic(comparison.previous);
     const afterPaths = pathsByTopic(questions);
     const unresolved: { kind: 'unresolved'; topic: string; change: 'added' | 'removed'; findingId: string; pathId: string; reason?: string }[] = [];
@@ -411,7 +467,10 @@ export function compareReview(
                 })),
             );
         };
+        const pairs: { prior: Evidence; entry: Evidence; statusFallback?: true }[] = [];
+        requesterPairs?.set(id, pairs);
         const compare = (prior: Evidence | undefined, entry: Evidence) => {
+            if (forRequester && prior) pairs.push({ prior, entry });
             const deltas = evidenceChanges(prior, entry, editedClauses);
             if (prior && !deltas.length && coverageValue(prior) === coverageValue(entry)) return;
             record(entry, deltas);
@@ -467,6 +526,7 @@ export function compareReview(
                 const decision = decisionChange(prior, entry, editedClauses, true);
                 if (decision) {
                     const key = evidenceKey(entry);
+                    if (forRequester) pairs.push({ prior, entry, statusFallback: true });
                     record(entry, [decision]);
                     changed.add(key);
                     affected.add(key);
@@ -503,5 +563,5 @@ export function compareReview(
             ruleIds.forEach((rule) => topic.ruleIds.add(rule));
         }
     }
-    return { ruleChanges, topics, beforePaths, afterPaths, changes, unresolved };
+    return { ruleChanges, topics, beforePaths, afterPaths, changes, unresolved, requesterPairs };
 }
