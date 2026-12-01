@@ -54,6 +54,7 @@ Check it, and watch it in the browser:
 
 ```bash
 npx dt check      # 1 file(s) checked: 0 error(s), 0 warning(s).
+                  # decisions: 0 open, 0 reported, 0 answered (0 stated).
 npx dt open       # the Live View at http://127.0.0.1:4321, with a chat to the AI, until Ctrl+C
 ```
 

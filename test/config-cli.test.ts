@@ -34,7 +34,7 @@ async function run(...args: string[]) {
 }
 
 describe('CLI with a config', () => {
-    test('rule levels select scenario generation and verification independently per context', async () => {
+    test('rule levels select scenario generation per context', async () => {
         const fixtures = new URL('../contexts/modeling/src/domain/rules/fixtures/', import.meta.url);
         const rules = await readFile(new URL('x4-rules.dt', fixtures), 'utf8');
         const dir = await project({
@@ -53,9 +53,9 @@ describe('CLI with a config', () => {
         expect(checked.out.some((line) => line.startsWith('rule Dispatch.CancelOrDispatch'))).toBe(true);
         expect((await generate()).code).toBe(0);
         expect(await readdir(generated)).not.toContain('tests');
-        expect(await verify()).toMatchObject({ code: 0, out: expect.arrayContaining(['No rules selected for verification.']) });
+        expect(await verify()).toMatchObject({ code: 0, out: expect.arrayContaining(['TLA+ rule verification is not available yet.']) });
 
-        await writeFile(config, JSON.stringify({ rules: { default: 'tests', contexts: { Dispatch: 'verify', Stock: 'off', Ordering: 'questions' } } }));
+        await writeFile(config, JSON.stringify({ rules: { default: 'tests', contexts: { Dispatch: 'tests', Stock: 'off', Ordering: 'questions' } } }));
         expect((await generate()).code).toBe(0);
         expect(await scenarios('Billing')).toContain('export function scenarios(');
         expect(await scenarios('Dispatch')).toContain('export function scenarios(');
@@ -65,15 +65,11 @@ describe('CLI with a config', () => {
         expect(withLevel.code).toBe(0);
         expect(withLevel.out.filter((line) => line.startsWith('rule '))).toEqual(checked.out.filter((line) => line.startsWith('rule ')));
 
-        const result = await verify();
-        expect(result.code).toBe(1);
-        expect(result.out.filter((line) => line.endsWith('not yet supported'))).toEqual([
-            'Dispatch.CancelOrDispatch: not yet supported',
-            'Dispatch.NoLineChangeAfterDispatch: not yet supported',
-            'Dispatch.ShippedLinesMatchOrder: not yet supported',
-            'Dispatch.CancelledOrderHasNoLiveShipment: not yet supported',
-            'Dispatch.FailedAllocationNeverShips: not yet supported',
-        ]);
+        await writeFile(config, JSON.stringify({ rules: { default: 'verify' } }));
+        for (const result of [await run('-r', dir, 'check'), await generate(), await verify()]) {
+            expect(result.code).toBe(3);
+            expect(result.err.join('\n')).toContain("'rules.default': the 'verify' rule level is not available; use 'tests'");
+        }
 
         await writeFile(config, JSON.stringify({ rules: { contexts: { Billing: 'tests' } }, generate: { ts: { tests: { runner: 'bun' } } } }));
         expect((await generate()).code).toBe(0);

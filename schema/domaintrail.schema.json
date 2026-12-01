@@ -5,7 +5,7 @@
   "description": "Paths are relative to this file. CLI options (--out, --port, --host) take precedence. A local override beside it (domaintrail.local.jsonc, or .local.json; <name>.local.<ext> beside a -c <name>.<ext>) holds your own settings and is never committed: it is read after this file and merged into it (objects key by key, arrays and scalars replaced), any setting included, and validated against this same schema. Alone, without a project file, it is the configuration.",
   "type": "object",
   "additionalProperties": false,
-  "definitions": { "ruleLevel": { "enum": ["off", "questions", "tests", "verify"] } },
+  "definitions": { "ruleLevel": { "enum": ["off", "questions", "tests"] } },
   "properties": {
     "$schema": { "type": "string" },
     "language": {
@@ -26,7 +26,7 @@
       "default": true
     },
     "rules": {
-      "description": "Rule levels for the project and individual contexts. off omits topics whose target and emitter contexts are all off; rules are still checked. questions reports findings; tests also generates rule scenarios; verify also selects rules for dt verify.",
+      "description": "Rule levels for the project and individual contexts. off omits topics whose target and emitter contexts are all off; rules are still checked. questions reports findings; tests also generates rule scenarios.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -107,7 +107,7 @@
               ]
             },
             "tests": {
-              "description": "Settings for generated tests, which include contract tests (ADR 0020) and rule scenarios at the tests and verify levels. Rule scenarios also enable test generation with default settings when this key is omitted. The tests import domaintrail/testing and need fast-check as a dev dependency.",
+              "description": "Settings for generated tests, which include contract tests (ADR 0020) and rule scenarios at the tests level. Rule scenarios also enable test generation with default settings when this key is omitted. The tests import domaintrail/testing and need fast-check as a dev dependency.",
               "type": "object",
               "additionalProperties": false,
               "properties": {

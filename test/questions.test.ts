@@ -314,7 +314,7 @@ test('dt check omits an all-off topic and keeps a topic with an active target or
         expect(hidden.code).toBe(1);
         expect(JSON.parse(hidden.out[0]!)).toEqual({ error: `Decision topic '${omittedTopics.ids[0]}' is hidden by the rule level (off).` });
 
-        for (const contexts of [{ Ordering: 'questions' }, { Dispatch: 'questions' }, { Dispatch: 'tests' }, { Dispatch: 'verify' }]) {
+        for (const contexts of [{ Ordering: 'questions' }, { Dispatch: 'questions' }, { Dispatch: 'tests' }]) {
             await writeFile(config, JSON.stringify({ rules: { default: 'off', contexts } }));
             expect(await runDecisions(...args)).toEqual(defaultReport);
         }

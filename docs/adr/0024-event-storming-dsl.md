@@ -123,8 +123,8 @@ that build it in parallel (T2–T8). The shared types are in `src/dtes/ir.ts`.
   `undefined` when they do not parse). `Analysis` gains `stormings: StormingAnalysis`. Its diagnostics are merged into
   `Analysis.diagnostics`, sorted by `compareDiagnostics`. `syntaxOk` and `model` keep their `.dt` meaning, so a broken
   `.dtes` never hides the domain model in the Live View. `ok` also counts the `.dtes` errors.
-- **`dt check`** checks both, and `--format json` carries both in the same `diagnostics` array. The exit code is 1 on
-  any error. A workspace with only `.dtes` files is valid (UC1 starts from events), so the no-files error becomes "No
+- **`dt check`** checks both, and `--format json` carries both in the same `diagnostics` array. The original exit code was 1 on any error. [ADR 0049](0049-rule-decisions-and-verification.md)
+  records the current exit codes. A workspace with only `.dtes` files is valid (UC1 starts from events), so the no-files error becomes "No
   .dt or .dtes files found". `summary.files` counts both.
 - **`dt generate ts`** writes from `.dt` only. It refuses on `.dt` errors as today and is not blocked by `.dtes` errors:
   a storming is exploration, and §5.3 keeps the two decoupled. It reports `.dtes` diagnostics like `check`.

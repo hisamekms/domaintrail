@@ -160,6 +160,7 @@ npx dt check
 
 ```text
 1 file(s) checked: 0 error(s), 0 warning(s).
+decisions: 0 open, 0 reported, 0 answered (0 stated).
 ```
 
 ### ステップ 2: 値と不変条件
@@ -312,9 +313,11 @@ domain/booking/reservation.dt:28:36 - error M001: Cannot resolve name 'attendee'
 domain/booking/reservation.dt:29:13 - error M007: Cannot resolve event 'ReservationConfirm' in this context (use Context.Name for other contexts).
   hint: did you mean 'ReservationConfirmed'?
 1 file(s) checked: 2 error(s), 0 warning(s).
+decisions: 0 open, 0 reported, 0 answered (0 stated).
+next: fix errors first.
 ```
 
-エラーがある間は終了コード 1 で終わります。警告では失敗しません。診断にはルール名が付いていて、`dt guide M001`
+静的エラーがあると終了コード 2 で終わります。警告では失敗しません。診断にはルール名が付いていて、`dt guide M001`
 でそのルールと、説明しているトピックが出ます。`dt check --format json` は同じ内容を JSON で出力します。
 
 `dt fmt` はすべての `.dt` ファイルを、コメントを保ったまま 1 つの決まったレイアウトに書き直します。差分には変わった

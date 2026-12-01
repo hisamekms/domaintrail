@@ -53,7 +53,7 @@ import {
     validateCollab,
 } from './collab.js';
 
-const RULE_LEVELS = ['off', 'questions', 'tests', 'verify'] as const;
+const RULE_LEVELS = ['off', 'questions', 'tests'] as const;
 type RuleLevel = (typeof RULE_LEVELS)[number];
 type OpenPolicy = 'report' | 'fail';
 type RuleContext = RuleLevel | { level: RuleLevel; open?: OpenPolicy };
@@ -424,6 +424,7 @@ function validateRulesConfig(rules: unknown, fail: (msg: string) => never): asse
     if (!isObject(rules)) return fail("'rules' must be an object");
     for (const key of Object.keys(rules)) if (!CONFIG_KEYS.rules.includes(key)) fail(`unknown key 'rules.${key}'`);
     const check = (level: unknown, at: string): void => {
+        if (level === 'verify') fail(`'${at}': the 'verify' rule level is not available; use 'tests'`);
         if (!(RULE_LEVELS as readonly unknown[]).includes(level)) fail(`'${at}' must be one of ${RULE_LEVELS.join(', ')}`);
     };
     if (rules.default !== undefined) check(rules.default, 'rules.default');
