@@ -76,7 +76,7 @@ describe('analyze with .dtes sources', () => {
             'stormings/order-to-cash.dtes',
             'stormings/returns.dtes',
         ]);
-        expect(a.diagnostics).toEqual([]);
+        expect(a.diagnostics.map(({ code, severity, elementId }) => [code, severity, elementId])).toEqual([['S036', 'info', 'es/OrderToCash/IssueInvoice']]);
         expect(a.ok).toBe(true);
     });
 

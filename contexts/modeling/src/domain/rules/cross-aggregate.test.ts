@@ -325,7 +325,7 @@ describe('M043 state grid', () => {
 
 describe('allow and reaction commands', () => {
     const allow = 'allow o.cancel while i is Paid';
-    const settled = 'settled (!(o is Cancelled) || i is Voided)';
+    const settled = 'settled (!(o is Cancelled) || i is Paid)';
 
     test('builds both clauses, gives them separate readings and formats each on its own line', async () => {
         const source = wrap(`${allow} ${settled}`);
@@ -333,7 +333,7 @@ describe('allow and reaction commands', () => {
         expect(codes(result)).toEqual([]);
         const rule = result.model!.elements.find((item) => item.kind === 'rule')!;
         expect(rule.rule.clauses.map(({ form }) => form)).toEqual(['allow', 'settled']);
-        expect(ruleReading(rule.rule)).toBe('allow: cancel is accepted while 請求書 is 支払済み\nonce settled: not (注文 is 取消済み) or 請求書 is 無効');
+        expect(ruleReading(rule.rule)).toBe('allow: cancel is accepted while 請求書 is 支払済み\nonce settled: not (注文 is 取消済み) or 請求書 is 支払済み');
         expect(formatDomain(source)).toContain(`\n    ${allow}\n    ${settled}\n`);
         const declaration = result.sourceModel!.elements.find((item) => item.kind === 'rule')!;
         expect(declaration.clauses[0]).toMatchObject({ form: 'allow', participant: 'o', command: { target: { id: 'Ordering.PurchaseOrder:cancel' } } });
@@ -394,5 +394,136 @@ describe('allow and reaction commands', () => {
                 { name: 'while', reaction: false, factory: false },
             ]),
         );
+    });
+});
+
+describe('static allow conflicts (N8)', () => {
+    const refusal = 'never (invoice is Paid && order is Cancelled)';
+    const pair = (guard: string, forbidden = refusal, binding = 'order: Ordering.PurchaseOrder, invoice: Invoice by order') =>
+        wrap(`allow o.cancel while ${guard}`).replace(/} }$/, `} rule Prevent "Prevent cancellation" { for ${binding}\n${forbidden} } }`);
+
+    test('M046 proves a state conflict with renamed participants and both readings', async () => {
+        const result = await inspect(pair('i is Paid'));
+        expect(codes(result)).toEqual([['M046', 'error']]);
+        expect(result.diagnostics[0]?.message).toContain('cancel is accepted while 請求書 is 支払済み');
+        expect(result.diagnostics[0]?.message).toContain('請求書 is 支払済み and 注文 is 取消済み cannot coexist');
+    });
+
+    test('M046 requires a source on at least one possible guard row', async () => {
+        const unreachable = await inspect(wrap('allow o.cancel while (o is Cancelled && i is Paid)'));
+        expect(codes(unreachable)).toEqual([['M046', 'error']]);
+        expect(unreachable.diagnostics[0]?.message).toContain('cannot hold in a source state or kind');
+        expect(codes(await inspect(wrap('allow i.pay while (i is Issued && o.invoiceWaived)')))).toEqual([]);
+    });
+
+    test('M046 skips an allow whose command has a model error', async () => {
+        const invalid = core.replace('Placed -> Cancelled emits OrderCancelled', 'Missing -> Cancelled emits OrderCancelled');
+        expect(codes(await inspect(pair('i is Paid'), invalid))).toEqual([['M006', 'error']]);
+    });
+
+    test('M046 uses decided guards and never bodies even when a subexpression is unknown', async () => {
+        expect(codes(await inspect(pair('(i is Paid || o.invoiceWaived)')))).toEqual([['M046', 'error']]);
+        const result = await inspect(pair('i is Paid', 'never (order is Cancelled && (invoice is Paid || order.invoiceWaived))'));
+        expect(codes(result)).toEqual([['M046', 'error']]);
+    });
+
+    test('M046 aligns matching optional and required participants', async () => {
+        const result = await inspect(pair('i is Paid', refusal, 'order: Ordering.PurchaseOrder, invoice: Invoice? by order'));
+        expect(codes(result)).toEqual([['M046', 'error']]);
+    });
+
+    test('already forbidden states do not conflict with an allow', async () => {
+        const unrelated = pair(
+            'i is Paid',
+            'never (a is Consumed && i is Paid)',
+            'o: Ordering.PurchaseOrder, a: Stock.Allocation by order, i: Invoice by order',
+        );
+        expect(codes(await inspect(unrelated))).toEqual([]);
+        const selfLoop = pair('i is Paid', 'never (order is Placed && invoice is Paid)').replace('allow o.cancel', 'allow o.cancelLine');
+        expect(codes(await inspect(selfLoop))).toEqual([]);
+    });
+
+    test('M047 reports the undecided data term', async () => {
+        const model = core.replace('invoiceWaived: Bool', 'repairApproved: Bool\n    invoiceWaived: Bool');
+        const rules = pair('((i is Issued || o.invoiceWaived) && o.repairApproved)', 'never (invoice is Voided && order is Placed)').replace(
+            'allow o.cancel',
+            'allow i.void',
+        );
+        const result = await inspect(rules, model);
+        expect(codes(result)).toEqual([['M047', 'warning']]);
+        expect(result.diagnostics[0]?.hint).toContain('o.repairApproved');
+        expect(result.diagnostics[0]?.message).toContain('Billing.Prevent');
+        expect(result.diagnostics[0]?.message).not.toContain(' through ');
+    });
+
+    test('M047 treats repeated bindings of the same aggregate as unaligned', async () => {
+        const result = await inspect(
+            pair(
+                'i is Paid',
+                'never (order is Cancelled && invoice is Paid && other is Paid)',
+                'order: Ordering.PurchaseOrder, invoice: Invoice by order, other: Invoice by order',
+            ),
+        );
+        expect(codes(result)).toEqual([['M047', 'warning']]);
+        expect(result.diagnostics[0]?.hint).toContain('the rules bind different participants');
+    });
+
+    test('M047 reports a refusal through a third participant', async () => {
+        const result = await inspect(
+            pair(
+                'i is Paid',
+                'never (order is Cancelled && invoice is Paid && shipment is Dispatched)',
+                'order: Ordering.PurchaseOrder, shipment: Dispatch.Shipment by order, invoice: Invoice by order',
+            ),
+        );
+        expect(codes(result)).toEqual([['M047', 'warning']]);
+        expect(result.diagnostics[0]?.message).toContain("through 'shipment'");
+    });
+
+    test('M047 distinguishes partial outcomes and uses pre-state guards for step refusals', async () => {
+        const multiple = core.replace('Placed -> Cancelled emits OrderCancelled', 'Placed -> Cancelled | Placed emits OrderCancelled');
+        const result = await inspect(pair('i is Paid', 'never (order is Placed && invoice is Paid && order becomes Cancelled)'), multiple);
+        expect(codes(result)).toEqual([['M047', 'warning']]);
+        expect(result.diagnostics[0]?.hint).toContain('only some successes');
+        expect(codes(await inspect(pair('i is Paid', 'never (invoice becomes Paid && order is Placed)')))).toEqual([]);
+    });
+
+    test('M047 warns when no reachable policy outcome can satisfy the accompanying settled clause', async () => {
+        const body = 'settled (!(o is Cancelled) || i is Voided)';
+        const unreachable = await inspect(wrap(`allow o.cancel while i is Paid\n${body}`));
+        expect(codes(unreachable)).toEqual([['M047', 'warning']]);
+        expect(unreachable.diagnostics[0]?.message).toContain('no policy reaction after an allowed success reaches a state satisfying the settled clause');
+        const repairable = wrap(`allow o.cancel while i is Issued\n${body}`);
+        expect(codes(await inspect(repairable))).toEqual([]);
+        const withoutRepair = core.replace('-> Invoice.void', '-> Invoice.refund');
+        expect(codes(await inspect(repairable, withoutRepair))).toEqual([['M047', 'warning']]);
+    });
+
+    test('M047 lists the unchecked never and settled clauses in one overflow warning', async () => {
+        const states = Array.from({ length: 63 }, (_, i) => `state Extra${i}`).join('\n    ');
+        const larger = core
+            .replace('state Placed', `${states}\n    state Placed`)
+            .replace('state Issued', `${states}\n    state Issued`)
+            .replace('state Held', `${states}\n    state Held`);
+        const rules = pair('o is Placed\nsettled (!(i is Paid) || o is Cancelled)')
+            .replace('allow o.cancel', 'allow i.pay')
+            .replace(
+                /} }$/,
+                `} rule AlsoPrevent "Second refusal" {
+                    for order: Ordering.PurchaseOrder, invoice: Invoice by order
+                    never (invoice is Paid && order is Placed)
+                } } context Stock { rule Unrelated "Unrelated refusal" {
+                    for order: Ordering.PurchaseOrder, allocation: Stock.Allocation by order, shipment: Dispatch.Shipment by order
+                    never (allocation is Consumed && shipment is Dispatched)
+                } }`,
+            );
+        const result = await inspect(rules, larger);
+        expect(codes(result)).toEqual([['M047', 'warning']]);
+        const message = result.diagnostics[0]?.message;
+        expect(message).toContain('Binding grid exceeds 4096 rows');
+        expect(message).toContain('settled not checked');
+        expect(message).toContain("Never 'Billing.Prevent'");
+        expect(message).toContain("Never 'Billing.AlsoPrevent'");
+        expect(message).not.toContain('Unrelated');
     });
 });

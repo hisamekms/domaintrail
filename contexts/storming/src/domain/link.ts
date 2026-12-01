@@ -12,6 +12,7 @@ import { didYouMean, type Candidate } from '@domaintrail/kernel';
 import { commandId } from '@domaintrail/modeling';
 import { commandsOf, elementOf, emittedEvents, emittedEventsInAggregate, type CommandModel, type DomainModel, type ElementModel } from '@domaintrail/modeling';
 import { esDiagnostic, esElementId, nodeElements, REF_KINDS, type Clause, type NodeElement, type Storming } from './ir.js';
+import { checkReactionCommands } from './validate.js';
 
 export type DtRefKind = 'event' | 'aggregate' | 'command';
 
@@ -109,29 +110,35 @@ const relations = (el: NodeElement, keyword: RelationClause['keyword']): Relatio
 const isRefKind = (kind: NodeElement['kind']): kind is DtRefKind => REF_KINDS.includes(kind);
 
 /**
- * S010–S013 for the stormings of a workspace. Without a model (the `.dt` sources do not parse) nothing is reported:
+ * S010–S013 and S035–S036 for the stormings of a workspace. Without a model (the `.dt` sources do not parse) nothing is reported:
  * the `ref`s cannot be checked, and guessing would give false errors.
  */
 export function linkStormings(stormings: readonly Storming[], model: DomainModel | undefined): Diagnostic[] {
     if (!model) return [];
     const diagnostics: Diagnostic[] = [];
+    const linked = new Map<Storming, ReadonlyMap<NodeElement, string>>();
     for (const storming of stormings) {
         const nodes = nodeElements(storming);
         const byId = new Map(nodes.map((el) => [el.id, el]));
         // The `.dt` ID of each element with exactly one `ref` that resolves; a second `ref` is the validator's S004.
         const resolved = new Map<string, string>();
+        const commandRefs = new Map<NodeElement, string>();
         for (const el of nodes) {
             if (!isRefKind(el.kind)) continue; // a `ref` on a policy, actor … is the validator's S005
             const refs = refClauses(el);
             for (const ref of refs) {
                 const r = resolveDtRef(el.kind, ref.path, model);
                 if (r.ok) {
-                    if (refs.length === 1) resolved.set(el.id, r.id);
+                    if (refs.length === 1) {
+                        resolved.set(el.id, r.id);
+                        if (el.kind === 'command') commandRefs.set(el, r.id);
+                    }
                 } else {
                     diagnostics.push(esDiagnostic('error', r.code, r.message, ref.range, { hint: r.hint, elementId: esElementId(storming.id, el.id) }));
                 }
             }
         }
+        if (commandRefs.size) linked.set(storming, commandRefs);
         for (const el of nodes) {
             const dtCommand = el.kind === 'command' ? resolved.get(el.id) : undefined;
             if (!dtCommand) continue;
@@ -180,6 +187,7 @@ export function linkStormings(stormings: readonly Storming[], model: DomainModel
             }
         }
     }
+    diagnostics.push(...checkReactionCommands(linked, model));
     return diagnostics;
 }
 

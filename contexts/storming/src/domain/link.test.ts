@@ -25,7 +25,7 @@ context Fleet {
   event BikeReleased { bikeId: BikeId }
   aggregate BikeAssignment {
     id: BikeId
-    command release() emits BikeReleased
+    reaction command release() emits BikeReleased
     command target()
   }
   policy ReleaseBike when Delivery.ShipmentCancelled -> BikeAssignment.release

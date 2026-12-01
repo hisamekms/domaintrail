@@ -8,7 +8,7 @@ exports[`the Live View payload of examples/shop with its stormings 1`] = `
     "nodes": 5,
     "sha": "e071f5575a6c3fc9",
   },
-  "all": "c2ef846be5eb608d",
+  "all": "83f8e79aefa4cff6",
   "base": null,
   "baseline": {
     "kind": "previous",
@@ -25,7 +25,23 @@ exports[`the Live View payload of examples/shop with its stormings 1`] = `
     "nodes": 3,
     "sha": "976d0279bc8c3dd8",
   },
-  "diagnostics": [],
+  "diagnostics": [
+    {
+      "code": "S036",
+      "elementId": "es/OrderToCash/IssueInvoice",
+      "end": {
+        "column": 30,
+        "line": 68,
+      },
+      "file": "stormings/order-to-cash.dtes",
+      "message": "Every storming shows '請求書を発行する' issued by a policy. If nobody starts it directly, declare it \`reaction command\`.",
+      "severity": "info",
+      "start": {
+        "column": 5,
+        "line": 68,
+      },
+    },
+  ],
   "diff": {
     "added": [],
     "changed": [],
@@ -357,7 +373,7 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
     "nodes": 5,
     "sha": "e071f5575a6c3fc9",
   },
-  "all": "221ca3f50a8210c0",
+  "all": "2bdb0472aea64b5c",
   "base": {
     "aggregates": {
       "edges": 2,
@@ -407,7 +423,23 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
     "nodes": 3,
     "sha": "976d0279bc8c3dd8",
   },
-  "diagnostics": [],
+  "diagnostics": [
+    {
+      "code": "S036",
+      "elementId": "es/OrderToCash/IssueInvoice",
+      "end": {
+        "column": 30,
+        "line": 68,
+      },
+      "file": "stormings/order-to-cash.dtes",
+      "message": "Every storming shows '請求書を発行する' issued by a policy. If nobody starts it directly, declare it \`reaction command\`.",
+      "severity": "info",
+      "start": {
+        "column": 5,
+        "line": 68,
+      },
+    },
+  ],
   "diff": {
     "added": [],
     "changed": [

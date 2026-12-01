@@ -7,6 +7,17 @@ import { cliDeps, runCli } from '@domaintrail/dt';
 import { tempCopyOfExamples } from './helpers.js';
 
 const dirs: string[] = [];
+const shopIssuanceHint = {
+    file: 'stormings/order-to-cash.dtes',
+    line: 68,
+    column: 5,
+    endLine: 68,
+    endColumn: 30,
+    severity: 'info',
+    code: 'S036',
+    message: "Every storming shows '請求書を発行する' issued by a policy. If nobody starts it directly, declare it `reaction command`.",
+};
+const shopCheck = { diagnostics: [shopIssuanceHint], summary: { files: 8, errors: 0, warnings: 0, infos: 1 } };
 afterEach(async () => {
     for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
 });
@@ -24,7 +35,10 @@ describe('dt check', () => {
         dirs.push(dir);
         const r = await run('-r', dir, 'check');
         expect(r.code).toBe(0);
-        expect(r.out).toEqual(['8 file(s) checked: 0 error(s), 0 warning(s).']);
+        expect(r.out).toEqual([
+            `${shopIssuanceHint.file}:68:5 - info S036: ${shopIssuanceHint.message}`,
+            '8 file(s) checked: 0 error(s), 0 warning(s), 1 info(s).',
+        ]);
     });
 
     test('exits non-zero with file position and rule ID for each problem', async () => {
@@ -155,12 +169,12 @@ describe('--format json', () => {
         ]);
     });
 
-    test('a valid workspace: no diagnostics, exit 0', async () => {
+    test('a valid workspace with an issuance hint exits 0', async () => {
         const dir = await tempCopyOfExamples();
         dirs.push(dir);
         const r = await run('-r', dir, 'check', '--format', 'json');
         expect(r.code).toBe(0);
-        expect(json(r)).toEqual({ diagnostics: [], summary: { files: 8, errors: 0, warnings: 0 } });
+        expect(json(r)).toEqual(shopCheck);
     });
 
     test('failures are an error message in the document, with the exit codes of text', async () => {
@@ -186,8 +200,7 @@ describe('--format json', () => {
         const ok = await run('-r', dir, 'generate', 'ts', '--out', 'gen', '--format', 'json');
         expect(ok.code).toBe(0);
         expect(json(ok)).toEqual({
-            diagnostics: [],
-            summary: { files: 8, errors: 0, warnings: 0 },
+            ...shopCheck,
             written: [
                 path.relative(process.cwd(), path.join(dir, 'gen')),
                 path.relative(process.cwd(), path.join(dir, 'gen', 'tests')),

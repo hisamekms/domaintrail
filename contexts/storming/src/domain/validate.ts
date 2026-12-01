@@ -1,10 +1,12 @@
 import { compareDiagnostics, type Diagnostic, didYouMean } from '@domaintrail/kernel';
+import { commandId, type CommandModel, type DomainModel } from '@domaintrail/modeling';
 import {
     declarations,
     DESIGN_LEVEL,
     esDiagnostic,
     esElementId,
     isRemovedKeyword,
+    nodeElements,
     RELATION_RULES,
     REF_KINDS,
     REMOVED_KEYWORDS,
@@ -109,6 +111,80 @@ export function validateStormings(stormings: readonly Storming[]): Diagnostic[] 
         out.push(...validateStorming(s));
     }
     return out.sort(compareDiagnostics);
+}
+
+/** S035 and S036 use resolved command refs and consider issuance across the workspace. */
+export function checkReactionCommands(linked: ReadonlyMap<Storming, ReadonlyMap<NodeElement, string>>, model: DomainModel): Diagnostic[] {
+    if (!linked.size) return [];
+    const commands = new Map<string, CommandModel>();
+    const targeted = new Set<string>();
+    for (const element of model.elements) {
+        if (element.kind === 'aggregate') for (const command of element.commands) commands.set(command.id, command);
+        if (element.kind === 'policy') targeted.add(commandId(element.policy.aggregate, element.policy.command));
+    }
+    const out: Diagnostic[] = [];
+    const evidence = new Map<string, { policyOnly: boolean; range: SourceRange; elementId: string }>();
+    for (const [storming, commandRefs] of linked) {
+        const nodes = nodeElements(storming);
+        const byId = new Map<string, AnyDeclaration>();
+        for (const declaration of declarations(storming)) {
+            if (!byId.has(declaration.id)) byId.set(declaration.id, declaration);
+        }
+        const issued = new Set(
+            nodes.flatMap((node) =>
+                node.kind === 'policy' && byId.get(node.id) === node
+                    ? node.clauses.flatMap((clause) => (clause.type === 'relation' && clause.keyword === 'issues' ? [clause.target] : []))
+                    : [],
+            ),
+        );
+        for (const [sticky, id] of commandRefs) {
+            const command = commands.get(id);
+            const ref = sticky.clauses.find((clause) => clause.type === 'ref');
+            if (!command || !ref) continue;
+            const elementId = esElementId(storming.id, sticky.id);
+            const issuers = sticky.clauses.filter(
+                (clause): clause is Extract<Clause, { type: 'relation' }> => clause.type === 'relation' && clause.keyword === 'by',
+            );
+            const policyIssued = byId.get(sticky.id) === sticky && issued.has(sticky.id);
+            const label = command.label?.trim() || ref.path;
+            if (command.reaction) {
+                // S025 already reports each `by` on this policy-issued sticky.
+                if (policyIssued) continue;
+                for (const by of issuers) {
+                    const issuer = byId.get(by.target);
+                    if (issuer?.kind !== 'actor' && issuer?.kind !== 'external') continue;
+                    const { file, line } = command.location;
+                    out.push(
+                        esDiagnostic(
+                            'error',
+                            'S035',
+                            `The storming says ${issuer.label?.trim() || issuer.id} starts '${label}', declared as a reaction command at ${file}:${line}. To resolve this, remove \`reaction\` from the .dt command, or model the manual start as its own .dt command.`,
+                            by.range,
+                            { elementId },
+                        ),
+                    );
+                }
+            } else if (targeted.has(command.id) && (issuers.length > 0 || policyIssued)) {
+                const entry = evidence.get(command.id) ?? { policyOnly: true, range: ref.range, elementId };
+                entry.policyOnly &&= issuers.length === 0 && policyIssued;
+                evidence.set(command.id, entry);
+            }
+        }
+    }
+    for (const [id, { policyOnly, range, elementId }] of evidence) {
+        if (!policyOnly) continue;
+        const label = commands.get(id)?.label?.trim() || id.replace(':', '.');
+        out.push(
+            esDiagnostic(
+                'info',
+                'S036',
+                `Every storming shows '${label}' issued by a policy. If nobody starts it directly, declare it \`reaction command\`.`,
+                range,
+                { elementId },
+            ),
+        );
+    }
+    return out;
 }
 
 function validateStorming(storming: Storming): Diagnostic[] {
