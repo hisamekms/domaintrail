@@ -28,6 +28,13 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ### Changed
 
+- Generated rule scenario diagnostics name the adapter hook or option, show a short TypeScript example, and link
+  to `npx dt guide rule-scenarios`, which includes a complete adapter.
+- Multiline hints appear in `ruleScenarioSummary()` under `unsupported`, `modelGaps`, and `unsupportedComparisons`,
+  and in `TestCase.skip`, `unsupportedReason()`, and `adapter.report`. A never-exercised failure lists up to
+  the three most frequent reasons with their counts. The generated `_register.ts` prints `[unsupported]` warnings
+  and shows only the headline for skipped cases.
+
 - `commandRuleRefusals` omits a participant's factory when the rule only tests that participant's absence
   (for example, `i == null`). Creating it can satisfy a presence test such as `i != null`.
 

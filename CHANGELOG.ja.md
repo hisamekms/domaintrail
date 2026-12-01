@@ -29,6 +29,13 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 
 ### 変更
 
+- 生成されるルールシナリオテストの診断に、対応するアダプターのフックやオプション、短い TypeScript の例、
+  完全なアダプター例を掲載した `npx dt guide rule-scenarios` への案内を追加しました。
+- 複数行のヒントは、`ruleScenarioSummary()` の `unsupported`、`modelGaps`、`unsupportedComparisons` と、
+  `TestCase.skip`、`unsupportedReason()`、`adapter.report` に含まれます。未検証の節で失敗した場合は、
+  頻度の高い理由を最大 3 件、件数付きで表示します。生成される `_register.ts` は `[unsupported]` の警告を出力し、
+  スキップしたケースでは見出しだけを表示します。
+
 - ルールが参加者の不在だけを判定する場合（例 `i == null`）、その参加者の作成コマンドは
   `commandRuleRefusals` の対象から外れます。作成によって `i != null` などの存在条件は成立し得ます。
 

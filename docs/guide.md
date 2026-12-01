@@ -2995,21 +2995,25 @@ runner as `contract(impl)`. The `policies` setting continues to govern whether t
 handlers. A scenario expects delivery of applicable required policies. A missing optional policy is reported
 as unsupported scope when the scenario needs its delivery.
 
-```ts
-import { Billing, register } from '../generated/domain/tests/index.js';
+Implement the context's generated `ScenarioAdapter` and pass it to `scenarios(adapter)`.
+The generated `ScenarioItem`, `ScenarioCommand` and `ScenarioAggregate` types describe the items and qualified
+names your adapter handles. A command name uses `Context.Aggregate:command`. A `RuleRefused` error uses
+`Context.Aggregate.command`.
 
-export function registerBillingScenarios(adapter: Billing.ScenarioAdapter) {
-    register(Billing.scenarios(adapter));
-}
-```
-
-The adapter opens a fresh fixture for each case. The request gives the rule ID, the descriptor item (including the
-ordered commands, expected outcomes and policy path) and the schedule. Seed two unrelated families with valid inputs
-for the commands being exercised. The harness picks the primary from the pair and reports the choice and seed
-in each test name. Set `adapter.seed` to reproduce or vary the choice. `target` names the instance for the given attempt (or
-reserves the new ID for a factory), and `run` calls the real application. Use stable string keys for family and instance IDs. `read` reads
-the stored record by ID. `matches` enumerates every record joined by the given reference, including every match
-on a `unique` reference.
+| Hook or option | Contract |
+|---|---|
+| `ScenarioAdapter.open(request, observe)` | Create a fresh session for `request.rule`, `request.item` and `request.schedule`. Seed two isolated families with valid starting states and inputs for the scheduled commands and controls. |
+| `seed`, session `family` and `unrelated` | Supply distinct root keys. The harness chooses which is primary using the seed and reports that choice in the case name. |
+| `target(command, family, attempt)` | Return the target record ID or reserve a new ID for a factory. Use the attempt to distinguish overlapping invocations. |
+| `run(call)` | Invoke the application with the selected ID and any explicit `call.input`. Return `{ ok: true, outcome }` or `{ ok: false, error }`. |
+| `read(aggregate, id)`, `matches(aggregate, reference, family)` | Read the persisted record by ID and enumerate every match on the reference, including a `unique` reference. |
+| `snapshot(family)` | Return stable, structured-cloneable records and application effects. |
+| `hold(family)`, `work(family)`, `deliver(family, reaction)` | Pause automatic delivery, expose pending and in-flight work, and run one occurrence explicitly. |
+| `waitForInFlight(family)` | Optional. Await active work while queued work stays held. |
+| `split(call)`, `overlapping.unsupported` | Supply a read/commit split or document why overlapping reads are unavailable. |
+| `netEffect(family, item)`, `equalValueInput(command, family)` | Optional comparison and input hooks. The session hook takes precedence over the adapter hook. |
+| `report(result)`, `dispose()` | Optionally receive an executed case's unsupported evidence or failure status on the adapter and release resources on the session. |
+| `unmatched[clauseId].unsupported` | Document the missing scenario path. The exercise check still runs. |
 
 Call and await the observer at the commit or refusal boundary, before later work changes the evidence. A commit
 reports the command, outcome, instance and its prior record. A refusal reports the command, instance and
@@ -3030,7 +3034,8 @@ its commit or refusal. A refusal or an explicit `{ kind: 'noop', reason, id }` c
 is absent, its state or kind is outside the command's source states, or the descriptor identifies a data requirement
 that can fail there. An explicit no-op always needs the intended target ID. Otherwise the delivery must commit the
 target command. When an application-selected policy takes work outside the tracked family, return
-`{ unsupportedScope: reason }` from `work` so the case reports the missing scope. You can supply
+`{ unsupportedScope: reason }` from `work` so the case reports the missing scope. If another adapter hook
+cannot witness the requested scope, it can throw `UnsupportedRuleScope` with a reason. Supply
 `waitForInFlight` when in-flight work can finish with queued deliveries held.
 
 | Reported reason | Oracle check |
@@ -3050,10 +3055,11 @@ target command. When an application-selected policy takes work outside the track
 | `bothSucceed` | Observe both commits and check the outcome rule. A stated outcome leaves an unwitnessed pair unsupported. |
 | `none` | Check applicable predicates and controls. The case supplies no admission assertion. |
 
-- **Serial schedules** hold reactions until after the second command or drain the first command's family before
-  the second attempt. Pre-drain checks the family's applicable `never` clauses before delivery can repair a
-  violation. `settled` checks run at quiescence. A rule-refused delivery is recorded in the summary and cannot
-  by itself satisfy a settled check or discharge a missing effect. A reaction command runs through policy delivery.
+- **Pre-drain and post-drain** model two ways the second command can meet outstanding policy work. Pre-drain
+  serializes the command attempts while the first command's reactions remain queued. It checks applicable `never`
+  clauses before delivery can repair a violation. Post-drain runs the first family's work before the second attempt.
+  `settled` checks run at quiescence. The summary records rule-refused deliveries separately. Settlement and
+  effect checks still need their own evidence. A reaction command runs through policy delivery.
   If its modeled prefix cannot prepare that delivery, the case reports the missing path.
 - **Success controls** run commands alone and on an unrelated family. Adapters must retry or absorb technical
   conflicts in success controls so the invocation reports a successful commit. The duplicate-delivery case
@@ -3069,12 +3075,89 @@ target command. When an application-selected policy takes work outside the track
   The harness passes it in the invocation. A commit without a violation earns no refusal credit. A missing
   hook is reported as unsupported.
 
+- **Unsupported** means an individual case or comparison could not establish the evidence it needs. The
+  reason explains whether to change a hook or model, fix the application, or accept an expected post-drain refusal.
+  An unsupported comparison can coexist with admission or commit credit.
+- **Never exercised** is a failing clause-level check. A clause with a credit-bearing item needs at least one case
+  that earns credit. Other clauses need a complete guarded binding check at a paired commit.
+- **Failing** means the oracle found a violation or inconsistent evidence, such as a successful command missing
+  its commit observation. For a rule violation, fix the application decision and retain the boundary observation.
+
 `ruleScenarioSummary(suite)` reports exercised cases, complete guarded commit checks, failures, unsupported
 cases and comparisons, technical refusals, model gaps, net-effect comparisons and rule-refused deliveries.
-A credited clause is **never exercised** when none of its cases earns credit. A clause without credit needs a
-complete guarded binding check at a paired commit. The generated suite fails its exercise check when neither
-applicable evidence requirement is met. An `unmatched` reason documents the missing scenarios and leaves the
-exercise check in place.
+
+#### Minimal in-memory adapter
+
+This example uses the generated Shop fixture and a small in-memory command handler. In an application,
+connect the same hooks to the real command handler, storage and policy queue. The queue in this example
+only runs through explicit delivery.
+
+```ts
+import { Billing, register } from './generated/domain/tests/index.js';
+import type { RuleInvocation, RuleReaction } from 'domaintrail/testing';
+
+const adapter: Billing.ScenarioAdapter = {
+    overlapping: { unsupported: 'this fixture has no separate read and commit stages' },
+    open(_request, observe) {
+        const family = 'order-1';
+        const unrelated = 'order-2';
+        const invoiceId = (key: string) => `invoice-${key}`;
+        const orders = new Map([family, unrelated].map((id) => [id, { id, state: 'Draft' }]));
+        const invoices = new Map([family, unrelated].map((order) => {
+            const id = invoiceId(order);
+            return [id, { id, order, state: 'Open' }];
+        }));
+        const pending = new Map<string, RuleReaction[]>();
+
+        async function execute(call: RuleInvocation<Billing.ScenarioCommand | 'Billing.Invoice:void'>) {
+            const { command, id, attempt, family } = call;
+            const cancelling = command === 'Sales.Order:cancel';
+            const paying = command === 'Billing.Invoice:pay';
+            const aggregate = cancelling ? 'Sales.Order' : 'Billing.Invoice';
+            const records = cancelling ? orders : invoices;
+            const before = records.get(id)!;
+            const input = call.input ?? (cancelling ? { reason: 'Requested' } : paying ? { paidAt: '2026-01-01T00:00:00Z' } : undefined);
+            const fields = { command, id, attempt, family, aggregate, input };
+            const allowedSource = cancelling ? before.state === 'Draft' : before.state === 'Open';
+            const blocked = cancelling ? invoices.get(invoiceId(family))?.state === 'Paid' : paying && orders.get(family)?.state === 'Cancelled';
+            if (!allowedSource || blocked) {
+                const error = allowedSource
+                    ? { type: 'RuleRefused', rule: 'Billing.CancelOrPay', root: family, clause: 'never', command: command.replace(':', '.') }
+                    : { type: 'CommandUnavailable' };
+                await observe({ ...fields, at: 'refusedAttempt', reason: { kind: 'domain', error } });
+                return { ok: false, error } as const;
+            }
+
+            const outcome = cancelling ? 'Cancelled' : paying ? 'Paid' : 'Voided';
+            records.set(id, { ...before, state: outcome });
+            await observe({ ...fields, at: 'commit', before, outcome });
+            if (cancelling) {
+                const reaction = { id: `${attempt}-void`, policy: 'Billing.VoidCancelledInvoice', origin: attempt };
+                pending.set(family, [...(pending.get(family) ?? []), reaction]);
+            }
+            return { ok: true, outcome } as const;
+        }
+
+        return {
+            family,
+            unrelated,
+            target: (command, key) => command === 'Sales.Order:cancel' ? key : invoiceId(key),
+            run: execute,
+            hold() {},
+            work: (key) => ({ pending: pending.get(key) ?? [], inFlight: 0 }),
+            async deliver(key, reaction) {
+                pending.set(key, (pending.get(key) ?? []).filter(({ id }) => id !== reaction.id));
+                await execute({ command: 'Billing.Invoice:void', family: key, id: invoiceId(key), attempt: reaction.id });
+            },
+            read: (aggregate, id) => (aggregate === 'Sales.Order' ? orders : invoices).get(id),
+            matches: (_aggregate, _reference, key) => [...invoices.values()].filter(({ order }) => order === key).map(({ id }) => id),
+            snapshot: (key) => ({ order: orders.get(key), invoice: invoices.get(invoiceId(key)) }),
+        };
+    },
+};
+
+register(Billing.scenarios(adapter));
+```
 
 #### Adapters for database applications
 

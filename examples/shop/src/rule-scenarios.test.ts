@@ -165,6 +165,17 @@ const adapter = (afterReplay?: (shop: ReturnType<typeof createShop>, order: Sale
 
 register(Billing.scenarios(adapter()));
 
+test('explains the expected post-drain refusal after cancellation voids the invoice', async () => {
+    const entry = cases(Billing.scenarios(adapter())).find(
+        ({ name }) => name.includes('Sales.Order:cancel then Billing.Invoice:pay') && name.endsWith(' > post-drain'),
+    );
+    if (!entry) throw new Error('Expected a post-drain cancellation scenario');
+    await entry.run();
+    expect(entry.unsupportedReason?.()).toStartWith('refused for CommandUnavailable');
+    expect(entry.unsupportedReason?.()).toContain('This refusal is expected after modeled policy delivery. No adapter change is needed.');
+    expect(entry.unsupportedReason?.()).not.toContain('Use ScenarioAdapter.open');
+});
+
 test.each([
     ['no-op with ID', /expected a commit of Billing\.Invoice:void/],
     ['no-op without ID', /reported a no-op without a target ID/],
