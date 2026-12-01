@@ -3,10 +3,17 @@
 // root tsconfig.json maps it to its source, testing/index.ts; scripts/build.ts builds it into dist/ for the package.
 import { describe, expect, test } from 'bun:test';
 import * as fc from 'fast-check';
-import { base, checkVersion, commandCases, isBase, type Base, VERSION } from 'domaintrail/testing';
+import { base, checkVersion, commandCases, isBase, type Base, valid, VERSION } from 'domaintrail/testing';
 import pkg from '../package.json' with { type: 'json' };
 
 describe('domaintrail/testing', () => {
+    test('valid still accepts boolean predicates from older generated tests', () => {
+        const positive = valid(fc.boolean(), (value) => value, 'Sales.Flag');
+        expect(fc.sample(positive, { seed: 42, numRuns: 20 })).toEqual(Array(20).fill(true));
+        const rejected = valid(fc.constant(false), (value) => value, 'Sales.Flag');
+        expect(() => fc.sample(rejected, 1)).toThrow('Generating inputs for Sales.Flag failed 1000 times in a row.');
+    });
+
     test('asks users to regenerate counted-event tests that lack the shared event checker', () => {
         const count = commandCases(
             {

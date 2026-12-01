@@ -1232,21 +1232,30 @@ export function pureAdapter<A, Id, V, Params extends Record<string, unknown>, Ch
 const MAX_MISSES = 1000;
 
 /**
- * The values of `arb` for which `holds` is true. When it rejects MAX_MISSES values in a row, generation stops with a
- * message naming the type, whose arbitrary should then be passed in `options.arbitraries`.
+ * Keep values that pass the check. Older generated tests pass a boolean predicate.
+ * On exhaustion, report the rejected invariants and the arbitrary override.
  */
-export function valid<T>(arb: fc.Arbitrary<T>, holds: (v: T) => boolean, type: string): fc.Arbitrary<T> {
+export function valid<T>(arb: fc.Arbitrary<T>, check: (v: T) => boolean | readonly string[], type: string): fc.Arbitrary<T> {
     let misses = 0;
+    const rejected = new Map<string, number>();
     return arb.filter((v) => {
-        if (holds(v)) {
+        const result = check(v);
+        if (result === true || (result !== false && result.length === 0)) {
             misses = 0;
+            rejected.clear();
             return true;
         }
+        if (result !== false) for (const name of result) rejected.set(name, (rejected.get(name) ?? 0) + 1);
         if (++misses < MAX_MISSES) return false;
         misses = 0;
+        const names = [...rejected].sort((a, b) => b[1] - a[1]).map(([name, count]) => `'${name}' (${count}/${MAX_MISSES})`);
+        rejected.clear();
         const [ctx, name] = type.split('.');
+        const details = names.length ? ` Rejected by ${names.join(', ')}.` : '';
+        const options = `{ arbitraries: { ${ctx}: { ${name}: … } } }`;
         return fail(
-            `Generating values of ${type} that hold its invariants failed ${MAX_MISSES} times in a row. Pass an arbitrary for it: options.arbitraries = { ${ctx}: { ${name}: … } }.`,
+            `Generating inputs for ${type} failed ${MAX_MISSES} times in a row.${details} Check that the model admits valid values. ` +
+                `Supply a fast-check arbitrary that builds them via contract(impl, ${options}), or pass the same options to arbitraries(). See \`npx dt guide tests\`.`,
         );
     });
 }

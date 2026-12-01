@@ -360,9 +360,12 @@ function scenarioEligibility(aggregate: AggregateModel, command: CommandModel, c
 
 /** Bounds read from the invariants of a domain primitive (`value in 1..999`, `length(value) <= 8`, `matches`). */
 export function hintsOf(invs: readonly InvariantModel[], irIndex: ReturnType<typeof exprModelIndex>): Record<string, number | string> {
+    return arbitraryHints(invs, (e) => irIndex.get(e)?.symbol?.kind === 'value');
+}
+
+function arbitraryHints(invs: readonly InvariantModel[], isValue: (e: ExprModel) => boolean): Record<string, number | string> {
     const h: Record<string, number | string> = {};
     const num = (e: ExprModel): number | undefined => (e.k === 'int' ? e.value : e.k === 'decimal' ? Number(e.value) : undefined);
-    const isValue = (e: ExprModel): boolean => irIndex.get(e)?.symbol?.kind === 'value';
     const isLength = (e: ExprModel): boolean => e.k === 'length' && isValue(e.operand);
     const set = (key: string, v: number | undefined, keep: (a: number, b: number) => number): void => {
         if (v === undefined) return;
@@ -410,6 +413,7 @@ export function hintsOf(invs: readonly InvariantModel[], irIndex: ReturnType<typ
             }
         } else if (e.k === 'binary' && e.op === 'eq') {
             if (isLength(e.left)) bound('length', '==', num(e.right));
+            else if (isLength(e.right)) bound('length', '==', num(e.left));
         } else if (e.k === 'matches' && isValue(e.operand) && !('pattern' in h)) {
             h.pattern = e.pattern;
         }
@@ -508,18 +512,26 @@ class TestsEmitter {
     }
 
     /** The arbitrary of a field in a record (optional fields are left out of `requiredKeys`, or drawn with the depth). */
-    private fieldArb(f: FieldModel): string {
+    private fieldArb(f: FieldModel, invs: readonly InvariantModel[]): string {
         const b = this.baseArb(f);
         if (f.cardinality === 'one') return b;
         if (this.optionalAt(f)) return `testing.optionalAt(depth, ${b})`;
         if (f.cardinality === 'optional') return b;
         const { lower, upper } = fieldBounds(f);
         if (lower === 0 && this.onCycle(f)) return `testing.manyAt(depth, ${b}${upper !== undefined ? `, ${upper}` : ''})`;
+        const { minLength, maxLength } = arbitraryHints(invs, (e) => {
+            const symbol = e.k === 'name' ? this.irIndex.get(e)?.symbol : undefined;
+            return symbol?.kind === 'field' && symbol.name === f.name;
+        });
+        const min = Number.isSafeInteger(minLength) ? Math.max(lower, Number(minLength)) : lower;
+        const max = Math.min(upper ?? min + 4, Number.isSafeInteger(maxLength) ? Number(maxLength) : Infinity);
+        // Keep the ordinary generator if the bounds conflict, so the invariant check can report the failure.
+        if (min <= max && (min !== lower || max !== (upper ?? lower + 4))) return `testing.many(${b}, ${min}, ${max})`;
         return `testing.many(${b}, ${lower}${upper !== undefined ? `, ${upper}` : ''})`;
     }
 
-    private record(head: string[], fields: readonly FieldModel[]): string {
-        const props = [...head, ...fields.map((f) => `${f.name}: ${this.fieldArb(f)}`)];
+    private record(head: string[], fields: readonly FieldModel[], invs: readonly InvariantModel[] = []): string {
+        const props = [...head, ...fields.map((f) => `${f.name}: ${this.fieldArb(f, invs)}`)];
         const isOptional = (f: FieldModel): boolean => f.cardinality === 'optional' && !this.optionalAt(f);
         const optional = fields.some(isOptional);
         const required = [...head.map((h) => h.slice(0, h.indexOf(':'))), ...fields.filter((f) => !isOptional(f)).map((f) => f.name)];
@@ -527,11 +539,7 @@ class TestsEmitter {
         return fields.some((f) => this.optionalAt(f)) ? `testing.compact(${record})` : record;
     }
 
-    /** `(v) => <check>(v).length === 0`, with the declared checks of the options (others assumed to hold). */
-    private holds(typeName: string, checkOwner: string, invs: readonly InvariantModel[]): string {
-        return `(v) => ${this.violated(typeName, checkOwner, invs)}(v).length === 0`;
-    }
-
+    /** The invariant checker with any declared checks supplied in the options. */
     private violated(typeName: string, checkOwner: string, invs: readonly InvariantModel[]): string {
         if (!hasDeclared(invs)) return `${this.ctx}.${checkName(typeName)}`;
         const names = invs.filter((i) => !i.expr).map((i) => `'${i.name}'`);
@@ -595,15 +603,15 @@ class TestsEmitter {
     /** The arbitraries an element defines (an aggregate's per state, too), passed to `add` with their names. */
     private define(el: ElementModel, add: (name: string, def: string) => void): void {
         const ctx = this.ctx;
-        const valid = (name: string, raw: string, holds: string | undefined): string =>
-            holds ? `testing.valid(given.${name} ?? ${raw}, ${holds}, '${ctx}.${name}')` : `given.${name} ?? ${raw}`;
+        const valid = (name: string, raw: string, check?: string): string =>
+            check ? `testing.valid(given.${name} ?? ${raw}, ${check}, '${ctx}.${name}')` : `given.${name} ?? ${raw}`;
         {
             switch (el.kind) {
                 case 'id':
                 case 'primitive': {
                     const raw = `testing.collide(testing.cast<${this.type(el.name)}>(testing.base('${el.base}', ${literal(hintsOf(el.invariants, this.irIndex))})), seed)`;
                     const invs = primitiveInvariants(el);
-                    add(el.name, valid(el.name, raw, invs.length || el.base === 'Int' ? this.holds(el.name, el.name, invs) : undefined));
+                    add(el.name, valid(el.name, raw, invs.length || el.base === 'Int' ? this.violated(el.name, el.name, invs) : undefined));
                     break;
                 }
                 case 'verified': {
@@ -626,8 +634,8 @@ class TestsEmitter {
                     break;
                 case 'valueObject':
                 case 'entity': {
-                    const raw = `testing.cast<${this.type(el.name)}>(${this.record([], el.fields)})`;
-                    add(el.name, valid(el.name, raw, el.invariants.length ? this.holds(el.name, el.name, el.invariants) : undefined));
+                    const raw = `testing.cast<${this.type(el.name)}>(${this.record([], el.fields, el.invariants)})`;
+                    add(el.name, valid(el.name, raw, el.invariants.length ? this.violated(el.name, el.name, el.invariants) : undefined));
                     break;
                 }
                 case 'union': {
@@ -635,11 +643,11 @@ class TestsEmitter {
                     // on a cycle, the variant that ends it comes first: the one drawn once the depth is reached
                     const ending = this.cycle?.ending.get(el.id);
                     const ordered = ending ? [...el.variants.filter((v) => v.name === ending), ...el.variants.filter((v) => v.name !== ending)] : el.variants;
-                    const variants = ordered.map((v) => this.record([`${tag}: fc.constant('${v.name}' as const)`], v.fields));
+                    const variants = ordered.map((v) => this.record([`${tag}: fc.constant('${v.name}' as const)`], v.fields, v.invariants));
                     const choice = this.cycle ? `testing.variants(depth, ${variants.join(', ')})` : `fc.oneof(${variants.join(', ')})`;
                     const raw = variants.length ? `testing.cast<${this.type(el.name)}>(${choice})` : 'fc.constant(undefined as never)';
                     const invs = unionInvariants(el);
-                    add(el.name, valid(el.name, raw, invs.length ? this.holds(el.name, el.name, invs) : undefined));
+                    add(el.name, valid(el.name, raw, invs.length ? this.violated(el.name, el.name, invs) : undefined));
                     break;
                 }
                 case 'aggregate': {
@@ -649,14 +657,17 @@ class TestsEmitter {
                     if (el.kinds.length) {
                         // kinds (ADR 0037): a value per kind (and state), its tags constant; checked by the aggregate's check
                         const check = invs.length ? this.violated(el.name, el.name, invs) : '() => []';
-                        const holds = invs.length ? this.holds(el.name, el.name, invs) : undefined;
                         const kindTag = (k: string): string => `${KIND_TAG}: fc.constant('${k}' as const)`;
                         if (!states.length) {
                             for (const k of el.kinds) {
                                 const type = kindTypeName(el, k.name);
                                 add(
                                     type,
-                                    valid(type, `testing.cast<${this.type(type)}>(${this.record([kindTag(k.name)], [...el.fields, ...k.fields])})`, holds),
+                                    valid(
+                                        type,
+                                        `testing.cast<${this.type(type)}>(${this.record([kindTag(k.name)], [...el.fields, ...k.fields], [...el.invariants, ...k.invariants])})`,
+                                        invs.length ? check : undefined,
+                                    ),
                                 );
                             }
                             add(
@@ -668,8 +679,8 @@ class TestsEmitter {
                         for (const k of el.kinds)
                             for (const s of states.filter((x) => validStatesFor(el, k.name).includes(x.name))) {
                                 const type = pairTypeName(el, k.name, s.name);
-                                const raw = `testing.cast<${this.type(type)}>(${this.record([`state: fc.constant('${s.name}' as const)`, kindTag(k.name)], [...el.fields, ...k.fields, ...s.fields])})`;
-                                add(type, valid(type, raw, holds));
+                                const raw = `testing.cast<${this.type(type)}>(${this.record([`state: fc.constant('${s.name}' as const)`, kindTag(k.name)], [...el.fields, ...k.fields, ...s.fields], [...el.invariants, ...k.invariants, ...s.invariants])})`;
+                                add(type, valid(type, raw, invs.length ? check : undefined));
                             }
                         for (const s of states) {
                             const type = stateTypeName(el, s);
@@ -684,20 +695,20 @@ class TestsEmitter {
                     }
                     if (!states.length) {
                         const check = invs.length ? this.violated(el.name, el.name, invs) : '() => []';
-                        const raw = `testing.cast<${this.type(el.name)}>(${this.record([], el.fields)})`;
+                        const raw = `testing.cast<${this.type(el.name)}>(${this.record([], el.fields, el.invariants)})`;
                         add(
                             el.name,
-                            `testing.withExamples(${valid(el.name, raw, invs.length ? this.holds(el.name, el.name, invs) : undefined)}, ${examples('aggregates')}, ${check}, '${ctx}.${el.name}')`,
+                            `testing.withExamples(${valid(el.name, raw, invs.length ? check : undefined)}, ${examples('aggregates')}, ${check}, '${ctx}.${el.name}')`,
                         );
                         break;
                     }
                     for (const s of states) {
                         const type = stateTypeName(el, s);
                         const check = invs.length ? this.violated(type, el.name, invs) : '() => []';
-                        const raw = `testing.cast<${this.type(type)}>(${this.record([`state: fc.constant('${s.name}' as const)`], [...el.fields, ...s.fields])})`;
+                        const raw = `testing.cast<${this.type(type)}>(${this.record([`state: fc.constant('${s.name}' as const)`], [...el.fields, ...s.fields], [...el.invariants, ...s.invariants])})`;
                         add(
                             type,
-                            `testing.withExamples(${valid(type, raw, invs.length ? this.holds(type, el.name, invs) : undefined)}, ${examples(`states?.${s.name}`)}, ${check}, '${ctx}.${type}')`,
+                            `testing.withExamples(${valid(type, raw, invs.length ? check : undefined)}, ${examples(`states?.${s.name}`)}, ${check}, '${ctx}.${type}')`,
                         );
                     }
                     add(el.name, `given.${el.name} ?? fc.oneof(${states.map((s) => `a.${stateTypeName(el, s)}`).join(', ')})`);

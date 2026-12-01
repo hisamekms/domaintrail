@@ -2818,28 +2818,6 @@ are values of their types; what a command does with invalid input is outside its
 drawn often from a small pool, so that duplicates, `contains` and `!=` are decided both ways. Runs are deterministic
 (fixed seed, configurable), and a failure shows the shrunk counterexample and the seed.
 
-<!-- topic: validate-transition -->
-### Validate one transition
-
-Each aggregate with commands exports `validate<Aggregate>Transition(t, checks?)`. Its input is a discriminated union: the
-command name, the aggregate before the command when it is not a create, the command params, and the observed command
-result (`ok` with its success value or `err` with its error). The validator is a relational oracle for model-based
-tests: it checks one transition against generated model checks and never receives or runs the implementation's decision.
-
-Availability is checked for every result. For an error result, it then checks requirements and the declared error type.
-For a success result it checks applicable choices, generated postconditions (`changes`, unchanged fields and `ensures`),
-the resulting aggregate's invariants, and the exact event contract including event counts. It collects violations across
-these checks; a postcondition check reports its first violated postcondition. When external checks exist, `checks` is
-required and contains only the applicable groups: `requires: { command: CommandDeclaredRequires }`,
-`choices: { command: CommandChoiceChecks }`, and/or `invariants: AggregateDeclaredChecks`. A command entry is required
-when that command has external checks of that kind.
-
-The result is `{ ok: true }` when every applicable check holds, otherwise `{ ok: false, violations }`. Each violation
-has an `id`, `kind`, source text and `.dt` `site` (`file` and 1-based `line`); where inexpensive it also includes the
-expected contract and observed `actual` value. Kinds are `availability`, `requires`, `error`, `choice`, `changes`,
-`unchanged`, `ensures`, `invariant` and `events`. The function validates the supplied result only; it does not call the
-command or decide what result should be produced.
-
 The generic helpers of the tests are **`domaintrail/testing`**, a subpath of the domaintrail package, which your
 project already has as a dev dependency to run `dt`. Install fast-check as a dev dependency too (an optional peer
 dependency of domaintrail); generated product code uses neither. Each test module states the version of domaintrail
@@ -2909,8 +2887,7 @@ Options, all optional:
 
 - `seed`, `runs`: fast-check's seed (default 42) and the number of generated inputs per case (default 100).
 - `arbitraries: { Sales: { Sku: fc.stringMatching(/^ABC-\d{4}$/) } }`: replaces the arbitrary of a type, by context
-  and type name (aggregates per state, e.g. `DraftOrder`). Its values are still filtered by the invariants. When
-  filtering rejects 1000 values in a row, the case fails with a message naming the type to override.
+  and type name (aggregates per state, e.g. `DraftOrder`). See [When a generator runs out of valid inputs](#when-a-generator-runs-out-of-valid-inputs).
 - `declared: { Sales: { Sku: { reserved: … }, Order: { … }, AcceptReviewCommand: { signedOff: … } } }`: the checks of the
   constraints without an expression, by context and type or command type; the same functions your code passes to the
   `…With` checks. A constraint whose check is not passed is listed as a **todo** case ("not expressed in the DSL and
@@ -2952,6 +2929,60 @@ register(M.contract(impl, { arbitraries: { M: { Tree: tree } } }));
 **Outside the contract tests** are the factories of verified types (`MakeAvailableEmail`, with your repositories and
 services) and the constraints without an expression where you pass no check. The model-based and rule scenario suites
 can exercise application code through adapters.
+
+#### When a generator runs out of valid inputs
+
+Generated arbitraries use direct bounds such as `lines.length > 0`.
+An invariant that relates fields, such as a total that must equal the sum of its lines, can reject almost every draw.
+After 1,000 consecutive rejections the error names the invariants that rejected inputs and gives the exact
+`arbitraries` key. Rejections are counted for each invariant, so the counts can add up to more than the number of draws.
+Check that the model admits valid values, then build related fields from the same draw. In this example, `impl` is the
+implementation you pass to the generated contract tests, and each `PlacedOrder` line carries an amount.
+
+```ts
+import fc from 'fast-check';
+import { Sales, register } from './generated/domain/tests/index.js';
+
+const { OrderId, OrderLine } = Sales.arbitraries();
+const lines = fc.tuple(OrderLine, fc.array(OrderLine)).map(([first, rest]) => [first, ...rest] as const);
+const placedOrder = fc
+    .record({
+        state: fc.constant('Placed' as const),
+        id: OrderId,
+        lines,
+    })
+    .map((order) => ({ ...order, total: order.lines.reduce((sum, line) => sum + line.amount, 0) }));
+const options = { arbitraries: { Sales: { PlacedOrder: placedOrder } } };
+register(Sales.contract(impl, options));
+
+// Use the same options if you sample the state directly.
+fc.sample(Sales.arbitraries(options).PlacedOrder, 5);
+```
+
+Include the state's other required fields and use the domain constructor if the total is a domain primitive.
+The state arbitrary still checks its invariants, including on overrides. Command results are checked separately.
+
+<!-- topic: validate-transition -->
+### Validate one transition
+
+Each aggregate with commands exports `validate<Aggregate>Transition(t, checks?)`. Its input is a discriminated union: the
+command name, the aggregate before the command when it is not a create, the command params, and the observed command
+result (`ok` with its success value or `err` with its error). The validator is a relational oracle for model-based
+tests: it checks one transition against generated model checks and never receives or runs the implementation's decision.
+
+Availability is checked for every result. For an error result, it then checks requirements and the declared error type.
+For a success result it checks applicable choices, generated postconditions (`changes`, unchanged fields and `ensures`),
+the resulting aggregate's invariants, and the exact event contract including event counts. It collects violations across
+these checks; a postcondition check reports its first violated postcondition. When external checks exist, `checks` is
+required and contains only the applicable groups: `requires: { command: CommandDeclaredRequires }`,
+`choices: { command: CommandChoiceChecks }`, and/or `invariants: AggregateDeclaredChecks`. A command entry is required
+when that command has external checks of that kind.
+
+The result is `{ ok: true }` when every applicable check holds, otherwise `{ ok: false, violations }`. Each violation
+has an `id`, `kind`, source text and `.dt` `site` (`file` and 1-based `line`); where inexpensive it also includes the
+expected contract and observed `actual` value. Kinds are `availability`, `requires`, `error`, `choice`, `changes`,
+`unchanged`, `ensures`, `invariant` and `events`. The function validates the supplied result only; it does not call the
+command or decide what result should be produced.
 
 <!-- topic: rule-scenarios -->
 ### Rule scenario tests

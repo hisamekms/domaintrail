@@ -11,6 +11,12 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ## [Unreleased]
 
+### Fixed
+
+- Generated contract test arbitraries use direct list-length bounds from invariants. When input generation exhausts
+  its retries, the failure names the rejecting invariants and shows the exact `arbitraries` override to supply.
+  Reversed equality such as `3 == value.length` also tightens length hints for domain primitives.
+
 ### Added
 
 - M049 reports when `never` rules make a policy reaction undeliverable, including after intervening commits.

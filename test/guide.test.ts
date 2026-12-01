@@ -5,14 +5,19 @@ import * as path from 'node:path';
 import { DEFAULT_AGENT_TOOLS } from '@domaintrail/agent';
 import { formatDomain, LEGACY_SPELLINGS } from '@domaintrail/modeling';
 import { formatStorming } from '@domaintrail/storming';
+import fc from 'fast-check';
+import { valid } from 'domaintrail/testing';
 import { analyze, sourceSelection } from '@domaintrail/analysis';
-import { resolveConfig } from '@domaintrail/dt';
+import { cliDeps, resolveConfig, runCli } from '@domaintrail/dt';
 import { loadWorkspace } from '@domaintrail/workspace';
-import { EXAMPLES, check, generateFromAnalysis } from './helpers.js';
+import { EXAMPLES, check, checkSales, generateFromAnalysis, linkNodeModules } from './helpers.js';
 
 const ROOT = path.join(import.meta.dir, '..');
 const guide = await readFile(path.join(ROOT, 'docs', 'guide.md'), 'utf8');
 const readme = await readFile(path.join(ROOT, 'README.md'), 'utf8');
+const generatorHelp = '#### When a generator runs out of valid inputs';
+const tsc = path.join(ROOT, 'node_modules', '.bin', 'tsc');
+const tscFlags = ['--noEmit', '--strict', '--target', 'ES2023', '--module', 'preserve', '--moduleResolution', 'bundler', '--lib', 'ES2023,DOM'];
 
 /** Contents of the code blocks in a language of a Markdown text (the guide by default). */
 const blocks = (lang: string, markdown = guide): string[] => [...markdown.matchAll(new RegExp('^```' + lang + '\\n([\\s\\S]*?)^```', 'gm'))].map((m) => m[1]);
@@ -40,6 +45,69 @@ function workspace(): Record<string, string> {
 }
 
 describe('dt guide', () => {
+    test('contract input generation messages link to the guide topic with the override instructions', async () => {
+        async function runGuide(...args: string[]): Promise<string> {
+            const lines: string[] = [];
+            const write = (line: string) => lines.push(line);
+            expect(await runCli(['guide', ...args], { out: write, err: write }, cliDeps())).toBe(0);
+            return lines.join('\n');
+        }
+
+        let message = '';
+        try {
+            fc.sample(
+                valid(fc.constant(0), () => ['positive'], 'Sales.Qty'),
+                1,
+            );
+        } catch (error) {
+            message = String(error);
+        }
+        const overview = await runGuide();
+        const changeLoopHint = overview.match(/For contract input generation failures, see .+/)?.[0] ?? '';
+        for (const hint of [message, changeLoopHint]) {
+            const topic = /`npx dt guide ([a-z0-9-]+)`/.exec(hint)?.[1];
+            expect(topic).toBeString();
+            expect(await runGuide(topic!)).toContain(generatorHelp);
+        }
+    });
+
+    test('the arbitrary override example type-checks against a generated contract fixture', async () => {
+        const analysis = await checkSales(`
+            id OrderId: UUID
+            value OrderLine { amount: Int }
+            aggregate Order {
+                id: OrderId
+                lines: OrderLine[1..*]
+                state Placed {
+                    total: Int
+                    invariant totalOfLines { total == lines.sum(line => line.amount) }
+                }
+                initial Placed
+                create command place(id: OrderId, lines: OrderLine[1..*], total: Int) {
+                    outcome placed: -> Placed changes id, lines, total
+                }
+            }
+        `);
+        expect(analysis.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        const [example] = blocks('ts', guide.split(generatorHelp)[1]);
+        expect(example).toBeDefined();
+        const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-guide-override-'));
+        try {
+            await linkNodeModules(dir);
+            for (const file of generateFromAnalysis(analysis, {}, { dir: 'tests', runner: 'bun' })) {
+                const dest = path.join(dir, 'generated', 'domain', file.path);
+                await mkdir(path.dirname(dest), { recursive: true });
+                await writeFile(dest, file.content);
+            }
+            await writeFile(path.join(dir, 'override.ts'), `${example}\ndeclare const impl: Parameters<typeof Sales.contract>[0];\n`);
+            const r = Bun.spawnSync([process.execPath, tsc, ...tscFlags, '--types', 'bun', 'override.ts'], { cwd: dir });
+            expect(r.stdout.toString() + r.stderr.toString()).toBe('');
+            expect(r.exitCode).toBe(0);
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+
     test('the app-layer topic is listed and its shop examples stay in sync with the implementation', async () => {
         expect(guide).toContain('<!-- topic: app-layer -->');
         expect(guide).toContain('Arithmetic in expressions is supported');
@@ -140,9 +208,7 @@ describe('dt guide', () => {
             for (const f of generateFromAnalysis(a)) await writeFile(path.join(dir, 'generated', 'domain', f.path), f.content);
             await mkdir(path.join(dir, 'src'));
             for (const [name, text] of files) await writeFile(path.join(dir, name), text);
-            const tsc = path.join(ROOT, 'node_modules', '.bin', 'tsc');
-            const flags = ['--noEmit', '--strict', '--target', 'ES2023', '--module', 'preserve', '--moduleResolution', 'bundler', '--lib', 'ES2023,DOM'];
-            const r = Bun.spawnSync([process.execPath, tsc, ...flags, ...files.map(([n]) => n)], { cwd: dir });
+            const r = Bun.spawnSync([process.execPath, tsc, ...tscFlags, ...files.map(([n]) => n)], { cwd: dir });
             expect(r.stdout.toString() + r.stderr.toString()).toBe('');
             expect(r.exitCode).toBe(0);
         } finally {
