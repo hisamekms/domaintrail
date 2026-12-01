@@ -331,3 +331,8 @@ here; at release, the entries become the version's CHANGELOG.md and CHANGELOG.ja
   Rule readings show both clauses and M045 checks the allowed forms and guards. Mark a policy-only command with
   `reaction command` or `reaction create command`. M048 checks that a policy targets it. The resolved model
   exposes each rule's clauses and each command's reaction marker.
+
+- M046 reports provable conflicts between `allow` and `never` and guards that cannot hold in a command's source
+  state or kind. M047 warns when overlap is uncertain or when no reachable policy outcome can satisfy the paired
+  `settled` clause. S035 reports a storming actor or external system starting a linked reaction command. S036
+  suggests the marker when the storming references with a known issuer show a policy-targeted command issued only by policies.

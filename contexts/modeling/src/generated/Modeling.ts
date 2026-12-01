@@ -126,11 +126,11 @@ export function equalAggregateDependency(a: AggregateDependency, b: AggregateDep
  * M021 (the fields a command `changes`), M022 (event and error fields named after their source), M023 (policies),
  * M024 (verified types), M025 (a context's description written once), M026 (a union without fields is an enum),
  * M027 (an ID kept as a primitive), M028–M029 (lifecycles and their decision rules), M030 (the kinds of an aggregate)
- * and M031 (their idioms), M032 (functions), M038–M040 (correlation), M041–M045, M048 (cross-aggregate rules), L001–L003 (Japanese names).
+ * and M031 (their idioms), M032 (functions), M038–M040 (correlation), M041–M048 (cross-aggregate rules), L001–L003 (Japanese names).
  * M011 (the generated TypeScript names) is reported by the generator's check, which the project analysis runs.
  * @see contexts/modeling/model/analysis.dt:60
  */
-export type ModelingRuleId = 'SYNTAX' | 'M001' | 'M002' | 'M003' | 'M004' | 'M005' | 'M006' | 'M007' | 'M008' | 'M009' | 'M010' | 'M011' | 'M012' | 'M013' | 'M014' | 'M015' | 'M016' | 'M017' | 'M018' | 'M019' | 'M020' | 'M021' | 'M022' | 'M023' | 'M024' | 'M025' | 'M026' | 'M027' | 'M028' | 'M029' | 'M030' | 'M031' | 'M032' | 'M038' | 'M039' | 'M040' | 'M041' | 'M042' | 'M043' | 'M044' | 'M045' | 'M048' | 'L001' | 'L002' | 'L003';
+export type ModelingRuleId = 'SYNTAX' | 'M001' | 'M002' | 'M003' | 'M004' | 'M005' | 'M006' | 'M007' | 'M008' | 'M009' | 'M010' | 'M011' | 'M012' | 'M013' | 'M014' | 'M015' | 'M016' | 'M017' | 'M018' | 'M019' | 'M020' | 'M021' | 'M022' | 'M023' | 'M024' | 'M025' | 'M026' | 'M027' | 'M028' | 'M029' | 'M030' | 'M031' | 'M032' | 'M038' | 'M039' | 'M040' | 'M041' | 'M042' | 'M043' | 'M044' | 'M045' | 'M046' | 'M047' | 'M048' | 'L001' | 'L002' | 'L003';
 
 /**
  * The stable ID of an element, a state or a command, derived from qualified names so that it survives re-parsing:

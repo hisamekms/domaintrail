@@ -11,6 +11,7 @@ import {
     type SourceModel,
 } from '../source-model.js';
 import { cardinality } from '../types.js';
+import { checkAllowConflicts, type CheckedClause } from './allow-conflicts.js';
 import { commandEffects } from './correlation.js';
 import { checkRuleExpression, childExprs, RESERVED_RULE_NAMES, type ExpressionFact } from './expressions.js';
 import { GRID_LIMIT, gridTruth, positionsOf, type Position, type Truth } from './rule-grid.js';
@@ -352,7 +353,10 @@ function reportEscapes(escapes: readonly Escape[], sink: RuleSink): void {
 
 export function checkCrossAggregateRules(model: SourceModel, bindings: Bindings, sink: RuleSink, record: (fact: ExpressionFact) => void): void {
     const rules = model.elements.filter((element) => element.kind === 'rule');
-    const policyTargets = new Set(model.elements.flatMap((element) => (element.kind === 'policy' ? [element.command.target] : [])));
+    const policyTargets = new Set<CommandDecl>();
+    for (const element of model.elements) {
+        if (element.kind === 'policy' && element.command.target) policyTargets.add(element.command.target);
+    }
     for (const element of model.elements) {
         if (element.kind !== 'aggregate') continue;
         for (const command of commandsOf(element)) {
@@ -368,6 +372,7 @@ export function checkCrossAggregateRules(model: SourceModel, bindings: Bindings,
         bySource.set(edge.source, edges);
     }
     const escapes: Escape[] = [];
+    const checkedClauses: CheckedClause[] = [];
     for (const rule of rules) {
         const start = sink.items.length;
         const participants = checkParticipants(rule, model, sink);
@@ -396,7 +401,9 @@ export function checkCrossAggregateRules(model: SourceModel, bindings: Bindings,
             if (clause.form === 'allow' && !readsOtherParticipant(clause, reads))
                 sink.error('M045', 'An allow guard must read a participant other than the mover.', clause.guard.at);
             checkGrid(rule, clause, participants, step, reads, sink);
-            if (sink.items.length !== start || clause.form !== 'settled') continue;
+            if (sink.items.length !== start) continue;
+            checkedClauses.push({ rule, clause, reads, step });
+            if (clause.form !== 'settled') continue;
             const hasIncomingPolicy = model.elements.some((policy) => {
                 if (policy.kind !== 'policy' || !participants.some((p) => p.aggregate.target === policy.aggregate.target)) return false;
                 const binding = bindings.get(policy.id)?.binding;
@@ -406,4 +413,5 @@ export function checkCrossAggregateRules(model: SourceModel, bindings: Bindings,
         }
     }
     reportEscapes(escapes, sink);
+    checkAllowConflicts(checkedClauses, policyTargets, model, sink);
 }

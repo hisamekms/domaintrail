@@ -18,7 +18,8 @@ exports[`dt generate ts of examples/shop what it prints and the files it writes 
     "generated/domain/tests/index.ts",
   ],
   "lines": [
-    "out: 8 file(s) checked: 0 error(s), 0 warning(s).",
+    "out: stormings/order-to-cash.dtes:68:5 - info S036: Every storming shows '請求書を発行する' issued by a policy. If nobody starts it directly, declare it \`reaction command\`.",
+    "out: 8 file(s) checked: 0 error(s), 0 warning(s), 1 info(s).",
     "out: TypeScript written to <root>/generated/domain, <root>/generated/domain/tests",
   ],
 }

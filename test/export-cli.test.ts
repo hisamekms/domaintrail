@@ -105,6 +105,11 @@ describe('dt export sources', () => {
         expect((await run('-r', root, 'export', 'sources', '-o', file)).code).toBe(0);
         expect(spawnSync('unzip', ['-q', file, '-d', path.join(out, 'x')]).status).toBe(0);
         const top = path.join(out, 'x', path.basename(root));
-        expect(await run('-r', top, 'check')).toMatchObject({ code: 0, out: ['8 file(s) checked: 0 error(s), 0 warning(s).'] });
+        const checked = await run('-r', top, 'check', '--format', 'json');
+        expect(checked.code).toBe(0);
+        expect(JSON.parse(checked.out.join('\n'))).toMatchObject({
+            diagnostics: [{ code: 'S036', severity: 'info', file: 'stormings/order-to-cash.dtes' }],
+            summary: { files: 8, errors: 0, warnings: 0, infos: 1 },
+        });
     });
 });

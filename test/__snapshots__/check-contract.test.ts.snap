@@ -467,7 +467,8 @@ exports[`dt check examples/shop: text 1`] = `
 {
   "code": 0,
   "lines": [
-    "out: 8 file(s) checked: 0 error(s), 0 warning(s).",
+    "out: stormings/order-to-cash.dtes:68:5 - info S036: Every storming shows '請求書を発行する' issued by a policy. If nobody starts it directly, declare it \`reaction command\`.",
+    "out: 8 file(s) checked: 0 error(s), 0 warning(s), 1 info(s).",
   ],
 }
 `;
@@ -478,11 +479,23 @@ exports[`dt check examples/shop: json 1`] = `
   "lines": [
     
 "out: {
-  "diagnostics": [],
+  "diagnostics": [
+    {
+      "file": "stormings/order-to-cash.dtes",
+      "line": 68,
+      "column": 5,
+      "endLine": 68,
+      "endColumn": 30,
+      "severity": "info",
+      "code": "S036",
+      "message": "Every storming shows '請求書を発行する' issued by a policy. If nobody starts it directly, declare it \`reaction command\`."
+    }
+  ],
   "summary": {
     "files": 8,
     "errors": 0,
-    "warnings": 0
+    "warnings": 0,
+    "infos": 1
   }
 }"
 ,

@@ -74,7 +74,7 @@ describe('dt guide', () => {
         expect(missing).toEqual([]);
     });
 
-    test('its storming examples are files of the workspace that check without any diagnostic, and are formatted', async () => {
+    test('its storming examples are formatted workspace files and show the policy-only issuance hint', async () => {
         const stormings = blocks('dtes').filter((b) => /^\/\/ \S+\.dtes\n/.test(b));
         expect(stormings.length).toBeGreaterThan(0);
         const files = { ...workspace() };
@@ -83,7 +83,8 @@ describe('dt guide', () => {
             files[/^\/\/ (\S+\.dtes)\n/.exec(block)![1]!] = block;
         }
         const a = await check(files);
-        expect(a.diagnostics).toEqual([]);
+        expect(a.diagnostics.map(({ severity, code }) => [severity, code])).toEqual([['info', 'S036']]);
+        expect(a.diagnostics[0]?.message).toContain('請求書を発行する');
         expect(a.stormings.stormings.length).toBe(stormings.length);
     });
 

@@ -3719,7 +3719,7 @@ it (its main flows and its exceptions); its row in the navigator brings the fram
 <!-- topic: storming-rules -->
 ### Diagnostics of a storming
 
-S001–S009 and S014–S033 need only the storming, S010–S013 check its `ref`s against the model, and S034 needs
+S001–S009 and S014–S033 need only the storming. S010–S013 and S035–S036 check its `ref`s against the model. S034 needs
 `dt check --storming-level=design-level`. Each example below is a whole
 file with that one problem. Syntax errors are `SYNTAX`: an unknown keyword or clause, a `ref` or clause in a timeline or
 group, a declaration outside a storming or inside a body, a nested group, an empty group, a keyword used as an ID
@@ -4329,6 +4329,50 @@ storming Checkout {
 }
 ```
 
+**S035** (error) reports a command linked to a `reaction command` when a storming shows an actor or external
+system starting it with `by`. The diagnostic gives the storming site and the domain declaration. If a policy
+also issues that sticky, S025 reports the `by` clause.
+
+```dtes
+// S035
+storming CancelledOrders {
+  actor Clerk
+  aggregate Invoice
+  event Voided
+  command VoidInvoice {
+    ref RuleExample.Invoice.void
+    by Clerk
+    handledBy Invoice
+    emits Voided
+  }
+}
+```
+
+**S036** (info) suggests `reaction command` when a domain policy targets a command and its storming references
+with a known issuer are all policy-issued. A sticky with no issuer provides no evidence. A policy with `by`
+still issues the command itself.
+
+```dtes
+// S036
+storming Billing {
+  external Sales
+  event Confirmed {
+    from Sales
+  }
+  aggregate Invoice
+  event Issued
+  command IssueInvoice {
+    ref Billing.Invoice.issue
+    handledBy Invoice
+    emits Issued
+  }
+  policy BillConfirmedOrder {
+    on Confirmed
+    issues IssueInvoice
+  }
+}
+```
+
 <!-- topic: storming-practice -->
 ### Event Storming with DomainTrail
 
@@ -4516,6 +4560,8 @@ storming](#diagnostics-of-a-storming).
 | M043 | give the rule a nonconstant condition that reads every participant, except a root used only for joining. The check leaves data terms unknown and evaluates up to 4096 bindings or step pairs |
 | M044 | warning for `settled` when a binding is always settled or a path can leave the family and return |
 | M045 | invalid rule clause combination, target, or `allow` guard |
+| M046 | (error) an `allow` guard cannot hold in a source state or kind, or a matching `never` forbids every success in an allowed binding |
+| M047 | (warning) a possible `allow` and `never` overlap, a grid too large to check, or a paired `settled` condition with no reachable satisfying state after an allowed success |
 | M048 | reaction command without a targeting policy |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
@@ -4555,6 +4601,8 @@ storming](#diagnostics-of-a-storming).
 | S032 | `.dtes`: a command with `on` has `by` an actor (a rule reacting to an event is a policy's `on`) |
 | S033 | `.dtes`: a command `by` an external system has no `on` (an external system reacting to our event is a policy) |
 | S034 | (info, only with `dt check --storming-level=design-level`) an adjacent timeline step worth examining; temporal order alone does not imply cause |
+| S035 | (error) a storming shows an actor or external system directly starting a linked reaction command |
+| S036 | (info) storming references with a known issuer show this policy target issued only by policies |
 | J001 | `domaintrail.journey.json` reads against its schema (`schema/journey.schema.json`): JSON, the keys and enums it allows, the goals and marks of each pattern, unique journey IDs |
 | J002 | (warning) a journey names a storming that does not exist (an ES journey's key, a `FromStorming` journey's `from.stormings`) |
 | J003 | (warning) a journey names a context that does not exist (a `OneContext` journey's `from.context`) |

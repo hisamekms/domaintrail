@@ -1,5 +1,5 @@
 import { lifecyclesOf } from '../lifecycle.js';
-import { commandsOf, kindsOf, statesOf, type AggregateDecl, type Expr } from '../source-model.js';
+import { commandsOf, kindsOf, statesOf, type AggregateDecl, type CommandDecl, type Expr } from '../source-model.js';
 import { commandEffects } from './correlation.js';
 
 export type Truth = boolean | undefined;
@@ -66,6 +66,30 @@ export function gridTruth(expr: Expr, positions: ReadonlyMap<string, Position>, 
 }
 
 export const GRID_LIMIT = 4096;
+
+/** Successes in valid kind/state pairs, keyed by the starting grid position. */
+export function gridSuccesses(aggregate: AggregateDecl, command: CommandDecl, positions: readonly Position[]) {
+    const effects = commandEffects(aggregate, command);
+    const records = positions.filter((position) => position.before !== undefined);
+    const byRecord = new Map(records.map((position) => [JSON.stringify(position.before), position]));
+    return new Map(
+        positions.map((position) => {
+            const { before } = position;
+            const successes = effects.flatMap((effect) => {
+                if (command.factory !== (before === undefined) || !effect.from.some((source) => source === before?.state)) return [];
+                if (!before) {
+                    return records
+                        .filter((record) => record.before?.state === effect.to && (!effect.kind || record.before?.kind === effect.kind))
+                        .map((after) => ({ after, changes: effect.changes }));
+                }
+                if (effect.kind && effect.kind !== before.kind) return [];
+                const after = byRecord.get(JSON.stringify({ kind: before.kind, state: effect.to ?? before.state }));
+                return after ? [{ after, changes: effect.changes }] : [];
+            });
+            return [position, successes];
+        }),
+    );
+}
 
 /** A dimension of the grid, including valid kind/state pairs and, for a step, the command's declared effects. */
 export function positionsOf(aggregate: AggregateDecl, optional: boolean, step?: Extract<Expr, { k: 'ruleState' | 'ruleChange' }>): Position[] {
