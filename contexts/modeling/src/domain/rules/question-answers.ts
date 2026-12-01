@@ -1,5 +1,6 @@
+import { ruleClauseId } from '../ids.js';
 import { elementOf, type DomainModel } from '../model.js';
-import { lookup, statesOf, type Expr, type RuleDecl, type SourceModel } from '../source-model.js';
+import { lookup, statesOf, type Expr, type RuleClause, type RuleDecl, type SourceModel } from '../source-model.js';
 import type { QuestionFinding, QuestionPath } from './question-paths.js';
 import { GRID_LIMIT, gridTruth, type Position, type Truth } from './rule-grid.js';
 import {
@@ -18,6 +19,7 @@ type Instance = QuestionScenario['target'];
 type Step = Extract<Expr, { k: 'ruleChange' | 'ruleState' }>;
 interface RuleReference {
     id: string;
+    clause: string;
     label: string;
     reading: string;
 }
@@ -28,6 +30,7 @@ export interface RelatedQuestionRule extends RuleReference {
 }
 interface Rule {
     declaration: RuleDecl;
+    clause: Exclude<RuleClause, { form: 'allow' }>;
     reference: RuleReference;
     step?: Step;
 }
@@ -215,7 +218,7 @@ function truth(rule: Rule, source: SourceModel, row: Row, after?: { alias: strin
         if (result === undefined) unknown ??= expr.text;
         return result;
     };
-    return { value: evaluate(rule.declaration.body), unknown: unknown ?? rule.declaration.body.text };
+    return { value: evaluate(rule.clause.body), unknown: unknown ?? rule.clause.body.text };
 }
 
 function answer(decision: QuestionAnswer['decision'], reading: string, rule?: RuleReference, reach?: string[]): QuestionAnswer {
@@ -235,7 +238,7 @@ function relatedRule(rule: Rule, kind: RelatedQuestionRule['kind'], detail: stri
 
 function admission(rule: Rule, binding: Binding, scenario: QuestionScenario, source: SourceModel): QuestionResult {
     const { secondNode, firstNode, second, attempts, lasting, statesAt } = scenario;
-    if (!secondNode || !second || rule.declaration.form !== 'never') return {};
+    if (!secondNode || !second || rule.clause.form !== 'never') return {};
     const aliases = [...binding].filter(([, { node }]) => node === secondNode).map(([name]) => name);
     const step = rule.step;
     if (!aliases.length || (step && !aliases.includes(step.participant))) return {};
@@ -339,7 +342,7 @@ function outcome(rule: Rule, binding: Binding, scenario: QuestionScenario, sourc
         for (const state of targets) {
             const result = truth(rule, source, new Map([...row, ...targetAliases.map((alias) => [alias, state] as const)]));
             if (result.value === undefined) return { unknown: result.unknown };
-            if (result.value === (rule.declaration.form === 'settled') && state.state) allowed.add(state.state);
+            if (result.value === (rule.clause.form === 'settled') && state.state) allowed.add(state.state);
         }
         return { allowed: reach.filter((state) => allowed.has(state)), row };
     });
@@ -356,10 +359,10 @@ function outcome(rule: Rule, binding: Binding, scenario: QuestionScenario, sourc
         if (known.length < projected.length) return siblingsExcluded;
         return requiredSiblings.length ? related('partial', missingParticipant) : related('restatement', 'restates behaviour');
     }
-    const property = rule.declaration.form === 'settled' ? 'must be' : 'must always be';
+    const property = rule.clause.form === 'settled' ? 'must be' : 'must always be';
     const subject = scenario.typedAggregate(target.aggregate)?.label ?? target.aggregate;
     const describe = (states: string[]) =>
-        `${rule.declaration.form === 'settled' ? 'the settled ' : ''}${subject} ${property} ${states.map((state) => stateLabel(scenario, target, state)).join(' or ')}`;
+        `${rule.clause.form === 'settled' ? 'the settled ' : ''}${subject} ${property} ${states.map((state) => stateLabel(scenario, target, state)).join(' or ')}`;
     const unique = new Set(known.map(({ allowed }) => JSON.stringify(allowed)));
     const narrowed = known.every(({ allowed }) => allowed.length < reach.length);
     if (unique.size === 1)
@@ -425,6 +428,7 @@ function resultOf(results: QuestionResult[], fallback?: QuestionAnswer, openReas
 
 export interface RuleMatch {
     rule: string;
+    clause: string;
     question: 'admission' | 'outcome';
     binding: Binding;
     result: QuestionResult;
@@ -436,8 +440,17 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
         if (declaration.kind !== 'rule' || invalidRules.has(declaration.id)) return [];
         const element = elementOf(model, declaration.id);
         if (element?.kind !== 'rule') return [];
-        const step = terms(declaration.body).find((expr): expr is Step => expr.k === 'ruleChange' || (expr.k === 'ruleState' && expr.operator === 'becomes'));
-        return [{ declaration, reference: { id: element.id, label: element.label ?? element.name, reading: element.rule.reading }, step }];
+        return declaration.clauses.flatMap((clause, index) => {
+            if (clause.form === 'allow') return [];
+            const step = terms(clause.body).find((expr): expr is Step => expr.k === 'ruleChange' || (expr.k === 'ruleState' && expr.operator === 'becomes'));
+            const reference = {
+                id: element.id,
+                clause: ruleClauseId(element.id, clause.form),
+                label: element.label ?? element.name,
+                reading: element.rule.clauses[index]!.reading,
+            };
+            return [{ declaration, clause, reference, step }];
+        });
     });
     const matched = new Set<string>();
     const scenarios = source && questionScenarios(model, source);
@@ -472,15 +485,15 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
         }
         if (observe) {
             applicable.forEach(({ rule, binding }, index) => {
-                if (rule.declaration.form === 'never' && (!rule.step || binding.get(rule.step.participant)?.node === scenario.secondNode)) {
+                if (rule.clause.form === 'never' && (!rule.step || binding.get(rule.step.participant)?.node === scenario.secondNode)) {
                     const result = admissions[index] ?? { openReason: `The model does not establish a successful first action for this path.` };
-                    observe({ rule: rule.reference.id, question: 'admission', binding, result, scenario });
+                    observe({ rule: rule.reference.id, clause: rule.reference.clause, question: 'admission', binding, result, scenario });
                 }
             });
         }
         const observeOutcome = (rule: Rule, binding: Binding, result: QuestionResult) => {
             if (!observe || rule.step) return;
-            observe({ rule: rule.reference.id, question: 'outcome', binding, result, scenario });
+            observe({ rule: rule.reference.id, clause: rule.reference.clause, question: 'outcome', binding, result, scenario });
         };
         const observeOpenOutcomes = (result: QuestionResult, except?: string) => {
             if (!observe) return;
@@ -502,7 +515,15 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
             const result = { answer: answer('notApplicable', 'not applicable because admission is refused', resolved.rule) };
             if (observe && resolved.rule) {
                 const match = applicable.find(({ rule }) => rule.reference.id === resolved.rule?.id);
-                if (match) observe({ rule: match.rule.reference.id, question: 'outcome', binding: match.binding, result, scenario });
+                if (match)
+                    observe({
+                        rule: match.rule.reference.id,
+                        clause: match.rule.reference.clause,
+                        question: 'outcome',
+                        binding: match.binding,
+                        result,
+                        scenario,
+                    });
             }
             observeOpenOutcomes({ openReason: result.answer.reading }, resolved.rule?.id);
             return { admission: decision, outcome: result };

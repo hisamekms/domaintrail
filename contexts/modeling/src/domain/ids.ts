@@ -2,6 +2,7 @@
  * Stable IDs are derived from fully qualified names so that they survive re-parsing:
  *   context        Sales
  *   element        Sales.Order
+ *   rule clause    Sales.NoLateChanges#never
  *   state          Sales.Order#Confirmed
  *   command        Sales.Order:confirm
  *   kind           Sales.Order/Store
@@ -34,6 +35,7 @@ const as = <T extends string>(text: string): T => text as T;
 export const contextId = (ctx: string): string => ctx;
 export const contextName = (name: string): ContextName => as<ContextName>(name);
 export const elementId = (ctx: string, name: string): ElementId => as<ElementId>(`${ctx}.${name}`);
+export const ruleClauseId = (rule: string, form: string): string => `${rule}#${form}`;
 export const stateId = (aggregateId: string, state: string): ElementId => as<ElementId>(`${aggregateId}#${state}`);
 export const commandId = (aggregateId: string, command: string): ElementId => as<ElementId>(`${aggregateId}:${command}`);
 export const kindId = (aggregateId: string, kind: string): ElementId => as<ElementId>(`${aggregateId}/${kind}`);

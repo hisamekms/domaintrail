@@ -24,6 +24,7 @@ import {
     Context,
     State,
     isAggregate,
+    isAllowClause,
     isCommandCase,
     isContext,
     isEmit,
@@ -91,6 +92,11 @@ export class DomainScopeProvider extends DefaultScopeProvider {
         if (isRuleParticipant(node) && context.property === 'join') {
             const aggregate = node.aggregate?.ref;
             return this.createScopeForNodes(aggregate ? commonFields(aggregate).filter(isReferenceField) : []);
+        }
+        if (isAllowClause(node)) {
+            if (context.property === 'participant') return this.createScopeForNodes(node.$container.participants);
+            const aggregate = node.participant?.ref?.aggregate?.ref;
+            return this.createScopeForNodes(aggregate ? commandsOf(aggregate) : []);
         }
         if (isRuleStateAtom(node) || isRuleChangeAtom(node)) {
             if (context.property === 'subject') return this.createScopeForNodes(AstUtils.getContainerOfType(node, isRuleDecl)?.participants ?? []);

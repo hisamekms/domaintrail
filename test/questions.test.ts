@@ -1233,6 +1233,33 @@ const WAIVER_STEP = `rule NoPaymentOnWaivedInvoice "A waived invoice cannot be p
 const waive = 'Sales.Order:waiveInvoice';
 const pay = 'Sales.Invoice:pay';
 
+test('allow-only rules are omitted from unmatched rule coverage', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const allow = WAIVER_SETTLED.replace('settled (!o.invoiceWaived || i is Voided | Refunded)', 'allow i.pay while !o.invoiceWaived');
+        const report = await read(billing(allow));
+        expect(report.unmatchedRules).toEqual([]);
+        const listing = await run(...args);
+        expect(listing.code).toBe(0);
+        expect(listing.out.join('\n')).not.toContain('Rules with no matching finding');
+    });
+});
+
+test('adding an allow clause preserves the settled rule’s question items and report', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const settled = await read(billing(WAIVER_SETTLED));
+        const report = await run(...args);
+        const sheet = await run(...args, '--ask', '--json');
+        expect(report.code).toBe(0);
+        expect(sheet.code).toBe(0);
+        expect(JSON.parse(sheet.out[0]!).items.length).toBeGreaterThan(0);
+
+        const combined = WAIVER_SETTLED.replace('  settled', '  allow i.pay while !o.invoiceWaived\n  settled');
+        expect(await read(billing(combined))).toEqual(settled);
+        expect(await run(...args)).toEqual(report);
+        expect(await run(...args, '--ask', '--json')).toEqual(sheet);
+    });
+});
+
 test('waiver settlement projects both orders and a step refuses only payment after waiver', async () => {
     await withQuestionsModel(async (read, args) => {
         const settled = await read(billing(WAIVER_SETTLED));
@@ -1247,7 +1274,12 @@ test('waiver settlement projects both orders and a step refuses only payment aft
                     answer: {
                         source: 'rule',
                         decision: 'required',
-                        rule: { id: 'Sales.WaivedInvoiceIsNotCharged', label: 'Refund a paid invoice when waived', reading: expect.any(String) },
+                        rule: {
+                            id: 'Sales.WaivedInvoiceIsNotCharged',
+                            clause: 'Sales.WaivedInvoiceIsNotCharged#settled',
+                            label: 'Refund a paid invoice when waived',
+                            reading: expect.any(String),
+                        },
                         reading: 'if both succeed, the settled 請求書 must be 返金済み',
                         reach: ['Paid', 'Refunded'],
                         assurance: 'stated, not tested',
@@ -1617,7 +1649,7 @@ test('base review shows unmatched, removed and label-only rules and keeps unrela
             { id: 'Sales.WaivedInvoiceIsNotCharged', change: 'changed', fields: ['label'] },
         ]);
         const { before, after } = review.ruleChanges[2];
-        expect(before?.body).toEqual(after?.body);
+        expect(before?.clauses).toEqual(after?.clauses);
         expect(before?.reading).toEqual(after?.reading);
         expect(review.topics.flatMap(({ orders }) => orders)).toEqual([]);
         expect(report.totals.topics).toBe(1);
@@ -1656,6 +1688,7 @@ test('base review includes a newly matched rule with zero credit and edits to a 
             expect(item).toMatchObject({ change: 'changed', before: { status: 'open' } });
             expect(evaluationOf(review, item.after)?.review?.rules).toContainEqual({
                 ruleId: 'Shipping.Subset',
+                clause: 'Shipping.Subset#never',
                 result: { relatedRules: [expect.objectContaining({ kind: 'unknownTerm' })] },
             });
             const [reportText, ask] = text;

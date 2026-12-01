@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Command, InvalidArgumentError, Option } from 'commander';
 import {
+    ruleReading,
     analyzeDomain,
     completeChanges,
     DOMAIN_LANGUAGE,
@@ -221,7 +222,7 @@ async function runCheck(
     const noFiles = options.scope === 'dtes' ? `No .dtes files found under ${root} (sources: ${config.sources.join(', ')}).` : noSourcesMessage(config);
     const readings =
         options.explain && options.scope !== 'dtes'
-            ? (analysis.model?.elements.flatMap((el) => (el.kind === 'rule' ? [{ id: el.id, label: el.label, reading: el.rule.reading }] : [])) ?? [])
+            ? (analysis.model?.elements.flatMap((el) => (el.kind === 'rule' ? [{ id: el.id, label: el.label, reading: ruleReading(el.rule) }] : [])) ?? [])
             : undefined;
     if (report) {
         if (readings) report.rules = readings;
@@ -236,7 +237,7 @@ async function runCheck(
     }
     for (const rule of readings ?? []) {
         io.out(`rule ${rule.id}${rule.label ? ` ${JSON.stringify(rule.label)}` : ''}`);
-        io.out(`  Reading: ${rule.reading}`);
+        io.out(`  Reading: ${rule.reading.replaceAll('\n', '\n           ')}`);
     }
     // the gaps an open hotspot keeps open (ADR 0032): not errors, but not to be forgotten
     const gaps = analysis.stormings.stormings.flatMap((s) => openGaps(s).map((g) => `${s.id}/${g.elementId}`));

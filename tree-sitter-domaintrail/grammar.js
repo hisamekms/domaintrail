@@ -26,7 +26,7 @@ const PREC = {
 
 /** Keywords that may also name fields, parameters, terms, commands and lambda parameters (FeatureName). */
 const BINDING_KEYWORDS = [
-  'rule', 'never', 'settled', 'is', 'becomes', 'id', 'value', 'by', 'persistent', 'fields', 'with', 'requires', 'else', 'when', 'changes', 'verified', 'of', 'for', 'policy',
+  'rule', 'never', 'settled', 'allow', 'while', 'reaction', 'is', 'becomes', 'id', 'value', 'by', 'persistent', 'fields', 'with', 'requires', 'else', 'when', 'changes', 'verified', 'of', 'for', 'policy',
   'context', 'shared', 'terms', 'primitive', 'enum', 'union', 'entity', 'aggregate', 'state', 'owns', 'references', 'create',
   'command', 'emits', 'errors', 'event', 'error', 'invariant',
   'readonly', 'initial', 'kind', 'on', 'outcome', 'select', 'from', 'emitter',
@@ -34,7 +34,7 @@ const BINDING_KEYWORDS = [
 ];
 
 /** The other keywords that may name enum values, union variants and members after `.` (ValueName). */
-const CONTEXTUAL_KEYWORDS = ['from', 'emitter', 'application', 'rule', 'never', 'settled', 'is', 'becomes'];
+const CONTEXTUAL_KEYWORDS = ['from', 'emitter', 'application', 'rule', 'never', 'settled', 'allow', 'while', 'reaction', 'is', 'becomes'];
 const OTHER_FEATURE_KEYWORDS = BINDING_KEYWORDS.filter((keyword) => !CONTEXTUAL_KEYWORDS.includes(keyword));
 const VALUE_KEYWORDS = ['not', 'in', 'and', 'or', 'implies', 'true', 'false', 'null', 'String', 'Int', 'Decimal', 'Bool', 'Timestamp', 'UUID', 'Date', 'Time', 'YearMonth', 'DateTime', 'ZonedDateTime', 'TimeZone'];
 
@@ -270,6 +270,7 @@ module.exports = grammar({
     // ---- Commands ----
 
     command: ($) => seq(
+      optional('reaction'),
       optional('create'),
       'command',
       field('name', $._feature_name),
@@ -369,7 +370,16 @@ module.exports = grammar({
     rule_declaration: ($) => seq(
       'rule', field('name', $._name), optional(field('label', $.string)), '{',
       'for', commaSep1($.rule_participant), optional(';'),
-      field('form', choice('never', 'settled')), field('body', $._expression), '}',
+      choice($.never_clause, $.settled_clause, seq($.allow_clause, optional($.settled_clause))), '}',
+    ),
+
+    never_clause: ($) => seq('never', field('body', $._expression)),
+
+    settled_clause: ($) => seq('settled', field('body', $._expression)),
+
+    allow_clause: ($) => seq(
+      'allow', field('participant', $._name), '.', field('command', $._feature_name),
+      'while', field('guard', $._expression),
     ),
 
     rule_participant: ($) => seq(

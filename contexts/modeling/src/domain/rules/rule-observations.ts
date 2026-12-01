@@ -84,7 +84,7 @@ function observation(topic: string, finding: QuestionFinding, path: QuestionPath
 
 export function ruleObservations(model: DomainModel, source: SourceModel) {
     type Observation = ReturnType<typeof observation>;
-    const byRule = new Map<string, Map<string, Observation>>();
+    const byClause = new Map<string, Map<string, Observation>>();
     const coverage = questionAnswers(model, source);
     for (const { findings, topics } of policyQuestions(model)) {
         for (const { id, emitter } of topics) {
@@ -95,10 +95,10 @@ export function ruleObservations(model: DomainModel, source: SourceModel) {
                     for (const order of ['pathFirst', 'emitterFirst'] as const) {
                         coverage.evaluate(finding, path, order, {
                             observe(match) {
-                                const items = byRule.get(match.rule) ?? new Map<string, Observation>();
+                                const items = byClause.get(match.clause) ?? new Map<string, Observation>();
                                 const item = observation(id, finding, path, order, match);
                                 items.set(item.id, item);
-                                byRule.set(match.rule, items);
+                                byClause.set(match.clause, items);
                             },
                         });
                     }
@@ -106,5 +106,5 @@ export function ruleObservations(model: DomainModel, source: SourceModel) {
             }
         }
     }
-    return new Map([...byRule].map(([rule, items]) => [rule, [...items.values()]]));
+    return new Map([...byClause].map(([clause, items]) => [clause, [...items.values()]]));
 }

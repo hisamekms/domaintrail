@@ -36,6 +36,7 @@ import {
     isNullLiteral,
     isOwnsField,
     isPolicy,
+    isAllowClause,
     isRuleDecl,
     isRuleStateAtom,
     isRuleChangeAtom,
@@ -430,6 +431,7 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
             kind: 'command',
             id: commandId(aggId, c.name),
             factory: c.factory,
+            reaction: c.reaction,
             params: c.params.map(param),
             transitions: c.transitions.map(transition),
             transitionsAt: c.transitions.map((_, i) => site(c, 'transitions', i)),
@@ -504,14 +506,23 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
             return {
                 ...base,
                 kind: 'rule',
-                form: el.form,
                 participants: el.participants.map((p) => ({
                     ...declared(p),
                     aggregate: ref<src.AggregateDecl>(p, 'aggregate', p.aggregate),
                     join: p.join && ref<src.FieldDecl>(p, 'join', p.join),
                     optional: p.optional,
                 })),
-                body: expr(el.body),
+                clauses: el.clauses.map((clause): src.RuleClause =>
+                    isAllowClause(clause)
+                        ? {
+                              form: 'allow',
+                              participant: clause.participant.$refText,
+                              command: ref<src.CommandDecl>(clause, 'command', clause.command),
+                              guard: expr(clause.guard),
+                              at: site(clause),
+                          }
+                        : { form: clause.form, body: expr(clause.body), at: site(clause) },
+                ),
             };
         if (isPolicy(el))
             return {

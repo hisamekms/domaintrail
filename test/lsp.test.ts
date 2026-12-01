@@ -838,3 +838,37 @@ test('rules appear in the outline and link their states and correlation referenc
         at(billing, 'never (o.waived').line,
     ]);
 });
+
+test('allow targets link to the participant and command and hover shows both clauses', async () => {
+    const billing = `context Billing {
+  id OrderId: UUID
+  id InvoiceId: UUID
+  aggregate Order { id: OrderId waived: Bool }
+  event Waived
+  aggregate Invoice {
+    id: InvoiceId
+    references order: OrderId -> Order unique
+    state Issued
+    state Paid
+    initial Issued
+    reaction command while() "Record payment" Issued -> Paid
+  }
+  policy PayOnWaiver when Waived -> Invoice.while by application
+  rule PaymentOnWaiver "Accept a waived order's payment" {
+    for o: Order, i: Invoice by order
+    allow i.while while o.waived
+    settled (!o.waived || i is Paid)
+  }
+}
+`;
+    const client = await start({ 'billing.dt': billing });
+    expect(await client.until('billing.dt', () => true)).toEqual([]);
+    const hover = (needle: string, offset: number) =>
+        client.request<{ contents: { value: string } }>('textDocument/hover', 'billing.dt', at(billing, needle, offset)).then((h) => h.contents.value);
+    expect(await hover('rule PaymentOnWaiver', 5)).toContain('allow i.while while o.waived\nsettled (!o.waived || i is Paid)');
+    expect(await hover('i.while while', 2)).toContain('Record payment runs only as the reaction of `Billing.PayOnWaiver`; nobody starts it directly.');
+    type Link = { targetSelectionRange: { start: { line: number } } };
+    const definition = (offset: number) => client.request<Link[]>('textDocument/definition', 'billing.dt', at(billing, 'i.while while', offset));
+    expect((await definition(0))[0]?.targetSelectionRange.start.line).toBe(at(billing, 'for o: Order').line);
+    expect((await definition(2))[0]?.targetSelectionRange.start.line).toBe(at(billing, 'reaction command while').line);
+});

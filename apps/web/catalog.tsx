@@ -1,6 +1,7 @@
 import { Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
+    ruleReading,
     contextOf,
     fieldsOf,
     invariantsOf,
@@ -354,7 +355,11 @@ function CardBody({ el, model, names }: { el: ElementModel; model: DomainModel; 
         case 'event':
             return el.fields.length ? <Fields fields={el.fields} ctx={el.context} names={names} /> : <span className="muted">{t.noFields}</span>;
         case 'rule':
-            return <p className="card-doc">{el.rule.reading}</p>;
+            return (
+                <p className="card-doc" style={{ whiteSpace: 'pre-line' }}>
+                    {ruleReading(el.rule)}
+                </p>
+            );
         case 'policy': {
             const target = policyTarget(model, el);
             return (

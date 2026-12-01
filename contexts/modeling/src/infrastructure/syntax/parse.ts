@@ -11,6 +11,7 @@ import { didYouMean, suggestFrom, type Candidate, type Diagnostic, type SourceFi
 import type { ModelingRuleId } from '../../domain/rule-ids.js';
 import {
     isAggregate,
+    isAllowClause,
     isContext,
     isEntity,
     isEnumDecl,
@@ -110,7 +111,7 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
             // Local correlation links support editor navigation. The model rules report on them with M039/M040.
             if (isLink && ['targetField', 'eventField', 'emitterReference'].includes(property)) continue;
             const node = isLink ? nodeAt(doc, d.range.start.line, d.range.start.character) : undefined;
-            if (isLink && (isRuleParticipant(node) || isRuleStateAtom(node) || isRuleChangeAtom(node))) continue;
+            if (isLink && (isRuleParticipant(node) || isRuleStateAtom(node) || isRuleChangeAtom(node) || isAllowClause(node))) continue;
             if (isLink && property === 'target' && isEventRoleField(node)) continue;
             const policy = node && AstUtils.getContainerOfType(node, isPolicy);
             const link = policy ? policyLink(index, policy, property, data?.refText ?? '') : undefined;

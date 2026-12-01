@@ -465,7 +465,7 @@ function orderGroups<T extends { first: string; second: string }>(items: T[]) {
 function buildReview(baseline: DomainModel, topics: ReturnType<typeof groupTopics>, diff: ReviewDiff, bindingChanges: BindingChanges, lang: Lang) {
     const labels = new Map(topics.map(({ topic }) => [topic.id, topic.label]));
     const changedRules = new Set<string>(diff.ruleChanges.map(({ id }) => id));
-    const rules = new Map<string, { id: string; label: string; reading: string }>();
+    const rules = new Map<string, { id: string; clause: string; label: string; reading: string }>();
     const edges = new Map<string, { id: string } & ReturnType<typeof routeChange>['bindings'][number]>();
     type Route = Pick<ReturnType<typeof routeChange>, 'findingId' | 'pathId' | 'targetRelation'> & { edgeIds: string[] };
     const routes = { before: new Map<string, Route>(), after: new Map<string, Route>() };
@@ -488,7 +488,7 @@ function buildReview(baseline: DomainModel, topics: ReturnType<typeof groupTopic
             evidence: group.evidence.map((entry) => {
                 const references = [entry.result?.answer?.rule, ...(entry.result?.relatedRules ?? []), ...(entry.review?.rules.map(({ rule }) => rule) ?? [])];
                 for (const rule of references) {
-                    if (rule && !changedRules.has(rule.id)) rules.set(rule.id, { id: rule.id, label: rule.label, reading: rule.reading });
+                    if (rule && !changedRules.has(rule.id)) rules.set(rule.id, { id: rule.id, clause: rule.clause, label: rule.label, reading: rule.reading });
                 }
                 const { result, review, ...reference } = compactEvidence(entry);
                 if (!result && !review) return { ...reference, evaluationId: undefined };
@@ -546,7 +546,7 @@ type Review = ReturnType<typeof buildReview>;
 function ruleChangeText({ id, change, before, after, fields }: Review['ruleChanges'][number]): string[] {
     const details = (phase: string, rule: NonNullable<typeof before>) => [
         `    ${phase} “${rule.label}” — ${rule.reading}${rule.unmatched ? ' (no matching finding)' : ''}`,
-        `      ${rule.form} ${onOneLine(rule.source)}`,
+        ...rule.clauses.map(({ form, source }) => `      ${form} ${onOneLine(source)}`),
         `      Participants ${rule.participants.map(({ name, aggregate, reference, optional, unique }) => `${name} ${aggregate}${reference ? ` by ${reference}` : ''}${optional ? ' optional' : ''}${unique ? ' unique' : ''}`).join(', ')}`,
     ];
     return [

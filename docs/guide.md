@@ -1655,6 +1655,8 @@ context Billing {
 
 - `policy Name "label" when Event -> Aggregate.command`. The aggregate is one of the policy's own context, named
   without its context; the event may be of any context (`Sales.OrderConfirmed`). A shared context has no policies.
+- Use `reaction command` or `reaction create command` when only policies run the command. At least one policy must
+  target it (M048). Without the modifier, the command can also be started directly.
 - **Reaction.** Your application computes the command's arguments and arranges delivery. Use
   [ordering questions](#policy-ordering-questions) to review when a competing command can block the reaction.
 - **"Eventually", by any mechanism.** The rule holds whether the command runs in the same use case, through an event
@@ -1804,15 +1806,16 @@ context RuleExample {
     state Voided "voided"
     initial Issued
     command pay() Issued -> Paid
-    command void() Issued -> Voided
+    reaction command void() Issued -> Voided
   }
   policy VoidOnCancellation when OrderCancelled -> Invoice.void
   rule NoPaymentAfterCancellation "Payment cannot be recorded for a cancelled order" {
     for o: Order, i: Invoice by order
     never (o is Cancelled && i becomes Paid)
   }
-  rule CancelledOrdersSettleVoided "A cancelled order settles with a voided invoice" {
+  rule CancelledOrdersSettleVoided "Accept cancellation while issued and settle with the invoice voided" {
     for o: Order, i: Invoice by order
+    allow o.cancel while i is Issued
     settled (!(o is Cancelled) || i is Voided)
   }
 }
@@ -1828,12 +1831,18 @@ context RuleExample {
 - `settled P` requires `P` when the root's family has no pending or in-flight work. Work for other roots is separate.
   If a policy path leaves the family and can return, the binding has unsupported scope while that work is elsewhere.
 
-Bodies are Bool expressions over participants and their fields. Use `is` to narrow to a state or kind before
+- `allow p.command while G` states that an otherwise eligible command on participant `p` succeeds while `G` holds.
+  Its own requirements and any applicable `never` rules still apply. The guard reads the pre-attempt binding,
+  must read another participant, and cannot contain a step atom (M045).
+- Write a single `never`, `settled`, or `allow` clause, or write `allow` followed by `settled` in the same rule.
+  In the two-clause form, write the full settled condition. The clauses share the label and participants.
+
+Bodies and guards are Bool expressions over participants and their fields. Use `is` to narrow to a state or kind before
 reading its fields. A rule can call functions from its context or a shared context, and can use the invariant
 expression operators, including `&&`, `||`, and `!`. Names such as `this`, `before`, `after`, and `emitted` are
 outside the rule's scope. Join references must stay stable on non-create commits.
 
-M041 checks the binding and M042 checks the expression and join stability. M043 evaluates the whole rule across
+M041 checks the binding and M042 checks the expression and join stability. M043 evaluates each never or settled clause across
 up to 4096 combinations of participant states or kinds. Step rules use declared before/after transitions and
 creations for the changing participant. Data terms stay unknown. A field-change atom is false when no
 non-create command declares a change to that field. A constant body or an unused participant is an error.
@@ -1841,7 +1850,7 @@ A root used solely for joining is allowed. M044 warns about unsupported settled 
 always settled and the same condition can be written as `never (!(P))`.
 
 Compare the label with the generated reading in `dt show NoPaymentAfterCancellation` or `dt check --explain`.
-`dt generate ts` exports a pure predicate such as `holdsNoPaymentAfterCancellation` and a companion
+For `never` and `settled` clauses, `dt generate ts` exports a pure predicate such as `holdsNoPaymentAfterCancellation` and a companion
 `NoPaymentAfterCancellationRuleDescriptor`. Pass the records of one binding in declaration order. Pass
 `undefined` for an absent optional participant. For a step, pass the before records and append the moving
 participant's after record. Pass `undefined` for its before record on creation. For a settled rule, call the
@@ -4506,6 +4515,8 @@ storming](#diagnostics-of-a-storming).
 | M042 | use a well-typed Bool rule expression and visible participants, fields and functions. Use at most one step atom, as a top-level conjunct of `never`. Keep join references stable on non-create commits |
 | M043 | give the rule a nonconstant condition that reads every participant, except a root used only for joining. The check leaves data terms unknown and evaluates up to 4096 bindings or step pairs |
 | M044 | warning for `settled` when a binding is always settled or a path can leave the family and return |
+| M045 | invalid rule clause combination, target, or `allow` guard |
+| M048 | reaction command without a targeting policy |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |

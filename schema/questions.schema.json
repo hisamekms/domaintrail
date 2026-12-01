@@ -1051,8 +1051,11 @@
     "questionRule": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "label", "reading"],
+      "required": ["id", "label", "reading", "clause"],
       "properties": {
+        "clause": {
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },
@@ -1067,8 +1070,11 @@
     "relatedQuestionRule": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "label", "reading", "kind", "detail"],
+      "required": ["id", "label", "reading", "kind", "detail", "clause"],
       "properties": {
+        "clause": {
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },
@@ -1188,13 +1194,10 @@
     "ruleVersion": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["label", "form", "participants", "body", "source", "reading", "unmatched"],
+      "required": ["label", "participants", "clauses", "reading", "unmatched"],
       "properties": {
         "label": {
           "type": "string"
-        },
-        "form": {
-          "enum": ["never", "settled"]
         },
         "participants": {
           "type": "array",
@@ -1221,17 +1224,39 @@
             }
           }
         },
-        "body": {
-          "type": "object",
-          "required": ["k"],
-          "properties": {
-            "k": {
-              "type": "string"
+        "clauses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["form", "body", "source", "reading"],
+            "properties": {
+              "form": {
+                "enum": ["never", "settled", "allow"]
+              },
+              "body": {
+                "type": "object",
+                "required": ["k"],
+                "properties": {
+                  "k": {
+                    "type": "string"
+                  }
+                }
+              },
+              "source": {
+                "type": "string"
+              },
+              "reading": {
+                "type": "string"
+              },
+              "participant": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              }
             }
           }
-        },
-        "source": {
-          "type": "string"
         },
         "reading": {
           "type": "string"
@@ -1594,6 +1619,9 @@
         "witness": {
           "const": "no execution witness"
         },
+        "clause": {
+          "type": "string"
+        },
         "ruleId": {
           "type": "string"
         }
@@ -1621,8 +1649,11 @@
     "reviewRuleReason": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "detail"],
+      "required": ["id", "kind", "detail", "clause"],
       "properties": {
+        "clause": {
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },
@@ -1657,8 +1688,11 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["ruleId"],
+            "required": ["ruleId", "clause"],
             "properties": {
+              "clause": {
+                "type": "string"
+              },
               "ruleId": {
                 "type": "string"
               },

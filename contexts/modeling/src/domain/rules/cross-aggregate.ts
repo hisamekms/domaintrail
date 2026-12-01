@@ -1,6 +1,15 @@
 import type { RuleSink } from '../diagnostics.js';
 import type { PolicyModel } from '../model.js';
-import { commandsOf, commonFields, type AggregateDecl, type CommandDecl, type Expr, type RuleDecl, type SourceModel } from '../source-model.js';
+import {
+    commandsOf,
+    commonFields,
+    type AggregateDecl,
+    type CommandDecl,
+    type Expr,
+    type RuleClause,
+    type RuleDecl,
+    type SourceModel,
+} from '../source-model.js';
 import { cardinality } from '../types.js';
 import { commandEffects } from './correlation.js';
 import { checkRuleExpression, childExprs, RESERVED_RULE_NAMES, type ExpressionFact } from './expressions.js';
@@ -8,6 +17,7 @@ import { GRID_LIMIT, gridTruth, positionsOf, type Position, type Truth } from '.
 
 type Participant = RuleDecl['participants'][number];
 type BoundParticipant = Participant & { aggregate: Participant['aggregate'] & { target: AggregateDecl } };
+type StateClause = Exclude<RuleClause, { form: 'allow' }>;
 type Step = Extract<Expr, { k: 'ruleState' | 'ruleChange' }>;
 type Bindings = ReadonlyMap<string, Pick<PolicyModel, 'binding'>>;
 
@@ -68,21 +78,29 @@ function checkParticipants(rule: RuleDecl, model: SourceModel, sink: RuleSink): 
     return participants;
 }
 
-function checkStep(rule: RuleDecl, sink: RuleSink): Step | undefined {
+function checkStep(clause: StateClause, sink: RuleSink): Step | undefined {
     const atoms: Step[] = [];
     const visit = (expr: Expr, top: boolean) => {
         if (stepAtom(expr)) {
             atoms.push(expr);
-            if (!top || rule.form !== 'never') sink.error('M042', 'A step atom must be a top-level conjunct of never.', expr.at);
+            if (!top || clause.form !== 'never')
+                sink.error('M042', 'A step atom must be a top-level conjunct of never.', expr.at, 'To accept a command, use `allow p.command while …`.');
         }
         for (const child of childExprs(expr)) visit(child, top && expr.k === 'binary' && expr.op === 'and');
     };
-    visit(rule.body, true);
+    visit(clause.body, true);
     if (atoms.length > 1) sink.error('M042', 'A rule may contain at most one step atom.', atoms[1]!.at);
     return atoms[0];
 }
 
-function checkGrid(rule: RuleDecl, participants: readonly BoundParticipant[], step: Step | undefined, reads: ReadonlyMap<Expr, string>, sink: RuleSink): void {
+function checkGrid(
+    rule: RuleDecl,
+    clause: RuleClause,
+    participants: readonly BoundParticipant[],
+    step: Step | undefined,
+    reads: ReadonlyMap<Expr, string>,
+    sink: RuleSink,
+): void {
     if (step?.k === 'ruleChange') {
         const aggregate = participants.find((p) => p.name === step.participant)!.aggregate.target;
         const writable = commandsOf(aggregate).some(
@@ -97,12 +115,21 @@ function checkGrid(rule: RuleDecl, participants: readonly BoundParticipant[], st
             return;
         }
     }
+    const expression = clause.form === 'allow' ? clause.guard : clause.body;
     const dimensions = participants.map((p) => ({
         name: p.name,
         positions: positionsOf(p.aggregate.target, p.optional, step?.participant === p.name ? step : undefined),
     }));
     const size = dimensions.reduce((product, dimension) => product * dimension.positions.length, 1);
-    if (!size || size > GRID_LIMIT) return;
+    const read = (expr: Expr) => reads.get(expr);
+    if (!size || size > GRID_LIMIT) {
+        if (clause.form === 'allow') {
+            const positions = new Map<string, Position>();
+            const evaluate = (expr: Expr): Truth => gridTruth(expr, positions, evaluate, read);
+            reportConstantGuard(rule, clause.guard, evaluate(clause.guard), sink);
+        }
+        return;
+    }
 
     const values = new Map<Expr, Set<Truth>>();
     const nodes: Expr[] = [];
@@ -111,9 +138,8 @@ function checkGrid(rule: RuleDecl, participants: readonly BoundParticipant[], st
         nodes.push(expr);
         childExprs(expr).forEach(collect);
     };
-    collect(rule.body);
+    collect(expression);
     const row = new Map<string, Position>();
-    const read = (expr: Expr) => reads.get(expr);
     const visit = (index: number) => {
         const dimension = dimensions[index];
         if (dimension) {
@@ -138,9 +164,13 @@ function checkGrid(rule: RuleDecl, participants: readonly BoundParticipant[], st
         const results = values.get(expr);
         return results?.size === 1 ? results.values().next().value : undefined;
     };
-    const body = constant(rule.body);
+    const body = constant(expression);
+    if (clause.form === 'allow') {
+        reportConstantGuard(rule, clause.guard, body, sink);
+        return;
+    }
     if (body !== undefined) {
-        sink.error('M043', `Rule '${rule.name}' has a body that is always ${body} across the binding grid.`, rule.body.at);
+        sink.error('M043', `Rule '${rule.name}' has a body that is always ${body} across the binding grid.`, clause.body.at);
         return;
     }
     const live = new Set<string>();
@@ -155,13 +185,40 @@ function checkGrid(rule: RuleDecl, participants: readonly BoundParticipant[], st
         }
         childExprs(expr).forEach((child) => mark(child, enclosing));
     };
-    mark(rule.body);
+    mark(clause.body);
     for (const [index, participant] of participants.entries()) {
         const folded = constants.get(participant.name);
         if (live.has(participant.name) || (index === 0 && !folded)) continue;
         const detail = folded ? `is read only in constant expressions such as '${folded.expr.text}' (always ${folded.value})` : 'is never read';
         sink.error('M043', `Participant '${participant.name}' ${detail} in rule '${rule.name}'.`, folded?.expr.at ?? participant.nameAt);
     }
+}
+
+function reportConstantGuard(rule: RuleDecl, guard: Expr, value: Truth, sink: RuleSink): void {
+    if (value !== undefined) sink.error('M045', `The allow guard in rule '${rule.name}' is always ${value}.`, guard.at);
+}
+
+function checkAllow(clause: Extract<RuleClause, { form: 'allow' }>, rule: RuleDecl, sink: RuleSink): void {
+    const mover = rule.participants.find((participant) => participant.name === clause.participant);
+    if (!mover) sink.error('M045', `'${clause.participant}' must name a rule participant.`, clause.at);
+    else if (mover.aggregate.target && !clause.command.target)
+        sink.error('M045', `'${clause.command.text}' must name a command of '${mover.aggregate.target.name}'.`, clause.command.at);
+    else if (clause.command.target?.factory)
+        sink.error('M045', `An allow clause cannot name create command '${clause.command.text}' because it has no source state.`, clause.command.at);
+
+    const visit = (expr: Expr): void => {
+        if (stepAtom(expr)) sink.error('M045', 'An allow guard cannot contain a step atom.', expr.at);
+        childExprs(expr).forEach(visit);
+    };
+    visit(clause.guard);
+}
+
+function readsOtherParticipant(clause: Extract<RuleClause, { form: 'allow' }>, reads: ReadonlyMap<Expr, string>): boolean {
+    const visit = (expr: Expr): boolean => {
+        const name = expr.k === 'ruleState' ? expr.participant : reads.get(expr);
+        return (name !== undefined && name !== clause.participant) || childExprs(expr).some(visit);
+    };
+    return visit(clause.guard);
 }
 
 interface Reaction {
@@ -213,9 +270,16 @@ function reactionsOf(model: SourceModel, bindings: Bindings): Reaction[] {
 }
 
 type Reactions = ReadonlyMap<CommandDecl, readonly Reaction[]>;
-type Escape = { root: AggregateDecl; rule: RuleDecl; prefix: readonly Reaction[]; detour: readonly Reaction[] };
+type Escape = { root: AggregateDecl; rule: RuleDecl; clause: StateClause; prefix: readonly Reaction[]; detour: readonly Reaction[] };
 
-function checkSettled(rule: RuleDecl, participants: readonly BoundParticipant[], bySource: Reactions, hasIncomingPolicy: boolean, sink: RuleSink): Escape[] {
+function checkSettled(
+    rule: RuleDecl,
+    clause: StateClause,
+    participants: readonly BoundParticipant[],
+    bySource: Reactions,
+    hasIncomingPolicy: boolean,
+    sink: RuleSink,
+): Escape[] {
     const root = participants[0]?.aggregate.target;
     if (!root) return [];
     const commands = new Set(participants.flatMap((participant) => commandsOf(participant.aggregate.target)));
@@ -224,7 +288,7 @@ function checkSettled(rule: RuleDecl, participants: readonly BoundParticipant[],
         sink.warning(
             'M044',
             `Nothing becomes pending for rule '${rule.name}'; its bindings are always settled.`,
-            rule.body.at,
+            clause.body.at,
             'write the equivalent never (!(P))',
         );
         return [];
@@ -259,7 +323,7 @@ function checkSettled(rule: RuleDecl, participants: readonly BoundParticipant[],
                 continue;
             }
             const detour = returnPath(edge);
-            if (detour) escapes.push({ root, rule, prefix: path, detour });
+            if (detour) escapes.push({ root, rule, clause, prefix: path, detour });
         }
     }
     return escapes;
@@ -281,14 +345,22 @@ function reportEscapes(escapes: readonly Escape[], sink: RuleSink): void {
         sink.warning(
             'M044',
             `Settled path for '${escape.root.id}' leaves the family and can return: ${path}. Bindings are unsupported scope while work is at ${escape.detour[0]!.aggregate.name}. Affected rules: ${[...rules].sort().join(', ')}.`,
-            escape.rule.body.at,
+            escape.clause.body.at,
         );
     }
 }
 
 export function checkCrossAggregateRules(model: SourceModel, bindings: Bindings, sink: RuleSink, record: (fact: ExpressionFact) => void): void {
     const rules = model.elements.filter((element) => element.kind === 'rule');
-    const reactions = rules.some((rule) => rule.form === 'settled') ? reactionsOf(model, bindings) : [];
+    const policyTargets = new Set(model.elements.flatMap((element) => (element.kind === 'policy' ? [element.command.target] : [])));
+    for (const element of model.elements) {
+        if (element.kind !== 'aggregate') continue;
+        for (const command of commandsOf(element)) {
+            if (command.reaction && !policyTargets.has(command))
+                sink.error('M048', `Reaction command '${element.name}.${command.name}' must be targeted by a policy.`, command.nameAt);
+        }
+    }
+    const reactions = rules.some((rule) => rule.clauses.some(({ form }) => form === 'settled')) ? reactionsOf(model, bindings) : [];
     const bySource = new Map<CommandDecl, Reaction[]>();
     for (const edge of reactions) {
         const edges = bySource.get(edge.source) ?? [];
@@ -299,24 +371,39 @@ export function checkCrossAggregateRules(model: SourceModel, bindings: Bindings,
     for (const rule of rules) {
         const start = sink.items.length;
         const participants = checkParticipants(rule, model, sink);
-        const step = checkStep(rule, sink);
-        const reads = new Map<Expr, string>();
-        if (sink.items.length !== start) continue;
-        if (
-            !checkRuleExpression(rule, model, sink, (fact) => {
-                if (fact.symbol?.kind === 'frame' && fact.expression.k === 'name') reads.set(fact.expression, fact.symbol.name);
-                record(fact);
-            })
-        )
+        const [first, second, third] = rule.clauses;
+        if (!first || third || (second && (first.form !== 'allow' || second.form !== 'settled'))) {
+            sink.error('M045', 'Write one never, settled, or allow clause, or allow followed by settled.', third?.at ?? second?.at ?? rule.nameAt);
             continue;
-        checkGrid(rule, participants, step, reads, sink);
-        if (sink.items.length !== start || rule.form !== 'settled') continue;
-        const hasIncomingPolicy = model.elements.some((policy) => {
-            if (policy.kind !== 'policy' || !participants.some((p) => p.aggregate.target === policy.aggregate.target)) return false;
-            const binding = bindings.get(policy.id)?.binding;
-            return binding !== undefined && binding.status !== 'invalid';
-        });
-        escapes.push(...checkSettled(rule, participants, bySource, hasIncomingPolicy, sink));
+        }
+        const validParticipants = sink.items.length === start;
+        for (const clause of rule.clauses) {
+            const start = sink.items.length;
+            if (clause.form === 'allow') checkAllow(clause, rule, sink);
+            const step = clause.form === 'allow' ? undefined : checkStep(clause, sink);
+            if (!validParticipants || sink.items.length !== start) continue;
+
+            const body = clause.form === 'allow' ? clause.guard : clause.body;
+            const reads = new Map<Expr, string>();
+            if (
+                !checkRuleExpression(rule, body, model, sink, (fact) => {
+                    if (fact.symbol?.kind === 'frame' && fact.expression.k === 'name') reads.set(fact.expression, fact.symbol.name);
+                    record(fact);
+                })
+            )
+                continue;
+
+            if (clause.form === 'allow' && !readsOtherParticipant(clause, reads))
+                sink.error('M045', 'An allow guard must read a participant other than the mover.', clause.guard.at);
+            checkGrid(rule, clause, participants, step, reads, sink);
+            if (sink.items.length !== start || clause.form !== 'settled') continue;
+            const hasIncomingPolicy = model.elements.some((policy) => {
+                if (policy.kind !== 'policy' || !participants.some((p) => p.aggregate.target === policy.aggregate.target)) return false;
+                const binding = bindings.get(policy.id)?.binding;
+                return binding !== undefined && binding.status !== 'invalid';
+            });
+            escapes.push(...checkSettled(rule, clause, participants, bySource, hasIncomingPolicy, sink));
+        }
     }
     reportEscapes(escapes, sink);
 }

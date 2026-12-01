@@ -38,7 +38,9 @@ export function expressionReferences(documents: readonly LangiumDocument[], name
     const source = buildSourceModel(new ModelIndex(models), uriAsFile);
     const rules = new RuleSink();
     checkInvariants(source, rules, sink);
-    for (const rule of source.elements) if (rule.kind === 'rule') checkRuleExpression(rule, source, rules, sink);
+    for (const rule of source.elements)
+        if (rule.kind === 'rule')
+            for (const clause of rule.clauses) checkRuleExpression(rule, clause.form === 'allow' ? clause.guard : clause.body, source, rules, sink);
 
     const uses = [];
     for (const model of models) {
