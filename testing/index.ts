@@ -2075,7 +2075,7 @@ export interface RuleScenarioItem {
     readonly targetCommand: string;
     readonly skip?: string;
     readonly emitterDelivery?: { readonly side: 'first' | 'second'; readonly policy: string };
-    readonly credit: { readonly kind: string; readonly decision?: string };
+    readonly credit: { readonly kind: string; readonly decision?: string; readonly basis?: 'evaluated' | 'stated' };
 }
 
 interface RuleScenarioStep {
@@ -2320,8 +2320,16 @@ function witness(
     }
 }
 
+// Until the scenario oracle checks guards, keep the unconditional expectations of existing descriptors.
+function legacyCredit({ kind, decision, basis }: RuleScenarioItem['credit']) {
+    if (kind === 'answered' || kind === 'zero') return { kind, decision };
+    if (kind === 'refusal' || (kind === 'bothSucceed' && basis === 'evaluated') || decision === 'notApplicable') return { kind: 'answered', decision };
+    return { kind: 'zero' };
+}
+
 function refusalExpected(item: RuleScenarioItem) {
-    return item.credit.kind === 'answered' && item.credit.decision === 'refused';
+    const { kind, decision } = legacyCredit(item.credit);
+    return kind === 'answered' && decision === 'refused';
 }
 
 async function runRuleScenario<I extends RuleScenarioItem, C extends string, A extends string>(
@@ -2335,7 +2343,7 @@ async function runRuleScenario<I extends RuleScenarioItem, C extends string, A e
     const observations: RecordedRuleObservation[] = [];
     const delivered: RuleReaction[] = [];
     const observationErrors: unknown[] = [];
-    const secondExpected = refusalExpected(item) ? 'refusal' : item.credit.decision === 'required' ? 'success' : undefined;
+    const secondExpected = refusalExpected(item) ? 'refusal' : legacyCredit(item.credit).decision === 'required' ? 'success' : undefined;
     const reactionTargets = [item.targetCommand, ...item.pathCommands.slice(1)];
     let session: RuleScenarioSession<C, A> | undefined;
     const opened = await adapter.open({ rule: rule.id, item, schedule }, async (event) => {
@@ -2664,7 +2672,7 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
         rule.id,
         items.map((item, index) => {
             const swap = swaps[index]!;
-            const admission = item.credit.kind === 'zero' ? ' · admission not asserted (no rule answers it)' : '';
+            const admission = legacyCredit(item.credit).kind === 'zero' ? ' · admission not asserted (no rule answers it)' : '';
             const name = `${item.id} ${item.question}: ${item.first.command} then ${item.second.command} (seed ${seed}, primary fixture ${swap ? 2 : 1})${admission}`;
             if (item.skip) return skipped(name, item.skip);
             const delivery = item.emitterDelivery;

@@ -84,7 +84,7 @@ describe('CLI with a config', () => {
         await writeFile(config, JSON.stringify({ rules: { default: 'off' } }));
         const off = await run('-r', dir, 'check', '--explain');
         expect(off.code).toBe(0);
-        expect(off.out).toContain('decisions: 0 open, 0 reported, 0 stated.');
+        expect(off.out).toContain('decisions: 0 open, 0 reported, 0 answered (0 stated).');
         expect(off.err).toEqual([expect.stringContaining('level off')]);
         expect((await generate()).code).toBe(0);
         expect(await readdir(generated)).not.toContain('tests');
@@ -210,7 +210,7 @@ describe('CLI with a config', () => {
         });
         const check = await run('-r', path.join(dir, 'app'), 'check');
         expect(check.code).toBe(0);
-        expect(check.out).toEqual(['1 file(s) checked: 0 error(s), 0 warning(s).', 'decisions: 0 open, 0 reported, 0 stated.']);
+        expect(check.out).toEqual(['1 file(s) checked: 0 error(s), 0 warning(s).', 'decisions: 0 open, 0 reported, 0 answered (0 stated).']);
 
         const gen = await run('-r', path.join(dir, 'app'), 'generate', 'ts');
         expect(gen.code).toBe(0);
@@ -507,7 +507,7 @@ describe('.gitignore', () => {
         expect(await findDomainFiles(dir, sourceSelection())).toEqual(['examples/shop/s.dt']);
         expect(await run('-r', dir, 'check')).toMatchObject({
             code: 0,
-            out: ['1 file(s) checked: 0 error(s), 0 warning(s).', 'decisions: 0 open, 0 reported, 0 stated.'],
+            out: ['1 file(s) checked: 0 error(s), 0 warning(s).', 'decisions: 0 open, 0 reported, 0 answered (0 stated).'],
         });
     });
 
@@ -544,7 +544,10 @@ describe('CLI with a local override (domaintrail.local.jsonc)', () => {
         expect(merged.err.join('\n')).toContain('broken.dt');
         await rm(path.join(dir, 'domaintrail.jsonc'));
         await writeFile(path.join(dir, 'domaintrail.local.jsonc'), '{ "sources": ["domain/**/*.dt"] }');
-        expect((await run('-r', dir, 'check')).out).toEqual(['1 file(s) checked: 0 error(s), 0 warning(s).', 'decisions: 0 open, 0 reported, 0 stated.']);
+        expect((await run('-r', dir, 'check')).out).toEqual([
+            '1 file(s) checked: 0 error(s), 0 warning(s).',
+            'decisions: 0 open, 0 reported, 0 answered (0 stated).',
+        ]);
         await writeFile(path.join(dir, 'domaintrail.local.jsonc'), '{ "nope": 1 }');
         const bad = await run('-r', dir, 'check');
         expect(bad.code).toBe(3);

@@ -81,6 +81,8 @@ function compactResult(result: Evidence['result']) {
     return {
         ...(answer && { answer: compactAnswer(answer) }),
         ...(reason && { openReason: reason }),
+        testCredit: result.testCredit,
+        ...(result.obligations && { obligations: result.obligations }),
         relatedRules: reasons,
     };
 }

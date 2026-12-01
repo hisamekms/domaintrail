@@ -278,6 +278,24 @@ test('zero-credit items allow either admission result while keeping rule checks 
     }
 });
 
+test('the closure credit mapping keeps guarded expectations out of the legacy oracle', async () => {
+    for (const credit of [
+        { kind: 'conditionalRefusal', decision: 'refusedWhen', basis: 'stated' },
+        { kind: 'conditionalRefusal', decision: 'refusedOnChange', basis: 'stated' },
+        { kind: 'success', decision: 'accepted', basis: 'evaluated' },
+        { kind: 'bothSucceed', decision: 'required', basis: 'stated' },
+    ] as const) {
+        const rule = { ...descriptor, holds: () => true, items: [{ ...item, credit }] };
+        const admitted = scenario('pre-drain', fixture({ settle: true }), rule);
+        expect(admitted.name).toContain('admission not asserted');
+        await admitted.run();
+        await scenario('pre-drain', fixture(), rule).run();
+    }
+    const refused = { ...descriptor, holds: () => true, items: [{ ...item, credit: { kind: 'refusal', decision: 'refused', basis: 'evaluated' } as const }] };
+    await scenario('pre-drain', fixture(), refused).run();
+    await rejects(async () => scenario('pre-drain', fixture({ settle: true }), refused).run(), /must be refused/);
+});
+
 test('required outcomes omit the zero-credit label', () => {
     const rule = { ...descriptor, items: [{ ...item, question: 'outcome', credit: { kind: 'answered', decision: 'required' } }] } as const;
     expect(scenario('pre-drain', fixture(), rule).name).not.toContain('admission not asserted');

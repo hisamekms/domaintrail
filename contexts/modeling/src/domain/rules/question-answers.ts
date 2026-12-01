@@ -1,22 +1,13 @@
-import { ruleClauseId } from '../ids.js';
-import { elementOf, type DomainModel } from '../model.js';
-import { lookup, statesOf, type Expr, type RuleClause, type RuleDecl, type SourceModel } from '../source-model.js';
-import type { QuestionFinding, QuestionPath } from './question-paths.js';
-import { GRID_LIMIT, gridTruth, type Position, type Truth } from './rule-grid.js';
-import {
-    equalLiteral,
-    literal,
-    questionScenarios,
-    requirementsOf,
-    type Literal,
-    type QuestionOrder,
-    type QuestionScenario,
-    type RecordState,
-    type Success,
-} from './question-scenario.js';
+import { commandId, ruleClauseId } from '../ids.js';
+import { elementOf, policyList, type DomainModel, type PolicyElement } from '../model.js';
+import type { Expr, RuleClause, RuleDecl, SourceModel } from '../source-model.js';
+import { predicateShape } from './expressions.js';
+import { fieldOf, fieldsRead, logicalLeaves, necessaryChange, negate, reads, terms, truth, type Row, type Step } from './question-expressions.js';
+import type { CommandStep, QuestionFinding, QuestionPath } from './question-paths.js';
+import { GRID_LIMIT, type Truth } from './rule-grid.js';
+import { questionScenarios, requirementsOf, type QuestionOrder, type QuestionScenario, type RecordState, type Success } from './question-scenario.js';
 
 type Instance = QuestionScenario['target'];
-type Step = Extract<Expr, { k: 'ruleChange' | 'ruleState' }>;
 interface RuleReference {
     id: string;
     clause: string;
@@ -30,7 +21,8 @@ export interface RelatedQuestionRule extends RuleReference {
 }
 interface Rule {
     declaration: RuleDecl;
-    clause: Exclude<RuleClause, { form: 'allow' }>;
+    clause: RuleClause;
+    body: Expr;
     reference: RuleReference;
     step?: Step;
 }
@@ -38,17 +30,34 @@ export interface QuestionAnswer {
     source: 'rule' | 'behaviour';
     rule?: RuleReference;
     reading: string;
-    decision: 'refused' | 'availability' | 'required' | 'notApplicable';
+    decision: 'refused' | 'refusedWhen' | 'refusedOnChange' | 'accepted' | 'acceptedWhen' | 'availability' | 'required' | 'notApplicable';
+    basis: 'evaluated' | 'stated';
+    unknownTerms?: string[];
     assurance: 'stated, not tested';
     reach?: string[];
     witness?: 'no execution witness';
 }
 
+export interface Obligation {
+    kind: 'equalValue' | 'commitTime' | 'skippedEffect' | 'repeatedEffect' | 'lostReaction';
+    detail: string;
+    subject: { participant?: string; aggregate: string; fields?: string[]; events?: string[]; commands?: string[] };
+    closable: boolean;
+    dischargedBy?: RuleReference;
+    nearMisses?: RelatedQuestionRule[];
+}
+
 export interface QuestionResult {
     answer?: QuestionAnswer;
+    obligations?: Obligation[];
+    testCredit: 'refusal' | 'conditionalRefusal' | 'success' | 'bothSucceed' | 'none';
     openReason?: string;
     relatedRules?: RelatedQuestionRule[];
 }
+
+const noCredit = { testCredit: 'none' } as const;
+const unique = <T>(values: Iterable<T>): T[] => [...new Set(values)];
+const unknownText = (unknown: Expr[]) => unique(unknown.map(({ text }) => text));
 
 interface QuestionReview {
     rules: { rule: RuleReference; result?: QuestionResult }[];
@@ -60,118 +69,37 @@ function statesForReview(scenario: QuestionScenario, node: Instance, states: Rec
     return [...new Set(states.map(({ state, kind }) => stateLabel(scenario, node, state) + (kind ? ` (${kind})` : '')))].sort();
 }
 
-const terms = (expr: Expr): Expr[] => (expr.k === 'binary' && expr.op === 'and' ? [...terms(expr.left), ...terms(expr.right)] : [expr]);
-
 function stateLabel(scenario: QuestionScenario, node: Instance, state: string | undefined) {
     const aggregate = scenario.typedAggregate(node.aggregate);
     return aggregate?.states.find(({ name }) => name === state)?.label ?? state ?? 'present';
 }
 
-function fieldOf(expr: Expr, frame: string) {
-    return expr.k === 'member' && expr.receiver.k === 'name' && expr.receiver.name === frame ? expr.member : undefined;
-}
+type Binding = Map<string, { node?: Instance; aggregate: string; key: string; optional: boolean }>;
 
-function fixedField(expr: Expr, field: string, context: string, source: SourceModel, unqualified: boolean) {
-    if (expr.k === 'not' && (fieldOf(expr.operand, 'before') === field || (unqualified && expr.operand.k === 'name' && expr.operand.name === field)))
-        return false;
-    if (fieldOf(expr, 'before') === field || (unqualified && expr.k === 'name' && expr.name === field)) return true;
-    if (expr.k !== 'binary' || expr.op !== '==') return undefined;
-    for (const [left, right] of [
-        [expr.left, expr.right],
-        [expr.right, expr.left],
-    ]) {
-        if (fieldOf(left, 'before') === field || (unqualified && left.k === 'name' && left.name === field)) return literal(right, context, source);
-    }
-    return undefined;
-}
-
-// The source spans and the written parentheses can differ in the two lambdas.
-function predicateShape(expr: Expr) {
-    return JSON.stringify(expr, (key, value: unknown) =>
-        key === 'at' || key.endsWith('At') || key === 'text' || key === 'source' || key === 'stateMatches' ? undefined : value,
-    );
-}
-
-function necessaryChange(source: SourceModel, node: Instance, attempt: Success, field: string): Truth {
-    if (!attempt.before) return false;
-    const change = attempt.effect.changes.find(({ name }) => name === field);
-    if (!change) return false;
-    const value = change.value;
-    if (!value) return undefined;
-    if (fieldOf(value, 'before') === field) return false;
-    const aggregate = node.aggregate;
-    const context = aggregate.slice(0, aggregate.lastIndexOf('.'));
-    const requirements = requirementsOf(source, attempt.command, aggregate, attempt.before.kind).flatMap(({ expr }) => (expr ? terms(expr) : []));
-    const fieldIsUnshadowed = !attempt.command.params.some(({ name }) => name === field);
-    const assigned = literal(value, context, source);
-    if (assigned !== undefined) {
-        const decl = lookup(source, aggregate);
-        const invariants = decl?.kind === 'aggregate' ? (statesOf(decl).find(({ name }) => name === attempt.before?.state)?.members ?? []) : [];
-        const stateFacts = invariants.flatMap((item) => (item.kind === 'invariant' && item.expr ? terms(item.expr) : []));
-        const known =
-            attempt.before.facts.get(field) ??
-            requirements.map((expr) => fixedField(expr, field, context, source, fieldIsUnshadowed)).find((v) => v !== undefined) ??
-            stateFacts.map((expr) => fixedField(expr, field, context, source, true)).find((v) => v !== undefined);
-        return known === undefined ? undefined : !equalLiteral(assigned, known);
-    }
-    if (value.k === 'list' && value.items.length === 2 && value.items[0].spread && fieldOf(value.items[0].value, 'before') === field && !value.items[1].spread)
-        return true;
-    if (
-        value.k === 'binary' &&
-        (value.op === '+' || value.op === '-') &&
-        fieldOf(value.left, 'before') === field &&
-        value.right.k === 'int' &&
-        value.right.value !== 0
-    )
-        return true;
-    if (value.k === 'listMethod' && fieldOf(value.collection, 'before') === field) {
-        const predicate = value.body?.k === 'not' ? value.body.operand : undefined;
-        if (
-            value.method === 'filter' &&
-            predicate &&
-            requirements.some(
-                (expr) =>
-                    expr.k === 'quantifier' &&
-                    expr.quantifier === 'any' &&
-                    expr.param === value.param &&
-                    (fieldOf(expr.collection, 'before') === field || (fieldIsUnshadowed && expr.collection.k === 'name' && expr.collection.name === field)) &&
-                    predicateShape(expr.body) === predicateShape(predicate),
-            )
-        )
-            return true;
-        if (value.method === 'map' && value.body?.k === 'name' && value.body.name === value.param) return false;
-    }
-    return undefined;
-}
-
-type Binding = Map<string, { node?: Instance; aggregate: string; optional: boolean }>;
-
-function bindingOf(rule: Rule, scenario: QuestionScenario, includeTarget: boolean): Binding | undefined {
+function bindingOf(rule: Rule, scenario: QuestionScenario, includeTarget: boolean, requiredNodes?: Instance[]): Binding | undefined {
     const { family, instances, firstNode, secondNode, target } = scenario;
     const root = rule.declaration.participants[0]?.aggregate.target;
     if (!family || root?.id !== family || !firstNode || !secondNode) return undefined;
-    const required = new Set([firstNode, secondNode, ...(includeTarget ? [target] : [])]);
+    const required = new Set(requiredNodes ?? [firstNode, secondNode, ...(includeTarget ? [target] : [])]);
     const binding: Binding = new Map();
     for (const [index, p] of rule.declaration.participants.entries()) {
         const aggregate = p.aggregate.target?.id;
         if (!aggregate) return undefined;
-        const key = index === 0 ? 'id' : p.join?.text;
+        const key = index === 0 ? 'id' : (p.join?.text ?? '');
         const candidates = instances.filter((node) => node.aggregate === aggregate && node.key === key);
         const relevant = candidates.filter((node) => required.has(node));
         if (relevant.length > 1) return undefined;
         const node = relevant[0] ?? (candidates.length === 1 ? candidates[0] : undefined);
         if (node) required.delete(node);
-        binding.set(p.name, { aggregate, optional: p.optional, node });
+        binding.set(p.name, { aggregate, key, optional: p.optional, node });
     }
     return required.size ? undefined : binding;
 }
 
-type Row = Map<string, RecordState | undefined>;
-
 function rowsOf(
     binding: Binding,
     records: (node: Instance) => RecordState[],
-    scenario: QuestionScenario,
+    scenario: Pick<QuestionScenario, 'allStates'>,
     omit?: Instance,
     requiredSiblings: readonly string[] = [],
 ): Row[] | undefined {
@@ -186,50 +114,36 @@ function rowsOf(
     return rows;
 }
 
-function truth(rule: Rule, source: SourceModel, row: Row, after?: { alias: string; state: RecordState; changed?: Truth }): { value: Truth; unknown: string } {
-    const positions = new Map<string, Position>([...row].map(([alias, before]) => [alias, { before, after: alias === after?.alias ? after.state : before }]));
-    const read = (expr: Expr) => (expr.k === 'name' && row.has(expr.name) ? expr.name : undefined);
-    const scalar = (expr: Expr): Literal | undefined => {
-        if (expr.k === 'member' && expr.receiver.k === 'name' && row.has(expr.receiver.name)) return row.get(expr.receiver.name)?.facts.get(expr.member);
-        return literal(expr, rule.declaration.context, source);
-    };
-    let unknown: string | undefined;
-    const evaluate = (expr: Expr): Truth => {
-        const value = scalar(expr);
-        if (typeof value === 'boolean') return value;
-        if (expr === rule.step && expr.k === 'ruleChange' && after?.alias === expr.participant) {
-            if (after.changed === undefined) unknown ??= expr.text;
-            return after.changed;
-        }
-        if (expr.k === 'binary' && ['==', '!=', '<', '<=', '>', '>='].includes(expr.op)) {
-            const left = scalar(expr.left);
-            const right = scalar(expr.right);
-            if (left !== undefined && right !== undefined) {
-                if (expr.op === '==' || expr.op === '!=') return equalLiteral(left, right) === (expr.op === '==');
-                if (typeof left === 'number' && typeof right === 'number') {
-                    if (expr.op === '<') return left < right;
-                    if (expr.op === '<=') return left <= right;
-                    if (expr.op === '>') return left > right;
-                    return left >= right;
-                }
-            }
-        }
-        const result = gridTruth(expr, positions, evaluate, read);
-        if (result === undefined) unknown ??= expr.text;
-        return result;
-    };
-    return { value: evaluate(rule.clause.body), unknown: unknown ?? rule.clause.body.text };
-}
-
-function answer(decision: QuestionAnswer['decision'], reading: string, rule?: RuleReference, reach?: string[]): QuestionAnswer {
+function answer(decision: QuestionAnswer['decision'], reading: string, rule?: RuleReference, reach?: string[], unknown?: Expr[]): QuestionAnswer {
     return {
         decision,
         reading,
         source: rule ? 'rule' : 'behaviour',
         ...(rule && { rule }),
+        basis: unknown ? 'stated' : 'evaluated',
+        ...(unknown && { unknownTerms: unknownText(unknown) }),
         assurance: 'stated, not tested',
-        ...(reach && { reach, witness: 'no execution witness' }),
+        ...(reach?.length && { reach, witness: 'no execution witness' }),
     };
+}
+
+function answered(value: QuestionAnswer, testCredit: QuestionResult['testCredit'] = 'none'): QuestionResult {
+    return { answer: value, testCredit };
+}
+
+type Action = { command: CommandStep; node: Instance };
+function readsWrite(term: Expr, binding: Binding, scenario: Pick<QuestionScenario, 'effects'>, actions: Action[], target?: Instance): boolean {
+    return actions.some(
+        ({ command, node }) =>
+            (!target || target === node) &&
+            [...binding].some(
+                ([alias, participant]) =>
+                    participant.node === node &&
+                    scenario
+                        .effects(command)
+                        .some(({ changes, to }) => (to !== undefined && reads(term, alias, 'state')) || changes.some(({ name }) => reads(term, alias, name))),
+            ),
+    );
 }
 
 function relatedRule(rule: Rule, kind: RelatedQuestionRule['kind'], detail: string, term?: string): RelatedQuestionRule {
@@ -237,48 +151,84 @@ function relatedRule(rule: Rule, kind: RelatedQuestionRule['kind'], detail: stri
 }
 
 function admission(rule: Rule, binding: Binding, scenario: QuestionScenario, source: SourceModel): QuestionResult {
-    const { secondNode, firstNode, second, attempts, lasting, statesAt } = scenario;
-    if (!secondNode || !second || rule.clause.form !== 'never') return {};
+    const { secondNode, firstNode, first, second, attempts, lasting, statesAt } = scenario;
+    if (!secondNode || !second || rule.clause.form === 'settled') return noCredit;
     const aliases = [...binding].filter(([, { node }]) => node === secondNode).map(([name]) => name);
     const step = rule.step;
-    if (!aliases.length || (step && !aliases.includes(step.participant))) return {};
-    const rows = rowsOf(binding, (node) => statesAt(lasting, node), scenario, secondNode);
-    const limit = () => ({ relatedRules: [relatedRule(rule, 'evaluationLimit', 'scenario exceeds the static evaluation limit')] });
-    if (!rows) return limit();
-    // For a cross-instance attempt, the first command's reactions may already
-    // have disabled the second. The rule can still exclude its declared success.
-    const candidates = step || attempts.length || firstNode === secondNode ? attempts : scenario.successes(second, scenario.allStates(secondNode));
-    if (step?.k === 'ruleChange' && candidates.length && candidates.every(({ effect }) => !effect.changes.some(({ name }) => name === step.field))) {
-        return { relatedRules: [relatedRule(rule, 'noProjection', `${second.command} does not write ${step.field}`)] };
+    const allow = rule.clause.form === 'allow';
+    if (rule.clause.form === 'allow') {
+        if (!aliases.includes(rule.clause.participant) || rule.clause.command.target?.id !== second.id) return noCredit;
+        if (firstNode === secondNode)
+            return { ...noCredit, relatedRules: [relatedRule(rule, 'restatement', 'same-instance admission follows command availability')] };
     }
+    if (!aliases.length || (step && !aliases.includes(step.participant))) return noCredit;
+    const rows = rowsOf(binding, (node) => statesAt(lasting, node), scenario, secondNode);
+    const limit = () => ({ ...noCredit, relatedRules: [relatedRule(rule, 'evaluationLimit', 'scenario exceeds the static evaluation limit')] });
+    if (!rows) return limit();
+    // Keep declared cross-instance never coverage even when a reaction can already prevent the attempt.
+    const candidates = allow || step || attempts.length || firstNode === secondNode ? attempts : scenario.successes(second, scenario.allStates(secondNode));
     if (rows.length * candidates.length > GRID_LIMIT) return limit();
+    const change = step?.k === 'ruleChange' ? step : undefined;
+    const changes = change && candidates.map((attempt) => necessaryChange(source, secondNode, attempt, change.field));
+    if (change && candidates.length && candidates.every(({ effect }) => !effect.changes.some(({ name }) => name === change.field))) {
+        return { ...noCredit, relatedRules: [relatedRule(rule, 'noProjection', `${second.command} does not write ${change.field}`)] };
+    }
     const test = (attempt: Success, row: Row, changed?: Truth) => {
-        for (const alias of aliases) row.set(alias, step ? attempt.before : attempt.after);
-        return truth(
-            rule,
-            source,
-            row,
-            step
-                ? {
-                      alias: step.participant,
-                      state: attempt.after,
-                      ...(step.k === 'ruleChange' && { changed: changed ?? necessaryChange(source, secondNode, attempt, step.field) }),
-                  }
-                : undefined,
-        );
+        const values = new Map(row);
+        for (const alias of aliases) values.set(alias, step || allow ? attempt.before : attempt.after);
+        return truth(rule, source, values, step ? { alias: step.participant, state: attempt.after, changed } : undefined);
     };
-    const results = candidates.flatMap((attempt) => rows.map((row) => test(attempt, row)));
+    const results = candidates.flatMap((attempt, index) => rows.map((row) => test(attempt, row, changes?.[index])));
     const root = rule.declaration.participants[0]?.name;
     const missingBinding = [...binding].some(([name, participant]) => name !== root && !participant.node && !participant.optional);
+    const partial = (detail: string) => ({
+        ...noCredit,
+        openReason: `${rule.reference.reading} (rule ${rule.reference.id}); ${detail}.`,
+        relatedRules: [relatedRule(rule, 'partial', detail, step?.text)],
+    });
+    if (change && changes?.includes(false)) return partial('the declared change is an identity');
     if (!missingBinding && results.length && results.every(({ value }) => value === true))
-        return { answer: answer('refused', rule.reference.reading, rule.reference) };
-    const conditional = results.find(({ value }) => value === true);
-    const unknown = results.find(({ value }) => value === undefined);
-    const coveredChange =
-        step?.k === 'ruleChange' &&
-        candidates.some(
-            (attempt) => attempt.effect.changes.some(({ name }) => name === step.field) && rows.some((row) => test(attempt, row, true).value === true),
-        );
+        return answered(answer(allow ? 'accepted' : 'refused', rule.reference.reading, rule.reference), allow ? 'success' : 'refusal');
+    const unknown = unique(results.flatMap(({ value, unknown }) => (value === undefined ? unknown : [])));
+    if (!missingBinding && unknown.length && results.every(({ value }) => value !== false)) {
+        if (change && changes?.includes(undefined) && candidates.every((attempt) => rows.every((row) => test(attempt, row, true).value === true))) {
+            const result = answered(
+                answer('refusedOnChange', `refused whenever it changes ${change.field}`, rule.reference, undefined, [change]),
+                'conditionalRefusal',
+            );
+            const equal = candidates.filter((_, index) => changes[index] === undefined);
+            const fields = unique(equal.flatMap(({ effect }) => effect.changes.map(({ name }) => name).filter((name) => name !== change.field)));
+            const events = emittedEvents(equal.map(({ effect }) => effect));
+            if (fields.length || events.length)
+                result.obligations = [
+                    {
+                        kind: 'equalValue',
+                        detail: `If ${second.command} leaves ${change.field} unchanged, should it still ${effectWords(fields, events)}?`,
+                        subject: {
+                            participant: change.participant,
+                            aggregate: secondNode.aggregate,
+                            fields: [change.field, ...fields],
+                            events,
+                            commands: [second.id],
+                        },
+                        closable: true,
+                    },
+                ];
+            return result;
+        }
+        if (
+            (!change || !unknown.includes(change)) &&
+            first &&
+            firstNode &&
+            unknown.every((term) => readsWrite(term, binding, scenario, [{ command: first, node: firstNode }]))
+        ) {
+            const decision = allow ? 'acceptedWhen' : 'refusedWhen';
+            return answered(
+                answer(decision, `${allow ? 'accepted' : 'refused'} when ${rule.body.text}`, rule.reference, undefined, unknown),
+                allow ? 'success' : 'conditionalRefusal',
+            );
+        }
+    }
     const now = scenario.immediate;
     const immediateRows = rowsOf(binding, (node) => statesAt(now, node), scenario, secondNode);
     const immediateAttempts = scenario.successes(second, statesAt(now, secondNode));
@@ -286,28 +236,33 @@ function admission(rule: Rule, binding: Binding, scenario: QuestionScenario, sou
         immediateRows?.length &&
         immediateAttempts.length &&
         immediateRows.length * immediateAttempts.length <= GRID_LIMIT &&
-        immediateAttempts.every((attempt) => immediateRows.every((row) => test(attempt, row).value === true));
+        immediateAttempts.every((attempt) =>
+            immediateRows.every((row) => test(attempt, row, change && necessaryChange(source, secondNode, attempt, change.field)).value === true),
+        );
     const part =
-        coveredChange && !conditional
-            ? 'a success that leaves the value equal is not excluded'
-            : conditional
-              ? missingBinding
-                  ? 'covers only bindings where the additional participant exists'
-                  : 'covers only some lasting states or success outcomes'
-              : immediate
-                ? 'covers the immediate attempt; later commits can change the result'
-                : undefined;
-    const openReason = part ? `${rule.reference.reading} (rule ${rule.reference.id}); ${part}.` : undefined;
-    const related = [
+        results.some(({ value }) => value === true) || ((allow || unknown.length > 0) && results.some(({ value }) => value === false))
+            ? missingBinding
+                ? 'covers only bindings where the additional participant exists'
+                : 'covers only some lasting states or success outcomes'
+            : immediate
+              ? 'covers the immediate attempt; later commits can change the result'
+              : undefined;
+    const relatedRules = [
         ...(part ? [relatedRule(rule, 'partial', part, step?.text)] : []),
-        ...(unknown && (!part || unknown.unknown !== step?.text)
-            ? [relatedRule(rule, 'unknownTerm', `not evaluated statically: ${unknown.unknown}`, unknown.unknown)]
-            : []),
+        ...unknown.map(({ text }) => relatedRule(rule, 'unknownTerm', `not evaluated statically: ${text}`, text)),
     ];
-    return {
-        ...(openReason && { openReason }),
-        ...(related.length && { relatedRules: related }),
-    };
+    return { ...(part ? partial(part) : noCredit), ...(relatedRules.length && { relatedRules }) };
+}
+
+type Effect = ReturnType<QuestionScenario['effects']>[number];
+function emittedEvents(effects: Effect[]): string[] {
+    return unique(
+        effects.flatMap(({ emits }) => emits.flatMap(({ event, multiplicity }) => (multiplicity?.upper === 0 ? [] : [event.target?.id ?? event.text]))),
+    );
+}
+
+function effectWords(fields: string[], events: string[]): string {
+    return [fields.length && `write ${fields.join(', ')}`, events.length && `emit ${events.join(', ')}`].filter(Boolean).join(' and ');
 }
 
 function availability(scenario: QuestionScenario, source: SourceModel): QuestionAnswer | undefined {
@@ -327,33 +282,65 @@ function availability(scenario: QuestionScenario, source: SourceModel): Question
     return answer('availability', `immediately after: ${list(now)}${later.length ? `; after other commands: ${list(later)}` : ''}`);
 }
 
-function outcome(rule: Rule, binding: Binding, scenario: QuestionScenario, source: SourceModel, targets: RecordState[], reach: string[]): QuestionResult {
+function outcome(
+    rule: Rule,
+    binding: Binding,
+    scenario: QuestionScenario,
+    source: SourceModel,
+    targets: RecordState[],
+    reach: string[],
+    statedTerms: Expr[],
+): QuestionResult {
     const { target, region, statesAt } = scenario;
     const targetAliases = [...binding].filter(([, { node }]) => node === target).map(([name]) => name);
-    if (!targetAliases.length || rule.step) return {};
-    const related = (kind: RelatedQuestionRule['kind'], detail: string, term?: string) => ({ relatedRules: [relatedRule(rule, kind, detail, term)] });
+    if (!targetAliases.length || rule.step || rule.clause.form === 'allow') return noCredit;
+    const related = (kind: RelatedQuestionRule['kind'], detail: string, term?: string) => ({
+        ...noCredit,
+        relatedRules: [relatedRule(rule, kind, detail, term)],
+    });
     const root = rule.declaration.participants[0]?.name;
     const requiredSiblings = [...binding].filter(([alias, { node, optional }]) => alias !== root && !node && !optional).map(([alias]) => alias);
     const rows = rowsOf(binding, (node) => statesAt(region, node), scenario, target, requiredSiblings);
     if (!rows || rows.length * targets.length > GRID_LIMIT) return related('evaluationLimit', 'scenario exceeds the static evaluation limit');
+    const wanted = rule.clause.form === 'settled';
     const projected = rows.map((row) => {
-        if (requiredSiblings.some((alias) => !row.get(alias))) return { allowed: reach, row };
-        const allowed = new Set<string>();
-        for (const state of targets) {
-            const result = truth(rule, source, new Map([...row, ...targetAliases.map((alias) => [alias, state] as const)]));
-            if (result.value === undefined) return { unknown: result.unknown };
-            if (result.value === (rule.clause.form === 'settled') && state.state) allowed.add(state.state);
-        }
-        return { allowed: reach.filter((state) => allowed.has(state)), row };
+        const evaluated = requiredSiblings.some((alias) => !row.get(alias))
+            ? []
+            : targets.map((state) => ({
+                  state: state.state,
+                  ...truth(rule, source, new Map([...row, ...targetAliases.map((alias) => [alias, state] as const)])),
+              }));
+        const compatible = evaluated.filter(({ value }) => value === wanted || value === undefined);
+        return { allowed: evaluated.length ? reach.filter((state) => compatible.some((entry) => entry.state === state)) : reach, row, evaluated };
     });
-    const unknown = projected.find((entry) => entry.unknown !== undefined)?.unknown;
-    if (unknown !== undefined) return related('unknownTerm', `not evaluated statically: ${unknown}`, unknown);
+    const evaluated = projected.flatMap(({ evaluated }) => evaluated);
+    const unknown = unique(evaluated.flatMap(({ value, unknown }) => (value === undefined ? unknown : [])));
+    if (unknown.length) {
+        if (wanted && projected.some(({ allowed }) => !allowed.length)) {
+            return related('siblingExclusion', 'rules out some combinations of sibling states in this region');
+        }
+        const { first, firstNode, second, secondNode, reactions } = scenario;
+        const later = [...(second && secondNode ? [{ command: second, node: secondNode }] : []), ...reactions];
+        const writes = [...(first && firstNode ? [{ command: first, node: firstNode }] : []), ...later];
+        const narrows = projected.every(({ allowed }) => allowed.length < reach.length);
+        if (
+            wanted &&
+            !requiredSiblings.length &&
+            unknown.every((term) => readsWrite(term, binding, scenario, writes)) &&
+            (narrows || unknown.some((term) => readsWrite(term, binding, scenario, later, target)))
+        ) {
+            statedTerms.push(...unknown);
+            return answered(answer('required', rule.reference.reading, rule.reference, reach, unknown), 'bothSucceed');
+        }
+        return { ...noCredit, relatedRules: unknown.map(({ text }) => relatedRule(rule, 'unknownTerm', `not evaluated statically: ${text}`, text)) };
+    }
     const known = projected.flatMap(({ allowed, row }) => (allowed?.length && row ? [{ allowed, row }] : []));
     if (!known.length) {
         if (reach.length === 1 && projected.length) return related('contradiction', 'contradicts behaviour in every reachable case');
         return related('noProjection', 'no compatible target state in the both-succeeded region');
     }
-    const siblingsExcluded = known.length < projected.length ? related('siblingExclusion', 'rules out some combinations of sibling states in this region') : {};
+    const siblingsExcluded =
+        known.length < projected.length ? related('siblingExclusion', 'rules out some combinations of sibling states in this region') : noCredit;
     const missingParticipant = 'covers only bindings where the additional participant exists';
     if (reach.length === 1) {
         if (known.length < projected.length) return siblingsExcluded;
@@ -363,11 +350,11 @@ function outcome(rule: Rule, binding: Binding, scenario: QuestionScenario, sourc
     const subject = scenario.typedAggregate(target.aggregate)?.label ?? target.aggregate;
     const describe = (states: string[]) =>
         `${rule.clause.form === 'settled' ? 'the settled ' : ''}${subject} ${property} ${states.map((state) => stateLabel(scenario, target, state)).join(' or ')}`;
-    const unique = new Set(known.map(({ allowed }) => JSON.stringify(allowed)));
+    const distinctStates = new Set(known.map(({ allowed }) => JSON.stringify(allowed)));
     const narrowed = known.every(({ allowed }) => allowed.length < reach.length);
-    if (unique.size === 1)
+    if (distinctStates.size === 1)
         return narrowed
-            ? { answer: answer('required', `if both succeed, ${describe(known[0].allowed)}`, rule.reference, reach), ...siblingsExcluded }
+            ? { ...siblingsExcluded, ...answered(answer('required', `if both succeed, ${describe(known[0].allowed)}`, rule.reference, reach), 'bothSucceed') }
             : known.length < projected.length
               ? siblingsExcluded
               : related('noProjection', 'excludes no reachable target state');
@@ -409,19 +396,306 @@ function outcome(rule: Rule, binding: Binding, scenario: QuestionScenario, sourc
         )
         .join('\n');
     return narrowed && readings.every(({ allowed }) => allowed.size < reach.length)
-        ? { answer: answer('required', reading, rule.reference, reach), ...siblingsExcluded }
+        ? { ...siblingsExcluded, ...answered(answer('required', reading, rule.reference, reach), 'bothSucceed') }
         : {
               openReason: reading,
               ...related('partial', requiredSiblings.length ? missingParticipant : 'covers only some outcome cases'),
           };
 }
 
+type BoundRule = { rule: Rule; binding: Binding };
+type CandidateObligation = Omit<Obligation, 'dischargedBy' | 'nearMisses'>;
+
+function discharge(
+    obligation: CandidateObligation,
+    candidates: BoundRule[],
+    matches: (candidate: BoundRule) => boolean,
+    related: (candidate: BoundRule) => boolean,
+): Obligation {
+    const proven = obligation.closable ? candidates.find(matches) : undefined;
+    const nearMisses = candidates.filter((candidate) => candidate !== proven && related(candidate));
+    return {
+        ...obligation,
+        ...(proven && { dischargedBy: proven.rule.reference }),
+        ...(nearMisses.length && {
+            nearMisses: nearMisses.map(({ rule }) => relatedRule(rule, 'partial', `does not discharge the ${obligation.kind} obligation`)),
+        }),
+    };
+}
+
+// Compare rules in the same participant roles, independent of alias spelling.
+function participantRoles(binding: Binding, instances: Instance[]) {
+    return new Map(
+        [...binding].map(([alias, { node, aggregate, key, optional }]) => [alias, JSON.stringify([aggregate, key, optional, node && instances.indexOf(node)])]),
+    );
+}
+
+function commitObligations(statedTerms: Expr[], bound: BoundRule, candidates: BoundRule[], scenario: QuestionScenario, source: SourceModel): Obligation[] {
+    const { first, firstNode, second, secondNode } = scenario;
+    if (!statedTerms.length || !first || !second || !firstNode || !secondNode) return [];
+    const rolesOf = (binding: Binding) => participantRoles(binding, scenario.instances);
+    const roles = rolesOf(bound.binding);
+    const signature = (roles: ReadonlyMap<string, string>) => JSON.stringify([...roles.values()].sort());
+    const sameParticipants = signature(roles);
+    const never = candidates.filter(({ rule, binding }) => rule.clause.form === 'never' && !rule.step && signature(rolesOf(binding)) === sameParticipants);
+    const counterexamples = new Map(
+        logicalLeaves(bound.rule.body).flatMap(({ expr, negated }) => (statedTerms.includes(expr) ? [[expr, negated] as const] : [])),
+    );
+    const counterexampleShapes = new Map([...counterexamples].map(([term, negated]) => [term, predicateShape(negated ? term : negate(term), roles)]));
+    const expectedShapes = new Set(counterexampleShapes.values());
+    const commitRows = rowsOf(bound.binding, scenario.commit, scenario);
+    const aliasesByRole = new Map([...roles].map(([name, role]) => [role, name]));
+    const committed = [...bound.binding].filter(([, { node }]) => node && (node === firstNode || node === secondNode));
+    return statedTerms.flatMap((term) => {
+        const byAlias = new Map([...bound.binding.keys()].map((alias) => [alias, fieldsRead(term, alias)]));
+        const subjects = committed.filter(([alias]) => byAlias.get(alias)?.length);
+        if (!subjects.length) return [];
+        const [alias, { aggregate }] = subjects.find(([, { node }]) => node === scenario.target) ?? subjects[0];
+        const fields = byAlias.get(alias);
+        const byRole = new Map([...roles].map(([name, role]) => [role, byAlias.get(name)]));
+        const expected = counterexampleShapes.get(term);
+        // A row needs commit-time coverage if violating this term can make the settled rule false.
+        const guardedRows = commitRows?.filter(
+            (row) => truth(bound.rule, source, row, undefined, (expr) => (expr === term ? counterexamples.get(term) : undefined)).value !== true,
+        );
+        return [
+            discharge(
+                {
+                    kind: 'commitTime',
+                    detail: `When ${second.command} commits before the follow-up steps run, what must hold for ${term.text}?`,
+                    subject: { participant: alias, aggregate, fields, commands: [first.id, second.id] },
+                    closable: true,
+                },
+                never,
+                ({ rule, binding }) => {
+                    if (!expected || !guardedRows?.length) return false;
+                    const otherRoles = rolesOf(binding);
+                    const conjuncts = terms(rule.body).map((expr) => ({ expr, shape: predicateShape(expr, otherRoles) }));
+                    if (!conjuncts.some(({ shape }) => shape === expected)) return false;
+                    const matched = conjuncts.filter(({ shape }) => expectedShapes.has(shape));
+                    const assumed = new Set(matched.map(({ expr }) => expr));
+                    const otherViolations = [...counterexampleShapes].filter(
+                        ([, shape]) => shape !== expected && matched.some((conjunct) => conjunct.shape === shape),
+                    );
+                    return guardedRows.every((row) => {
+                        // A never requiring several violations must also cover cases where just this term fails.
+                        const requiresUnrelatedViolation = otherViolations.some(([other]) => {
+                            const violation = counterexamples.get(other)!;
+                            if (truth({ ...bound.rule, body: other }, source, row).value === violation) return false;
+                            return (
+                                truth(bound.rule, source, row, undefined, (expr) =>
+                                    expr === term ? counterexamples.get(term) : expr === other ? !violation : undefined,
+                                ).value !== true
+                            );
+                        });
+                        if (requiresUnrelatedViolation) return false;
+                        // Align the rows by participant role, since aliases and declaration order may differ.
+                        const renamed: Row = new Map([...otherRoles].map(([name, role]) => [name, row.get(aliasesByRole.get(role)!)]));
+                        return truth(rule, source, renamed, undefined, (expr) => (assumed.has(expr) ? true : undefined)).value === true;
+                    });
+                },
+                ({ rule, binding }) => [...rolesOf(binding)].some(([name, role]) => byRole.get(role)?.some((field) => reads(rule.body, name, field))),
+            ),
+        ];
+    });
+}
+
+function equalityOn(expr: Expr, alias: string, field: string): boolean {
+    return (
+        expr.k === 'binary' &&
+        expr.op === '==' &&
+        ((fieldOf(expr.left, alias) === field && !reads(expr.right, alias, field)) || (fieldOf(expr.right, alias) === field && !reads(expr.left, alias, field)))
+    );
+}
+
+function fixesEffects(
+    bound: BoundRule,
+    node: Instance,
+    fields: string[],
+    statePart: boolean,
+    scenario: Pick<QuestionScenario, 'region' | 'statesAt' | 'allStates'>,
+    source: SourceModel,
+): boolean {
+    if (!fields.length && !statePart) return false;
+    const { rule, binding } = bound;
+    if (rule.clause.form !== 'settled' || [...binding.values()].some((participant) => !participant.node && !participant.optional)) return false;
+    const alias = [...binding].find(([, participant]) => participant.node === node)?.[0];
+    if (!alias) return false;
+    const rows = rowsOf(binding, (instance) => scenario.statesAt(scenario.region, instance), scenario, node);
+    const actual = scenario.statesAt(scenario.region, node);
+    const grid = scenario.allStates(node);
+    if (!rows?.length || !actual.length || rows.length * (actual.length + grid.length) > GRID_LIMIT) return false;
+    const leaves = logicalLeaves(rule.body)
+        .filter(({ negated }) => !negated)
+        .map(({ expr }) => expr);
+    const evaluate = (row: Row, record: RecordState, assume?: (expr: Expr) => Truth) =>
+        truth(rule, source, new Map([...row, [alias, record]]), undefined, assume).value;
+    if (!rows.every((row) => actual.every((record) => evaluate(row, record) !== false))) return false;
+    const requiresFields = fields.every((field) => {
+        const equalities = leaves.filter((expr) => equalityOn(expr, alias, field));
+        return equalities.some((expr) =>
+            rows.every((row) => actual.every((record) => evaluate(row, record, (leaf) => (leaf === expr ? false : undefined)) === false)),
+        );
+    });
+    if (!requiresFields || !statePart) return requiresFields;
+    const states = unique(actual.map(({ state }) => state));
+    // A state obligation needs a state restriction independent of any unproved value relation.
+    return (
+        states.length === 1 &&
+        states[0] !== undefined &&
+        grid.some(({ state }) => state !== states[0]) &&
+        rows.every((row) => grid.every((record) => (evaluate(row, record) !== false) === (record.state === states[0])))
+    );
+}
+
+function skippedObligation(
+    kind: 'skippedEffect' | 'lostReaction',
+    command: CommandStep,
+    node: Instance,
+    effects: Effect[],
+    statePart: boolean,
+    candidates: BoundRule[],
+    policies: PolicyElement[],
+    scenario: Pick<QuestionScenario, 'region' | 'statesAt' | 'allStates'>,
+    source: SourceModel,
+    policy?: string,
+): Obligation[] {
+    const fields = unique(effects.flatMap(({ changes }) => changes.map(({ name }) => name)));
+    const events = emittedEvents(effects);
+    const subscribers = events.filter((event) => policies.some(({ policy }) => policy.event === event));
+    if (!fields.length && !statePart && !subscribers.length) return [];
+    const describe = effectWords(fields, events);
+    return [
+        discharge(
+            {
+                kind,
+                detail:
+                    kind === 'lostReaction'
+                        ? `When ${policy} cannot run ${command.command} because a rule refuses it, what should happen${describe ? ` to its effects (${describe})` : ''}?`
+                        : `When ${command.command} cannot run, what should happen${describe ? ` to its effects (${describe})` : ' to the final state'}?`,
+                subject: { aggregate: command.aggregate, fields, events, commands: [command.id] },
+                closable: !subscribers.length,
+            },
+            candidates,
+            (candidate) => fixesEffects(candidate, node, fields, statePart, scenario, source),
+            ({ rule, binding }) =>
+                rule.clause.form === 'settled' &&
+                [...binding].some(([alias, participant]) => participant.node === node && (reads(rule.body, alias) || reads(rule.body, alias, 'state'))),
+        ),
+    ];
+}
+
+function reachablePolicies(
+    first: CommandStep,
+    scenario: QuestionScenario,
+    byEvent: ReadonlyMap<string, PolicyElement[]>,
+    rootEffects?: Effect[],
+): PolicyElement[] {
+    const seen = new Set<string>();
+    const result: PolicyElement[] = [];
+    const queue = [rootEffects ?? scenario.effects(first)];
+    for (const effects of queue) {
+        for (const event of emittedEvents(effects)) {
+            for (const entry of byEvent.get(event) ?? []) {
+                if (seen.has(entry.id)) continue;
+                seen.add(entry.id);
+                result.push(entry);
+                const { aggregate, command } = entry.policy;
+                const next = { id: commandId(aggregate, command), aggregate, command };
+                queue.push(scenario.effects(next));
+            }
+        }
+    }
+    return result;
+}
+
+function repeatedObligations(scenario: QuestionScenario, byEvent: ReadonlyMap<string, PolicyElement[]>, rules: Rule[], source: SourceModel): Obligation[] {
+    const { first, second, family } = scenario;
+    if (!first || !second || !family) return [];
+    const a = reachablePolicies(
+        first,
+        scenario,
+        byEvent,
+        scenario.firstSuccesses.map(({ effect }) => effect),
+    );
+    const b = reachablePolicies(
+        second,
+        scenario,
+        byEvent,
+        scenario.causal.map(({ effect }) => effect),
+    );
+    const seen = new Set<string>();
+    return a.flatMap((left) =>
+        b.flatMap((right) => {
+            const { aggregate, command } = left.policy;
+            if (left.id === right.id || aggregate !== right.policy.aggregate || command !== right.policy.command) return [];
+            const id = commandId(aggregate, command);
+            const fields = unique(scenario.effects({ id, aggregate, command }).flatMap(({ changes }) => changes.map(({ name }) => name)));
+            const key = JSON.stringify([id, ...[left.id, right.id].sort()]);
+            if (seen.has(key)) return [];
+            seen.add(key);
+            const valid = (field: string) =>
+                field === 'id'
+                    ? aggregate === family
+                    : scenario
+                          .typedAggregate(aggregate)
+                          ?.fields.some((entry) => entry.name === field && entry.kind === 'references' && entry.target === family);
+            const route = left.policy.binding.route;
+            const rightRoute = right.policy.binding.route;
+            const boundKey =
+                route?.aggregate === family && rightRoute?.aggregate === family && route.targetField === rightRoute.targetField && valid(route.targetField)
+                    ? route.targetField
+                    : undefined;
+            const node =
+                boundKey === undefined
+                    ? undefined
+                    : (scenario.instances.find((instance) => instance.aggregate === aggregate && instance.key === boundKey) ?? { aggregate, key: boundKey });
+            const candidates = rules.flatMap((rule) => {
+                if (!node || rule.clause.form !== 'settled') return [];
+                const binding = bindingOf(rule, { ...scenario, instances: unique([...scenario.instances, node]) }, false, [node]);
+                return binding ? [{ rule, binding }] : [];
+            });
+            return [
+                discharge(
+                    {
+                        kind: 'repeatedEffect',
+                        detail: `When ${left.id} and ${right.id} both run ${command}, what must the combined effect be?`,
+                        subject: { aggregate, commands: [id], fields },
+                        closable: boundKey !== undefined && fields.length > 0,
+                    },
+                    candidates,
+                    (candidate) => !!node && fixesEffects(candidate, node, fields, false, scenario, source),
+                    ({ rule, binding }) =>
+                        [...binding].some(([alias, participant]) => participant.node === node && fields.some((field) => reads(rule.body, alias, field))),
+                ),
+            ];
+        }),
+    );
+}
+
+function unionObligations(obligations: Obligation[]): Obligation[] {
+    const unique = new Map<string, Obligation>();
+    for (const obligation of obligations) {
+        const key = JSON.stringify([obligation.kind, obligation.subject, obligation.detail, obligation.closable]);
+        const prior = unique.get(key);
+        if (!prior || (prior.dischargedBy && !obligation.dischargedBy)) unique.set(key, obligation);
+    }
+    return [...unique.values()];
+}
+
 function resultOf(results: QuestionResult[], fallback?: QuestionAnswer, openReason?: string): QuestionResult {
-    const selected = fallback ?? results.find((entry) => entry.answer)?.answer;
+    const selected =
+        results.find(({ answer }) => answer?.decision === 'refused' && answer.basis === 'evaluated') ??
+        results.find(({ answer }) => answer?.basis === 'evaluated') ??
+        results.find(({ answer }) => answer);
+    const resolved = selected?.answer ?? fallback;
+    const obligations = unionObligations(results.flatMap(({ answer, obligations }) => (answer ? (obligations ?? []) : [])));
     const partial = [...new Set(results.flatMap((entry) => (entry.openReason ? [entry.openReason] : [])))];
     const related = results.flatMap(({ relatedRules }) => relatedRules ?? []);
     return {
-        ...(selected ? { answer: selected } : partial.length || openReason ? { openReason: partial.join('\n') || openReason } : {}),
+        testCredit: selected?.testCredit ?? 'none',
+        ...(obligations.length && { obligations }),
+        ...(resolved ? { answer: resolved } : partial.length || openReason ? { openReason: partial.join('\n') || openReason } : {}),
         ...(related.length && { relatedRules: related }),
     };
 }
@@ -435,23 +709,120 @@ export interface RuleMatch {
     scenario: QuestionScenario;
 }
 
+function canRefuse(
+    rule: Rule,
+    binding: Binding,
+    alias: string,
+    attempt: Success,
+    scenario: Pick<QuestionScenario, 'allStates' | 'effects'>,
+    source: SourceModel,
+    records: (node: Instance) => RecordState[],
+): boolean {
+    if (rule.clause.form !== 'never' || (rule.step && rule.step.participant !== alias)) return false;
+    const node = binding.get(alias)?.node;
+    if (!node) return false;
+    const rows = rowsOf(binding, records, scenario, node);
+    return (
+        rows?.some((row) => {
+            for (const [name, participant] of binding) if (participant.node === node) row.set(name, rule.step ? attempt.before : attempt.after);
+            const step = rule.step;
+            const changed = step?.k === 'ruleChange' ? necessaryChange(source, node, attempt, step.field) : undefined;
+            const { value } = truth(rule, source, row, step ? { alias, state: attempt.after, changed } : undefined);
+            if (value !== undefined) return value;
+            const { command } = attempt;
+            return (
+                !!step || readsWrite(rule.body, binding, scenario, [{ command: { id: command.id, aggregate: node.aggregate, command: command.name }, node }])
+            );
+        }) ?? false
+    );
+}
+
+function externalLostReactions(
+    model: DomainModel,
+    source: SourceModel,
+    rules: Rule[],
+    policies: PolicyElement[],
+    scenarios: ReturnType<typeof questionScenarios>,
+) {
+    const emitted = new Set(
+        model.elements.flatMap((aggregate) =>
+            aggregate.kind === 'aggregate'
+                ? aggregate.commands.flatMap(({ name }) =>
+                      emittedEvents(scenarios.effects({ id: commandId(aggregate.id, name), aggregate: aggregate.id, command: name })),
+                  )
+                : [],
+        ),
+    );
+    const { allStates, effects } = scenarios;
+    const scenario = { allStates, effects, region: new Map(), statesAt: (_frame: QuestionScenario['region'], node: Instance) => allStates(node) };
+    return policies.flatMap(({ id, policy }) => {
+        const { aggregate, event, command } = policy;
+        if (emitted.has(event) || elementOf(model, event)?.kind !== 'event') return [];
+        const target = { id: commandId(aggregate, command), aggregate, command };
+        const node = { aggregate, key: policy.binding.route?.targetField ?? '' };
+        const bindings = rules.flatMap((rule) => {
+            const binding: Binding = new Map(
+                rule.declaration.participants.map((participant, index) => {
+                    const target = participant.aggregate.target?.id ?? participant.aggregate.text;
+                    const key = index === 0 ? 'id' : (participant.join?.text ?? '');
+                    const bound = target === aggregate;
+                    return [participant.name, { aggregate: target, key, optional: participant.optional, node: bound ? node : undefined }];
+                }),
+            );
+            return [...binding.values()].some((participant) => participant.node === node) ? [{ rule, binding }] : [];
+        });
+        const refused = scenarios
+            .successes(target, allStates(node))
+            .filter((attempt) =>
+                bindings.some(({ rule, binding }) =>
+                    [...binding].some(
+                        ([alias, participant]) => participant.node === node && canRefuse(rule, binding, alias, attempt, scenario, source, allStates),
+                    ),
+                ),
+            );
+        if (!refused.length) return [];
+        const obligations = skippedObligation(
+            'lostReaction',
+            target,
+            node,
+            refused.map(({ effect }) => effect),
+            refused.some(({ before, after }) => before?.state !== after.state),
+            bindings,
+            policies,
+            scenario,
+            source,
+            id,
+        );
+        const topic = [event, `${aggregate}.${command}`].sort().join('~');
+        return obligations.map((obligation) => ({ topic, event, policy: id, obligation }));
+    });
+}
+
 export function questionAnswers(model: DomainModel, source: SourceModel | undefined, invalidRules: ReadonlySet<string> = new Set()) {
     const rules = (source?.elements ?? []).flatMap((declaration): Rule[] => {
         if (declaration.kind !== 'rule' || invalidRules.has(declaration.id)) return [];
         const element = elementOf(model, declaration.id);
         if (element?.kind !== 'rule') return [];
         return declaration.clauses.flatMap((clause, index) => {
-            if (clause.form === 'allow') return [];
-            const step = terms(clause.body).find((expr): expr is Step => expr.k === 'ruleChange' || (expr.k === 'ruleState' && expr.operator === 'becomes'));
+            const body = clause.form === 'allow' ? clause.guard : clause.body;
+            const step = terms(body).find((expr): expr is Step => expr.k === 'ruleChange' || (expr.k === 'ruleState' && expr.operator === 'becomes'));
             const reference = {
                 id: element.id,
                 clause: ruleClauseId(element.id, clause.form),
                 label: element.label ?? element.name,
                 reading: element.rule.clauses[index]!.reading,
             };
-            return [{ declaration, clause, reference, step }];
+            return [{ declaration, clause, body, reference, step }];
         });
     });
+    const policies = policyList(model);
+    const byEvent = new Map<string, PolicyElement[]>();
+    for (const entry of policies) {
+        const event = entry.policy.event;
+        const existing = byEvent.get(event) ?? [];
+        existing.push(entry);
+        byEvent.set(event, existing);
+    }
     const matched = new Set<string>();
     const scenarios = source && questionScenarios(model, source);
     function evaluate(
@@ -462,15 +833,15 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
     ): { admission: QuestionResult; outcome: QuestionResult } {
         if (review) review.outcome.region = [];
         if (path.unresolvedReason && !observe) {
-            const result = { openReason: path.unresolvedReason };
+            const result = { ...noCredit, openReason: path.unresolvedReason };
             return { admission: result, outcome: result };
         }
-        if (!source || !scenarios) return { admission: {}, outcome: {} };
+        if (!source || !scenarios) return { admission: noCredit, outcome: noCredit };
         if (path.targetRelation.kind === 'unknown') {
             const reason = `The model cannot identify which ${finding.edge.target.aggregate.split('.').at(-1)} instance ${finding.edge.event.split('.').at(-1)} concerns for this order of actions.`;
-            return { admission: { openReason: reason }, outcome: { openReason: reason } };
+            return { admission: { ...noCredit, openReason: reason }, outcome: { ...noCredit, openReason: reason } };
         }
-        const scenario = scenarios(finding, path, order);
+        const scenario = scenarios.evaluate(finding, path, order);
         const targets = scenario.both && path.targetRelation.kind === 'sameInstance' ? (scenario.region.get(scenario.target) ?? []) : [];
         if (review) review.outcome.region = statesForReview(scenario, scenario.target, targets);
         const applicable = rules.flatMap((rule) => {
@@ -489,14 +860,20 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
         }
         if (observe) {
             applicable.forEach(({ rule, binding }, index) => {
-                if (rule.clause.form === 'never' && (!rule.step || binding.get(rule.step.participant)?.node === scenario.secondNode)) {
-                    const result = admissions[index] ?? { openReason: `The model does not establish a successful first action for this path.` };
+                const clause = rule.clause;
+                if (
+                    (clause.form === 'never' && (!rule.step || binding.get(rule.step.participant)?.node === scenario.secondNode)) ||
+                    (clause.form === 'allow' &&
+                        clause.command.target?.id === scenario.second?.id &&
+                        binding.get(clause.participant)?.node === scenario.secondNode)
+                ) {
+                    const result = admissions[index] ?? { ...noCredit, openReason: `The model does not establish a successful first action for this path.` };
                     observe({ rule: rule.reference.id, clause: rule.reference.clause, question: 'admission', binding, result, scenario });
                 }
             });
         }
         const observeOutcome = (rule: Rule, binding: Binding, result: QuestionResult) => {
-            if (!observe || rule.step) return;
+            if (!observe || rule.step || rule.clause.form === 'allow') return;
             observe({ rule: rule.reference.id, clause: rule.reference.clause, question: 'outcome', binding, result, scenario });
         };
         const observeOpenOutcomes = (result: QuestionResult, except?: string) => {
@@ -507,16 +884,20 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
                 if (binding) observeOutcome(rule, binding, result);
             }
         };
-        const refusal = admissions.find((item) => item.answer)?.answer;
+        const ruleAnswered = admissions.some(({ answer }) => answer !== undefined);
         const difference =
             path.targetRelation.kind === 'possiblyDifferent'
                 ? `These may be different ${finding.edge.target.aggregate.split('.').at(-1)} instances of the same ${path.targetRelation.root.split('.').at(-1)}.`
                 : undefined;
-        const behaviour = !refusal && !admissions.some(({ openReason }) => openReason) ? availability(scenario, source) : undefined;
-        const decision = resultOf(admissions, behaviour, difference);
-        if (decision.answer?.decision === 'refused') {
+        const behaviour = !ruleAnswered && !admissions.some(({ openReason }) => openReason) ? availability(scenario, source) : undefined;
+        const { obligations: equalValue, ...decision } = resultOf(admissions, behaviour, difference);
+        if (decision.answer?.decision === 'refused' && decision.answer.basis === 'evaluated') {
             const resolved = decision.answer;
-            const result = { answer: answer('notApplicable', 'not applicable because admission is refused', resolved.rule) };
+            const result = {
+                ...noCredit,
+                answer: answer('notApplicable', 'not applicable because admission is refused', resolved.rule),
+                ...(equalValue && { obligations: equalValue }),
+            };
             if (observe && resolved.rule) {
                 const match = applicable.find(({ rule }) => rule.reference.id === resolved.rule?.id);
                 if (match)
@@ -529,40 +910,104 @@ export function questionAnswers(model: DomainModel, source: SourceModel | undefi
                         scenario,
                     });
             }
-            observeOpenOutcomes({ openReason: result.answer.reading }, resolved.rule?.id);
+            observeOpenOutcomes({ ...noCredit, openReason: result.answer.reading }, resolved.rule?.id);
             return { admission: decision, outcome: result };
         }
         if (difference || !scenario.both) {
-            const result = { openReason: difference ?? 'The model does not establish a both-succeeded region for this path.' };
+            const result = {
+                ...noCredit,
+                ...(equalValue && { obligations: equalValue }),
+                openReason: difference ?? 'The model does not establish a both-succeeded region for this path.',
+            };
             observeOpenOutcomes(result);
             return { admission: decision, outcome: result };
         }
         const reach = [...new Set(targets.flatMap(({ state }) => (state ? [state] : [])))];
         const outcomes = applicable.flatMap(({ rule }) => {
             const binding = bindingOf(rule, scenario, true);
-            if (!binding) return [];
-            const result = outcome(rule, binding, scenario, source, targets, reach);
+            if (!binding || rule.clause.form === 'allow') return [];
+            const statedTerms: Expr[] = [];
+            const result = outcome(rule, binding, scenario, source, targets, reach, statedTerms);
             observeOutcome(rule, binding, result);
             review?.outcome.rules.push({ rule: rule.reference, result });
-            return [result];
+            return [{ rule, binding, result, statedTerms }];
         });
         const directAlternative = path.kind === 'direct' && path.initiator.id !== finding.paths[0].initiator.id && scenario.firstNode !== scenario.secondNode;
         const unresolvedChange = applicable.some(({ rule }, index) => rule.step?.k === 'ruleChange' && !!admissions[index]?.openReason);
-        const dataQuestion = unresolvedChange || outcomes.some(({ relatedRules }) => relatedRules?.some(({ kind }) => kind === 'unknownTerm'));
+        const dataQuestion = unresolvedChange || outcomes.some(({ result }) => result.relatedRules?.some(({ kind }) => kind === 'unknownTerm'));
         const state = reach.length === 1 ? reach[0] : undefined;
         const subject = scenario.typedAggregate(scenario.target.aggregate)?.label ?? scenario.target.aggregate.split('.').at(-1);
         const targetState = stateLabel(scenario, scenario.target, state);
         const dependsOnRejection = state !== undefined && scenario.dependsOnRejection(state);
-        const reaction = scenario.typedAggregate(scenario.target.aggregate)?.commands.find(({ name }) => name === finding.edge.target.command);
-        const openReason = dependsOnRejection
-            ? `Behaviour leaves ${subject} only in ${targetState} because ${reaction?.label ?? finding.edge.target.command} does not run — is that intended?`
-            : undefined;
         const forced =
-            state !== undefined && !dependsOnRejection && !directAlternative && !dataQuestion
+            state !== undefined && !directAlternative && !dataQuestion
                 ? answer('required', `behaviour: ${subject} is left only ${targetState}`, undefined, reach)
                 : undefined;
-        if (openReason) outcomes.unshift({ openReason });
-        return { admission: decision, outcome: resultOf(outcomes, forced) };
+        const result = resultOf(
+            outcomes.map(({ result }) => result),
+            forced,
+        );
+        const boundFor = (node: Instance) =>
+            rules.flatMap((rule) => {
+                const binding = bindingOf(rule, scenario, false, [node]);
+                return binding ? [{ rule, binding }] : [];
+            });
+        const obligations = [
+            ...(equalValue ?? []),
+            ...(result.obligations ?? []),
+            ...outcomes.flatMap((entry) => (entry.result.answer ? commitObligations(entry.statedTerms, entry, applicable, scenario, source) : [])),
+            ...(dependsOnRejection
+                ? skippedObligation(
+                      'skippedEffect',
+                      finding.edge.target,
+                      scenario.target,
+                      scenario.skipped.map(({ effect }) => effect),
+                      scenario.losesState(state),
+                      boundFor(scenario.target),
+                      policies,
+                      scenario,
+                      source,
+                  )
+                : []),
+            ...repeatedObligations(scenario, byEvent, rules, source),
+        ];
+        const deliveries = [...path.edges, finding.edge];
+        for (const [index, { command, node }] of scenario.reactions.entries()) {
+            const successes =
+                deliveries[index] === finding.edge
+                    ? [...scenario.successes(command, scenario.statesAt(scenario.region, node)), ...scenario.skipped]
+                    : (scenario.pathAttempts[index] ?? []);
+            const candidates = boundFor(node);
+            const records = (instance: Instance) => scenario.statesAt(scenario.region, instance);
+            const refused = successes.filter((attempt) =>
+                candidates.some(({ rule, binding }) =>
+                    [...binding].some(
+                        ([alias, participant]) => participant.node === node && canRefuse(rule, binding, alias, attempt, scenario, source, records),
+                    ),
+                ),
+            );
+            if (refused.length)
+                obligations.push(
+                    ...skippedObligation(
+                        'lostReaction',
+                        command,
+                        node,
+                        refused.map(({ effect }) => effect),
+                        refused.some(({ before, after }) => before?.state !== after.state),
+                        candidates,
+                        policies,
+                        scenario,
+                        source,
+                        deliveries[index].policy,
+                    ),
+                );
+        }
+        if (obligations.length) result.obligations = unionObligations(obligations);
+        return { admission: decision, outcome: result };
     }
-    return { evaluate, unmatched: () => rules.filter(({ reference }) => !matched.has(reference.id)).map(({ reference }) => reference) };
+    return {
+        evaluate,
+        externalReactions: () => (source && scenarios ? externalLostReactions(model, source, rules, policies, scenarios) : []),
+        unmatched: () => rules.filter(({ reference }) => !matched.has(reference.id)).map(({ reference }) => reference),
+    };
 }

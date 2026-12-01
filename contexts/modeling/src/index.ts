@@ -211,7 +211,7 @@ export { ModelIndex } from './infrastructure/syntax/model-index.js';
 export { elementIdOf } from './infrastructure/syntax/element-id.js';
 
 export { policyQuestions, type PolicyQuestion } from './domain/rules/policy-questions.js';
-export { questionAnswers, type QuestionResult } from './domain/rules/question-answers.js';
+export { questionAnswers, type Obligation, type QuestionResult } from './domain/rules/question-answers.js';
 export { questionItemId, stableQuestionId } from './domain/rules/question-paths.js';
 export { expressionDeclarationKey, expressionReferences } from './infrastructure/syntax/expression-references.js';
 

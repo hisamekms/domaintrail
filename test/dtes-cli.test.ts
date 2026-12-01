@@ -121,7 +121,10 @@ describe('dt check', () => {
         expect(r.out).toContain('2 file(s) checked: 0 error(s), 2 warning(s), 1 info(s).');
 
         const only = await workspace({ 'flow.dtes': 'storming Delivery {\n  event ShipmentCancelled\n}\n' });
-        expect((await run('-r', only, 'check')).out).toEqual(['1 file(s) checked: 0 error(s), 0 warning(s).', 'decisions: 0 open, 0 reported, 0 stated.']);
+        expect((await run('-r', only, 'check')).out).toEqual([
+            '1 file(s) checked: 0 error(s), 0 warning(s).',
+            'decisions: 0 open, 0 reported, 0 answered (0 stated).',
+        ]);
     });
 
     test('--format json carries both, with codes the schema accepts', async () => {
@@ -190,7 +193,10 @@ describe('dt check', () => {
 
         // a config that lists its sources sees .dtes files only through a glob of its own
         await writeFile(path.join(dir, 'domaintrail.jsonc'), JSON.stringify({ sources: ['**/*.dt'] }));
-        expect((await run('-r', dir, 'check')).out).toEqual(['1 file(s) checked: 0 error(s), 0 warning(s).', 'decisions: 0 open, 0 reported, 0 stated.']);
+        expect((await run('-r', dir, 'check')).out).toEqual([
+            '1 file(s) checked: 0 error(s), 0 warning(s).',
+            'decisions: 0 open, 0 reported, 0 answered (0 stated).',
+        ]);
     });
 
     test('says that neither .dt nor .dtes files were found', async () => {

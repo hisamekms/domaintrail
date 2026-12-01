@@ -38,7 +38,7 @@ describe('dt check', () => {
         expect(r.out).toEqual([
             `${shopIssuanceHint.file}:68:5 - info S036: ${shopIssuanceHint.message}`,
             '8 file(s) checked: 0 error(s), 0 warning(s), 1 info(s).',
-            'decisions: 0 open, 0 reported, 4 stated.',
+            'decisions: 0 open, 0 reported, 4 answered (0 stated).',
         ]);
     });
 
@@ -161,14 +161,14 @@ describe('--format json', () => {
                 },
             ],
             summary: { files: 2, errors: 1, warnings: 1 },
-            decisions: expect.objectContaining({ categories: { open: [], reported: [], stated: 0, failing: 0 } }),
+            decisions: expect.objectContaining({ categories: { open: [], reported: [], answered: 0, stated: 0, failing: 0 } }),
         });
         const text = await run('-r', dir, 'check');
         expect(text.code).toBe(2);
         expect(text.out).toEqual([
             `a.dt:2:11 - warning L002: Term 'nte' ("備考") is not used by any field or parameter in context 'Sales'.`,
             "  hint: did you mean 'note'?",
-            'decisions: 0 open, 0 reported, 0 stated.',
+            'decisions: 0 open, 0 reported, 0 answered (0 stated).',
             'next: fix errors first.',
         ]);
     });
@@ -180,7 +180,7 @@ describe('--format json', () => {
         expect(r.code).toBe(0);
         expect(json(r)).toMatchObject({
             ...shopCheck,
-            decisions: { categories: { open: [], reported: [], stated: 4, failing: 0 } },
+            decisions: { categories: { open: [], reported: [], answered: 4, stated: 0, failing: 0 } },
         });
         expect(await run('-r', dir, 'check', '--json')).toEqual(r);
     });

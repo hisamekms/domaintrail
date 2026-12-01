@@ -17,7 +17,7 @@ exports[`dt check dt only: text 1`] = `
     "err: sales/order.dt:19:46 - error M007: Cannot resolve event 'OrderConfirmd' in this context (use Context.Name for other contexts).",
     "err:   hint: did you mean 'OrderConfirmed'?",
     "err: 2 file(s) checked: 7 error(s), 1 warning(s).",
-    "out: decisions: 0 open, 0 reported, 0 stated.",
+    "out: decisions: 0 open, 0 reported, 0 answered (0 stated).",
     "out: next: fix errors first.",
   ],
 }
@@ -124,6 +124,7 @@ exports[`dt check dt only: json 1`] = `
     "categories": {
       "open": [],
       "reported": [],
+      "answered": 0,
       "stated": 0,
       "failing": 0
     },
@@ -157,7 +158,7 @@ exports[`dt check dtes only: text 1`] = `
     "err: delivery-cancellation.dtes:31:5 - error S010: The command ref 'Fleet.BikeAssignment.release' names nothing in the .dt model.",
     "out: 1 element(s) incomplete under open hotspots: DeliveryCancellation/ReceivePaymentNotice.",
     "err: 1 file(s) checked: 6 error(s), 0 warning(s).",
-    "out: decisions: 0 open, 0 reported, 0 stated.",
+    "out: decisions: 0 open, 0 reported, 0 answered (0 stated).",
     "out: next: fix errors first.",
   ],
 }
@@ -240,6 +241,7 @@ exports[`dt check dtes only: json 1`] = `
     "categories": {
       "open": [],
       "reported": [],
+      "answered": 0,
       "stated": 0,
       "failing": 0
     },
@@ -266,7 +268,7 @@ exports[`dt check dt and dtes: text 1`] = `
   "code": 0,
   "lines": [
     "out: 2 file(s) checked: 0 error(s), 0 warning(s).",
-    "out: decisions: 0 open, 0 reported, 0 stated.",
+    "out: decisions: 0 open, 0 reported, 0 answered (0 stated).",
   ],
 }
 `;
@@ -287,6 +289,7 @@ exports[`dt check dt and dtes: json 1`] = `
     "categories": {
       "open": [],
       "reported": [],
+      "answered": 0,
       "stated": 0,
       "failing": 0
     },
@@ -326,7 +329,7 @@ exports[`dt check broken refs: text 1`] = `
     "out:   hint: add 'Delivery.ShipmentCancelled' to the emits of 'Delivery.Shipment.deliver' (or, for a failure, an error of it), or correct the ref of 'Deliver' or 'ShipmentCancelled'",
     "out: 1 element(s) incomplete under open hotspots: Delivery/Cancel.",
     "err: 2 file(s) checked: 2 error(s), 2 warning(s), 3 info(s).",
-    "out: decisions: 0 open, 0 reported, 0 stated.",
+    "out: decisions: 0 open, 0 reported, 0 answered (0 stated).",
     "out: next: fix errors first.",
   ],
 }
@@ -425,6 +428,7 @@ exports[`dt check broken refs: json 1`] = `
     "categories": {
       "open": [],
       "reported": [],
+      "answered": 0,
       "stated": 0,
       "failing": 0
     },
@@ -453,7 +457,7 @@ exports[`dt check dt syntax error: text 1`] = `
     "err: broken.dt:3:13 - error SYNTAX: Expecting token of type ':' but found \`{\`. \`aggregate\` is read here as the name of a field: a '}' may be missing before it.",
     "err: broken.dt:4:2 - error SYNTAX: Expecting token of type '}' but found end of file.",
     "err: 1 file(s) checked: 2 error(s), 0 warning(s).",
-    "out: decisions: 0 open, 0 reported, 0 stated.",
+    "out: decisions: 0 open, 0 reported, 0 answered (0 stated).",
     "out: next: fix errors first.",
   ],
 }
@@ -496,6 +500,7 @@ exports[`dt check dt syntax error: json 1`] = `
     "categories": {
       "open": [],
       "reported": [],
+      "answered": 0,
       "stated": 0,
       "failing": 0
     },
@@ -524,7 +529,7 @@ exports[`dt check dtes syntax error: text 1`] = `
     "err: delivery.dtes:3:3 - error SYNTAX: Expecting token of type '}' but found \`command\`.",
     "err: delivery.dtes:5:3 - error SYNTAX: Expecting token of type 'ID' but found \`}\`.",
     "err: 2 file(s) checked: 2 error(s), 0 warning(s).",
-    "out: decisions: 0 open, 0 reported, 0 stated.",
+    "out: decisions: 0 open, 0 reported, 0 answered (0 stated).",
     "out: next: fix errors first.",
   ],
 }
@@ -567,6 +572,7 @@ exports[`dt check dtes syntax error: json 1`] = `
     "categories": {
       "open": [],
       "reported": [],
+      "answered": 0,
       "stated": 0,
       "failing": 0
     },
@@ -594,7 +600,7 @@ exports[`dt check examples/shop: text 1`] = `
   "lines": [
     "out: stormings/order-to-cash.dtes:68:5 - info S036: Every storming shows '請求書を発行する' issued by a policy. If nobody starts it directly, declare it \`reaction command\`.",
     "out: 8 file(s) checked: 0 error(s), 0 warning(s), 1 info(s).",
-    "out: decisions: 0 open, 0 reported, 4 stated.",
+    "out: decisions: 0 open, 0 reported, 4 answered (0 stated).",
   ],
 }
 `;
@@ -627,7 +633,8 @@ exports[`dt check examples/shop: json 1`] = `
     "categories": {
       "open": [],
       "reported": [],
-      "stated": 4,
+      "answered": 4,
+      "stated": 0,
       "failing": 0
     },
     "prunedPaths": [],
@@ -771,6 +778,7 @@ exports[`dt check examples/shop: json 1`] = `
             "pathId": "69ed0d7ca1fcb8d7",
             "order": "pathFirst",
             "result": {
+              "testCredit": "refusal",
               "answer": {
                 "decision": "refused",
                 "reading": "注文 is 取消済み and 請求書 is 支払済み cannot coexist for the same 注文",
@@ -781,6 +789,7 @@ exports[`dt check examples/shop: json 1`] = `
                   "label": "取消済みの注文に支払いを記録できない",
                   "reading": "注文 is 取消済み and 請求書 is 支払済み cannot coexist for the same 注文"
                 },
+                "basis": "evaluated",
                 "assurance": "stated, not tested"
               }
             }
@@ -800,6 +809,7 @@ exports[`dt check examples/shop: json 1`] = `
             "pathId": "69ed0d7ca1fcb8d7",
             "order": "pathFirst",
             "result": {
+              "testCredit": "none",
               "answer": {
                 "decision": "notApplicable",
                 "reading": "not applicable because admission is refused",
@@ -810,6 +820,7 @@ exports[`dt check examples/shop: json 1`] = `
                   "label": "取消済みの注文に支払いを記録できない",
                   "reading": "注文 is 取消済み and 請求書 is 支払済み cannot coexist for the same 注文"
                 },
+                "basis": "evaluated",
                 "assurance": "stated, not tested"
               }
             }
@@ -829,6 +840,7 @@ exports[`dt check examples/shop: json 1`] = `
             "pathId": "69ed0d7ca1fcb8d7",
             "order": "emitterFirst",
             "result": {
+              "testCredit": "refusal",
               "answer": {
                 "decision": "refused",
                 "reading": "注文 is 取消済み and 請求書 is 支払済み cannot coexist for the same 注文",
@@ -839,6 +851,7 @@ exports[`dt check examples/shop: json 1`] = `
                   "label": "取消済みの注文に支払いを記録できない",
                   "reading": "注文 is 取消済み and 請求書 is 支払済み cannot coexist for the same 注文"
                 },
+                "basis": "evaluated",
                 "assurance": "stated, not tested"
               }
             }
@@ -858,6 +871,7 @@ exports[`dt check examples/shop: json 1`] = `
             "pathId": "69ed0d7ca1fcb8d7",
             "order": "emitterFirst",
             "result": {
+              "testCredit": "none",
               "answer": {
                 "decision": "notApplicable",
                 "reading": "not applicable because admission is refused",
@@ -868,6 +882,7 @@ exports[`dt check examples/shop: json 1`] = `
                   "label": "取消済みの注文に支払いを記録できない",
                   "reading": "注文 is 取消済み and 請求書 is 支払済み cannot coexist for the same 注文"
                 },
+                "basis": "evaluated",
                 "assurance": "stated, not tested"
               }
             }
@@ -912,15 +927,20 @@ exports[`dt check X4q trial: text 1`] = `
   "lines": [
     "out: stock.dt:162:13 - warning M044: Settled path for 'Ordering.PurchaseOrder' leaves the family and can return: Stock.Allocation.hold —[Billing.RefuseCreditOverLimit]→ Billing.CreditLine.refuse —[Ordering.CancelOrderOnCreditRefusal]→ Ordering.PurchaseOrder.cancel. Bindings are unsupported scope while work is at CreditLine. Affected rules: Dispatch.DispatchShipsRemainingLines, Stock.DispatchConsumesRemainingLines.",
     "out: 5 file(s) checked: 0 error(s), 1 warning(s).",
-    "out: decisions: 58 open, 0 reported, 6 stated.",
+    "out: decisions: 54 open, 24 reported, 10 answered (0 stated).",
     "out:   open      Billing.CreditLine.refuse~Dispatch.Shipment.dispatch  8 items",
     "out:   open      Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  4 items",
     "out:   open      Billing.Invoice.pay~Ordering.PurchaseOrder.cancelLine  4 items",
-    "out:   open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel  8 items",
-    "out:   open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  8 items",
-    "out:   open      Dispatch.Shipment.dispatch~Stock.Allocation.refuse  8 items",
-    "out:   open      Ordering.PurchaseOrder.cancel~Ordering.PurchaseOrder.cancelLine  18 items",
-    "out: next: \`dt ask\` for the open decisions.",
+    "out:   open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel  8 items, 4 lines",
+    "out:   open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  6 items, 5 lines",
+    "out:   open      Dispatch.Shipment.dispatch~Stock.Allocation.refuse  6 items",
+    "out:   open      Ordering.PurchaseOrder.cancel~Ordering.PurchaseOrder.cancelLine  18 items, 6 lines",
+    "out:   reported  Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  2 lines",
+    "out:   reported  Billing.Invoice.pay~Ordering.PurchaseOrder.cancelLine  2 lines",
+    "out:   reported  Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  5 lines",
+    "out:   reported  Dispatch.Shipment.dispatch~Stock.Allocation.refuse  8 lines",
+    "out:   reported  Ordering.PurchaseOrder.cancel~Ordering.PurchaseOrder.cancelLine  7 lines",
+    "out: next: \`dt ask\` for the open decisions. Quote the reported lines in your final report (\`dt show <topic>\`).",
   ],
 }
 `;
@@ -938,27 +958,44 @@ exports[`dt check X4q trial: ask 1`] = `
     "out: ",
     "out: 2. “支払を記録する” / “注文を取り消す”",
     "out:    Follow-up steps that may still be pending · “請求書を無効にする”",
-    "out:    - After “支払を記録する”, may “注文を取り消す” still go ahead, and what should happen if both succeed?",
-    "out:    - After “注文を取り消す”, may “支払を記録する” still go ahead, and what should happen if both succeed?",
+    "out:    1. After “支払を記録する”, may “注文を取り消す” still go ahead, and what should happen if both succeed?",
+    "out:    2. After “注文を取り消す”, may “支払を記録する” still go ahead, and what should happen if both succeed?",
+    "out:    3. If two follow-up steps both run “与信枠を戻す”, what should the combined effect on “使用額” be? (cannot be recorded in the model — quote the answer in your report)",
     "out: ",
     "out: 3. “支払を記録する” / “確定した明細を取り消す”",
     "out:    Follow-up steps that may still be pending · “未払いの明細を取り消す”",
-    "out:    - After “支払を記録する”, may “確定した明細を取り消す” still go ahead, and what should happen if both succeed?",
-    "out:    - After “確定した明細を取り消す”, may “支払を記録する” still go ahead, and what should happen if both succeed?",
+    "out:    1. After “支払を記録する”, may “確定した明細を取り消す” still go ahead, and what should happen if both succeed?",
+    "out:    2. After “確定した明細を取り消す”, may “支払を記録する” still go ahead, and what should happen if both succeed?",
+    "out:    3. If two follow-up steps both run “与信枠を戻す”, what should the combined effect on “使用額” be? (cannot be recorded in the model — quote the answer in your report)",
     "out: ",
-    "out: 4. “出荷する” / “確定した明細を取り消す”",
+    "out: 4. “出荷する” / “注文を取り消す”",
+    "out:    Follow-up steps that may still be pending · “出荷指示を取り消す”, “出荷済みにする”, “引当を出庫にする”, “引当を解除する”",
+    "out:    1. If “引当を解除する” cannot run, what should happen to “releasedAt” or “引当解除”?",
+    "out:    2. If “引当を出庫にする” cannot run, what should happen to “consumedAt” or “引当消費”?",
+    "out: ",
+    "out: 5. “出荷する” / “確定した明細を取り消す”",
     "out:    Follow-up steps that may still be pending · “出荷明細を外す”, “引当を出庫にする”, “明細の引当を解除する”",
-    "out:    - After “出荷する”, may “確定した明細を取り消す” still go ahead, and what should happen if both succeed?",
-    "out:    - After “確定した明細を取り消す”, may “出荷する” still go ahead, and what should happen if both succeed?",
+    "out:    1. Already decided in applicable cases · if both succeed, “出荷済みの明細は残った注文明細と一致する”. if both succeed, “出荷した注文は残った明細だけを出庫する”. Still to decide · After “確定した明細を取り消す”, may “出荷する” still go ahead?",
+    "out:    2. When “出荷する” commits before the follow-up steps run, what must hold for “出荷明細”?",
+    "out:    3. If “出荷明細を外す” cannot run, what should happen to “出荷明細”?",
+    "out:    4. When “出荷する” commits before the follow-up steps run, what must hold for “注文明細”?",
+    "out:    5. If “明細の引当を解除する” cannot run, what should happen to “引当明細” or “引当明細解除”? (cannot be recorded in the model — quote the answer in your report)",
     "out: ",
-    "out: 5. “出荷する” / “引当を断る”",
+    "out: 6. “出荷する” / “引当を断る”",
     "out:    Follow-up steps that may still be pending · “出荷済みにする”, “注文を取り消す”",
-    "out:    - After “出荷する”, may “引当を断る” still go ahead, and what should happen if both succeed?",
-    "out:    - After “引当を断る”, may “出荷する” still go ahead, and what should happen if both succeed?",
+    "out:    1. Already decided in applicable cases · “注文” ends in “出荷済み”. Still to decide · After “出荷する”, may “引当を断る” still go ahead?",
+    "out:    2. Already decided in applicable cases · “注文” ends in “出荷済み”. Still to decide · After “引当を断る”, may “出荷する” still go ahead?",
+    "out:    3. If “注文を取り消す” cannot run, what should happen to “reason”, “cancelledAt”, or “注文取消”? (cannot be recorded in the model — quote the answer in your report)",
+    "out:    4. If a rule refuses the follow-up step “注文を取り消す”, what should happen to “reason”, “cancelledAt”, or “注文取消”? (cannot be recorded in the model — quote the answer in your report)",
     "out: ",
-    "out: 6. “注文を取り消す” / “確定した明細を取り消す”",
+    "out: 7. “注文を取り消す” / “確定した明細を取り消す”",
     "out:    Follow-up steps that may still be pending · “出荷指示を取り消す”, “出荷明細を外す”, “引当を解除する”, “支払済みの明細を返金する”, “明細の引当を解除する”, “未払いの明細を取り消す”, “請求書を無効にする”, “返金する”",
-    "out:    - After “確定した明細を取り消す”, may “注文を取り消す” still go ahead, and what should happen if both succeed?",
+    "out:    1. Already decided in applicable cases · “請求書” ends in “無効”. “請求書” ends in “返金済み”. “出荷指示” ends in “取消済み”. “引当” ends in “解除済み”. Still to decide · After “確定した明細を取り消す”, may “注文を取り消す” still go ahead?",
+    "out:    2. If “未払いの明細を取り消す” cannot run, what should happen to “請求明細”, “金額”, or “未払いの請求明細取消”? (cannot be recorded in the model — quote the answer in your report)",
+    "out:    3. If two follow-up steps both run “与信枠を戻す”, what should the combined effect on “使用額” be? (cannot be recorded in the model — quote the answer in your report)",
+    "out:    4. If “支払済みの明細を返金する” cannot run, what should happen to “請求明細”, “金額”, or “返金済額”?",
+    "out:    5. If “出荷明細を外す” cannot run, what should happen to “出荷明細”?",
+    "out:    6. If “明細の引当を解除する” cannot run, what should happen to “引当明細” or “引当明細解除”? (cannot be recorded in the model — quote the answer in your report)",
     "out: ",
     "out: ## For the developer (not for the requester)",
     "out: ",
@@ -985,9 +1022,11 @@ exports[`dt check X4q trial: show a topic 1`] = `
     "out:       “支払を記録する” [Billing.Invoice.pay] moves “請求書” from “発行済み” to “支払済み” [Issued -> Paid] before “注文取消” [Ordering.OrderCancelled] is emitted, or between the event and the delivery of “請求書を無効にする” [Billing.Invoice.void], which can then no longer run on that instance. Emitters: “注文を取り消す” [Ordering.PurchaseOrder.cancel].",
     "out:   Billing.Invoice.pay → Ordering.PurchaseOrder.cancel · admission · open",
     "out:   Billing.Invoice.pay → Ordering.PurchaseOrder.cancel · outcome · open",
+    "out:     repeatedEffect · reported · When Billing.SettleCreditOnPayment and Billing.RestoreCreditOnOrderCancelled both run restore, what must the combined effect be?",
     "out:   Ordering.PurchaseOrder.cancel → Billing.Invoice.pay · admission · open",
     "out:   Ordering.PurchaseOrder.cancel → Billing.Invoice.pay · outcome · open",
-    "out: 4 open, 0 stated.",
+    "out:     repeatedEffect · reported · When Billing.RestoreCreditOnOrderCancelled and Billing.SettleCreditOnPayment both run restore, what must the combined effect be?",
+    "out: 4 open, 0 answered.",
   ],
 }
 `;
@@ -1000,18 +1039,23 @@ exports[`dt check X4q trial: check against a base with decisions off 1`] = `
     "out: 5 file(s) checked: 0 error(s), 1 warning(s).",
     "err: note: rules configuration at 'HEAD' differs from the working tree.",
     "err: note: omitted 7 topics at rule level off.",
-    "out: decisions: 58 open (34 fail this check), 0 reported, 6 stated.",
+    "out: decisions: 54 open (32 fail this check), 24 reported, 10 answered (0 stated).",
     "out:   open      Billing.CreditLine.refuse~Dispatch.Shipment.dispatch  8 items",
     "out:   open      Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  4 items",
     "out:   open      Billing.Invoice.pay~Ordering.PurchaseOrder.cancelLine  4 items",
-    "out:   open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel  8 items [fail]",
-    "out:   open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  8 items [fail]",
-    "out:   open      Dispatch.Shipment.dispatch~Stock.Allocation.refuse  8 items",
-    "out:   open      Ordering.PurchaseOrder.cancel~Ordering.PurchaseOrder.cancelLine  18 items [fail]",
+    "out:   open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel  8 items, 4 lines [fail]",
+    "out:   open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  6 items, 5 lines [fail]",
+    "out:   open      Dispatch.Shipment.dispatch~Stock.Allocation.refuse  6 items",
+    "out:   open      Ordering.PurchaseOrder.cancel~Ordering.PurchaseOrder.cancelLine  18 items, 6 lines [fail]",
+    "out:   reported  Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  2 lines",
+    "out:   reported  Billing.Invoice.pay~Ordering.PurchaseOrder.cancelLine  2 lines",
+    "out:   reported  Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  5 lines",
+    "out:   reported  Dispatch.Shipment.dispatch~Stock.Allocation.refuse  8 lines",
+    "out:   reported  Ordering.PurchaseOrder.cancel~Ordering.PurchaseOrder.cancelLine  7 lines",
     "out: changed:",
     "out:   7 topics  Billing.CreditLine.refuse~Dispatch.Shipment.dispatch, Billing.Invoice.pay~Ordering.PurchaseOrder.cancel, Billing.Invoice.pay~Ordering.PurchaseOrder.cancelLine, Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel, Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine +2 more",
     "out:   4 rules  Dispatch.CancelledOrderCannotBeDispatched, Dispatch.DispatchShipsRemainingLines, Dispatch.DispatchedOrderLinesCannotChange, Stock.DispatchConsumesRemainingLines",
-    "out: next: \`dt ask --base HEAD\` for the open decisions.",
+    "out: next: \`dt ask --base HEAD\` for the open decisions. Quote the reported lines in your final report (\`dt show <topic>\`).",
   ],
 }
 `;

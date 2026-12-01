@@ -362,7 +362,7 @@ describe('UC2: storming from the existing model of examples/shop', () => {
             out: [
                 expect.stringMatching(/^stormings\/order-to-cash\.dtes:\d+:\d+ - info S036: /),
                 '8 file(s) checked: 0 error(s), 0 warning(s), 1 info(s).',
-                'decisions: 0 open, 0 reported, 4 stated.',
+                'decisions: 0 open, 0 reported, 4 answered (0 stated).',
             ],
             err: [],
         });

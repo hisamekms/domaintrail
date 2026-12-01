@@ -31,7 +31,7 @@ function observation(topic: string, finding: QuestionFinding, path: QuestionPath
           ? scenario.causal
           : scenario.successes(second, scenario.allStates(scenario.secondNode!));
     const unknown = result.relatedRules?.find(({ kind }) => kind === 'unknownTerm');
-    const refused = result.answer?.decision === 'refused';
+    const refused = result.testCredit === 'refusal' || result.testCredit === 'conditionalRefusal';
     const region = (node: typeof scenario.target) => scenario.statesAt(scenario.region, node).map(record);
     const reaction = path.reactionEmitter;
     const skip = path.unresolvedReason ?? (reaction && 'reason' in reaction ? reaction.reason : undefined);
@@ -57,17 +57,19 @@ function observation(topic: string, finding: QuestionFinding, path: QuestionPath
         second: { ...attempt(second, secondOutcomes), pathOutcomes: outcomes(second, scenario.causal) },
         credit: skip
             ? { kind: 'zero' as const, reason: skip }
-            : result.answer
-              ? { kind: 'answered' as const, decision: result.answer.decision, reading: result.answer.reading }
-              : {
-                    kind: 'zero' as const,
-                    reason:
-                        unknown?.detail ??
-                        result.openReason ??
-                        result.relatedRules?.[0]?.detail ??
-                        `No lasting success of ${second.command} is excluded by the rule.`,
-                    ...(unknown?.term && { unknownTerm: unknown.term }),
-                },
+            : {
+                  kind: result.testCredit,
+                  ...(result.answer
+                      ? { decision: result.answer.decision, basis: result.answer.basis, reading: result.answer.reading }
+                      : {
+                            reason:
+                                unknown?.detail ??
+                                result.openReason ??
+                                result.relatedRules?.[0]?.detail ??
+                                `No lasting success of ${second.command} is excluded by the rule.`,
+                            ...(unknown?.term && { unknownTerm: unknown.term }),
+                        }),
+              },
         observationPoints: ['commit', ...(refused ? ['refusedAttempt'] : [])],
         positiveControls: {
             alone: [first.id, second.id],

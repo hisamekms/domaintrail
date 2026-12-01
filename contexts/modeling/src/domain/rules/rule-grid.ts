@@ -1,6 +1,7 @@
 import { lifecyclesOf } from '../lifecycle.js';
 import { commandsOf, kindsOf, statesOf, type AggregateDecl, type CommandDecl, type Expr } from '../source-model.js';
 import { commandEffects } from './correlation.js';
+import { reflexiveComparison } from './expressions.js';
 
 export type Truth = boolean | undefined;
 export interface Position {
@@ -23,6 +24,8 @@ export function gridTruth(expr: Expr, positions: ReadonlyMap<string, Position>, 
             return not(evaluate(expr.operand));
         case 'binary': {
             const { op } = expr;
+            const reflexive = reflexiveComparison(expr);
+            if (reflexive !== undefined) return reflexive;
             if (op !== 'and' && op !== 'or' && op !== 'implies' && op !== '==' && op !== '!=') return undefined;
             const left = evaluate(expr.left);
             const right = evaluate(expr.right);

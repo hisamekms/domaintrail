@@ -67,18 +67,19 @@
         "categories": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["open", "reported", "stated", "failing"],
+          "required": ["open", "reported", "answered", "stated", "failing"],
           "properties": {
             "open": {
-              "description": "Unanswered items by topic within the requested scope.",
+              "description": "Open items and their unresolved closable obligation lines by topic within the requested scope.",
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["topic", "items", "fail"],
+                "required": ["topic", "items", "lines", "fail"],
                 "additionalProperties": false,
                 "properties": {
                   "topic": { "type": "string" },
-                  "items": { "type": "integer", "minimum": 1 },
+                  "items": { "type": "integer", "minimum": 0 },
+                  "lines": { "type": "integer", "minimum": 0 },
                   "fail": { "type": "boolean" }
                 }
               }
@@ -87,22 +88,38 @@
               "type": "array",
               "items": {
                 "type": "object",
-                "additionalProperties": false,
-                "required": ["kind", "command"],
-                "properties": {
-                  "kind": { "const": "reactionAssumption" },
-                  "command": { "type": "string" }
-                }
+                "oneOf": [
+                  {
+                    "required": ["kind", "command"],
+                    "properties": {
+                      "kind": { "const": "reactionAssumption" },
+                      "command": { "type": "string" }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "required": ["kind", "topic", "lines"],
+                    "properties": {
+                      "kind": { "const": "lines" },
+                      "topic": { "type": "string" },
+                      "lines": { "type": "integer", "minimum": 1 },
+                      "unknownTerms": { "type": "array", "items": { "type": "string" } }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
               }
             },
-            "stated": { "type": "integer", "minimum": 0 },
+            "answered": { "type": "integer", "minimum": 0 },
+            "stated": { "description": "Answered items with a stated answer.", "type": "integer", "minimum": 0 },
             "failing": {
-              "description": "Open items in fail-configured contexts, including persistent open items outside a base review.",
+              "description": "Open items in fail-configured contexts within the requested scope.",
               "type": "integer",
               "minimum": 0
             }
           }
         },
+        "externalReactions": { "$ref": "#/definitions/externalReactions" },
         "topic": { "description": "The requested topic, for dt show only.", "type": "string" },
         "prunedPaths": {
           "type": "array",
@@ -218,7 +235,7 @@
         },
         "findingGroups": {
           "type": "array",
-          "description": "One item per topic, ordered command pair and question type. Answered requires an answer on every evidence entry."
+          "description": "One item per topic, ordered command pair and question type. Answered requires an answer and no outstanding obligation on every evidence entry."
         },
         "removedFindings": {
           "type": "array",
@@ -326,6 +343,15 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/sheetTopic"
+          }
+        },
+        "externalReactions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["topic", "text"],
+            "properties": { "topic": { "type": "string" }, "text": { "type": "string" } }
           }
         },
         "developer": {
@@ -862,6 +888,18 @@
         "topic": {
           "$ref": "#/definitions/topic"
         },
+        "obligations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "itemIds"],
+            "properties": {
+              "text": { "type": "string" },
+              "itemIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true }
+            }
+          }
+        },
         "questions": {
           "type": "array",
           "items": {
@@ -879,7 +917,6 @@
               }
             }
           },
-          "minItems": 1,
           "maxItems": 2
         },
         "followUps": {
@@ -1128,7 +1165,15 @@
               "required": ["result"],
               "properties": {
                 "result": {
-                  "required": ["answer"]
+                  "required": ["answer"],
+                  "properties": {
+                    "obligations": {
+                      "items": {
+                        "if": { "properties": { "closable": { "const": true } } },
+                        "then": { "required": ["dischargedBy"] }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -1136,10 +1181,51 @@
         }
       }
     },
+    "externalReactions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["topic", "event", "policy", "obligation"],
+        "properties": {
+          "topic": { "type": "string" },
+          "event": { "type": "string" },
+          "policy": { "type": "string" },
+          "obligation": { "$ref": "#/definitions/obligation" }
+        }
+      }
+    },
+    "obligation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "detail", "subject", "closable"],
+      "properties": {
+        "kind": { "enum": ["equalValue", "commitTime", "skippedEffect", "repeatedEffect", "lostReaction"] },
+        "detail": { "type": "string" },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["aggregate"],
+          "properties": {
+            "participant": { "type": "string" },
+            "aggregate": { "type": "string" },
+            "fields": { "type": "array", "items": { "type": "string" } },
+            "events": { "type": "array", "items": { "type": "string" } },
+            "commands": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "closable": { "type": "boolean" },
+        "dischargedBy": { "$ref": "#/definitions/questionRule" },
+        "nearMisses": { "type": "array", "items": { "$ref": "#/definitions/relatedQuestionRule" } }
+      }
+    },
     "questionResult": {
       "type": "object",
       "additionalProperties": false,
+      "required": ["testCredit"],
       "properties": {
+        "testCredit": { "enum": ["refusal", "conditionalRefusal", "success", "bothSucceed", "none"] },
+        "obligations": { "type": "array", "items": { "$ref": "#/definitions/obligation" } },
         "answer": {
           "$ref": "#/definitions/questionAnswer"
         },
@@ -1214,7 +1300,7 @@
     "questionAnswer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["source", "reading", "decision", "assurance"],
+      "required": ["source", "reading", "decision", "assurance", "basis"],
       "properties": {
         "source": {
           "enum": ["rule", "behaviour"]
@@ -1226,8 +1312,10 @@
           "$ref": "#/definitions/questionRule"
         },
         "decision": {
-          "enum": ["refused", "availability", "required", "notApplicable"]
+          "enum": ["refused", "refusedWhen", "refusedOnChange", "accepted", "acceptedWhen", "availability", "required", "notApplicable"]
         },
+        "basis": { "enum": ["evaluated", "stated"] },
+        "unknownTerms": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
         "assurance": {
           "const": "stated, not tested"
         },
@@ -1683,7 +1771,10 @@
     "reviewQuestionResult": {
       "type": "object",
       "additionalProperties": false,
+      "required": ["testCredit"],
       "properties": {
+        "testCredit": { "enum": ["refusal", "conditionalRefusal", "success", "bothSucceed", "none"] },
+        "obligations": { "type": "array", "items": { "$ref": "#/definitions/obligation" } },
         "answer": {
           "$ref": "#/definitions/reviewAnswer"
         },
@@ -1701,7 +1792,7 @@
     "reviewAnswer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["source", "decision", "assurance"],
+      "required": ["source", "decision", "assurance", "basis"],
       "properties": {
         "source": {
           "enum": ["rule", "behaviour"]
@@ -1710,8 +1801,10 @@
           "type": "string"
         },
         "decision": {
-          "enum": ["refused", "availability", "required", "notApplicable"]
+          "enum": ["refused", "refusedWhen", "refusedOnChange", "accepted", "acceptedWhen", "availability", "required", "notApplicable"]
         },
+        "basis": { "enum": ["evaluated", "stated"] },
+        "unknownTerms": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
         "assurance": {
           "const": "stated, not tested"
         },

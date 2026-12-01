@@ -49,7 +49,7 @@ exports[`the Live View server pushes the same payload shape as /api/state, with 
 
 exports[`dt generate ts writes the same files with the same contents for the example 1`] = `
 {
-  "Billing.rules.ts": "13ea816792d4b24119d782ea46dd8bc088868dd196a08844fb516a099225a0ed",
+  "Billing.rules.ts": "c1250a5b885f436227ba3e7d63c79d5e32a5ea33a7d2b27a150b925b806ed052",
   "Billing.ts": "11c7eb99de7adc894850bcfb1c5532621f06e0a8abce98b17b9251fb56b3ba27",
   "Common.ts": "26466b4ef46ac4843d3b7c639acb150f236c440ca59ae5682a7188ffe2d07cdf",
   "Sales.ts": "42cd31bbe2288b97ca3808decea90fc197085dc4faf9dbbb64683f51e84fe638",

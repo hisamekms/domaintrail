@@ -495,7 +495,7 @@ test('describes a refused attempt and controls for both commands', () => {
     expect(item).toMatchObject({
         groupId: questionItemId('Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel', first, second, 'admission'),
         first: { command: first, outcomes: [{ outcome: 'shipped', from: 'Requested', to: 'Dispatched' }] },
-        credit: { kind: 'answered', decision: 'refused' },
+        credit: { kind: 'refusal', decision: 'refused', basis: 'evaluated' },
         observationPoints: ['commit', 'refusedAttempt'],
         positiveControls: { alone: [first, second], unrelatedFamilyMidScenario: [first, second], expected: 'success' },
     });
@@ -539,7 +539,7 @@ test('explains zero credit when the attempted command does not write the step fi
         expect.objectContaining({
             question: 'admission',
             second: expect.objectContaining({ command: 'Ordering.PurchaseOrder:cancel' }),
-            credit: { kind: 'zero', reason: 'cancel does not write lines' },
+            credit: { kind: 'none', reason: 'cancel does not write lines' },
             observationPoints: ['commit'],
         }),
     );
@@ -553,10 +553,10 @@ test('retains the scenario of a matched data rule with zero credit', () => {
             question === 'outcome' &&
             first.command === 'Ordering.PurchaseOrder:cancelLine' &&
             second.command === 'Dispatch.Shipment:dispatch' &&
-            credit.kind === 'zero',
+            credit.kind === 'none',
     );
     expect(item).toMatchObject({
-        credit: { kind: 'zero', unknownTerm: expect.any(String) },
+        credit: { kind: 'none', unknownTerm: expect.any(String) },
         bothSucceeded: { kind: 'staticApproximation', witness: 'none', target: { aggregate: 'Dispatch.Shipment' } },
     });
     expect(item).toMatchSnapshot();

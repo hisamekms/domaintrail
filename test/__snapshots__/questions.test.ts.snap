@@ -17,7 +17,7 @@ exports[`shop report and ask sheet group opposite findings: shop report 1`] = `
   Dispatch.Shipment.dispatch → Ordering.Order.cancel · outcome · open
   Ordering.Order.cancel → Dispatch.Shipment.dispatch · admission · open
   Ordering.Order.cancel → Dispatch.Shipment.dispatch · outcome · open
-4 open, 0 stated."
+4 open, 0 answered."
 `;
 
 exports[`shop report and ask sheet group opposite findings: ask sheet 1`] = `

@@ -57,6 +57,21 @@ export function* pathItems(topic: string, finding: Finding, path: Path): Generat
 
 export const evidenceKey = ({ findingId, pathId, order }: Pick<Evidence, 'findingId' | 'pathId' | 'order'>): string => `${findingId}/${pathId}/${order}`;
 
+export const evidenceAnswered = ({ result }: Evidence): boolean =>
+    !!result?.answer && !result.obligations?.some(({ closable, dischargedBy }) => closable && !dischargedBy);
+
+export function groupObligations(evidence: Evidence[]) {
+    const lines = new Map<string, NonNullable<QuestionResult['obligations']>[number]>();
+    for (const { result } of evidence) {
+        for (const obligation of result?.obligations ?? []) {
+            const key = JSON.stringify([obligation.kind, obligation.subject, obligation.detail, obligation.closable]);
+            const prior = lines.get(key);
+            if (!prior || !obligation.dischargedBy) lines.set(key, obligation);
+        }
+    }
+    return [...lines.values()];
+}
+
 export function modelFindingGroups(questions: PolicyQuestion[], coverage?: ReturnType<typeof questionAnswers>, review = false) {
     const groups = new Map<string, FindingGroup>();
     for (const question of questions) {
@@ -73,7 +88,7 @@ export function modelFindingGroups(questions: PolicyQuestion[], coverage?: Retur
                                 results.set(evidence.order, result);
                             }
                             const itemResult = result.answers[item.question];
-                            if (Object.keys(itemResult).length) evidence.result = itemResult;
+                            if (Object.keys(itemResult).length > 1 || itemResult.testCredit !== 'none') evidence.result = itemResult;
                             if (result.review) evidence.review = result.review[item.question];
                         }
                         const group = groups.get(item.id);
@@ -87,7 +102,7 @@ export function modelFindingGroups(questions: PolicyQuestion[], coverage?: Retur
         }
     }
     for (const group of groups.values()) {
-        if (group.evidence.every(({ result }) => result?.answer)) group.status = 'answered';
+        if (group.evidence.every(evidenceAnswered)) group.status = 'answered';
     }
     return groups;
 }
