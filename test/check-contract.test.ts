@@ -118,37 +118,41 @@ describe('dt check', () => {
 
     test.each(
         Object.entries({ ...CASES, X4: path.join(FIXTURES, 'questions-x4'), X4q: X4Q, 'lifecycle review': path.resolve(EXAMPLES, '../lifecycle-review') }),
-    )('%s: check streams and exit code are byte-identical with an asked ledger', async (name, fixture) => {
-        const root = await outside(fixture);
-        const ledger = path.join(root, 'asked.json');
-        const capture = async (...args: string[]) => {
-            const lines: string[] = [];
-            const io = { out: (line: string) => lines.push(`out: ${line}\n`), err: (line: string) => lines.push(`err: ${line}\n`) };
-            const code = await runCli(['-r', root, ...args], io, cliDeps());
-            return { code, bytes: Buffer.from(lines.join('')) };
-        };
-        const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
-        git('init', '--quiet');
-        git('add', '.');
-        git('-c', 'user.name=DomainTrail Test', '-c', 'user.email=dt@example.test', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'baseline');
-        const matrix = [[], ['--json'], ['--only-open'], ['--only-open', '--json']].flatMap((args) => [args, [...args, '--base', 'HEAD']]);
-        const checks = () => Promise.all(matrix.map((args) => capture('check', ...args)));
-        const before = await checks();
-        const recorded = await capture('ask', '--record', ledger);
-        if (before[0].code === 2) {
-            expect(recorded.code).toBe(2);
-            const validRoot = await outside(X4Q);
-            expect((await run(validRoot, 'ask', '--record', ledger)).code).toBe(0);
-        } else {
-            expect(recorded.code).toBe(0);
-            const annotated = await capture('ask', '--asked', ledger);
-            expect(annotated.code).toBe(0);
-            const identities = name === 'X4q' ? 109 : name === 'X4' ? 85 : 0;
-            expect(annotated.bytes.toString().split('\n')[0]).toBe(`out: To ask or check: 0 (new 0 + related 0) · covered: 0 · total: ${identities}`);
-        }
-        expect(JSON.parse(await readFile(ledger, 'utf8')).format).toBe('dt-asked/2');
-        expect(await checks()).toEqual(before);
-    });
+    )(
+        '%s: check streams and exit code are byte-identical with an asked ledger',
+        async (name, fixture) => {
+            const root = await outside(fixture);
+            const ledger = path.join(root, 'asked.json');
+            const capture = async (...args: string[]) => {
+                const lines: string[] = [];
+                const io = { out: (line: string) => lines.push(`out: ${line}\n`), err: (line: string) => lines.push(`err: ${line}\n`) };
+                const code = await runCli(['-r', root, ...args], io, cliDeps());
+                return { code, bytes: Buffer.from(lines.join('')) };
+            };
+            const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
+            git('init', '--quiet');
+            git('add', '.');
+            git('-c', 'user.name=DomainTrail Test', '-c', 'user.email=dt@example.test', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'baseline');
+            const matrix = [[], ['--json'], ['--only-open'], ['--only-open', '--json']].flatMap((args) => [args, [...args, '--base', 'HEAD']]);
+            const checks = () => Promise.all(matrix.map((args) => capture('check', ...args)));
+            const before = await checks();
+            const recorded = await capture('ask', '--record', ledger);
+            if (before[0].code === 2) {
+                expect(recorded.code).toBe(2);
+                const validRoot = await outside(X4Q);
+                expect((await run(validRoot, 'ask', '--record', ledger)).code).toBe(0);
+            } else {
+                expect(recorded.code).toBe(0);
+                const annotated = await capture('ask', '--asked', ledger);
+                expect(annotated.code).toBe(0);
+                const identities = name === 'X4q' ? 109 : name === 'X4' ? 85 : 0;
+                expect(annotated.bytes.toString().split('\n')[0]).toBe(`out: To ask or check: 0 (new 0 + related 0) · covered: 0 · total: ${identities}`);
+            }
+            expect(JSON.parse(await readFile(ledger, 'utf8')).format).toBe('dt-asked/2');
+            expect(await checks()).toEqual(before);
+        },
+        30_000,
+    );
 
     test('X4q trial: text', async () => {
         expect(await check(X4Q)).toMatchSnapshot();

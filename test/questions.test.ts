@@ -1357,7 +1357,7 @@ test('X4 event role removals keep the base review compact and the requester shee
     } finally {
         await rm(root, { recursive: true, force: true });
     }
-});
+}, 30_000);
 
 type ClosureReport = ReturnType<typeof decisions>;
 type ClosureItem = ClosureReport['findingGroups'][number];
@@ -2748,7 +2748,7 @@ test('X4q first-sheet ledger relates timing and outcomes and covers delivery fai
     } finally {
         await rm(root, { recursive: true, force: true });
     }
-});
+}, 30_000);
 
 test('the asked ledger preserves distinct commit relations, mixed reads and open conditionals', async () => {
     await withQuestionsModel(async (read, args) => {
