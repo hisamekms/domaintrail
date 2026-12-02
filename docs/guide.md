@@ -1960,9 +1960,9 @@ requester's earlier answer if it decides the remaining condition. Otherwise ask 
 Related rows, use the earlier answer if it states the specific relation. Otherwise ask. For previously recorded or
 preview-covered rows, use the answers you have and ask about any remaining parts. Report every row that stays open.
 
-Use `--record asked.json` when sending the complete generated sheet. The ledger stores sheet wording by identity.
-New row numbers are 1-based positions in the `--json` `rows` array. The root, config paths, model selection and
-resolved base must match the ledger’s scope.
+The ledger stores wording by identity. New row numbers are 1-based positions in JSON `rows`. The root, config paths,
+model selection and resolved base must match. With a valid ledger in another format, `--asked` warns and marks
+every row New. `--record` writes `dt-asked/2` and exits 3 for another format. Delete the old file or record into a new one.
 
 **Admission** asks whether the second action may succeed after the first. **Outcome** asks what should hold if both
 succeed. Record each answer as behaviour when one aggregate can express it, or as a [cross-aggregate rule](#cross-aggregate-rules).

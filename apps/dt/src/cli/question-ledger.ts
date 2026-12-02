@@ -4,7 +4,7 @@ import { open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import type { ResolvedConfig } from '../config/config.js';
 
-const format = 'dt-asked/1';
+const format = 'dt-asked/2';
 
 interface Scope {
     root: string;
@@ -94,8 +94,8 @@ function previewCoverage(value: unknown): value is PreviewCoverage {
     );
 }
 
-// Earlier ledgers stored the full rule settings. Compare only settings that select questions.
-function modelSelection(selection: unknown) {
+// Validate the old scope against settings that select questions before ignoring its rows.
+function legacyModelSelection(selection: unknown) {
     if (typeof selection !== 'string') return undefined;
     const value: unknown = JSON.parse(selection);
     if (!Array.isArray(value) || value.length !== 5) return selection;
@@ -110,10 +110,14 @@ function modelSelection(selection: unknown) {
     return JSON.stringify([sources, respectGitignore, defaultOff, overrides]);
 }
 
-function readSheets(document: unknown, scope: Scope): Sheet[] {
-    if (!object(document) || document.format !== format) throw new Error('unknown or missing ledger format');
+function readSheets(document: Record<string, unknown>, scope: Scope): Sheet[] {
     const { scope: actual, sheets, digest: checksum } = document;
-    if (!object(actual) || Object.entries(scope).some(([key, value]) => (key === 'selection' ? modelSelection(actual[key]) : actual[key]) !== value))
+    if (
+        !object(actual) ||
+        Object.entries(scope).some(
+            ([key, value]) => (key === 'selection' && document.format === 'dt-asked/1' ? legacyModelSelection(actual[key]) : actual[key]) !== value,
+        )
+    )
         throw new Error('ledger scope differs from the current workspace root, config, model selection or resolved base');
     if (
         Object.keys(document).length !== 4 ||
@@ -165,18 +169,27 @@ async function snapshot(file: string, create: boolean) {
     }
 }
 
-async function load(file: string, scope: Scope, create = false) {
+async function load(file: string, scope: Scope, recording = false): Promise<{ sheets: Sheet[]; contents?: string; ignoredFormat?: string }> {
     try {
-        const contents = await snapshot(file, create);
-        return { sheets: contents === undefined ? [] : readSheets(JSON.parse(contents), scope), contents };
+        const contents = await snapshot(file, recording);
+        if (contents === undefined) return { sheets: [], contents };
+        const document: unknown = JSON.parse(contents);
+        if (!object(document) || typeof document.format !== 'string' || !document.format.trim()) throw new Error('invalid or missing ledger format');
+        const ignoredFormat = document.format === format ? undefined : document.format;
+        if (recording && ignoredFormat) {
+            throw new Error(`uses format ${ignoredFormat}; this dt records ${format}. Delete the file or record into a new file.`);
+        }
+        const sheets = readSheets(document, scope);
+        return { sheets: ignoredFormat ? [] : sheets, contents, ignoredFormat };
     } catch (error) {
         throw new Error(`Asked ledger '${file}': ${error instanceof Error ? error.message : String(error)}`);
     }
 }
 
-export async function readQuestionLedger(file: string, scope: Scope) {
+export async function readQuestionLedger(file: string, scope: Scope, warn?: (message: string) => void) {
     const destination = await canonicalPath(file);
-    const { sheets, contents } = await load(destination, scope);
+    const { sheets, contents, ignoredFormat } = await load(destination, scope);
+    if (ignoredFormat) warn?.(`ledger ${file} uses format ${ignoredFormat}; this dt reads ${format} — ignoring it, every row is treated as new`);
     const rows = sheets.flatMap(({ rows }) => rows);
     const wholeQuestions = new Map<string, EarlierSheetRow | null>();
     for (const { seq, rows } of sheets) {

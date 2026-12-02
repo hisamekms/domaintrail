@@ -100,6 +100,7 @@ export function questionIdentity(
     roles?: ReadonlyMap<string, string>,
     payload?: unknown,
 ): string {
+    // Bump dtq/N when the canonical tuple changes so old rows never match.
     const tuple = [topic, first, second, path ?? [], cases ?? [], [...(roles?.values() ?? [])].sort(), payload ?? null];
     return `dtq/1|${kind}|${encodeURIComponent(JSON.stringify(tuple))}`;
 }

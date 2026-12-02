@@ -146,7 +146,7 @@ describe('dt check', () => {
             const identities = name === 'X4q' ? 109 : name === 'X4' ? 85 : 0;
             expect(annotated.bytes.toString().split('\n')[0]).toBe(`out: To ask or check: 0 (new 0 + related 0) · covered: 0 · total: ${identities}`);
         }
-        expect(JSON.parse(await readFile(ledger, 'utf8')).format).toBe('dt-asked/1');
+        expect(JSON.parse(await readFile(ledger, 'utf8')).format).toBe('dt-asked/2');
         expect(await checks()).toEqual(before);
     });
 

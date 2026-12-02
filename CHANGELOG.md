@@ -45,6 +45,9 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
   reopen decisions and declarations that close previously open items without an exact ledger entry.
 - `dt ask --asked` points narrowed admission and outcome questions to an unambiguous whole question on an earlier
   sheet. Narrowed rows stay open. Opting into rule tests preserves the ledger scope.
+- Requester ledgers use `dt-asked/2` for the updated scope binding. On a valid ledger with another format, `--asked`
+  warns and treats every row as new. `--record` exits with code 3 for a different format. Delete the old ledger
+  or record into a new file. Question identities still use `dtq/1`.
 
 - `dt ask --json` now requires a `rows` array with one entry per exact identity. `decisionQuestions` contains row
   objects instead of strings, and `externalReactions` entries include an `identity`. The text sheet groups

@@ -3149,13 +3149,62 @@ test('opting into rule tests after recording a sheet retains the ledger scope', 
         const annotated = await ledgerRows(args, '--asked', ledger);
         expect(annotated.map(({ identity }) => identity)).toEqual(initial.map(({ identity }) => identity));
         expect(annotated.every(({ annotation }) => annotation === 'previously recorded, still open')).toBe(true);
-        const legacy = JSON.parse(await readFile(ledger, 'utf8'));
-        const [sources, respectGitignore] = JSON.parse(legacy.scope.selection);
-        legacy.scope.selection = JSON.stringify([sources, respectGitignore, 'questions', false, []]);
-        await writeFile(ledger, JSON.stringify(legacy));
-        expect((await runAsk(args, '--asked', ledger)).code).toBe(0);
         await writeFile(config, '{"rules":{"contexts":{"Sales":"off"}}}');
         expect((await runAsk(args, '--asked', ledger)).code).toBe(3);
+    });
+});
+
+test('ask warns about other ledger formats and refuses to append to them', async () => {
+    await withQuestionsModel(async (read, args) => {
+        await read(billing(''));
+        const current = join(args[1], 'asked.json');
+        const recorded = await ledgerRows(args, '--record', current);
+        expect(recorded.length).toBeGreaterThan(0);
+        const ledger = JSON.parse(await readFile(current, 'utf8'));
+        const [sources, respectGitignore] = JSON.parse(ledger.scope.selection);
+        const legacy = {
+            ...ledger,
+            format: 'dt-asked/1',
+            scope: { ...ledger.scope, selection: JSON.stringify([sources, respectGitignore, 'questions', false, []]) },
+        };
+        for (const fixture of [legacy, { ...ledger, format: 'dt-asked/999' }]) {
+            const file = join(args[1], fixture.format.replace('/', '-') + '.json');
+            const saved = JSON.stringify(fixture);
+            await writeFile(file, saved);
+            const result = await runAsk(args, '--asked', file, '--json');
+            expect(result.code).toBe(0);
+            expect(result.err).toEqual([
+                `Warning: ledger ${file} uses format ${fixture.format}; this dt reads dt-asked/2 — ignoring it, every row is treated as new`,
+            ]);
+            const sheet = JSON.parse(result.out[0]!);
+            await expectReportSchema(sheet);
+            const rows = sheet.rows as LedgerRow[];
+            expect(rows.map(({ identity }) => identity)).toEqual(recorded.map(({ identity }) => identity));
+            expect(rows.every(({ annotation }) => annotation === 'new')).toBe(true);
+
+            for (const flags of [
+                ['--record', file],
+                ['--asked', file, '--record', file],
+            ]) {
+                const rejected = await runAsk(args, ...flags);
+                expect(rejected).toMatchObject({ code: 3, out: [] });
+                expect(rejected.err.join('\n')).toContain(
+                    `uses format ${fixture.format}; this dt records dt-asked/2. Delete the file or record into a new file.`,
+                );
+                expect(await readFile(file, 'utf8')).toBe(saved);
+            }
+        }
+        const file = join(args[1], 'dt-asked-1.json');
+        for (const [invalid, reason] of [
+            [{ ...legacy, digest: 'bad' }, 'ledger digest'],
+            [{ ...legacy, scope: { ...legacy.scope, base: 'other' } }, 'scope differs'],
+        ] as const) {
+            await writeFile(file, JSON.stringify(invalid));
+            const result = await runAsk(args, '--asked', file);
+            expect(result).toMatchObject({ code: 3, out: [] });
+            expect(result.err.join('\n')).toContain(reason);
+            expect(result.err.join('\n')).not.toContain('ignoring it');
+        }
     });
 });
 
@@ -3232,7 +3281,7 @@ test('the asked ledger keeps base review rows and binds to the resolved base, mo
         } finally {
             await rm(otherRoot, { recursive: true, force: true });
         }
-        for (const contents of ['{', JSON.stringify({ ...ledger, digest: 'bad' }), JSON.stringify({ ...ledger, format: 'dt-asked/2' })]) {
+        for (const contents of ['{', JSON.stringify({ ...ledger, digest: 'bad' }), JSON.stringify({ ...ledger, format: null })]) {
             await writeFile(file, contents);
             for (const flag of ['--asked', '--record']) {
                 expect(await runAsk(against, flag, file)).toMatchObject({ code: 3, out: [] });
