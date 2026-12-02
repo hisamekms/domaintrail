@@ -1072,7 +1072,7 @@ exports[`dt check X4q trial: ask 1`] = `
     "out: ",
     "out: ## For the developer (not for the requester)",
     "out: ",
-    "out: These facts can change the questions. Verify them in code, task text or a requester answer.",
+    "out: Assumptions the model could make. Confirm each in code or the task before declaring it; otherwise leave it open.",
     "out: - The model cannot tell which “注文” the event “与信不可” concerns. Record the binding only when code or the task states the target. Otherwise ask the requester.",
     "out: - “返金する” can start directly. \`reaction command\` assumes only policies start it.",
     "out: - “請求書を無効にする” can start directly. \`reaction command\` assumes only policies start it.",

@@ -859,9 +859,10 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["itemId", "text"],
+                "required": ["declaration", "itemIds", "text"],
                 "properties": {
-                  "itemId": { "type": "string" },
+                  "declaration": { "type": "string" },
+                  "itemIds": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
                   "text": { "type": "string" }
                 }
               }

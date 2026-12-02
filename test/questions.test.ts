@@ -569,7 +569,7 @@ test('dt check --base reports new, gone and touched scenarios from working tree 
             '',
             '## For the developer (not for the requester)',
             '',
-            'These facts can change the questions. Verify them in code, task text or a requester answer.',
+            'Assumptions the model could make. Confirm each in code or the task before declaring it; otherwise leave it open.',
             '- The model cannot tell which “Shipment” the event “OrderCancelled” concerns. Record the binding only when code or the task states the target. Otherwise ask the requester.',
             '',
             '- 4 open items are outside this change. Leave them open unless answered.',
@@ -1353,7 +1353,7 @@ test('X4 event role removals keep the base review compact and the requester shee
                 ),
             ).toBe(true);
         }
-        expect(sizes).toEqual([5238, 3925, 5673]);
+        expect(sizes).toEqual([5259, 3946, 5694]);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -2294,7 +2294,7 @@ test('base review includes a newly matched conditional rule and edits to a rule 
             const [reportText, ask] = text;
             expect(reportText).toContain('Rule Shipping.CancelOrDispatch · changed (body)');
             expect(reportText).toContain('conditional refusal: Shipping.Subset');
-            expect(ask).toContain('Re-opened by rule Shipping.Subset (The shipped lines exist on the order) added in this change.');
+            expect(ask).not.toContain('Condition comes from rule Shipping.Subset');
         },
     );
 });
@@ -3035,6 +3035,7 @@ test('Y1q payment then waiver moves the immediate guard residual to the develope
         expect(hint?.text).toContain('Rule Sales.PaidInvoiceCanBeWaived');
         expect(hint?.text).toContain('“請求書 is 支払済み”');
         expect(hint?.text).toContain('“返金する” (請求書 支払済み → 返金済み)');
+        expect(hint?.text).toContain('Otherwise leave it open and report it.');
         expect(JSON.parse(await readFile(ledger, 'utf8')).sheets[0].rows.filter(payThenWaive)).toEqual([]);
         expect((await runAsk(args, '--asked', ledger)).out.join('\n')).toContain('Open items with guard hints: 1');
 
@@ -3044,6 +3045,11 @@ test('Y1q payment then waiver moves the immediate guard residual to the develope
         expect(mixed.rows.find(payThenWaive)?.text).toContain('invoice waived');
         expect(mixed.rows.find(payThenWaive)?.text).not.toContain('when follow-up steps can change the decision');
 
+        await read(waiverReplay(paidWaiver('i is Paid').replace('Invoice by order', 'Invoice by order, s: Shipment by order')));
+        const missing = JSON.parse((await runAsk(args, '--json')).out[0]!);
+        expect(missing.developer.immediateHints?.find(payThenWaive)?.text).toContain('widen the guard');
+        expect(missing.rows.find(payThenWaive)?.text).toContain('when a related record cannot be identified');
+
         const widened = await read(waiverReplay(paidWaiver('i is Paid | Refunded')));
         expect(closureItem(widened, pay, waive, 'admission').status).toBe('answered');
         expect((await runAsk(args)).out.join('\n')).not.toContain('Open items with guard hints');
@@ -3051,7 +3057,7 @@ test('Y1q payment then waiver moves the immediate guard residual to the develope
     });
 });
 
-test('Y1q non-immediate residual narrows a whole recorded row, with exact and ambiguous matches handled independently', async () => {
+test('Y1q non-immediate residual narrows a whole recorded row while exact matches keep precedence', async () => {
     await withQuestionsModel(async (read, args) => {
         await read(waiverReplay(''));
         const ledger = join(args[1], 'asked.json');
@@ -3074,27 +3080,106 @@ test('Y1q non-immediate residual narrows a whole recorded row, with exact and am
         expect((await ledgerRows(args, '--asked', residualLedger)).find(payThenWaive)?.annotation).toBe('previously recorded, still open');
         await read(waiverReplay(paidWaiver('i is Refunded && o.invoiceWaived')));
         expect((await ledgerRows(args, '--asked', residualLedger)).find(payThenWaive)?.annotation).toBe('new');
-
-        await read(waiverReplay(''));
-        await ledgerRows(args, '--record', ledger);
-        await read(waiverReplay(partial));
-        expect((await ledgerRows(args, '--asked', ledger)).find(payThenWaive)?.annotation).toBe('new');
     });
 });
 
-test('base sheet audits rules that reopen or close an order, using only exact ledger identities', async () => {
+test('recording the same whole question twice keeps its earliest sheet and row when narrowed', async () => {
+    await withQuestionsModel(async (read, args) => {
+        await read(waiverReplay(''));
+        const ledger = join(args[1], 'asked.json');
+        const first = await ledgerRows(args, '--record', ledger);
+        await ledgerRows(args, '--asked', ledger, '--record', ledger);
+        expect(JSON.parse(await readFile(ledger, 'utf8')).sheets).toHaveLength(2);
+        await read(waiverReplay(paidWaiver('i is Paid && !o.invoiceWaived')));
+        expect((await ledgerRows(args, '--asked', ledger)).find(payThenWaive)).toMatchObject({
+            annotation: 'narrowed from an earlier sheet',
+            narrowedFrom: { sheet: 1, row: first.findIndex(payThenWaive) + 1, text: first.find(payThenWaive)!.text },
+        });
+    });
+});
+
+test('Y1q waiver rule leaks into the cancel-line then cancel admission from round 3', async () => {
+    // As in Y1q, both cancellation commands affect invoice follow-ups, but neither writes invoiceWaived.
+    const model = (rule: string) =>
+        billing(
+            `policy RefundOnCancel when Cancelled -> Invoice.refund
+             policy AdjustOnCancelLine when LineCancelled -> Invoice.adjust
+             policy CancelShipment when Cancelled -> Shipment.cancel
+             policy RemoveShipmentLine when LineCancelled -> Shipment.removeLine
+             ${rule}`,
+            `command cancelLine() Open -> Open changes hasLines = false emits LineCancelled
+             command cancel() Open -> Cancelled emits Cancelled`,
+            'command adjust() Paid -> Paid changes adjusted = true\n             command refund() Paid -> Refunded',
+        )
+            .replace(
+                '  aggregate Order',
+                '  event Cancelled { references orderId: OrderId -> Order from emitter }\n  event LineCancelled { references orderId: OrderId -> Order from emitter }\n  aggregate Order',
+            )
+            .replace('    state Open', '    hasLines: Bool\n    state Open\n    state Cancelled')
+            .replace('place(id: OrderId)', 'place(id: OrderId, waived: Bool)')
+            .replace('invoiceWaived = false', 'invoiceWaived = waived, hasLines = true')
+            .replace('    state Issued', '    adjusted: Bool\n    state Issued')
+            .replace('-> Issued changes id = id, order = order', '-> Issued changes id = id, order = order, adjusted = false')
+            .replace('    state Requested', '    state Cancelled\n    state Requested')
+            .replace(
+                '    command dispatch()',
+                '    command cancel() Requested -> Cancelled\n    command removeLine() Requested -> Requested\n    command dispatch()',
+            );
+    const rule = `rule WaiverRequiresInvoice "Only orders with an invoice can be waived" {
+      for o: Order, i: Invoice? by order
+      never (o.invoiceWaived && i == null)
+    }`;
+    const cancel = 'Sales.Order:cancel';
+    const cancelLine = 'Sales.Order:cancelLine';
+    const afterLineCancellation = ({ identity }: { identity: string }) => {
+        if (!identity.startsWith('dtq/1|admission|')) return false;
+        const [, first, second] = JSON.parse(decodeURIComponent(identity.split('|')[2]));
+        return first === cancelLine && second === cancel;
+    };
+    await withQuestionsModel(async (read, args) => {
+        const previous = await read(model('').replaceAll('references orderId: OrderId -> Order from emitter', 'orderId: OrderId'));
+        expect(closureItem(previous, cancelLine, cancel, 'admission').status).toBe('open');
+        commitBaseline(args[1]);
+        const base = [...args, '--base', 'HEAD'];
+        const roundOne = await read(model(rule.replace('o.invoiceWaived && i == null', 'i == null && o.invoiceWaived changes')));
+        expect(closureItem(roundOne, cancelLine, cancel, 'admission').status).toBe('answered');
+        const ledger = join(args[1], 'asked.json');
+        await ledgerRows(base, '--record', ledger);
+        const current = await read(model(rule));
+        expect(closureItem(current, cancelLine, cancel, 'admission')).toMatchObject({ status: 'open' });
+        expect((await ledgerRows(base, '--asked', ledger)).find(afterLineCancellation)).toMatchObject({
+            annotation: 'new',
+            reopenedBy: [
+                'Condition comes from rule Sales.WaiverRequiresInvoice (Only orders with an invoice can be waived), added in this change for another question. If no requester answer asked for Sales.WaiverRequiresInvoice, revisit Sales.WaiverRequiresInvoice; otherwise ask the remaining condition.',
+            ],
+        });
+    });
+});
+
+test('Y1q waiver rules that partly answer the waiver question are not flagged', async () => {
+    await withQuestionsModel(async (read, args) => {
+        await read(waiverReplay(''));
+        commitBaseline(args[1]);
+        const base = [...args, '--base', 'HEAD'];
+        await read(waiverReplay(paidWaiver('i is Paid')));
+        const sheet = JSON.parse((await runAsk(base, '--json')).out[0]!);
+        const hint = sheet.developer.immediateHints.find(payThenWaive);
+        expect(hint?.text).toContain('Rule Sales.PaidInvoiceCanBeWaived');
+        expect(hint?.text).not.toContain('another question');
+        await read(waiverReplay(paidWaiver('i is Paid && !o.invoiceWaived')));
+        const row = (await ledgerRows(base)).find(payThenWaive);
+        expect(row?.text).toContain('invoice waived');
+        expect(row).not.toHaveProperty('reopenedBy');
+    });
+});
+
+test('base sheet audits rules that close an order, using only exact ledger identities', async () => {
     const whole = paidWaiver('i is Paid | Refunded');
     const partial = paidWaiver('i is Paid && !o.invoiceWaived');
     await withQuestionsModel(async (read, args) => {
-        await read(waiverReplay(whole));
-        const { git } = commitBaseline(args[1]);
-        const base = [...args, '--base', 'HEAD'];
         await read(waiverReplay(partial));
-        expect((await ledgerRows(base)).find(payThenWaive)).toMatchObject({
-            reopenedBy: ['Re-opened by rule Sales.PaidInvoiceCanBeWaived (Accept a waiver after payment) changed in this change.'],
-        });
-        git('add', '.');
-        git('commit', '-qm', 'partial');
+        commitBaseline(args[1]);
+        const base = [...args, '--base', 'HEAD'];
         const ledger = join(args[1], 'asked.json');
         const report = await read(waiverReplay(partial));
         const id = closureItem(report, pay, waive, 'admission').id;
@@ -3106,12 +3191,14 @@ test('base sheet audits rules that reopen or close an order, using only exact le
         await read(waiverReplay(whole));
         const json = JSON.parse((await runAsk(base, '--json')).out[0]!);
         await expectReportSchema(json);
+        const declaration = 'rule Sales.PaidInvoiceCanBeWaived (Accept a waiver after payment)';
         expect(json.developer.closedByDeclaration).toContainEqual({
-            itemId: id,
+            declaration,
+            itemIds: expect.arrayContaining([id]),
             text: expect.stringContaining('Closed by rule Sales.PaidInvoiceCanBeWaived (Accept a waiver after payment) — confirm the basis'),
         });
         const annotated = JSON.parse((await runAsk(base, '--json', '--asked', ledger)).out[0]!);
-        expect(annotated.developer.closedByDeclaration ?? []).not.toContainEqual(expect.objectContaining({ itemId: id }));
+        expect(annotated.developer.closedByDeclaration ?? []).not.toContainEqual(expect.objectContaining({ itemIds: expect.arrayContaining([id]) }));
     });
 });
 
@@ -3128,12 +3215,10 @@ test('base sheet attributes order closures to an emitter role that supplies the 
         expect(affected.length).toBeGreaterThan(0);
         const sheet = JSON.parse((await runAsk([...args, '--base', 'HEAD'], '--json')).out[0]!);
         await expectReportSchema(sheet);
-        for (const { id } of affected) {
-            expect(sheet.developer.closedByDeclaration).toContainEqual({
-                itemId: id,
-                text: expect.stringContaining('Closed by Sales.Waived.orderId [absent] → [role for Sales.Order from emitter]'),
-            });
-        }
+        const declaration = 'Sales.Waived.orderId [absent] → [role for Sales.Order from emitter]';
+        expect(sheet.developer.closedByDeclaration.filter((entry: { declaration: string }) => entry.declaration === declaration)).toEqual([
+            { declaration, itemIds: expect.arrayContaining(affected.map(({ id }) => id)), text: expect.stringContaining(`Closed by ${declaration}`) },
+        ]);
     });
 });
 
@@ -3167,7 +3252,7 @@ test('ask warns about other ledger formats and refuses to append to them', async
             format: 'dt-asked/1',
             scope: { ...ledger.scope, selection: JSON.stringify([sources, respectGitignore, 'questions', false, []]) },
         };
-        for (const fixture of [legacy, { ...ledger, format: 'dt-asked/999' }]) {
+        for (const fixture of [legacy, { format: 'dt-asked/999', scope: { workspace: ledger.scope.root }, questions: [] }]) {
             const file = join(args[1], fixture.format.replace('/', '-') + '.json');
             const saved = JSON.stringify(fixture);
             await writeFile(file, saved);

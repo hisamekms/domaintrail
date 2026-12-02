@@ -1947,15 +1947,17 @@ Tracing stops when a command has zero or multiple triggering policies, when a tr
 modeled emitting commands, or before revisiting a command. Related topics link conflicts across these boundaries.
 For `B -> P1 -> M -> P2 -> K`, the paths are from `B`, directly via `M` with `P2 -> K`, and directly via `K`.
 
-Before the first model edit, establish a basis in code, task text or a requester answer for every rule or
+Before the first model edit, establish a basis in code, task text or a requester answer for each
 declaration (`reaction command`, binding, `unique`, `from emitter`). A reaction command starts only through policies.
+Write a rule only for what the requester answered.
 Run `npx dt check --base <base>` and fix errors first. Send the sheet with
 `npx dt ask --base <base> --record asked.json`, including existing affected topics. If nobody is reachable, paste the
 sheet into the PR description and wait for the answers before recording them. Use `--lang ja` for Japanese or `--lang en` for English, the default.
 
-After recording the answers, run `npx dt ask --base <base> --asked asked.json`. For Re-opened by rule rows, drop the
-rule unless the requester asked for it. If they did, ask about the open condition. For Closed by declaration
-lines, state the basis or revert. Ask the remaining New rows and unresolved parts. For Narrowed rows, quote the
+After recording the answers, run `npx dt ask --base <base> --asked asked.json`. When a condition comes from a rule
+added or changed for another question, revisit the rule if no requester answer asked for it. Otherwise ask the
+remaining condition. For Closed by declaration lines, state the basis or revert. Ask the remaining New rows and
+unresolved parts. For Narrowed rows, quote the
 requester's earlier answer if it decides the remaining condition. Otherwise ask only about that condition. For
 Related rows, use the earlier answer if it states the specific relation. Otherwise ask. For previously recorded or
 preview-covered rows, use the answers you have and ask about any remaining parts. Report every row that stays open.
@@ -1973,7 +1975,7 @@ The timing question asks what must hold when the second action completes and wha
 finish. Quote permission to catch up later in the report and leave the corresponding question open. For a missed
 follow-up, ask for a common response and any exceptions, distinguishing local eligibility from refusal by a rule.
 Use `settled` for expressible state and data repairs. Quote the answer in the report when a subscribed event is lost.
-The developer section names guard gaps and facts that can change the questions. Record a binding when code or the
+The developer section names guard gaps and assumptions to verify. Record a binding when code or the
 task states the target. Otherwise ask. Leave items outside this change open unless answered.
 
 Implement and test the rule, returning `RuleRefused` when the application refuses because of a rule. Use `--only-open`

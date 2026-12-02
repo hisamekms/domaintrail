@@ -179,6 +179,7 @@ async function load(file: string, scope: Scope, recording = false): Promise<{ sh
         if (recording && ignoredFormat) {
             throw new Error(`uses format ${ignoredFormat}; this dt records ${format}. Delete the file or record into a new file.`);
         }
+        if (ignoredFormat && ignoredFormat !== 'dt-asked/1') return { sheets: [], contents, ignoredFormat };
         const sheets = readSheets(document, scope);
         return { sheets: ignoredFormat ? [] : sheets, contents, ignoredFormat };
     } catch (error) {
@@ -191,12 +192,14 @@ export async function readQuestionLedger(file: string, scope: Scope, warn?: (mes
     const { sheets, contents, ignoredFormat } = await load(destination, scope);
     if (ignoredFormat) warn?.(`ledger ${file} uses format ${ignoredFormat}; this dt reads ${format} — ignoring it, every row is treated as new`);
     const rows = sheets.flatMap(({ rows }) => rows);
-    const wholeQuestions = new Map<string, EarlierSheetRow | null>();
+    const wholeQuestions = new Map<string, EarlierSheetRow>();
     for (const { seq, rows } of sheets) {
         rows.forEach(({ identity, text }, index) => {
             const scope = questionPayloadScope(identity);
-            if (scope?.whole) {
-                wholeQuestions.set(scope.key, wholeQuestions.has(scope.key) ? null : { sheet: seq, row: index + 1, text });
+            // A whole question has a canonical null payload, so its scope key
+            // determines exactly one identity. Keep the first recording.
+            if (scope?.whole && !wholeQuestions.has(scope.key)) {
+                wholeQuestions.set(scope.key, { sheet: seq, row: index + 1, text });
             }
         });
     }

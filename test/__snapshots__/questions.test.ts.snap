@@ -35,7 +35,7 @@ For follow-up failures, give a common answer and say what differs when the step�
 
 ## For the developer (not for the requester)
 
-These facts can change the questions. Verify them in code, task text or a requester answer.
+Assumptions the model could make. Confirm each in code or the task before declaring it; otherwise leave it open.
 - The model cannot tell which “Shipment” the event “Order cancelled” concerns. Record the binding only when code or the task states the target. Otherwise ask the requester.
 - The model cannot tell which “Order” the event “Shipment dispatched” concerns. Record the binding only when code or the task states the target. Otherwise ask the requester.
 
@@ -58,7 +58,7 @@ exports[`shop report and ask sheet group opposite findings: Japanese ask sheet 1
 
 ## 開発者向け（依頼者への質問ではありません）
 
-次の事実で質問が変わる可能性があります。コード、タスクの記述、依頼者の回答で確認してください。
+モデルに置ける前提です。宣言する前にコードやタスクの記述で一つずつ確認し、それ以外は未解決のままにしてください。
 - 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。 コードまたはタスクに対象が明記されている場合は紐付けを記録してください。それ以外の場合は依頼者に確認してください。
 - 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。 コードまたはタスクに対象が明記されている場合は紐付けを記録してください。それ以外の場合は依頼者に確認してください。
 
@@ -99,7 +99,7 @@ exports[`shop report and ask sheet group opposite findings: Japanese ask sheet w
 
 ## 開発者向け（依頼者への質問ではありません）
 
-次の事実で質問が変わる可能性があります。コード、タスクの記述、依頼者の回答で確認してください。
+モデルに置ける前提です。宣言する前にコードやタスクの記述で一つずつ確認し、それ以外は未解決のままにしてください。
 - 「Order cancelled」がどの「Shipment」に関する出来事か、現在のモデルでは特定できません。 コードまたはタスクに対象が明記されている場合は紐付けを記録してください。それ以外の場合は依頼者に確認してください。
 - 「Shipment dispatched」がどの「Order」に関する出来事か、現在のモデルでは特定できません。 コードまたはタスクに対象が明記されている場合は紐付けを記録してください。それ以外の場合は依頼者に確認してください。
 - 「Cancel shipment」は直接実行されることも想定しています。\`reaction command\`はポリシーからだけ実行されるという宣言です。

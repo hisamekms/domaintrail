@@ -30,6 +30,7 @@ export interface OrderResidual {
     missingBinding: boolean;
     uncoveredCases?: readonly (readonly { aggregate: string; state?: string; absent: boolean }[])[];
     rule: { id: string; label: string };
+    immediate: boolean;
     immediateOnly: boolean;
     guardChanges: readonly {
         command: string;

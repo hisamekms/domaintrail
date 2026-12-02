@@ -15,6 +15,7 @@ import {
     questionIdentity,
     questionOccurrences,
     questionPayloadScope,
+    ruleMentionsTopic,
     tupleSet,
     type QuestionOccurrences,
     type RequesterObligation,
@@ -567,7 +568,7 @@ export function decisions(
         const { current: occurrences, previous: prior } = requester;
         if (reviewDiff && previousItems && bindingChanges) {
             requester.audit = auditDeclarations(
-                current.model,
+                current,
                 currentItems,
                 previousItems,
                 reviewDiff,
@@ -860,7 +861,7 @@ function bindingIdsFor({ finding, path }: ReviewPath, changes: BindingChanges) {
 }
 
 function auditDeclarations(
-    model: DomainModel,
+    { model, sourceModel }: QuestionModel,
     current: ReadonlyMap<string, FindingGroup>,
     previous: ReadonlyMap<string, FindingGroup>,
     review: ReviewDiff,
@@ -882,40 +883,44 @@ function auditDeclarations(
     const reopenText = (id: string) => {
         const added = editedRules.get(id)?.change === 'added';
         return lang === 'ja'
-            ? `この変更で${added ? '追加' : '変更'}したルール${ruleName(id)}により再確認が必要です。`
-            : `Re-opened by rule ${ruleName(id)} ${added ? 'added' : 'changed'} in this change.`;
+            ? `この条件は、別の質問のためにこの変更で${added ? '追加' : '変更'}したルール${ruleName(id)}に由来します。依頼者の回答に「${id}」の根拠がなければルールを見直し、根拠があれば残りの条件を尋ねてください。`
+            : `Condition comes from rule ${ruleName(id)}, ${added ? 'added' : 'changed'} in this change for another question. If no requester answer asked for ${id}, revisit ${id}; otherwise ask the remaining condition.`;
     };
+    const relevantRules = new Map<string, Set<string>>();
     const reopened = new Map<string, string[]>();
     for (const item of current.values()) {
-        if (item.status !== 'open' || previous.get(item.id)?.status === 'open' || (selected && selected !== item.topic)) continue;
-        for (const entry of item.evidence.filter((entry) => !evidenceAnswered(entry))) {
-            const old = review.requesterPairs?.get(item.id)?.find(({ entry: next }) => next === entry)?.prior;
-            if (old && !evidenceAnswered(old)) continue;
-            const former = new Set(old?.result?.relatedRules?.map(({ id }) => id));
-            const rules = new Set(
-                entry.result?.relatedRules?.flatMap(({ id, kind }) =>
-                    (kind === 'partial' || kind === 'contradiction' || kind === 'unknownTerm') && editedRules.has(id) && !former.has(id) ? [id] : [],
-                ),
-            );
-            if (rules.size && !entry.result?.answer) {
-                reopened.set(JSON.stringify([item.id, evidenceKey(entry)]), [...rules].map(reopenText));
+        if (selected && selected !== item.topic) continue;
+        let relevant = relevantRules.get(item.topic);
+        if (!relevant) {
+            relevant = new Set([...editedRules.keys()].filter((id) => sourceModel && ruleMentionsTopic(sourceModel, id, item.topic)));
+            relevantRules.set(item.topic, relevant);
+        }
+        const notesFor = (ids: string[]) => [...new Set(ids)].filter((id) => editedRules.has(id) && !relevant.has(id)).map(reopenText);
+        for (const entry of item.evidence) {
+            if (!entry.result?.answer) {
+                const residual = requester.current.residual(entry.result);
+                const immediateOnly = new Set(residual.filter((part) => part.immediateOnly).map(({ rule }) => rule.id));
+                const rules = [
+                    ...residual.filter((part) => !part.immediateOnly).map(({ rule }) => rule.id),
+                    ...(entry.result?.relatedRules ?? []).flatMap(({ id, kind }) =>
+                        (kind === 'partial' || kind === 'contradiction' || kind === 'unknownTerm') && !immediateOnly.has(id) ? [id] : [],
+                    ),
+                ];
+                const notes = notesFor(rules);
+                if (notes.length) reopened.set(JSON.stringify([item.id, evidenceKey(entry)]), notes);
             }
-            const previouslyDischarged = new Map(
-                requester.previous.obligations(old?.result?.obligations).map(({ identity, obligation }) => [identity, obligation.dischargedBy?.id]),
-            );
             for (const { identity, obligation, originatingRules } of requester.current.obligations(entry.result?.obligations)) {
                 if (obligation.dischargedBy) continue;
-                const causes = new Set([previouslyDischarged.get(identity), ...(originatingRules ?? [])]);
-                const notes = [...causes].flatMap((id) => (id && editedRules.has(id) ? [reopenText(id)] : []));
-                if (notes.length) requester.reopenedRows.set(identity, notes);
+                const notes = notesFor([...(originatingRules ?? [])]);
+                if (notes.length) requester.reopenedRows.set(identity, [...new Set([...(requester.reopenedRows.get(identity) ?? []), ...notes])]);
             }
         }
     }
-    const closed: { itemId: string; text: string }[] = [];
+    const closedItems = new Map<string, { rule: boolean; items: Map<string, string> }>();
     for (const item of previous.values()) {
         const next = current.get(item.id);
         if (item.status !== 'open' || next?.status === 'open' || (selected && selected !== item.topic)) continue;
-        const causes = new Set<string>();
+        const causes = new Map<string, boolean>();
         const before = review.beforePaths.get(item.topic);
         const after = review.afterPaths.get(item.topic);
         for (const entry of item.evidence.filter((entry) => !evidenceAnswered(entry))) {
@@ -938,9 +943,9 @@ function auditDeclarations(
             const result = pair?.entry.result;
             const nextPath = pair ? after?.get(`${pair.entry.findingId}/${pair.entry.pathId}`) : after?.get(key);
             const rules = [result?.answer?.rule?.id, ...(result?.obligations?.map(({ dischargedBy }) => dischargedBy?.id) ?? [])];
-            for (const id of rules) if (id && editedRules.has(id)) causes.add(`${lang === 'ja' ? 'ルール' : 'rule '}${ruleName(id)}`);
+            for (const id of rules) if (id && editedRules.has(id)) causes.set(`${lang === 'ja' ? 'ルール' : 'rule '}${ruleName(id)}`, true);
             const markers = reactions.filter(({ before, after }) => !before && after?.paths.some(({ findingId, pathId }) => `${findingId}/${pathId}` === key));
-            for (const { command } of markers) causes.add(lang === 'ja' ? quote(`reaction command ${command}`, lang) : `reaction command ${command}`);
+            for (const { command } of markers) causes.set(lang === 'ja' ? quote(`reaction command ${command}`, lang) : `reaction command ${command}`, false);
             const bindingValue = ({ finding, path }: ReviewPath) =>
                 JSON.stringify([[finding.edge, ...path.edges].map(({ policy, binding }) => [policy, binding]), path.targetRelation]);
             if (nextPath ? bindingValue(path) !== bindingValue(nextPath) : !markers.length) {
@@ -949,22 +954,37 @@ function auditDeclarations(
                     const { before, after } = binding;
                     // Policy summaries also change when an underlying role or reference changes.
                     if (before?.kind === 'policy' && after?.kind === 'policy' && JSON.stringify(before.selection) === JSON.stringify(after.selection)) continue;
-                    causes.add(bindingChangeText(binding, lang));
+                    causes.set(bindingChangeText(binding, lang), false);
                 }
             }
         }
         if (causes.size) {
             const order = [item.first, item.second].map((id) => requesterCommand(model, id, lang)).join(' → ');
-            for (const cause of causes)
-                closed.push({
-                    itemId: item.id,
-                    text:
-                        lang === 'ja'
-                            ? `${order}（${questionLabel(item.question, lang)}）は${cause}で解決されました。根拠（コード、タスクの記述、依頼者の回答）を確認するか、変更を戻してください。`
-                            : `${order} (${item.question}). Closed by ${cause} — confirm the basis (code, task text or requester answer) or revert.`,
-                });
+            for (const [declaration, rule] of causes) {
+                const group = closedItems.get(declaration) ?? { rule, items: new Map<string, string>() };
+                group.items.set(item.id, `${order} (${questionLabel(item.question, lang)})`);
+                closedItems.set(declaration, group);
+            }
         }
     }
+    const closed = [...closedItems].map(([declaration, { rule, items }]) => {
+        const orders = [...new Set(items.values())].join(lang === 'ja' ? '、' : ', ');
+        const basis = rule
+            ? lang === 'ja'
+                ? '依頼者の回答'
+                : 'requester answer'
+            : lang === 'ja'
+              ? 'コード、タスクの記述、依頼者の回答'
+              : 'code, task text or requester answer';
+        return {
+            declaration,
+            itemIds: [...items.keys()],
+            text:
+                lang === 'ja'
+                    ? `${declaration}で解決: ${orders}。根拠（${basis}）を確認するか、変更を戻してください。`
+                    : `Closed by ${declaration} — confirm the basis (${basis}) or revert. Items closed: ${orders}.`,
+        };
+    });
     return { reopened, closed };
 }
 
@@ -1542,7 +1562,7 @@ function obligationQuestion(model: DomainModel, obligation: Obligation, lang: La
 export function requesterEvaluation(
     asked?: ReadonlySet<string>,
     recordedPreviews: readonly PreviewRow[] = [],
-    wholeQuestions: ReadonlyMap<string, EarlierSheetRow | null> = new Map(),
+    wholeQuestions: ReadonlyMap<string, EarlierSheetRow> = new Map(),
 ) {
     return {
         asked,
@@ -1738,7 +1758,7 @@ function requesterTopic(
             const residual = requester?.current.residual(result) ?? [];
             const context = orderIdentityContext(path.finding, path.path, order);
             const reopens = requester?.audit?.reopened.get(JSON.stringify([id, evidenceKey({ findingId, pathId, order })]));
-            for (const entry of residual.filter(({ immediateOnly }) => immediateOnly)) {
+            for (const entry of residual.filter(({ immediate }) => immediate)) {
                 const identity = questionIdentity(question, context, undefined, tupleSet(residual.map(({ shape }) => shape)));
                 const guard = predicateWording(model, entry.predicate, lang);
                 const changes = entry.guardChanges.map(({ command, aggregate, from, to }) => {
@@ -1752,14 +1772,14 @@ function requesterTopic(
                 const rule = quote(`${entry.rule.id} (${onOneLine(entry.rule.label)})`, lang);
                 const text =
                     lang === 'ja'
-                        ? `ルール${rule}の条件「${guard}」は、${steps || '後続処理'}の実行後に成立しない場合があります。依頼者の回答がその場合も含むなら、条件を広げてください。`
-                        : `Rule ${entry.rule.id} (${onOneLine(entry.rule.label)}): its guard “${guard}” can stop holding after ${steps || 'later steps run'}. If the requester's answer covers that case, widen the guard.`;
+                        ? `ルール${rule}の条件「${guard}」は、${steps || '後続処理'}の実行後に成立しない場合があります。依頼者の回答がその場合も含むなら、条件を広げてください。それ以外は未解決のまま報告してください。`
+                        : `Rule ${entry.rule.id} (${onOneLine(entry.rule.label)}): its guard “${guard}” can stop holding after ${steps || 'later steps run'}. If the requester's answer covers that case, widen the guard. Otherwise leave it open and report it.`;
                 hasImmediateHint = true;
                 requester?.immediateHints.set(JSON.stringify([identity, entry.rule.id]), {
                     identity,
                     itemId: id,
                     topic: topic.id,
-                    text: [text, ...(reopens ?? [])].join(' '),
+                    text,
                 });
             }
             const remaining = residual.filter(({ immediateOnly }) => !immediateOnly);
@@ -1771,7 +1791,7 @@ function requesterTopic(
             prompt.itemIds.add(id);
             if (identity) {
                 prompt.identities.add(identity);
-                if (reopens) requester?.reopenedRows.set(identity, reopens);
+                if (reopens) requester?.reopenedRows.set(identity, [...new Set([...(requester.reopenedRows.get(identity) ?? []), ...reopens])]);
             }
             const conditionsToDecide = remaining.map(({ predicate, missingBinding, uncoveredCases }) => {
                 const cases = uncoveredCases?.flatMap((entries) => {
@@ -2179,8 +2199,8 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
                 ...(advisory.length && {
                     readinessNote:
                         lang === 'ja'
-                            ? '次の事実で質問が変わる可能性があります。コード、タスクの記述、依頼者の回答で確認してください。'
-                            : 'These facts can change the questions. Verify them in code, task text or a requester answer.',
+                            ? 'モデルに置ける前提です。宣言する前にコードやタスクの記述で一つずつ確認し、それ以外は未解決のままにしてください。'
+                            : 'Assumptions the model could make. Confirm each in code or the task before declaring it; otherwise leave it open.',
                 }),
                 ...(immediateHints.length > 0 && { immediateHints }),
                 ...(requester.audit?.closed.length && { closedByDeclaration: requester.audit.closed }),
