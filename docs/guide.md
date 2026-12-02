@@ -1,9 +1,7 @@
 # DomainTrail guide
 
-DomainTrail describes domain structure and contracts in `.dt` files. The `dt` CLI checks the model and generates
-TypeScript types and command contracts. The DSL never holds business logic, which you write against the generated types.
-In a terminal, `dt guide` prints the change loop and topic names. Read a section with `dt guide <topic>`, such as
-`dt guide requires`.
+DomainTrail checks domain models in `.dt` files and generates TypeScript contracts. Write business logic in code.
+Use `dt guide <topic>` to read a section.
 
 <!-- topic: quick -->
 ## Quick reference
@@ -1949,21 +1947,22 @@ Tracing stops when a command has zero or multiple triggering policies, when a tr
 modeled emitting commands, or before revisiting a command. Related topics link conflicts across these boundaries.
 For `B -> P1 -> M -> P2 -> K`, the paths are from `B`, directly via `M` with `P2 -> K`, and directly via `K`.
 
+Before the first model edit, establish a basis in code, task text or a requester answer for every rule or
+declaration (`reaction command`, binding, `unique`, `from emitter`). A reaction command starts only through policies.
 Run `npx dt check --base <base>` and fix errors first. Send the sheet with
 `npx dt ask --base <base> --record asked.json`, including existing affected topics. If nobody is reachable, paste the
 sheet into the PR description and wait for the answers before recording them. Use `--lang ja` for Japanese or `--lang en` for English, the default.
 
-After recording the answers, run `npx dt ask --base <base> --asked asked.json`. Ask the new questions. Use the
-answers you already have for rows previously recorded or covered by an earlier preview. Ask again whenever an
-earlier answer left any part open. Only delivery failures within the earlier question's scope qualify as covered.
-A related row needs the requester's answer to address the specific relation in that row. If the earlier answer
-states it, record it without asking again. Otherwise, ask the requester. A commit-time row can stay related
-to an earlier timing question even when the pending follow-ups change.
-Report every row that stays open. Use `--record asked.json` when sending the complete generated sheet. The ledger
-stores the wording for each identity. A text row can cover several orders or delivery paths with the same
-annotation. The numbers beside a New row refer to positions in the `--json` `rows` array,
-starting at 1. The workspace root, config paths (including any local override), model selection and resolved base
-must match the ledger’s scope.
+After recording the answers, run `npx dt ask --base <base> --asked asked.json`. For Re-opened by rule rows, drop the
+rule unless the requester asked for it. If they did, ask about the open condition. For Closed by declaration
+lines, state the basis or revert. Ask the remaining New rows and unresolved parts. For Narrowed rows, quote the
+requester's earlier answer if it decides the remaining condition. Otherwise ask only about that condition. For
+Related rows, use the earlier answer if it states the specific relation. Otherwise ask. For previously recorded or
+preview-covered rows, use the answers you have and ask about any remaining parts. Report every row that stays open.
+
+Use `--record asked.json` when sending the complete generated sheet. The ledger stores sheet wording by identity.
+New row numbers are 1-based positions in the `--json` `rows` array. The root, config paths, model selection and
+resolved base must match the ledger’s scope.
 
 **Admission** asks whether the second action may succeed after the first. **Outcome** asks what should hold if both
 succeed. Record each answer as behaviour when one aggregate can express it, or as a [cross-aggregate rule](#cross-aggregate-rules).
@@ -1974,8 +1973,8 @@ The timing question asks what must hold when the second action completes and wha
 finish. Quote permission to catch up later in the report and leave the corresponding question open. For a missed
 follow-up, ask for a common response and any exceptions, distinguishing local eligibility from refusal by a rule.
 Use `settled` for expressible state and data repairs. Quote the answer in the report when a subscribed event is lost.
-The developer section names facts that can change the questions. Update the model when those facts are established.
-Write a rule only for what the requester answered. Mark a reaction command only with requester or storming evidence.
+The developer section names guard gaps and facts that can change the questions. Record a binding when code or the
+task states the target. Otherwise ask. Leave items outside this change open unless answered.
 
 Implement and test the rule, returning `RuleRefused` when the application refuses because of a rule. Use `--only-open`
 to recheck unresolved items between edits. Run `npx dt check --base <base>` for the final report. Report the remaining

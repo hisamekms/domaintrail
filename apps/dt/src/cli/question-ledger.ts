@@ -1,4 +1,4 @@
-import { isQuestionIdentity, type PreviewCoverage } from '@domaintrail/modeling';
+import { isQuestionIdentity, questionPayloadScope, type PreviewCoverage } from '@domaintrail/modeling';
 import { createHash, randomUUID } from 'node:crypto';
 import { open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -26,7 +26,13 @@ interface RowText {
 export type PreviewRow = RowText & { tier: 'preview'; covers: PreviewCoverage };
 type RecordedRow = (RowText & { tier: 'exact' }) | PreviewRow;
 export type SheetRow = RowText & { covers?: PreviewCoverage };
-export type QuestionAnnotation = 'new' | 'covered by an earlier preview' | 'related to an earlier preview' | 'previously recorded, still open';
+export type EarlierSheetRow = { sheet: number; row: number; text: string };
+export type QuestionAnnotation =
+    | 'narrowed from an earlier sheet'
+    | 'new'
+    | 'covered by an earlier preview'
+    | 'related to an earlier preview'
+    | 'previously recorded, still open';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const digest = (sheets: Sheet[]) => hash(JSON.stringify(sheets));
@@ -39,13 +45,13 @@ export async function ledgerScope({ root, file, localFile, sources, respectGitig
         selection: JSON.stringify([
             sources,
             respectGitignore,
-            rules.default,
-            rules.dependencies,
+            rules.default === 'off',
             Object.keys(rules.contexts)
                 .sort()
-                .map((name) => {
+                .flatMap((name) => {
                     const value = rules.contexts[name];
-                    return [name, typeof value === 'string' ? value : value.level, typeof value === 'string' ? 'report' : (value.open ?? 'report')];
+                    const off = (typeof value === 'string' ? value : value.level) === 'off';
+                    return off === (rules.default === 'off') ? [] : [[name, off]];
                 }),
         ]),
         base: base ?? null,
@@ -88,10 +94,26 @@ function previewCoverage(value: unknown): value is PreviewCoverage {
     );
 }
 
+// Earlier ledgers stored the full rule settings. Compare only settings that select questions.
+function modelSelection(selection: unknown) {
+    if (typeof selection !== 'string') return undefined;
+    const value: unknown = JSON.parse(selection);
+    if (!Array.isArray(value) || value.length !== 5) return selection;
+    const [sources, respectGitignore, defaultLevel, , contexts] = value;
+    if (!Array.isArray(contexts) || typeof defaultLevel !== 'string') return undefined;
+    const defaultOff = defaultLevel === 'off';
+    const overrides = contexts.flatMap((entry: unknown) => {
+        if (!Array.isArray(entry) || typeof entry[0] !== 'string' || typeof entry[1] !== 'string') throw new Error('invalid model selection');
+        const off = entry[1] === 'off';
+        return off === defaultOff ? [] : [[entry[0], off]];
+    });
+    return JSON.stringify([sources, respectGitignore, defaultOff, overrides]);
+}
+
 function readSheets(document: unknown, scope: Scope): Sheet[] {
     if (!object(document) || document.format !== format) throw new Error('unknown or missing ledger format');
     const { scope: actual, sheets, digest: checksum } = document;
-    if (!object(actual) || Object.entries(scope).some(([key, value]) => actual[key] !== value))
+    if (!object(actual) || Object.entries(scope).some(([key, value]) => (key === 'selection' ? modelSelection(actual[key]) : actual[key]) !== value))
         throw new Error('ledger scope differs from the current workspace root, config, model selection or resolved base');
     if (
         Object.keys(document).length !== 4 ||
@@ -156,10 +178,20 @@ export async function readQuestionLedger(file: string, scope: Scope) {
     const destination = await canonicalPath(file);
     const { sheets, contents } = await load(destination, scope);
     const rows = sheets.flatMap(({ rows }) => rows);
+    const wholeQuestions = new Map<string, EarlierSheetRow | null>();
+    for (const { seq, rows } of sheets) {
+        rows.forEach(({ identity, text }, index) => {
+            const scope = questionPayloadScope(identity);
+            if (scope?.whole) {
+                wholeQuestions.set(scope.key, wholeQuestions.has(scope.key) ? null : { sheet: seq, row: index + 1, text });
+            }
+        });
+    }
     return {
         destination,
         version: hash(contents!),
         identities: new Set(rows.map(({ identity }) => identity)),
+        wholeQuestions,
         previews: rows.filter((row): row is PreviewRow => row.tier === 'preview'),
     };
 }

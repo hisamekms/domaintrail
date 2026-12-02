@@ -122,7 +122,7 @@ export function obligationIdentity(
     };
 }
 
-export function isQuestionIdentity(identity: string): boolean {
+function parseQuestionIdentity(identity: string) {
     const [version, kind, encoded, extra] = identity.split('|');
     if (
         version !== 'dtq/1' ||
@@ -132,17 +132,29 @@ export function isQuestionIdentity(identity: string): boolean {
         !encoded ||
         extra !== undefined
     )
-        return false;
+        return undefined;
     try {
         const value: unknown = JSON.parse(decodeURIComponent(encoded));
-        return (
+        if (
             Array.isArray(value) &&
             value.length === 7 &&
             value.slice(0, 3).every((entry) => typeof entry === 'string') &&
             value.slice(3, 6).every(Array.isArray) &&
             encodeURIComponent(JSON.stringify(value)) === encoded
-        );
+        )
+            return { kind, tuple: value };
     } catch {
-        return false;
+        return undefined;
     }
+}
+
+export function isQuestionIdentity(identity: string): boolean {
+    return parseQuestionIdentity(identity) !== undefined;
+}
+
+export function questionPayloadScope(identity: string) {
+    const parsed = parseQuestionIdentity(identity);
+    if (!parsed || (parsed.kind !== 'admission' && parsed.kind !== 'outcome')) return undefined;
+    const { kind, tuple } = parsed;
+    return { key: JSON.stringify([kind, ...tuple.slice(0, -1)]), whole: tuple.at(-1) === null };
 }

@@ -41,6 +41,11 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ### Changed
 
+- `dt ask` reports immediate admission guard gaps as open developer hints. With `--base`, it names rules that
+  reopen decisions and declarations that close previously open items without an exact ledger entry.
+- `dt ask --asked` points narrowed admission and outcome questions to an unambiguous whole question on an earlier
+  sheet. Narrowed rows stay open. Opting into rule tests preserves the ledger scope.
+
 - `dt ask --json` now requires a `rows` array with one entry per exact identity. `decisionQuestions` contains row
   objects instead of strings, and `externalReactions` entries include an `identity`. The text sheet groups
   equivalent questions across orders and delivery paths while retaining every identity in JSON and the ledger.

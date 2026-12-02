@@ -14,6 +14,7 @@ import {
     questionAnswers,
     questionIdentity,
     questionOccurrences,
+    questionPayloadScope,
     tupleSet,
     type QuestionOccurrences,
     type RequesterObligation,
@@ -36,7 +37,7 @@ import {
     topicFindings,
     type FindingGroup,
 } from './question-items.js';
-import type { QuestionAnnotation, PreviewRow, SheetRow } from './question-ledger.js';
+import type { EarlierSheetRow, QuestionAnnotation, PreviewRow, SheetRow } from './question-ledger.js';
 import { deliveryEffects, quoteAnswerNote, timingQuestion } from './question-preview-text.js';
 import { bindingChangeText, bindingStatusText, compareBindings } from './question-bindings.js';
 import { compareQuestions, questionKey, type ReportQuestion, type TouchReason } from './question-baseline.js';
@@ -61,6 +62,8 @@ type CommandRef = PolicyQuestion['initiator'];
 type Topic = PolicyQuestion['topics'][number];
 type Finding = PolicyQuestion['findings'][number];
 type Path = Finding['paths'][number];
+type ImmediateHint = { identity: string; itemId: string; topic: string; text: string };
+type DeclarationAudit = ReturnType<typeof auditDeclarations>;
 type BindingReadiness = { policy: string; relation: Path['targetRelation']['kind']; text: string };
 type PrunedPath = NonNullable<Finding['prunedPaths']>[number];
 type ReactionAssumption = Pick<PrunedPath, 'command' | 'policies'> & { paths: Pick<PrunedPath, 'findingId' | 'pathId'>[] };
@@ -562,6 +565,19 @@ export function decisions(
               }));
     if (requester) {
         const { current: occurrences, previous: prior } = requester;
+        if (reviewDiff && previousItems && bindingChanges) {
+            requester.audit = auditDeclarations(
+                current.model,
+                currentItems,
+                previousItems,
+                reviewDiff,
+                reactionChanges ?? [],
+                bindingChanges,
+                requester,
+                lang,
+                options.topic,
+            );
+        }
         const scope = options.topic === undefined && comparison ? comparison.affectedEvidence : undefined;
         const sheetItems = allGroups.flatMap((group) => {
             if (options.topic !== undefined && group.topic !== options.topic) return [];
@@ -841,6 +857,115 @@ function bindingIdsFor({ finding, path }: ReviewPath, changes: BindingChanges) {
         });
         return applies ? [id] : [];
     });
+}
+
+function auditDeclarations(
+    model: DomainModel,
+    current: ReadonlyMap<string, FindingGroup>,
+    previous: ReadonlyMap<string, FindingGroup>,
+    review: ReviewDiff,
+    reactions: ReturnType<typeof assumptionChanges>,
+    bindings: BindingChanges,
+    requester: { current: QuestionOccurrences; previous: QuestionOccurrences; asked?: ReadonlySet<string>; reopenedRows: Map<string, string[]> },
+    lang: Lang,
+    selected?: string,
+) {
+    const editedRules = new Map<string, { change: string; label: string }>(
+        review.ruleChanges
+            .filter(({ after, fields }) => after && fields.some((field) => field !== 'label'))
+            .map(({ id, change, after }) => [id, { change, label: after!.label }]),
+    );
+    const ruleName = (id: string) => {
+        const name = `${id} (${onOneLine(editedRules.get(id)!.label)})`;
+        return lang === 'ja' ? quote(name, lang) : name;
+    };
+    const reopenText = (id: string) => {
+        const added = editedRules.get(id)?.change === 'added';
+        return lang === 'ja'
+            ? `この変更で${added ? '追加' : '変更'}したルール${ruleName(id)}により再確認が必要です。`
+            : `Re-opened by rule ${ruleName(id)} ${added ? 'added' : 'changed'} in this change.`;
+    };
+    const reopened = new Map<string, string[]>();
+    for (const item of current.values()) {
+        if (item.status !== 'open' || previous.get(item.id)?.status === 'open' || (selected && selected !== item.topic)) continue;
+        for (const entry of item.evidence.filter((entry) => !evidenceAnswered(entry))) {
+            const old = review.requesterPairs?.get(item.id)?.find(({ entry: next }) => next === entry)?.prior;
+            if (old && !evidenceAnswered(old)) continue;
+            const former = new Set(old?.result?.relatedRules?.map(({ id }) => id));
+            const rules = new Set(
+                entry.result?.relatedRules?.flatMap(({ id, kind }) =>
+                    (kind === 'partial' || kind === 'contradiction' || kind === 'unknownTerm') && editedRules.has(id) && !former.has(id) ? [id] : [],
+                ),
+            );
+            if (rules.size && !entry.result?.answer) {
+                reopened.set(JSON.stringify([item.id, evidenceKey(entry)]), [...rules].map(reopenText));
+            }
+            const previouslyDischarged = new Map(
+                requester.previous.obligations(old?.result?.obligations).map(({ identity, obligation }) => [identity, obligation.dischargedBy?.id]),
+            );
+            for (const { identity, obligation, originatingRules } of requester.current.obligations(entry.result?.obligations)) {
+                if (obligation.dischargedBy) continue;
+                const causes = new Set([previouslyDischarged.get(identity), ...(originatingRules ?? [])]);
+                const notes = [...causes].flatMap((id) => (id && editedRules.has(id) ? [reopenText(id)] : []));
+                if (notes.length) requester.reopenedRows.set(identity, notes);
+            }
+        }
+    }
+    const closed: { itemId: string; text: string }[] = [];
+    for (const item of previous.values()) {
+        const next = current.get(item.id);
+        if (item.status !== 'open' || next?.status === 'open' || (selected && selected !== item.topic)) continue;
+        const causes = new Set<string>();
+        const before = review.beforePaths.get(item.topic);
+        const after = review.afterPaths.get(item.topic);
+        for (const entry of item.evidence.filter((entry) => !evidenceAnswered(entry))) {
+            const key = `${entry.findingId}/${entry.pathId}`;
+            const path = before?.get(key);
+            if (!path) continue;
+            const context = orderIdentityContext(path.finding, path.path, entry.order);
+            const residual = requester.previous.residual(entry.result).filter(({ immediateOnly }) => !immediateOnly);
+            const identities = [
+                ...(!entry.result?.answer
+                    ? [questionIdentity(item.question, context, undefined, residual.length ? tupleSet(residual.map(({ shape }) => shape)) : undefined)]
+                    : []),
+                ...requester.previous
+                    .obligations(entry.result?.obligations)
+                    .filter(({ obligation }) => obligation.closable && !obligation.dischargedBy)
+                    .map(({ identity }) => identity),
+            ];
+            if (identities.length && identities.every((id) => requester.asked?.has(id))) continue;
+            const pair = review.requesterPairs?.get(item.id)?.find(({ prior }) => prior === entry);
+            const result = pair?.entry.result;
+            const nextPath = pair ? after?.get(`${pair.entry.findingId}/${pair.entry.pathId}`) : after?.get(key);
+            const rules = [result?.answer?.rule?.id, ...(result?.obligations?.map(({ dischargedBy }) => dischargedBy?.id) ?? [])];
+            for (const id of rules) if (id && editedRules.has(id)) causes.add(`${lang === 'ja' ? 'ルール' : 'rule '}${ruleName(id)}`);
+            const markers = reactions.filter(({ before, after }) => !before && after?.paths.some(({ findingId, pathId }) => `${findingId}/${pathId}` === key));
+            for (const { command } of markers) causes.add(lang === 'ja' ? quote(`reaction command ${command}`, lang) : `reaction command ${command}`);
+            const bindingValue = ({ finding, path }: ReviewPath) =>
+                JSON.stringify([[finding.edge, ...path.edges].map(({ policy, binding }) => [policy, binding]), path.targetRelation]);
+            if (nextPath ? bindingValue(path) !== bindingValue(nextPath) : !markers.length) {
+                const ids = new Set([...bindingIdsFor(path, bindings), ...(nextPath ? bindingIdsFor(nextPath, bindings) : [])]);
+                for (const binding of bindings.filter(({ id }) => ids.has(id))) {
+                    const { before, after } = binding;
+                    // Policy summaries also change when an underlying role or reference changes.
+                    if (before?.kind === 'policy' && after?.kind === 'policy' && JSON.stringify(before.selection) === JSON.stringify(after.selection)) continue;
+                    causes.add(bindingChangeText(binding, lang));
+                }
+            }
+        }
+        if (causes.size) {
+            const order = [item.first, item.second].map((id) => requesterCommand(model, id, lang)).join(' → ');
+            for (const cause of causes)
+                closed.push({
+                    itemId: item.id,
+                    text:
+                        lang === 'ja'
+                            ? `${order}（${questionLabel(item.question, lang)}）は${cause}で解決されました。根拠（コード、タスクの記述、依頼者の回答）を確認するか、変更を戻してください。`
+                            : `${order} (${item.question}). Closed by ${cause} — confirm the basis (code, task text or requester answer) or revert.`,
+                });
+        }
+    }
+    return { reopened, closed };
 }
 
 function topicLabel(model: DomainModel, id: string, lang: Lang) {
@@ -1414,11 +1539,21 @@ function obligationQuestion(model: DomainModel, obligation: Obligation, lang: La
     return question;
 }
 
-export function requesterEvaluation(asked?: ReadonlySet<string>, recordedPreviews: readonly PreviewRow[] = []) {
+export function requesterEvaluation(
+    asked?: ReadonlySet<string>,
+    recordedPreviews: readonly PreviewRow[] = [],
+    wholeQuestions: ReadonlyMap<string, EarlierSheetRow | null> = new Map(),
+) {
     return {
         asked,
         recordedPreviews,
+        wholeQuestions,
+        residualWording: new Map<string, { condition: string; order: string }>(),
+        orderWording: new Map<string, (identities: string[]) => string>(),
         bindingFacts: [] as BindingReadiness[],
+        immediateHints: new Map<string, ImmediateHint>(),
+        audit: undefined as DeclarationAudit | undefined,
+        reopenedRows: new Map<string, string[]>(),
         current: questionOccurrences(),
         previous: questionOccurrences(),
         items: [] as ReturnType<typeof requesterTopic>[],
@@ -1516,6 +1651,16 @@ function deliveryCase(model: DomainModel, { context, delivery }: DeliveryPreview
     return `${order}${route}${target}`;
 }
 
+function stateWording(model: DomainModel, aggregate: string, state?: string) {
+    const owner = elementOf(model, aggregate);
+    return state && owner?.kind === 'aggregate'
+        ? label(
+              owner.states.find(({ name }) => name === state),
+              state,
+          )
+        : state;
+}
+
 function requesterTopic(
     model: DomainModel,
     topic: Scenario['topic'],
@@ -1523,7 +1668,15 @@ function requesterTopic(
     items: (FindingGroup & { obligations?: RequesterObligation[] })[],
     lang: Lang,
     actors?: ReadonlyMap<string, string>,
-    requester?: { current: QuestionOccurrences; bindingFacts: BindingReadiness[] },
+    requester?: {
+        current: QuestionOccurrences;
+        bindingFacts: BindingReadiness[];
+        immediateHints: Map<string, ImmediateHint>;
+        audit?: DeclarationAudit;
+        reopenedRows: Map<string, string[]>;
+        residualWording: Map<string, { condition: string; order: string }>;
+        orderWording: Map<string, (identities: string[]) => string>;
+    },
 ) {
     const { initiators, event } = scenarios[0];
     const lead = commandName(initiators.competing);
@@ -1550,6 +1703,7 @@ function requesterTopic(
         }
     }
     const candidates = new Map<string, DeliveryPreview>();
+    let hasImmediateHint = false;
     const newPrompt = () => ({
         admission: false,
         outcome: false,
@@ -1581,27 +1735,70 @@ function requesterTopic(
                 if (decision) direction.decided.add(decision);
                 continue;
             }
-            const residual = question === 'admission' ? (requester?.current.residual(result) ?? []) : [];
+            const residual = requester?.current.residual(result) ?? [];
+            const context = orderIdentityContext(path.finding, path.path, order);
+            const reopens = requester?.audit?.reopened.get(JSON.stringify([id, evidenceKey({ findingId, pathId, order })]));
+            for (const entry of residual.filter(({ immediateOnly }) => immediateOnly)) {
+                const identity = questionIdentity(question, context, undefined, tupleSet(residual.map(({ shape }) => shape)));
+                const guard = predicateWording(model, entry.predicate, lang);
+                const changes = entry.guardChanges.map(({ command, aggregate, from, to }) => {
+                    const owner = elementOf(model, aggregate);
+                    const action = requesterCommand(model, command, lang);
+                    return from && to && from !== to
+                        ? `${action} (${label(owner, aggregate)} ${stateWording(model, aggregate, from)} → ${stateWording(model, aggregate, to)})`
+                        : action;
+                });
+                const steps = [...new Set(changes)].join(lang === 'ja' ? '、' : ', ');
+                const rule = quote(`${entry.rule.id} (${onOneLine(entry.rule.label)})`, lang);
+                const text =
+                    lang === 'ja'
+                        ? `ルール${rule}の条件「${guard}」は、${steps || '後続処理'}の実行後に成立しない場合があります。依頼者の回答がその場合も含むなら、条件を広げてください。`
+                        : `Rule ${entry.rule.id} (${onOneLine(entry.rule.label)}): its guard “${guard}” can stop holding after ${steps || 'later steps run'}. If the requester's answer covers that case, widen the guard.`;
+                hasImmediateHint = true;
+                requester?.immediateHints.set(JSON.stringify([identity, entry.rule.id]), {
+                    identity,
+                    itemId: id,
+                    topic: topic.id,
+                    text: [text, ...(reopens ?? [])].join(' '),
+                });
+            }
+            const remaining = residual.filter(({ immediateOnly }) => !immediateOnly);
+            if (residual.length && !remaining.length) continue;
             const identity =
-                requester &&
-                questionIdentity(
-                    question,
-                    orderIdentityContext(path.finding, path.path, order),
-                    undefined,
-                    residual.length ? tupleSet(residual.map(({ shape }) => shape)) : undefined,
-                );
+                requester && questionIdentity(question, context, undefined, remaining.length ? tupleSet(remaining.map(({ shape }) => shape)) : undefined);
             const { prompt } = direction;
             prompt[question] = true;
             prompt.itemIds.add(id);
-            if (identity) prompt.identities.add(identity);
-            for (const { predicate, missingBinding, immediate } of residual) {
+            if (identity) {
+                prompt.identities.add(identity);
+                if (reopens) requester?.reopenedRows.set(identity, reopens);
+            }
+            const conditionsToDecide = remaining.map(({ predicate, missingBinding, uncoveredCases }) => {
+                const cases = uncoveredCases?.flatMap((entries) => {
+                    const condition = entries.flatMap(({ aggregate, state, absent }) => {
+                        const name = wording(elementOf(model, aggregate), aggregate, lang);
+                        if (absent) return [lang === 'ja' ? `${name}が存在しない` : `${name} is absent`];
+                        return state
+                            ? [
+                                  lang === 'ja'
+                                      ? `${name}が${stateWording(model, aggregate, state)}である`
+                                      : `${name} is ${stateWording(model, aggregate, state)}`,
+                              ]
+                            : [];
+                    });
+                    return condition.length ? [condition.join(lang === 'ja' ? 'かつ' : ' and ')] : [];
+                });
+                if (cases?.length) return [...new Set(cases)].join(lang === 'ja' ? '、または' : ' or ');
                 const conditions = [predicateWording(model, predicate, lang)];
                 if (missingBinding) conditions.push(lang === 'ja' ? '関連するレコードを特定できない場合' : 'when a related record cannot be identified');
-                if (immediate) {
-                    conditions.push(lang === 'ja' ? '後続処理の進み方で判断が変わる場合' : 'when follow-up steps can change the decision');
-                }
-                prompt.residuals.add(conditions.join(lang === 'ja' ? '、' : ', '));
+                return conditions.join(lang === 'ja' ? '、' : ', ');
+            });
+            if (identity && conditionsToDecide.length) {
+                const action = (id: string) => requesterCommand(model, id, lang);
+                const order = `${action(context.first)} → ${action(context.second)}`;
+                requester?.residualWording.set(identity, { condition: conditionsToDecide.join(' / '), order });
             }
+            for (const condition of conditionsToDecide) prompt.residuals.add(condition);
         }
     }
     const relations = new Map<string, Map<string, RequesterObligation>>();
@@ -1629,27 +1826,42 @@ function requesterTopic(
             for (const [identity, row] of relations.get(coverage.scope) ?? []) folded.set(identity, requesterObligationText(model, row, lang));
         }
         const timing = previews.length ? timingQuestion(model, secondStep, previews, (id) => requesterCommand(model, id, lang), lang) : undefined;
-        const text = requesterPrompt(
-            emitterFirst ? second : first,
-            emitterFirst ? first : second,
-            lead === source,
-            admission,
-            outcome,
-            emitterFirst,
-            lang,
-            emitterFirst ? secondActor : firstActor,
-            emitterFirst ? firstActor : secondActor,
-            timing,
-        );
-        const residual = residuals.size ? ` [${lang === 'ja' ? '未解決の条件' : 'Remaining conditions'} · ${[...residuals].join(' / ')}]` : '';
-        const [opening, ...parts] = text.split('\n');
-        const rendered = [prefix + opening + residual, ...parts].join('\n');
+        const formatOrder = (askAdmission: boolean, askOutcome: boolean, conditions: Iterable<string>, window?: string) => {
+            const text = requesterPrompt(
+                emitterFirst ? second : first,
+                emitterFirst ? first : second,
+                lead === source,
+                askAdmission,
+                askOutcome,
+                emitterFirst,
+                lang,
+                emitterFirst ? secondActor : firstActor,
+                emitterFirst ? firstActor : secondActor,
+                window,
+            );
+            const remaining = [...new Set(conditions)].join(' / ');
+            const residual = remaining ? ` [${lang === 'ja' ? '未解決の条件' : 'Remaining conditions'} · ${remaining}]` : '';
+            const [opening, ...parts] = text.split('\n');
+            return [prefix + opening + residual, ...parts].join('\n');
+        };
+        const rendered = formatOrder(admission, outcome, residuals, timing);
+        const promptIdentities = [...identities, ...windows.keys()].sort();
+        if (requester && promptIdentities.length) {
+            requester.orderWording.set(promptIdentities[0], (selected) =>
+                formatOrder(
+                    selected.some((identity) => identity.startsWith('dtq/1|admission|')),
+                    selected.some((identity) => identity.startsWith('dtq/1|outcome|')),
+                    selected.flatMap((identity) => requester.residualWording.get(identity)?.condition ?? []),
+                    selected.some((identity) => windows.has(identity)) ? timing : undefined,
+                ),
+            );
+        }
         const relationQuestions = [...folded].map(([identity, text]) => ({ identity, text }));
         return [
             {
                 text: rendered,
                 itemIds: [...itemIds].sort(),
-                identities: [...identities, ...windows.keys()].sort(),
+                identities: promptIdentities,
                 ...(previews.length && { previews }),
                 ...(relationQuestions.length && { relationQuestions }),
             },
@@ -1673,7 +1885,7 @@ function requesterTopic(
             obligationQuestions.set(identity, entry);
         }
     }
-    const deliveryPreviews = (questions.length || obligationQuestions.size ? [...candidates.values()] : []).map((preview) => ({
+    const deliveryPreviews = (questions.length || obligationQuestions.size || hasImmediateHint ? [...candidates.values()] : []).map((preview) => ({
         identity: preview.identity,
         delivery: preview.coverage.scope,
         covers: preview.coverage,
@@ -1767,8 +1979,9 @@ function pathNotes(model: DomainModel, scenarios: Scenario[], lang: Lang, reques
 
 export function questionSheet(model: DomainModel, report: ReturnType<typeof decisions>, requester: RequesterEvaluation, lang: Lang = 'en') {
     const { items, review: decisionQuestions, asked } = requester;
+    const immediateHints = [...requester.immediateHints.values()];
     const askedIds = new Set(items.flatMap(({ questions, obligations }) => [...questions, ...(obligations ?? [])].flatMap(({ itemIds }) => itemIds)));
-    const persistentItems = (report.persistent ?? []).filter(({ id }) => !askedIds.has(id));
+    const persistentItems = (report.persistent ?? []).filter(({ id }) => !askedIds.has(id) && !immediateHints.some(({ itemId }) => itemId === id));
     const persistent = persistentTopics(
         model,
         report,
@@ -1793,26 +2006,24 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
     ]);
     const missingFacts = [...new Set(bindings.map(({ text }) => text))];
     const hasBase = report.base !== undefined;
-    const directAlternatives = new Map<string, Set<string>>();
+    const directAlternatives = new Set<string>();
     for (const group of report.findingGroups) {
         if (group.status !== 'open') continue;
         for (const { findingId, pathId } of group.evidence) {
             const finding = findings.find(({ id }) => id === findingId);
             const path = finding?.paths.find(({ id }) => id === pathId);
             if (!finding || !path || !directAlternative(finding, path)) continue;
-            const orders = directAlternatives.get(path.initiator.id) ?? new Set<string>();
-            orders.add(JSON.stringify([group.first, group.second]));
-            directAlternatives.set(path.initiator.id, orders);
+            directAlternatives.add(path.initiator.id);
         }
     }
     const readiness = [
-        ...[...directAlternatives].map(([command, orders]) => ({
+        ...[...directAlternatives].map((command) => ({
             kind: 'directAlternative',
             subject: command,
             effect:
                 lang === 'ja'
-                    ? `${requesterCommand(model, command, lang)}は直接実行されることも想定しています。ポリシーからだけ実行されるなら、\`reaction command\`で直接実行の順序が${orders.size}件減ります。`
-                    : `${requesterCommand(model, command, lang)} can also start directly. If only policies start it, declaring \`reaction command\` removes ${orders.size} direct ${orders.size === 1 ? 'order' : 'orders'}.`,
+                    ? `${requesterCommand(model, command, lang)}は直接実行されることも想定しています。\`reaction command\`はポリシーからだけ実行されるという宣言です。`
+                    : `${requesterCommand(model, command, lang)} can start directly. \`reaction command\` assumes only policies start it.`,
         })),
         ...bindings.map(({ policy, relation, text }) => ({
             kind: 'binding',
@@ -1821,8 +2032,8 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
                 relation === 'possiblyDifferent'
                     ? text
                     : lang === 'ja'
-                      ? `${text} 対象が分かっている場合は紐付けを記録し、不明な場合は依頼者に確認してください。`
-                      : `${text} Record the binding if the target is known. Otherwise ask the requester.`,
+                      ? `${text} コードまたはタスクに対象が明記されている場合は紐付けを記録してください。それ以外の場合は依頼者に確認してください。`
+                      : `${text} Record the binding only when code or the task states the target. Otherwise ask the requester.`,
         })),
         ...findings.flatMap(({ edge, paths }) =>
             paths.flatMap(({ unresolvedReason, reactionEmitter, initiator }) => [
@@ -1883,10 +2094,13 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
         ...decisionQuestions,
         ...externalReactions,
     ];
-    const rows = sourceRows.map((row) => {
+    const rows = sourceRows.map((source) => {
+        const reopenedBy = requester.reopenedRows.get(source.identity);
+        const row = { ...source, ...(reopenedBy && { reopenedBy }) };
         if (!asked)
             return row as typeof row & {
                 annotation?: QuestionAnnotation;
+                narrowedFrom?: EarlierSheetRow & { residual: string };
                 earlierPreview?: { identity: string; text: string; relation: 'covered' | 'related' };
             };
         const evidence = obligationEvidence.get(row.identity);
@@ -1900,17 +2114,24 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
             (!row.covers || candidates.some(({ identity, covers }) => identity === row.identity && JSON.stringify(covers) === JSON.stringify(row.covers)));
         const covered = !exact && !row.covers && delivery && candidates.find(({ covers }) => previewCovers(covers, delivery));
         const related = !exact && scope && (candidates.at(-1) ?? relatedPreviews.get(relatedKey(scope, needed?.kind ?? 'window')));
+        const residual = requester.residualWording.get(row.identity);
+        const payload = residual && !exact && questionPayloadScope(row.identity);
+        const earlierSheet = payload && !payload.whole && requester.wholeQuestions.get(payload.key);
+        const narrowedFrom = earlierSheet && residual && { ...earlierSheet, residual: residual.condition };
         const annotation: QuestionAnnotation = exact
             ? 'previously recorded, still open'
-            : covered
-              ? 'covered by an earlier preview'
-              : related && !delivery
-                ? 'related to an earlier preview'
-                : 'new';
-        const earlier = covered || related;
+            : narrowedFrom
+              ? 'narrowed from an earlier sheet'
+              : covered
+                ? 'covered by an earlier preview'
+                : related && !delivery
+                  ? 'related to an earlier preview'
+                  : 'new';
+        const earlier = !narrowedFrom && (covered || related);
         return {
             ...row,
             annotation,
+            ...(narrowedFrom && { narrowedFrom }),
             ...(earlier && {
                 earlierPreview: { identity: earlier.identity, text: earlier.text, relation: covered ? ('covered' as const) : ('related' as const) },
             }),
@@ -1934,6 +2155,7 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
     const recorded = rows.filter(({ annotation }) => annotation === 'previously recorded, still open').length;
     const covered = rows.filter(({ annotation }) => annotation === 'covered by an earlier preview').length;
     const related = rows.filter(({ annotation }) => annotation === 'related to an earlier preview').length;
+    const narrowed = rows.filter(({ annotation }) => annotation === 'narrowed from an earlier sheet').length;
     const advisory = tupleSet(readiness);
     return {
         ...(report.omittedTopics && { omittedTopics: report.omittedTopics }),
@@ -1941,18 +2163,27 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
         rows,
         ...(asked && {
             totals: {
-                new: rows.length - recorded - covered - related,
+                new: rows.length - recorded - covered - related - narrowed,
                 previouslyRecorded: recorded,
                 ...(related > 0 && { related }),
                 ...(covered > 0 && { covered }),
+                ...(narrowed > 0 && { narrowed }),
             },
         }),
         ...(decisionQuestions?.length && { decisionQuestions }),
         ...(externalReactions.length && { externalReactions }),
-        ...((hasBase || items.length || advisory.length || assumptions.length || externalReactions.length) && {
+        ...((hasBase || items.length || advisory.length || assumptions.length || externalReactions.length || immediateHints.length) && {
             developer: {
                 missingFacts,
                 readiness: advisory,
+                ...(advisory.length && {
+                    readinessNote:
+                        lang === 'ja'
+                            ? '次の事実で質問が変わる可能性があります。コード、タスクの記述、依頼者の回答で確認してください。'
+                            : 'These facts can change the questions. Verify them in code, task text or a requester answer.',
+                }),
+                ...(immediateHints.length > 0 && { immediateHints }),
+                ...(requester.audit?.closed.length && { closedByDeclaration: requester.audit.closed }),
                 ...(assumptions.length > 0 && { reactionAssumptions: assumptions }),
                 ...(hasBase && { persistentOpenItems: persistentItems.length }),
             },
@@ -2193,6 +2424,7 @@ export function sheetText(
         if (!totals) return undefined;
         const statuses = identities.map((id) => references.get(id)?.annotation);
         if (statuses.includes('new')) return 'new';
+        if (statuses.includes('narrowed from an earlier sheet')) return 'narrowed from an earlier sheet';
         if (statuses.includes('related to an earlier preview')) return 'related to an earlier preview';
         return statuses.includes('covered by an earlier preview') ? 'covered by an earlier preview' : 'previously recorded, still open';
     };
@@ -2204,6 +2436,16 @@ export function sheetText(
         const previews = new Set(matching.flatMap(({ earlierPreview }) => (earlierPreview ? [onOneLine(earlierPreview.text)] : [])));
         return [
             annotated,
+            ...new Set(matching.flatMap(({ reopenedBy }) => reopenedBy ?? [])),
+            ...matching.flatMap(({ narrowedFrom }) => {
+                if (!narrowedFrom) return [];
+                const { sheet, row, text, residual } = narrowedFrom;
+                return [
+                    lang === 'ja'
+                        ? `以前の質問票から絞り込んだ質問（質問票 ${sheet}、行 ${row}）: ${quote(onOneLine(text), lang)}。残る判断: ${residual}。`
+                        : `Narrowed from an earlier sheet (sheet ${sheet}, row ${row}): ${quote(onOneLine(text), lang)}. Still to decide: ${residual}.`,
+                ];
+            }),
             ...[...previews].map((text) => {
                 const prior = quoted.get(text);
                 const number = prior ?? quoted.size + 1;
@@ -2272,13 +2514,24 @@ export function sheetText(
         const orders = questions.flatMap((question) =>
             groupSheetPrompts(
                 question.identities,
-                (identity) => references.get(identity)?.annotation ?? '',
+                (identity) => {
+                    const annotation = references.get(identity)?.annotation;
+                    return annotation === 'narrowed from an earlier sheet' ? identity : (annotation ?? '');
+                },
                 (identities) => {
                     const annotation = references.get(identities[0])?.annotation;
+                    if (annotation === 'narrowed from an earlier sheet') {
+                        const identity = identities[0];
+                        const { order } = requester.residualWording.get(identity)!;
+                        const kind = identity.startsWith('dtq/1|admission|') ? 'admission' : 'outcome';
+                        return { text: `${order} · ${questionLabel(kind, lang)}`, identities };
+                    }
+                    const narrowed = question.identities.some((identity) => references.get(identity)?.narrowedFrom);
+                    const orderText = narrowed ? (requester.orderWording.get(question.identities[0])?.(identities) ?? question.text) : question.text;
                     const relations = (question.relationQuestions ?? []).filter(({ identity }) => references.get(identity)?.annotation === annotation);
                     for (const { identity } of relations) folded.add(identity);
                     return {
-                        text: [question.text, ...relations.map(({ text }) => text)].join('\n'),
+                        text: [orderText, ...relations.map(({ text }) => text)].join('\n'),
                         identities: [...identities, ...relations.map(({ identity }) => identity)],
                     };
                 },
@@ -2367,8 +2620,8 @@ export function sheetText(
     const lines = totals
         ? [
               lang === 'ja'
-                  ? `質問・確認が必要: ${totals.new + (totals.related ?? 0)} 件（新規 ${totals.new} 件 + 以前の質問に関連 ${totals.related ?? 0} 件） · 確認済みの範囲: ${totals.covered ?? 0} 件 · 合計: ${rows.length} 件`
-                  : `To ask or check: ${totals.new + (totals.related ?? 0)} (new ${totals.new} + related ${totals.related ?? 0}) · covered: ${totals.covered ?? 0} · total: ${rows.length}`,
+                  ? `質問・確認が必要: ${totals.new + (totals.related ?? 0) + (totals.narrowed ?? 0)} 件（新規 ${totals.new} 件 + 以前の質問に関連 ${totals.related ?? 0} 件${totals.narrowed ? ` + 絞り込んだ質問 ${totals.narrowed} 件` : ''}） · 確認済みの範囲: ${totals.covered ?? 0} 件 · 合計: ${rows.length} 件`
+                  : `To ask or check: ${totals.new + (totals.related ?? 0) + (totals.narrowed ?? 0)} (new ${totals.new} + related ${totals.related ?? 0}${totals.narrowed ? ` + narrowed ${totals.narrowed}` : ''}) · covered: ${totals.covered ?? 0} · total: ${rows.length}`,
               ...deliveryInstructions,
               ...(totals.new
                   ? [lang === 'ja' ? '識別子番号は --json の rows の順番です（1 始まり）。' : 'Identity numbers refer to the 1-based positions in --json rows.']
@@ -2376,6 +2629,13 @@ export function sheetText(
               '',
               lang === 'ja' ? '## 新規' : '## New',
               ...section('new'),
+              ...(totals.narrowed
+                  ? [
+                        '',
+                        lang === 'ja' ? '## 以前の質問票から絞り込んだ質問' : '## Narrowed from an earlier sheet',
+                        ...section('narrowed from an earlier sheet'),
+                    ]
+                  : []),
               ...(totals.related
                   ? [
                         '',
@@ -2410,19 +2670,13 @@ export function sheetText(
           ]
         : [intro, ...deliveryInstructions, ...section()];
     if (developer) {
-        const { readiness, reactionAssumptions, persistentOpenItems } = developer;
+        const { readiness, readinessNote, reactionAssumptions, persistentOpenItems, immediateHints, closedByDeclaration } = developer;
         lines.push(
             '',
             lang === 'ja' ? '## 開発者向け（依頼者への質問ではありません）' : '## For the developer (not for the requester)',
             '',
-            ...(readiness.length
-                ? [
-                      lang === 'ja'
-                          ? '次の事実で質問が変わる可能性があります。事実を確認できた箇所だけモデルを変更してください。'
-                          : 'These facts can change the questions above. Change the model only where the fact is true.',
-                      ...[...new Set(readiness.map(({ effect }) => effect))].flatMap((effect) => markdownQuestion(effect, '', '- ')),
-                      '',
-                  ]
+            ...(readinessNote
+                ? [readinessNote, ...[...new Set(readiness.map(({ effect }) => effect))].flatMap((effect) => markdownQuestion(effect, '', '- ')), '']
                 : []),
             ...(items.some(({ questions }) => questions.some(({ previews }) => previews?.length))
                 ? [
@@ -2441,13 +2695,23 @@ export function sheetText(
                       '',
                   ]
                 : []),
+            ...(immediateHints?.length
+                ? [
+                      lang === 'ja'
+                          ? `条件が未解決の項目: ${new Set(immediateHints.map(({ itemId }) => itemId)).size} 件`
+                          : `Open items with guard hints: ${new Set(immediateHints.map(({ itemId }) => itemId)).size}`,
+                      ...[...new Set(immediateHints.map(({ text }) => text))].flatMap((text) => markdownQuestion(text, '', '- ')),
+                      '',
+                  ]
+                : []),
+            ...(closedByDeclaration ?? []).flatMap(({ text }) => markdownQuestion(text, '', '- ')),
             ...(review ? requesterReviewText(review, lang) : (reactionAssumptions ?? [])).flatMap((fact) => markdownQuestion(fact, '', '- ')),
         );
-        if (persistentOpenItems !== undefined) {
+        if (persistentOpenItems) {
             lines.push(
                 lang === 'ja'
-                    ? `- 今回の変更範囲外に残る未解決項目は${persistentOpenItems}件です。`
-                    : `- Persistent open items outside this change: ${persistentOpenItems}.`,
+                    ? `- 今回の変更範囲外の${persistentOpenItems}件は、回答が得られるまで未解決のままにしてください。`
+                    : `- ${persistentOpenItems} open items are outside this change. Leave them open unless answered.`,
             );
         }
     }
