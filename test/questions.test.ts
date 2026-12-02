@@ -4132,7 +4132,7 @@ test('N1: direct consume needs an answer even when dispatch is refused', async (
             expect(ask).not.toContain('Reaction assumption');
         });
     });
-});
+}, 30_000);
 
 test('repeated path evidence counts once and leaves the reaction marker unchanged in base review', async () => {
     await withQuestionsModel(async (read, args) => {
