@@ -41,6 +41,15 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ### Changed
 
+- `dt ask` reports immediate admission guard gaps as open developer hints and keeps any other unresolved conditions
+  on the requester sheet. With `--base`, it flags conditions from added or changed rules written for another topic
+  and groups items closed without an exact ledger entry by declaration.
+- `dt ask --asked` points narrowed admission and outcome questions to an unambiguous whole question on an earlier
+  sheet. Narrowed rows stay open and repeated recordings point to the earliest sheet. Opting into rule tests preserves the ledger scope.
+- Requester ledgers use `dt-asked/2` for the updated scope binding. On a valid ledger with another format, `--asked`
+  warns and treats every row as new. `--record` exits with code 3 for a different format. Delete the old ledger
+  or record into a new file. Question identities still use `dtq/1`.
+
 - `dt ask --json` now requires a `rows` array with one entry per exact identity. `decisionQuestions` contains row
   objects instead of strings, and `externalReactions` entries include an `identity`. The text sheet groups
   equivalent questions across orders and delivery paths while retaining every identity in JSON and the ledger.

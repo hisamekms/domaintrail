@@ -234,7 +234,7 @@ function admission(
     const results = candidates.flatMap((attempt, index) => rows.map((row) => test(attempt, row, changes?.[index])));
     const root = rule.declaration.participants[0]?.name;
     const missingBinding = [...binding].some(([name, participant]) => name !== root && !participant.node && !participant.optional);
-    const residual = (result: QuestionResult, immediate = false) => {
+    const residual = (result: QuestionResult, immediate = false, immediateRows?: Row[], immediateAttempts: Success[] = []) => {
         if (ask) {
             const roles = participantRoles(binding, scenario.instances);
             const remaining = candidates.flatMap((attempt, index) =>
@@ -251,12 +251,50 @@ function admission(
                           ];
                 }),
             );
+            const guardChanges = immediate
+                ? tupleSet(
+                      [...new Set([...binding.values()].flatMap(({ node }) => (node ? [node] : [])))].flatMap((node) => {
+                          const names = [...binding].filter(([, participant]) => participant.node === node).map(([name]) => name);
+                          return scenario.laterSteps(node).flatMap(({ command, before, after }) => {
+                              const stopsHolding =
+                                  node === secondNode
+                                      ? before &&
+                                        immediateRows?.some((row) => {
+                                            const at = (state: RecordState, value: Truth) =>
+                                                scenario
+                                                    .successes(second, [state])
+                                                    .some(
+                                                        (attempt) =>
+                                                            test(attempt, row, change && necessaryChange(source, secondNode, attempt, change.field)).value ===
+                                                            value,
+                                                    );
+                                            return at(before, true) && at(after, false);
+                                        })
+                                      : immediateAttempts.some((attempt) =>
+                                            immediateRows?.some((row) => {
+                                                const at = (state: RecordState | undefined) =>
+                                                    test(
+                                                        attempt,
+                                                        new Map([...row, ...names.map((name) => [name, state] as const)]),
+                                                        change && necessaryChange(source, secondNode, attempt, change.field),
+                                                    ).value;
+                                                return at(before) === true && at(after) === false;
+                                            }),
+                                        );
+                              return stopsHolding ? [{ command: command.id, aggregate: node.aggregate, from: before?.state, to: after.state }] : [];
+                          });
+                      }),
+                  )
+                : [];
             ask.occurrences.setResidual(result, [
                 {
                     shape: [allow, predicateShape(rule.body, roles), missingBinding, tupleSet(remaining), immediate],
                     predicate: { expression: rule.body, participants: participantAggregates(binding) },
                     missingBinding,
+                    rule: rule.reference,
                     immediate,
+                    immediateOnly: immediate && !missingBinding && results.every(({ value }) => value !== undefined),
+                    guardChanges,
                 },
             ]);
         }
@@ -316,6 +354,7 @@ function admission(
                         tupleSet(equal.map((attempt) => successIdentity(attempt, change.field))),
                     ]),
                     ruleLabel: rule.reference.label,
+                    originatingRules: [rule.reference.id],
                     predicate: { expression: rule.body, participants: participantAggregates(binding) },
                     transitions: tupleSet(equal.map(transitionIdentity)),
                 });
@@ -353,7 +392,7 @@ function admission(
         ...unknown.map(({ text }) => relatedRule(rule, 'unknownTerm', `not evaluated statically: ${text}`, text)),
     ];
     const result = { ...(part ? partial(part) : noCredit), ...(relatedRules.length && { relatedRules }) };
-    return part ? residual(result, !!immediate) : result;
+    return part ? residual(result, !!immediate, immediateRows, immediateAttempts) : result;
 }
 
 type Effect = ReturnType<QuestionScenario['effects']>[number];
@@ -393,6 +432,7 @@ function outcome(
     reach: string[],
     statedTerms: Expr[],
     review?: CoverageInputs,
+    ask?: AskEvaluation,
 ): QuestionResult {
     const { target, region, statesAt } = scenario;
     const targetAliases = [...binding].filter(([, { node }]) => node === target).map(([name]) => name);
@@ -497,12 +537,47 @@ function outcome(
                 `when ${when || 'the other states are unchanged'}: ${allowed.size < reach.length ? describe([...allowed]) : 'the rule leaves all reachable states'}`,
         )
         .join('\n');
-    return narrowed && readings.every(({ allowed }) => allowed.size < reach.length)
-        ? { ...siblingsExcluded, ...answered(answer('required', reading, rule.reference, reach), 'bothSucceed') }
-        : {
-              openReason: reading,
-              ...related('partial', requiredSiblings.length ? missingParticipant : 'covers only some outcome cases'),
-          };
+    const result =
+        narrowed && readings.every(({ allowed }) => allowed.size < reach.length)
+            ? { ...siblingsExcluded, ...answered(answer('required', reading, rule.reference, reach), 'bothSucceed') }
+            : {
+                  openReason: reading,
+                  ...related('partial', requiredSiblings.length ? missingParticipant : 'covers only some outcome cases'),
+              };
+    if (ask && !result.answer && known.some(({ allowed }) => allowed.length < reach.length)) {
+        const roles = participantRoles(binding, scenario.instances);
+        const remaining = projected.filter(({ allowed }) => allowed.length === reach.length);
+        ask.occurrences.setResidual(result, [
+            {
+                shape: [
+                    rule.clause.form,
+                    predicateShape(rule.body, roles),
+                    tupleSet(
+                        remaining.map(({ allowed, row }) => [
+                            tupleSet([...row].map(([alias, record]) => [roles.get(alias), recordIdentity(record)])),
+                            [...allowed].sort(),
+                        ]),
+                    ),
+                ],
+                predicate: { expression: rule.body, participants: participantAggregates(binding) },
+                uncoveredCases: tupleSet(
+                    remaining.map(({ row }) =>
+                        relevant.map((name) => ({
+                            aggregate: binding.get(name)!.aggregate,
+                            state: row.get(name)?.state,
+                            absent: !row.get(name),
+                        })),
+                    ),
+                ),
+                rule: rule.reference,
+                missingBinding: requiredSiblings.length > 0,
+                immediate: false,
+                immediateOnly: false,
+                guardChanges: [],
+            },
+        ]);
+    }
+    return result;
 }
 
 type BoundRule = { rule: Rule; binding: Binding };
@@ -619,6 +694,7 @@ function commitObligations(
             occurrences.record(obligation, {
                 context,
                 ruleLabel: bound.rule.reference.label,
+                originatingRules: [bound.rule.reference.id],
                 predicate: { expression: predicate, participants },
                 ruleCondition: { expression: bound.rule.body, participants },
                 windowRelation: {
@@ -703,7 +779,7 @@ function skippedObligation(
     scenario: Pick<QuestionScenario, 'region' | 'statesAt' | 'allStates'>,
     source: SourceModel,
     policy?: string,
-    ask?: AskEvaluation & { model: DomainModel; delivery: QuestionDelivery; attempts: Success[]; enteredState?: string },
+    ask?: AskEvaluation & { model: DomainModel; delivery: QuestionDelivery; attempts: Success[]; enteredState?: string; originatingRules?: readonly string[] },
 ): Obligation[] {
     const fields = unique(effects.flatMap(({ changes }) => changes.map(({ name }) => name)));
     const events = emittedEvents(effects);
@@ -731,6 +807,7 @@ function skippedObligation(
         const { context, occurrences, delivery, attempts, enteredState } = ask;
         occurrences.record(obligation, {
             context,
+            originatingRules: ask.originatingRules,
             deliveries: [delivery],
             deliveryEffect: deliveryPreview(ask.model, policies, context, delivery, attempts, [kind === 'skippedEffect' ? 'local' : 'rule'], enteredState),
             transitions: tupleSet(attempts.map(transitionIdentity)),
@@ -1222,7 +1299,7 @@ export function questionAnswers(
             if (!binding || rule.clause.form === 'allow') return [];
             const statedTerms: Expr[] = [];
             const coverage: CoverageInputs | undefined = review && {};
-            const result = outcome(rule, binding, scenario, source, targets, reach, statedTerms, coverage);
+            const result = outcome(rule, binding, scenario, source, targets, reach, statedTerms, coverage, ask);
             observeOutcome(rule, binding, result);
             review?.outcome.rules.push({ rule: rule.reference, result, coverage });
             return [{ rule, binding, result, statedTerms }];
@@ -1244,6 +1321,11 @@ export function questionAnswers(
             undefined,
             occurrences,
         );
+        if (ask)
+            ask.occurrences.setResidual(
+                result,
+                outcomes.flatMap(({ result }) => ask.occurrences.residual(result)),
+            );
         const boundFor = (node: Instance) =>
             rules.flatMap((rule) => {
                 const binding = bindingOf(rule, scenario, false, [node]);
@@ -1276,12 +1358,15 @@ export function questionAnswers(
         for (const { command, node, edge, successes } of cases) {
             const candidates = boundFor(node);
             const records = (instance: Instance) => scenario.statesAt(scenario.region, instance);
+            const originatingRules = new Set<string>();
             const refused = successes.filter((attempt) =>
-                candidates.some(({ rule, binding }) =>
-                    [...binding].some(
+                candidates.some(({ rule, binding }) => {
+                    const refuses = [...binding].some(
                         ([alias, participant]) => participant.node === node && canRefuse(rule, binding, alias, attempt, scenario, source, records),
-                    ),
-                ),
+                    );
+                    if (refuses && ask) originatingRules.add(rule.reference.id);
+                    return refuses;
+                }),
             );
             if (refused.length)
                 obligations.push(
@@ -1296,7 +1381,7 @@ export function questionAnswers(
                         scenario,
                         source,
                         edge.policy,
-                        ask && { ...ask, model, delivery: edgeIdentity(edge), attempts: refused },
+                        ask && { ...ask, model, delivery: edgeIdentity(edge), attempts: refused, originatingRules: [...originatingRules] },
                     ),
                 );
         }

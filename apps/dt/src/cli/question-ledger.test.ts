@@ -29,7 +29,7 @@ test('records ordered sheets with a digest over canonical JSON and refuses inval
                 ],
             },
         ];
-        expect(ledger).toEqual({ format: 'dt-asked/1', scope, sheets, digest: createHash('sha256').update(JSON.stringify(sheets)).digest('hex') });
+        expect(ledger).toEqual({ format: 'dt-asked/2', scope, sheets, digest: createHash('sha256').update(JSON.stringify(sheets)).digest('hex') });
         const observed = await readQuestionLedger(file, scope);
         expect(observed.identities).toEqual(new Set([first.identity, second.identity]));
         await recordQuestionLedger(file, scope, [first], observed);
@@ -41,7 +41,9 @@ test('records ordered sheets with a digest over canonical JSON and refuses inval
             await rejects(readQuestionLedger(file, { ...scope, ...changed }), /scope differs/);
         const invalid = [
             ['{', 'JSON'],
-            [JSON.stringify({ ...ledger, format: 'dt-asked/2' }), 'ledger format'],
+            [JSON.stringify({ ...ledger, format: undefined }), 'ledger format'],
+            [JSON.stringify({ ...ledger, format: 1 }), 'ledger format'],
+            [JSON.stringify({ ...ledger, format: ' ' }), 'ledger format'],
             [JSON.stringify({ ...ledger, digest: '0'.repeat(64) }), 'ledger digest'],
             [JSON.stringify({ ...ledger, sheets: [{ ...sheets[0], seq: 2 }] }), 'sheet sequence'],
             [JSON.stringify({ ...ledger, sheets: [{ seq: 1, rows: [{ ...first, tier: 'preview' }] }] }), 'ledger row'],

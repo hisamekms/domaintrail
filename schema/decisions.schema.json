@@ -765,7 +765,21 @@
         "identity": { "$ref": "#/definitions/sheetIdentity" },
         "text": { "type": "string" },
         "covers": { "$ref": "#/definitions/previewCoverage" },
-        "annotation": { "enum": ["new", "covered by an earlier preview", "related to an earlier preview", "previously recorded, still open"] },
+        "annotation": {
+          "enum": ["new", "narrowed from an earlier sheet", "covered by an earlier preview", "related to an earlier preview", "previously recorded, still open"]
+        },
+        "narrowedFrom": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sheet", "row", "text", "residual"],
+          "properties": {
+            "sheet": { "type": "integer", "minimum": 1 },
+            "row": { "type": "integer", "minimum": 1 },
+            "text": { "type": "string" },
+            "residual": { "type": "string" }
+          }
+        },
+        "reopenedBy": { "type": "array", "items": { "type": "string" } },
         "earlierPreview": {
           "type": "object",
           "additionalProperties": false,
@@ -803,6 +817,7 @@
             "new": { "type": "integer", "minimum": 0 },
             "covered": { "type": "integer", "minimum": 1 },
             "related": { "type": "integer", "minimum": 1 },
+            "narrowed": { "type": "integer", "minimum": 1 },
             "previouslyRecorded": { "type": "integer", "minimum": 0 }
           }
         },
@@ -825,6 +840,7 @@
               "uniqueItems": true,
               "description": "Distinct missing facts across the sheet, including persistent open items."
             },
+            "readinessNote": { "type": "string" },
             "readiness": {
               "type": "array",
               "items": {
@@ -835,6 +851,33 @@
                   "kind": { "enum": ["binding", "directAlternative", "unresolvedPath", "emitter", "storming"] },
                   "subject": { "type": "string" },
                   "effect": { "type": "string" }
+                }
+              }
+            },
+            "closedByDeclaration": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["declaration", "itemIds", "text"],
+                "properties": {
+                  "declaration": { "type": "string" },
+                  "itemIds": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+                  "text": { "type": "string" }
+                }
+              }
+            },
+            "immediateHints": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["identity", "itemId", "topic", "text"],
+                "properties": {
+                  "identity": { "$ref": "#/definitions/sheetIdentity" },
+                  "itemId": { "type": "string" },
+                  "topic": { "type": "string" },
+                  "text": { "type": "string" }
                 }
               }
             },
