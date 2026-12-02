@@ -1,5 +1,5 @@
 {
-  "grammar.js": "f1804f84c21d590e94f1589648bc9a600795f90e22373db07b835808769df390",
-  "src/parser.c": "e8400fe684a0ff5fc799fd82738a1c721fa908eca11265db6a5570a9a7a26a00",
-  "tree-sitter-domaintrail.wasm": "afcac674a0670b0c8499ec23bc90762a921f04a16501ee61cf561ad61cd9f580"
+  "grammar.js": "24ef158eda76c8bfab1e6527590997dab83f98977f4ebd8d2e16553c06d010be",
+  "src/parser.c": "6b3b7e7f3a832cbd6555192d52aaa086150efa3c504d575a3769b8146f203d3b",
+  "tree-sitter-domaintrail.wasm": "0c7a85f93312e0dbd8a89a9a30abef7c504a3760af8f1be39b9f2a965386b2bf"
 }

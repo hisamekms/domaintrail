@@ -26,7 +26,7 @@ const PREC = {
 
 /** Keywords that may also name fields, parameters, terms, commands and lambda parameters (FeatureName). */
 const BINDING_KEYWORDS = [
-  'rule', 'never', 'settled', 'allow', 'while', 'reaction', 'is', 'becomes', 'id', 'value', 'by', 'persistent', 'fields', 'with', 'requires', 'else', 'when', 'changes', 'verified', 'of', 'for', 'policy',
+  'undecided', 'between', 'about', 'step', 'target', 'said', 'rule', 'never', 'settled', 'allow', 'while', 'reaction', 'is', 'becomes', 'id', 'value', 'by', 'persistent', 'fields', 'with', 'requires', 'else', 'when', 'changes', 'verified', 'of', 'for', 'policy',
   'context', 'shared', 'terms', 'primitive', 'enum', 'union', 'entity', 'aggregate', 'state', 'owns', 'references', 'create',
   'command', 'emits', 'errors', 'event', 'error', 'invariant',
   'readonly', 'initial', 'kind', 'on', 'outcome', 'select', 'from', 'emitter',
@@ -34,7 +34,7 @@ const BINDING_KEYWORDS = [
 ];
 
 /** The other keywords that may name enum values, union variants and members after `.` (ValueName). */
-const CONTEXTUAL_KEYWORDS = ['from', 'emitter', 'application', 'rule', 'never', 'settled', 'allow', 'while', 'reaction', 'is', 'becomes'];
+const CONTEXTUAL_KEYWORDS = ['undecided', 'between', 'about', 'step', 'target', 'said', 'from', 'emitter', 'application', 'rule', 'never', 'settled', 'allow', 'while', 'reaction', 'is', 'becomes'];
 const OTHER_FEATURE_KEYWORDS = BINDING_KEYWORDS.filter((keyword) => !CONTEXTUAL_KEYWORDS.includes(keyword));
 const VALUE_KEYWORDS = ['not', 'in', 'and', 'or', 'implies', 'true', 'false', 'null', 'String', 'Int', 'Decimal', 'Bool', 'Timestamp', 'UUID', 'Date', 'Time', 'YearMonth', 'DateTime', 'ZonedDateTime', 'TimeZone'];
 
@@ -105,6 +105,7 @@ module.exports = grammar({
       $.field_set_declaration,
       $.policy_declaration,
       $.rule_declaration,
+      $.undecided_declaration,
     ),
 
     // ---- Types ----
@@ -372,6 +373,23 @@ module.exports = grammar({
       'for', commaSep1($.rule_participant), optional(';'),
       choice($.never_clause, $.settled_clause, seq($.allow_clause, optional($.settled_clause))), '}',
     ),
+
+    undecided_declaration: ($) => seq(
+      'undecided', field('name', $._name), optional(field('label', $.string)), '{',
+      'between', field('first', $.undecided_path), '->', field('second', $.undecided_path),
+      'about', commaSep1($.undecided_about),
+      optional(seq('said', field('said', $.string), optional(seq('on', field('on', $.undecided_date))))),
+      '}',
+    ),
+
+    undecided_about: ($) => seq(
+      field('aspect', $._feature_name),
+      optional(choice(seq('step', field('step', $.qualified_name)), seq('target', field('target', $.undecided_path)))),
+    ),
+
+    undecided_path: ($) => seq($._name, '.', $._feature_name, optional(seq('.', $._feature_name))),
+
+    undecided_date: () => seq(/[0-9]+/, '-', /[0-9]+/, '-', /[0-9]+/),
 
     never_clause: ($) => seq('never', field('body', $._expression)),
 

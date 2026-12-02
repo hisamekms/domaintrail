@@ -96,6 +96,8 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   or `by application` to leave target selection to the handler.
   Use `dt check` to find open decisions and `dt ask` to review them with the requester (`dt guide decisions`).
 
+- `undecided U { between A.c -> B.d about admission said "No decision." on 2026-12-03 }` — record a requester deferral (`dt guide undecided`).
+
 **The commands:**
 
 - `dt init` — propose source, knowledge and TypeScript output locations (`--format json` for AI; `--apply` writes them).
@@ -1960,7 +1962,10 @@ remaining condition. For Closed by declaration lines, state the basis or revert.
 unresolved parts. For Narrowed rows, quote the
 requester's earlier answer if it decides the remaining condition. Otherwise ask only about that condition. For
 Related rows, use the earlier answer if it states the specific relation. Otherwise ask. For previously recorded or
-preview-covered rows, use the answers you have and ask about any remaining parts. Report every row that stays open.
+preview-covered rows, use the answers you have and ask about any remaining parts. An identical question for the same
+kind, topic and order counts as previously recorded even if its identity changed. When the requester said a question
+was undecided, record their words with `undecided` and skip re-asking it during this change. Report every row that stays
+open, including deferrals.
 
 The ledger stores wording by identity. New row numbers are 1-based positions in JSON `rows`. The root, config paths,
 model selection and resolved base must match. With a valid ledger in another format, `--asked` warns and marks
@@ -2111,6 +2116,33 @@ and the sheet includes annotation totals. The topic's `followUps` supplies the s
 `developer` includes open direct alternatives, unresolved traces, reaction assumptions, missing facts and the
 persistent count. The `paths`, `details` and `persistent` fields provide further
 detail. See `schema/decisions.schema.json` in the package.
+
+<!-- topic: undecided -->
+### Requester deferrals
+
+Use `undecided` only when the requester explicitly leaves a question undecided. Quote the answer and record its date.
+Keep the question open, and report new or changed deferrals in the PR.
+
+```dt
+// rental/decisions.dt
+context Rental {
+  undecided UpgradeAfterClosing "Upgrade after closing the lease" {
+    between Lease.start -> Lease.close
+    about followUpFailure step UpgradeAfterLease, repeatedEffect target Member.plan
+    said "I have no decision on an upgrade that fails or runs twice." on 2026-12-03
+  }
+}
+```
+
+The command order matters. List one or more aspects separated by commas. Use `admission`, `outcome` (including
+timing), `followUpFailure` (optionally `step PolicyName` or `step EventName`), `repeatedEffect` (optionally
+`target Aggregate.field`), or `equalValue`. Review questions, external-event failures and reopened rows still
+go through the usual review. M050 reports invalid declarations.
+
+`dt ask --base <base>` lists held rows under **Deferred by the requester**. For a new or changed declaration,
+use `--asked asked.json` so the tool can check that each row's kind, order, and applicable step or effect appeared
+on an earlier sheet. Keep asking newly exposed parts. Use `dt ask --revisit` to put deferred rows on the sheet
+for a review. `dt show <topic>` lists the declarations. Open items still count towards `open: "fail"`.
 
 <!-- topic: modeling-practice -->
 ### Modeling with DomainTrail
@@ -4851,6 +4883,7 @@ storming](#diagnostics-of-a-storming).
 | M047 | (warning) a possible `allow` and `never` overlap, a grid too large to check, or a paired `settled` condition with no reachable satisfying state after an allowed success |
 | M048 | reaction command without a targeting policy |
 | M049 | `never` rules make a policy reaction undeliverable (error), or delivery could not be established (warning) |
+| M050 | Invalid `undecided` command, aspect, selector, requester quote or date (error) |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |

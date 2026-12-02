@@ -13,6 +13,7 @@ context Modeling {
     fieldSet
     policy
     rule
+    undecided
     ruleParticipant
     field
     invariant

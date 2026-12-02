@@ -39,6 +39,7 @@ import {
     isPolicy,
     isAllowClause,
     isRuleDecl,
+    isUndecidedDecl,
     isRuleStateAtom,
     isRuleChangeAtom,
     isPrimitiveDecl,
@@ -65,6 +66,7 @@ import { expressionText } from './format.js';
 import { cardinality, multiplicityText } from '../../domain/types.js';
 import type { FileResolver } from './site.js';
 import { regexSource } from './regex-source.js';
+import { undecidedModel } from './undecided.js';
 import { clauseReading } from '../../domain/rules/rule-reading.js';
 import type { SourceModel } from '../../domain/source-model.js';
 import type { PolicyModel } from '../../domain/model.js';
@@ -204,6 +206,7 @@ export function buildModel(
                     ),
                 };
             }
+            if (isUndecidedDecl(el)) return { ...head, ...common, kind: 'undecided', undecided: undecidedModel(el) };
             if (isRuleDecl(el)) {
                 const declaration = source.byName.get(id)?.find((entry) => entry.kind === 'rule');
                 return {
@@ -316,6 +319,7 @@ function kindOf(el: ContextElement): ElementKind {
     if (isFieldSet(el)) return 'fieldSet';
     if (isPolicy(el)) return 'policy';
     if (isRuleDecl(el)) return 'rule';
+    if (isUndecidedDecl(el)) return 'undecided';
     throw new Error(`unknown element ${(el as AstNode).$type}`);
 }
 

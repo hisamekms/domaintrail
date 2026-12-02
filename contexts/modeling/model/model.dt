@@ -37,7 +37,22 @@ context Modeling {
   }
 
   /// The kind of an element.
-  enum ElementKind { id primitive verified enum valueObject union entity aggregate event error fieldSet policy rule }
+  enum ElementKind {
+    id
+    primitive
+    verified
+    enum
+    valueObject
+    union
+    entity
+    aggregate
+    event
+    error
+    fieldSet
+    policy
+    rule
+    undecided
+  }
 
   /// The primitive types of the language.
   /// The built-in types. Date, Time, YearMonth and DateTime are values on a calendar or clock without a time zone;
@@ -195,6 +210,31 @@ context Modeling {
       location: Location
       rule: RuleModel
     }
+    undecided {
+      id: ElementId
+      context: ContextName
+      name: String
+      label: String?
+      doc: String?
+      location: Location
+      undecided: UndecidedModel
+    }
+  }
+
+  enum UndecidedAspect { admission outcome followUpFailure repeatedEffect equalValue }
+
+  value UndecidedAbout {
+    aspect: UndecidedAspect
+    step: String?
+    target: String?
+  }
+
+  value UndecidedModel {
+    first: ElementId
+    second: ElementId
+    about: UndecidedAbout[0..*]
+    said: String
+    on: String
   }
 
   enum RuleForm { never settled allow }

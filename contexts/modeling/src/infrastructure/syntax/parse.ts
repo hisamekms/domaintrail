@@ -26,6 +26,8 @@ import {
     isNullLiteral,
     isPolicy,
     isRuleParticipant,
+    isUndecidedDecl,
+    isUndecidedCommand,
     isRuleStateAtom,
     isRuleChangeAtom,
     isPrimitiveDecl,
@@ -37,6 +39,7 @@ import {
     type Model,
     type Policy,
 } from './generated/ast.js';
+import { undecidedDiagnostics } from './undecided.js';
 import { createDomainServices } from './domain-module.js';
 import { nameKeywords } from './parser-messages.js';
 import type { FileResolver } from './site.js';
@@ -125,14 +128,18 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                 code: link
                     ? 'M023'
                     : isLink
-                      ? property === 'target' && isReferenceField(node) && node.unique
-                          ? 'M038'
-                          : (LINK_RULES[property] ?? 'M001')
+                      ? isUndecidedCommand(node)
+                          ? 'M050'
+                          : property === 'target' && isReferenceField(node) && node.unique
+                            ? 'M038'
+                            : (LINK_RULES[property] ?? 'M001')
                       : 'SYNTAX',
                 message: link
                     ? link.message
                     : isLink
-                      ? linkMessage(property, data?.refText ?? '')
+                      ? isUndecidedCommand(node)
+                          ? `Unknown command '${data?.refText ?? ''}' in undecided declaration.`
+                          : linkMessage(property, data?.refText ?? '')
                       : typeof d.message === 'string'
                         ? d.message
                         : d.message.value,
@@ -157,6 +164,7 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
     // a call `x.name(…)` that is none of the method forms
     for (const doc of documents)
         for (const node of AstUtils.streamAst(doc.parseResult.value)) {
+            if (isUndecidedDecl(node)) diagnostics.push(...undecidedDiagnostics(node, resolveFile));
             if (isNullLiteral(node) && node.$cstNode && !nullComparison(node.$container)) {
                 const r = node.$cstNode.range;
                 diagnostics.push({

@@ -326,6 +326,7 @@ const KEYWORDS: Record<ElementKind, string> = {
     fieldSet: 'fields',
     policy: 'policy',
     rule: 'rule',
+    undecided: 'undecided',
 };
 
 const KIND_ORDER: ElementKind[] = [
@@ -342,6 +343,7 @@ const KIND_ORDER: ElementKind[] = [
     'error',
     'policy',
     'rule',
+    'undecided',
 ];
 
 /** A qualified name as written from `ctx`: without the context when it is `ctx`. */
@@ -596,6 +598,16 @@ function policyText(model: DomainModel, el: PolicyElement, bindingHint?: string)
 
 function elementText(model: DomainModel, el: ElementModel, bindingHint?: string): string[] {
     if (el.kind === 'policy') return policyText(model, el, bindingHint);
+    if (el.kind === 'undecided') {
+        const { first, second, about, said, on } = el.undecided;
+        return [
+            ...docLines(el.doc, ''),
+            `undecided ${el.id}${quoted(el.label)}${at(el.location)}`,
+            `  between ${first.replace(':', '.')} -> ${second.replace(':', '.')}`,
+            `  about ${about.map(({ aspect, step, target }) => [aspect, step && `step ${step}`, target && `target ${target}`].filter(Boolean).join(' ')).join(', ')}`,
+            `  said ${JSON.stringify(said)} on ${on}`,
+        ];
+    }
     if (el.kind === 'rule') {
         const { participants, clauses } = el.rule;
         const reading = ruleReading(el.rule).replaceAll('\n', '\n           ');

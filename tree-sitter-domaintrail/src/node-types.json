@@ -1000,6 +1000,10 @@
           "named": true
         },
         {
+          "type": "undecided_declaration",
+          "named": true
+        },
+        {
           "type": "union_declaration",
           "named": true
         },
@@ -4307,6 +4311,138 @@
     }
   },
   {
+    "type": "undecided_about",
+    "named": true,
+    "fields": {
+      "aspect": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "step": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qualified_name",
+            "named": true
+          }
+        ]
+      },
+      "target": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "undecided_path",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "undecided_date",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "undecided_declaration",
+    "named": true,
+    "fields": {
+      "first": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "undecided_path",
+            "named": true
+          }
+        ]
+      },
+      "label": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "on": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "undecided_date",
+            "named": true
+          }
+        ]
+      },
+      "said": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "second": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "undecided_path",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "undecided_about",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "undecided_path",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "union_declaration",
     "named": true,
     "fields": {
@@ -4697,6 +4833,10 @@
     "named": false
   },
   {
+    "type": "about",
+    "named": false
+  },
+  {
     "type": "aggregate",
     "named": false
   },
@@ -4714,6 +4854,10 @@
   },
   {
     "type": "becomes",
+    "named": false
+  },
+  {
+    "type": "between",
     "named": false
   },
   {
@@ -4904,6 +5048,10 @@
     "named": false
   },
   {
+    "type": "said",
+    "named": false
+  },
+  {
     "type": "select",
     "named": false
   },
@@ -4920,8 +5068,16 @@
     "named": false
   },
   {
+    "type": "step",
+    "named": false
+  },
+  {
     "type": "string",
     "named": true
+  },
+  {
+    "type": "target",
+    "named": false
   },
   {
     "type": "terms",
@@ -4929,6 +5085,10 @@
   },
   {
     "type": "true",
+    "named": false
+  },
+  {
+    "type": "undecided",
     "named": false
   },
   {

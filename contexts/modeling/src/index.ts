@@ -78,6 +78,8 @@ export {
     type PolicyElement,
     type PolicyModel,
     type RuleModel,
+    type UndecidedModel,
+    type UndecidedAbout,
     type RuleParticipantModel,
     ruleReading,
     type RuleForm,
@@ -212,7 +214,14 @@ export { elementIdOf } from './infrastructure/syntax/element-id.js';
 
 export { policyQuestions, type PolicyQuestion } from './domain/rules/policy-questions.js';
 export { questionAnswers, type Obligation, type QuestionResult } from './domain/rules/question-answers.js';
-export { orderIdentityContext, questionIdentity, isQuestionIdentity, questionPayloadScope, tupleSet } from './domain/rules/question-identity.js';
+export {
+    orderIdentityContext,
+    questionIdentity,
+    isQuestionIdentity,
+    parseQuestionIdentity,
+    questionPayloadScope,
+    tupleSet,
+} from './domain/rules/question-identity.js';
 export { ruleMentionsTopic } from './domain/rules/question-expressions.js';
 export {
     askDeliveryFailures,

@@ -2,6 +2,7 @@ import { isQuestionIdentity, questionPayloadScope, type PreviewCoverage } from '
 import { createHash, randomUUID } from 'node:crypto';
 import { open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { wordingKey, type RecordedWording } from './question-wording-match.js';
 import type { ResolvedConfig } from '../config/config.js';
 
 const format = 'dt-asked/2';
@@ -193,8 +194,11 @@ export async function readQuestionLedger(file: string, scope: Scope, warn?: (mes
     if (ignoredFormat) warn?.(`ledger ${file} uses format ${ignoredFormat}; this dt reads ${format} — ignoring it, every row is treated as new`);
     const rows = sheets.flatMap(({ rows }) => rows);
     const wholeQuestions = new Map<string, EarlierSheetRow>();
+    const wordings = new Map<string, RecordedWording>();
     for (const { seq, rows } of sheets) {
         rows.forEach(({ identity, text }, index) => {
+            const key = wordingKey(identity, text);
+            if (key && !wordings.has(key)) wordings.set(key, { identity, sheet: seq, row: index + 1, text });
             const scope = questionPayloadScope(identity);
             // A whole question has a canonical null payload, so its scope key
             // determines exactly one identity. Keep the first recording.
@@ -208,6 +212,7 @@ export async function readQuestionLedger(file: string, scope: Scope, warn?: (mes
         version: hash(contents!),
         identities: new Set(rows.map(({ identity }) => identity)),
         wholeQuestions,
+        wordings,
         previews: rows.filter((row): row is PreviewRow => row.tier === 'preview'),
     };
 }

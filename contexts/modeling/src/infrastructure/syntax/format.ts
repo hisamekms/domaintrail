@@ -59,6 +59,9 @@ function inlineSep(a: Token, b: Token): 'none' | 'space' {
     const conditional = ast.isConditionalExpr(a.leaf.astNode) || ast.isConditionalExpr(b.leaf.astNode);
     if (conditional && ['?', ':'].includes(a.text)) return 'space';
     if (conditional && ['?', ':'].includes(b.text)) return 'space';
+    if (ast.isUndecidedDecl(a.leaf.astNode) && ast.isUndecidedDecl(b.leaf.astNode)) {
+        if (a.text === '-' || b.text === '-') return 'none';
+    }
     if (b.text === ';' && ast.isRuleDecl(b.leaf.astNode)) return 'none';
     if (b.text === '[' && ast.isListLiteral(b.leaf.astNode) && !['(', '['].includes(a.text)) return 'space'; // `= [a]`, `&& [x]`
     if ([')', ',', ']', '?', '.', '..', ':', '::', '['].includes(b.text)) return 'none';
@@ -278,7 +281,11 @@ class Layout {
         else if (ast.isInvariant(node) || ast.isFunctionDecl(node)) this.expressionBody(node, indent);
         else if (ast.isCommand(node)) this.command(node, indent);
         else if (ast.isPolicy(node)) this.policy(node, indent);
-        else if (ast.isRuleDecl(node)) {
+        else if (ast.isUndecidedDecl(node)) {
+            this.block(node, [], indent);
+            for (const keyword of ['between', 'about', 'said']) this.set(this.keywords(node, keyword)[0], 'line', inner);
+            this.set(this.keywords(node, '}').at(-1)!, 'line', indent);
+        } else if (ast.isRuleDecl(node)) {
             this.block(node, [], indent);
             this.set(this.keywords(node, 'for')[0], 'line', inner);
             for (const clause of node.clauses) this.set(this.first(clause), 'line', inner);

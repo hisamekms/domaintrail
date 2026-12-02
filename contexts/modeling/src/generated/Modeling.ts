@@ -130,7 +130,7 @@ export function equalAggregateDependency(a: AggregateDependency, b: AggregateDep
  * M011 (the generated TypeScript names) is reported by the generator's check, which the project analysis runs.
  * @see contexts/modeling/model/analysis.dt:60
  */
-export type ModelingRuleId = 'SYNTAX' | 'M001' | 'M002' | 'M003' | 'M004' | 'M005' | 'M006' | 'M007' | 'M008' | 'M009' | 'M010' | 'M011' | 'M012' | 'M013' | 'M014' | 'M015' | 'M016' | 'M017' | 'M018' | 'M019' | 'M020' | 'M021' | 'M022' | 'M023' | 'M024' | 'M025' | 'M026' | 'M027' | 'M028' | 'M029' | 'M030' | 'M031' | 'M032' | 'M038' | 'M039' | 'M040' | 'M041' | 'M042' | 'M043' | 'M044' | 'M045' | 'M046' | 'M047' | 'M048' | 'M049' | 'L001' | 'L002' | 'L003';
+export type ModelingRuleId = 'SYNTAX' | 'M001' | 'M002' | 'M003' | 'M004' | 'M005' | 'M006' | 'M007' | 'M008' | 'M009' | 'M010' | 'M011' | 'M012' | 'M013' | 'M014' | 'M015' | 'M016' | 'M017' | 'M018' | 'M019' | 'M020' | 'M021' | 'M022' | 'M023' | 'M024' | 'M025' | 'M026' | 'M027' | 'M028' | 'M029' | 'M030' | 'M031' | 'M032' | 'M038' | 'M039' | 'M040' | 'M041' | 'M042' | 'M043' | 'M044' | 'M045' | 'M046' | 'M047' | 'M048' | 'M049' | 'M050' | 'L001' | 'L002' | 'L003';
 
 /**
  * The stable ID of an element, a state or a command, derived from qualified names so that it survives re-parsing:
@@ -611,19 +611,19 @@ export function equalTermModel(a: TermModel, b: TermModel): boolean {
  * The kind of an element.
  * @see contexts/modeling/model/model.dt:40
  */
-export type ElementKind = 'id' | 'primitive' | 'verified' | 'enum' | 'valueObject' | 'union' | 'entity' | 'aggregate' | 'event' | 'error' | 'fieldSet' | 'policy' | 'rule';
+export type ElementKind = 'id' | 'primitive' | 'verified' | 'enum' | 'valueObject' | 'union' | 'entity' | 'aggregate' | 'event' | 'error' | 'fieldSet' | 'policy' | 'rule' | 'undecided';
 
 /**
  * The primitive types of the language.
  * The built-in types. Date, Time, YearMonth and DateTime are values on a calendar or clock without a time zone;
  * Timestamp is an instant; ZonedDateTime a date and time in a time zone; TimeZone an IANA time zone (ADR 0038).
- * @see contexts/modeling/model/model.dt:45
+ * @see contexts/modeling/model/model.dt:60
  */
 export type PrimitiveName = 'String' | 'Int' | 'Decimal' | 'Bool' | 'Timestamp' | 'UUID' | 'Date' | 'Time' | 'YearMonth' | 'DateTime' | 'ZonedDateTime' | 'TimeZone';
 
 /**
  * An element of a context: each kind has exactly its own parts.
- * @see contexts/modeling/model/model.dt:48
+ * @see contexts/modeling/model/model.dt:63
  */
 export type ElementModel =
     /**
@@ -793,11 +793,21 @@ export type ElementModel =
           readonly doc?: string;
           readonly location: Kernel.Location;
           readonly rule: RuleModel;
+      }
+    | {
+          readonly kind: 'undecided';
+          readonly id: ElementId;
+          readonly context: ContextName;
+          readonly name: string;
+          readonly label?: string;
+          readonly doc?: string;
+          readonly location: Kernel.Location;
+          readonly undecided: UndecidedModel;
       };
 
 /**
  * Whether two ElementModel values are equal: by `kind` and the fields of the variant (ADR 0016).
- * @see contexts/modeling/model/model.dt:48
+ * @see contexts/modeling/model/model.dt:63
  */
 export function equalElementModel(a: ElementModel, b: ElementModel): boolean {
     if (a === b) return true;
@@ -854,12 +864,16 @@ export function equalElementModel(a: ElementModel, b: ElementModel): boolean {
         const y = b as Extract<ElementModel, { readonly kind: 'rule' }>;
         return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($92: string, $93: string) => $92 === $93) && sameOptional(a.doc, y.doc, ($94: string, $95: string) => $94 === $95) && Kernel.equalLocation(a.location, y.location) && equalRuleModel(a.rule, y.rule);
     }
+    if (a.kind === 'undecided') {
+        const y = b as Extract<ElementModel, { readonly kind: 'undecided' }>;
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($96: string, $97: string) => $96 === $97) && sameOptional(a.doc, y.doc, ($98: string, $99: string) => $98 === $99) && Kernel.equalLocation(a.location, y.location) && equalUndecidedModel(a.undecided, y.undecided);
+    }
     return true;
 }
 
 /**
  * The invariants of ElementModel (those of the variant a value is in) that a value violates; empty when it holds them all.
- * @see contexts/modeling/model/model.dt:48
+ * @see contexts/modeling/model/model.dt:63
  */
 export function checkElementModel(elementModel: ElementModel): readonly 'integer.scale'[] {
     const violated: 'integer.scale'[] = [];
@@ -868,10 +882,47 @@ export function checkElementModel(elementModel: ElementModel): readonly 'integer
     return violated;
 }
 
-/** @see contexts/modeling/model/model.dt:200 */
+/** @see contexts/modeling/model/model.dt:224 */
+export type UndecidedAspect = 'admission' | 'outcome' | 'followUpFailure' | 'repeatedEffect' | 'equalValue';
+
+/** @see contexts/modeling/model/model.dt:226 */
+export interface UndecidedAbout {
+    readonly aspect: UndecidedAspect;
+    readonly step?: string;
+    readonly target?: string;
+}
+
+/**
+ * Whether two UndecidedAbout values are equal: by all their fields (ADR 0016).
+ * @see contexts/modeling/model/model.dt:226
+ */
+export function equalUndecidedAbout(a: UndecidedAbout, b: UndecidedAbout): boolean {
+    if (a === b) return true;
+    return a.aspect === b.aspect && sameOptional(a.step, b.step, ($100: string, $101: string) => $100 === $101) && sameOptional(a.target, b.target, ($102: string, $103: string) => $102 === $103);
+}
+
+/** @see contexts/modeling/model/model.dt:232 */
+export interface UndecidedModel {
+    readonly first: ElementId;
+    readonly second: ElementId;
+    readonly about: readonly UndecidedAbout[];
+    readonly said: string;
+    readonly on: string;
+}
+
+/**
+ * Whether two UndecidedModel values are equal: by all their fields (ADR 0016).
+ * @see contexts/modeling/model/model.dt:232
+ */
+export function equalUndecidedModel(a: UndecidedModel, b: UndecidedModel): boolean {
+    if (a === b) return true;
+    return a.first === b.first && a.second === b.second && sameList(a.about, b.about, equalUndecidedAbout) && a.said === b.said && a.on === b.on;
+}
+
+/** @see contexts/modeling/model/model.dt:240 */
 export type RuleForm = 'never' | 'settled' | 'allow';
 
-/** @see contexts/modeling/model/model.dt:202 */
+/** @see contexts/modeling/model/model.dt:242 */
 export interface RuleParticipantModel {
     readonly name: string;
     readonly aggregate: QualifiedName;
@@ -882,14 +933,14 @@ export interface RuleParticipantModel {
 
 /**
  * Whether two RuleParticipantModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:202
+ * @see contexts/modeling/model/model.dt:242
  */
 export function equalRuleParticipantModel(a: RuleParticipantModel, b: RuleParticipantModel): boolean {
     if (a === b) return true;
-    return a.name === b.name && a.aggregate === b.aggregate && sameOptional(a.reference, b.reference, ($96: string, $97: string) => $96 === $97) && a.optional === b.optional && a.unique === b.unique;
+    return a.name === b.name && a.aggregate === b.aggregate && sameOptional(a.reference, b.reference, ($104: string, $105: string) => $104 === $105) && a.optional === b.optional && a.unique === b.unique;
 }
 
-/** @see contexts/modeling/model/model.dt:210 */
+/** @see contexts/modeling/model/model.dt:250 */
 export interface RuleClauseModel {
     readonly form: RuleForm;
     /** The condition of a never or settled clause, or the guard of an allow clause. */
@@ -902,14 +953,14 @@ export interface RuleClauseModel {
 
 /**
  * Whether two RuleClauseModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:210
+ * @see contexts/modeling/model/model.dt:250
  */
 export function equalRuleClauseModel(a: RuleClauseModel, b: RuleClauseModel): boolean {
     if (a === b) return true;
-    return a.form === b.form && equalExprModel(a.body, b.body) && a.source === b.source && a.reading === b.reading && sameOptional(a.participant, b.participant, ($98: string, $99: string) => $98 === $99) && sameOptional(a.command, b.command, ($100: string, $101: string) => $100 === $101);
+    return a.form === b.form && equalExprModel(a.body, b.body) && a.source === b.source && a.reading === b.reading && sameOptional(a.participant, b.participant, ($106: string, $107: string) => $106 === $107) && sameOptional(a.command, b.command, ($108: string, $109: string) => $108 === $109);
 }
 
-/** @see contexts/modeling/model/model.dt:220 */
+/** @see contexts/modeling/model/model.dt:260 */
 export interface RuleModel {
     readonly participants: readonly RuleParticipantModel[];
     readonly clauses: readonly RuleClauseModel[];
@@ -917,7 +968,7 @@ export interface RuleModel {
 
 /**
  * Whether two RuleModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:220
+ * @see contexts/modeling/model/model.dt:260
  */
 export function equalRuleModel(a: RuleModel, b: RuleModel): boolean {
     if (a === b) return true;
@@ -926,7 +977,7 @@ export function equalRuleModel(a: RuleModel, b: RuleModel): boolean {
 
 /**
  * A value of an enum, with its Japanese name.
- * @see contexts/modeling/model/model.dt:226
+ * @see contexts/modeling/model/model.dt:266
  */
 export interface EnumValueModel {
     readonly name: string;
@@ -935,16 +986,16 @@ export interface EnumValueModel {
 
 /**
  * Whether two EnumValueModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:226
+ * @see contexts/modeling/model/model.dt:266
  */
 export function equalEnumValueModel(a: EnumValueModel, b: EnumValueModel): boolean {
     if (a === b) return true;
-    return a.name === b.name && sameOptional(a.label, b.label, ($102: string, $103: string) => $102 === $103);
+    return a.name === b.name && sameOptional(a.label, b.label, ($110: string, $111: string) => $110 === $111);
 }
 
 /**
  * The type of a field, a parameter or a verified type.
- * @see contexts/modeling/model/model.dt:232
+ * @see contexts/modeling/model/model.dt:272
  */
 export type TypeExpr =
     /**
@@ -969,25 +1020,25 @@ export type TypeExpr =
 
 /**
  * Whether two TypeExpr values are equal: by `kind` and the fields of the variant (ADR 0016).
- * @see contexts/modeling/model/model.dt:232
+ * @see contexts/modeling/model/model.dt:272
  */
 export function equalTypeExpr(a: TypeExpr, b: TypeExpr): boolean {
     if (a === b) return true;
     if (a.kind !== b.kind) return false;
     if (a.kind === 'primitive') {
         const y = b as Extract<TypeExpr, { readonly kind: 'primitive' }>;
-        return a.name === y.name && sameOptional(a.scale, y.scale, ($104: number, $105: number) => $104 === $105);
+        return a.name === y.name && sameOptional(a.scale, y.scale, ($112: number, $113: number) => $112 === $113);
     }
     if (a.kind === 'ref') {
         const y = b as Extract<TypeExpr, { readonly kind: 'ref' }>;
-        return a.ref === y.ref && a.text === y.text && sameOptional(a.target, y.target, ($106: string, $107: string) => $106 === $107);
+        return a.ref === y.ref && a.text === y.text && sameOptional(a.target, y.target, ($114: string, $115: string) => $114 === $115);
     }
     return true;
 }
 
 /**
  * The invariants of TypeExpr (those of the variant a value is in) that a value violates; empty when it holds them all.
- * @see contexts/modeling/model/model.dt:232
+ * @see contexts/modeling/model/model.dt:272
  */
 export function checkTypeExpr(typeExpr: TypeExpr): readonly 'integer.scale'[] {
     const violated: 'integer.scale'[] = [];
@@ -997,25 +1048,25 @@ export function checkTypeExpr(typeExpr: TypeExpr): readonly 'integer.scale'[] {
 
 /**
  * How many values a field holds: exactly one, at most one (`?`), any number (`[0..*]`, `[0..n]`), at least one.
- * @see contexts/modeling/model/model.dt:248
+ * @see contexts/modeling/model/model.dt:288
  */
 export type Cardinality = 'one' | 'optional' | 'many' | 'nonEmpty';
 
 /**
  * What a field is: a plain field, `owns`, `references`, or a command's parameter.
- * @see contexts/modeling/model/model.dt:251
+ * @see contexts/modeling/model/model.dt:291
  */
 export type FieldKind = 'field' | 'owns' | 'references' | 'param';
 
 /**
  * Where the Japanese name of a field comes from: written on it, its term, its type.
- * @see contexts/modeling/model/model.dt:254
+ * @see contexts/modeling/model/model.dt:294
  */
 export type LabelSource = 'inline' | 'term' | 'type';
 
 /**
  * A field of an element, state or variant, or a parameter of a command.
- * @see contexts/modeling/model/model.dt:257
+ * @see contexts/modeling/model/model.dt:297
  */
 export interface FieldModel extends Described {
     readonly name: string;
@@ -1038,14 +1089,14 @@ export interface FieldModel extends Described {
 
 /**
  * Whether two FieldModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:257
+ * @see contexts/modeling/model/model.dt:297
  */
 export function equalFieldModel(a: FieldModel, b: FieldModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($108: string, $109: string) => $108 === $109) && sameOptional(a.doc, b.doc, ($110: string, $111: string) => $110 === $111) && a.name === b.name && a.kind === b.kind && equalTypeExpr(a.type, b.type) && a.cardinality === b.cardinality && a.multiplicity === b.multiplicity && sameOptional(a.target, b.target, ($112: QualifiedName, $113: QualifiedName) => $112 === $113) && sameOptional(a.unique, b.unique, ($114: boolean, $115: boolean) => $114 === $115) && sameOptional(a.eventRole, b.eventRole, equalEventRoleModel) && sameOptional(a.labelSource, b.labelSource, ($116: string, $117: string) => $116 === $117) && sameOptional(a.fieldSet, b.fieldSet, ($118: QualifiedName, $119: QualifiedName) => $118 === $119) && sameOptional(a.readonly, b.readonly, ($120: boolean, $121: boolean) => $120 === $121);
+    return sameOptional(a.label, b.label, ($116: string, $117: string) => $116 === $117) && sameOptional(a.doc, b.doc, ($118: string, $119: string) => $118 === $119) && a.name === b.name && a.kind === b.kind && equalTypeExpr(a.type, b.type) && a.cardinality === b.cardinality && a.multiplicity === b.multiplicity && sameOptional(a.target, b.target, ($120: QualifiedName, $121: QualifiedName) => $120 === $121) && sameOptional(a.unique, b.unique, ($122: boolean, $123: boolean) => $122 === $123) && sameOptional(a.eventRole, b.eventRole, equalEventRoleModel) && sameOptional(a.labelSource, b.labelSource, ($124: string, $125: string) => $124 === $125) && sameOptional(a.fieldSet, b.fieldSet, ($126: QualifiedName, $127: QualifiedName) => $126 === $127) && sameOptional(a.readonly, b.readonly, ($128: boolean, $129: boolean) => $128 === $129);
 }
 
-/** @see contexts/modeling/model/model.dt:276 */
+/** @see contexts/modeling/model/model.dt:316 */
 export interface EventRoleModel {
     readonly fromEmitter: boolean;
     /** The reference explicitly selected in `from emitter.ref`. */
@@ -1054,16 +1105,16 @@ export interface EventRoleModel {
 
 /**
  * Whether two EventRoleModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:276
+ * @see contexts/modeling/model/model.dt:316
  */
 export function equalEventRoleModel(a: EventRoleModel, b: EventRoleModel): boolean {
     if (a === b) return true;
-    return a.fromEmitter === b.fromEmitter && sameOptional(a.emitterReference, b.emitterReference, ($122: string, $123: string) => $122 === $123);
+    return a.fromEmitter === b.fromEmitter && sameOptional(a.emitterReference, b.emitterReference, ($130: string, $131: string) => $130 === $131);
 }
 
 /**
  * `invariant name "label" { expr }`.
- * @see contexts/modeling/model/model.dt:283
+ * @see contexts/modeling/model/model.dt:323
  */
 export interface InvariantModel extends Described {
     readonly name: string;
@@ -1076,16 +1127,16 @@ export interface InvariantModel extends Described {
 
 /**
  * Whether two InvariantModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:283
+ * @see contexts/modeling/model/model.dt:323
  */
 export function equalInvariantModel(a: InvariantModel, b: InvariantModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($124: string, $125: string) => $124 === $125) && sameOptional(a.doc, b.doc, ($126: string, $127: string) => $126 === $127) && a.name === b.name && sameOptional(a.source, b.source, ($128: string, $129: string) => $128 === $129) && sameOptional(a.expr, b.expr, equalExprModel) && sameOptional(a.externalReason, b.externalReason, ($130: string, $131: string) => $130 === $131);
+    return sameOptional(a.label, b.label, ($132: string, $133: string) => $132 === $133) && sameOptional(a.doc, b.doc, ($134: string, $135: string) => $134 === $135) && a.name === b.name && sameOptional(a.source, b.source, ($136: string, $137: string) => $136 === $137) && sameOptional(a.expr, b.expr, equalExprModel) && sameOptional(a.externalReason, b.externalReason, ($138: string, $139: string) => $138 === $139);
 }
 
 /**
  * A state of an aggregate, with its own fields and invariants.
- * @see contexts/modeling/model/model.dt:293
+ * @see contexts/modeling/model/model.dt:333
  */
 export interface StateModel extends Described {
     readonly id: ElementId;
@@ -1097,16 +1148,16 @@ export interface StateModel extends Described {
 
 /**
  * Whether two StateModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:293
+ * @see contexts/modeling/model/model.dt:333
  */
 export function equalStateModel(a: StateModel, b: StateModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($132: string, $133: string) => $132 === $133) && sameOptional(a.doc, b.doc, ($134: string, $135: string) => $134 === $135) && a.id === b.id && a.name === b.name && sameList(a.fields, b.fields, equalFieldModel) && sameList(a.invariants, b.invariants, equalInvariantModel) && Kernel.equalLocation(a.location, b.location);
+    return sameOptional(a.label, b.label, ($140: string, $141: string) => $140 === $141) && sameOptional(a.doc, b.doc, ($142: string, $143: string) => $142 === $143) && a.id === b.id && a.name === b.name && sameList(a.fields, b.fields, equalFieldModel) && sameList(a.invariants, b.invariants, equalInvariantModel) && Kernel.equalLocation(a.location, b.location);
 }
 
 /**
  * A variant of a union: its name is the discriminator value.
- * @see contexts/modeling/model/model.dt:302
+ * @see contexts/modeling/model/model.dt:342
  */
 export interface VariantModel extends Described {
     readonly name: string;
@@ -1116,16 +1167,16 @@ export interface VariantModel extends Described {
 
 /**
  * Whether two VariantModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:302
+ * @see contexts/modeling/model/model.dt:342
  */
 export function equalVariantModel(a: VariantModel, b: VariantModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($136: string, $137: string) => $136 === $137) && sameOptional(a.doc, b.doc, ($138: string, $139: string) => $138 === $139) && a.name === b.name && sameList(a.fields, b.fields, equalFieldModel) && sameList(a.invariants, b.invariants, equalInvariantModel);
+    return sameOptional(a.label, b.label, ($144: string, $145: string) => $144 === $145) && sameOptional(a.doc, b.doc, ($146: string, $147: string) => $146 === $147) && a.name === b.name && sameList(a.fields, b.fields, equalFieldModel) && sameList(a.invariants, b.invariants, equalInvariantModel);
 }
 
 /**
  * `requires name "label" { expr } else Error`: the command is accepted only if the requirement holds.
- * @see contexts/modeling/model/model.dt:309
+ * @see contexts/modeling/model/model.dt:349
  */
 export interface RequirementModel extends Described {
     readonly name: string;
@@ -1140,14 +1191,14 @@ export interface RequirementModel extends Described {
 
 /**
  * Whether two RequirementModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:309
+ * @see contexts/modeling/model/model.dt:349
  */
 export function equalRequirementModel(a: RequirementModel, b: RequirementModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($140: string, $141: string) => $140 === $141) && sameOptional(a.doc, b.doc, ($142: string, $143: string) => $142 === $143) && a.name === b.name && sameOptional(a.source, b.source, ($144: string, $145: string) => $144 === $145) && sameOptional(a.expr, b.expr, equalExprModel) && a.error === b.error && sameOptional(a.externalReason, b.externalReason, ($146: string, $147: string) => $146 === $147);
+    return sameOptional(a.label, b.label, ($148: string, $149: string) => $148 === $149) && sameOptional(a.doc, b.doc, ($150: string, $151: string) => $150 === $151) && a.name === b.name && sameOptional(a.source, b.source, ($152: string, $153: string) => $152 === $153) && sameOptional(a.expr, b.expr, equalExprModel) && a.error === b.error && sameOptional(a.externalReason, b.externalReason, ($154: string, $155: string) => $154 === $155);
 }
 
-/** @see contexts/modeling/model/model.dt:320 */
+/** @see contexts/modeling/model/model.dt:360 */
 export interface InitialModel {
     readonly state: string;
     /** Empty means all kinds. */
@@ -1156,14 +1207,14 @@ export interface InitialModel {
 
 /**
  * Whether two InitialModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:320
+ * @see contexts/modeling/model/model.dt:360
  */
 export function equalInitialModel(a: InitialModel, b: InitialModel): boolean {
     if (a === b) return true;
-    return a.state === b.state && sameList(a.kinds, b.kinds, ($148: string, $149: string) => $148 === $149);
+    return a.state === b.state && sameList(a.kinds, b.kinds, ($156: string, $157: string) => $156 === $157);
 }
 
-/** @see contexts/modeling/model/model.dt:326 */
+/** @see contexts/modeling/model/model.dt:366 */
 export interface ValidKindStatesModel {
     readonly kind: string;
     readonly states: readonly string[];
@@ -1171,17 +1222,17 @@ export interface ValidKindStatesModel {
 
 /**
  * Whether two ValidKindStatesModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:326
+ * @see contexts/modeling/model/model.dt:366
  */
 export function equalValidKindStatesModel(a: ValidKindStatesModel, b: ValidKindStatesModel): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && sameList(a.states, b.states, ($150: string, $151: string) => $150 === $151);
+    return a.kind === b.kind && sameList(a.states, b.states, ($158: string, $159: string) => $158 === $159);
 }
 
 /**
  * A kind of an aggregate: its own fields and invariants (added to the common ones) and the outcomes it gives the
  * common commands that have none (`on command { … }`). Its own commands are the aggregate's commands with its name.
- * @see contexts/modeling/model/model.dt:333
+ * @see contexts/modeling/model/model.dt:373
  */
 export interface KindModel extends Described {
     readonly id: ElementId;
@@ -1194,14 +1245,14 @@ export interface KindModel extends Described {
 
 /**
  * Whether two KindModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:333
+ * @see contexts/modeling/model/model.dt:373
  */
 export function equalKindModel(a: KindModel, b: KindModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($152: string, $153: string) => $152 === $153) && sameOptional(a.doc, b.doc, ($154: string, $155: string) => $154 === $155) && a.id === b.id && a.name === b.name && sameList(a.fields, b.fields, equalFieldModel) && sameList(a.invariants, b.invariants, equalInvariantModel) && sameList(a.cases, b.cases, equalCommandCaseModel) && Kernel.equalLocation(a.location, b.location);
+    return sameOptional(a.label, b.label, ($160: string, $161: string) => $160 === $161) && sameOptional(a.doc, b.doc, ($162: string, $163: string) => $162 === $163) && a.id === b.id && a.name === b.name && sameList(a.fields, b.fields, equalFieldModel) && sameList(a.invariants, b.invariants, equalInvariantModel) && sameList(a.cases, b.cases, equalCommandCaseModel) && Kernel.equalLocation(a.location, b.location);
 }
 
-/** @see contexts/modeling/model/model.dt:342 */
+/** @see contexts/modeling/model/model.dt:382 */
 export interface CommandCaseModel {
     readonly command: string;
     readonly requires: readonly RequirementModel[];
@@ -1210,14 +1261,14 @@ export interface CommandCaseModel {
 
 /**
  * Whether two CommandCaseModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:342
+ * @see contexts/modeling/model/model.dt:382
  */
 export function equalCommandCaseModel(a: CommandCaseModel, b: CommandCaseModel): boolean {
     if (a === b) return true;
     return a.command === b.command && sameList(a.requires, b.requires, equalRequirementModel) && sameList(a.outcomes, b.outcomes, equalOutcomeModel);
 }
 
-/** @see contexts/modeling/model/model.dt:348 */
+/** @see contexts/modeling/model/model.dt:388 */
 export interface OutcomeModel {
     readonly name: string;
     readonly from: readonly string[];
@@ -1233,16 +1284,16 @@ export interface OutcomeModel {
 
 /**
  * Whether two OutcomeModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:348
+ * @see contexts/modeling/model/model.dt:388
  */
 export function equalOutcomeModel(a: OutcomeModel, b: OutcomeModel): boolean {
     if (a === b) return true;
-    return a.name === b.name && sameList(a.from, b.from, ($156: string, $157: string) => $156 === $157) && a.to === b.to && sameList(a.changes, b.changes, ($158: string, $159: string) => $158 === $159) && sameList(a.assignments, b.assignments, equalChangeAssignmentModel) && sameList(a.emits, b.emits, equalEmitModel) && sameOptional(a.select, b.select, equalChoiceRuleModel) && sameOptional(a.ensures, b.ensures, equalEnsuresModel);
+    return a.name === b.name && sameList(a.from, b.from, ($164: string, $165: string) => $164 === $165) && a.to === b.to && sameList(a.changes, b.changes, ($166: string, $167: string) => $166 === $167) && sameList(a.assignments, b.assignments, equalChangeAssignmentModel) && sameList(a.emits, b.emits, equalEmitModel) && sameOptional(a.select, b.select, equalChoiceRuleModel) && sameOptional(a.ensures, b.ensures, equalEnsuresModel);
 }
 
 /**
  * `changes x = expr`: the value of `x` after the outcome, over the parameters and `before.x`.
- * @see contexts/modeling/model/model.dt:362
+ * @see contexts/modeling/model/model.dt:402
  */
 export interface ChangeAssignmentModel {
     readonly field: string;
@@ -1252,14 +1303,14 @@ export interface ChangeAssignmentModel {
 
 /**
  * Whether two ChangeAssignmentModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:362
+ * @see contexts/modeling/model/model.dt:402
  */
 export function equalChangeAssignmentModel(a: ChangeAssignmentModel, b: ChangeAssignmentModel): boolean {
     if (a === b) return true;
     return a.field === b.field && equalExprModel(a.expr, b.expr) && a.source === b.source;
 }
 
-/** @see contexts/modeling/model/model.dt:368 */
+/** @see contexts/modeling/model/model.dt:408 */
 export interface EnsuresModel {
     readonly expr: ExprModel;
     readonly source: string;
@@ -1267,14 +1318,14 @@ export interface EnsuresModel {
 
 /**
  * Whether two EnsuresModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:368
+ * @see contexts/modeling/model/model.dt:408
  */
 export function equalEnsuresModel(a: EnsuresModel, b: EnsuresModel): boolean {
     if (a === b) return true;
     return equalExprModel(a.expr, b.expr) && a.source === b.source;
 }
 
-/** @see contexts/modeling/model/model.dt:373 */
+/** @see contexts/modeling/model/model.dt:413 */
 export type ChoiceRuleModel =
     | {
           readonly kind: 'expression';
@@ -1293,7 +1344,7 @@ export type ChoiceRuleModel =
 
 /**
  * Whether two ChoiceRuleModel values are equal: by `kind` and the fields of the variant (ADR 0016).
- * @see contexts/modeling/model/model.dt:373
+ * @see contexts/modeling/model/model.dt:413
  */
 export function equalChoiceRuleModel(a: ChoiceRuleModel, b: ChoiceRuleModel): boolean {
     if (a === b) return true;
@@ -1315,7 +1366,7 @@ export function equalChoiceRuleModel(a: ChoiceRuleModel, b: ChoiceRuleModel): bo
 
 /**
  * `A | B -> C | D`: state names within the owning aggregate. `from` is empty for a factory.
- * @see contexts/modeling/model/model.dt:388
+ * @see contexts/modeling/model/model.dt:428
  */
 export interface TransitionModel {
     readonly from: readonly string[];
@@ -1324,17 +1375,17 @@ export interface TransitionModel {
 
 /**
  * Whether two TransitionModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:388
+ * @see contexts/modeling/model/model.dt:428
  */
 export function equalTransitionModel(a: TransitionModel, b: TransitionModel): boolean {
     if (a === b) return true;
-    return sameList(a.from, b.from, ($160: string, $161: string) => $160 === $161) && sameList(a.to, b.to, ($162: string, $163: string) => $162 === $163);
+    return sameList(a.from, b.from, ($168: string, $169: string) => $168 === $169) && sameList(a.to, b.to, ($170: string, $171: string) => $170 === $171);
 }
 
 /**
  * `when A | B -> C`: the outcomes an `emits` entry applies to. An empty side matches any state (a factory has no
  * source).
- * @see contexts/modeling/model/model.dt:395
+ * @see contexts/modeling/model/model.dt:435
  */
 export interface OutcomePatternModel {
     readonly from: readonly string[];
@@ -1343,11 +1394,11 @@ export interface OutcomePatternModel {
 
 /**
  * Whether two OutcomePatternModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:395
+ * @see contexts/modeling/model/model.dt:435
  */
 export function equalOutcomePatternModel(a: OutcomePatternModel, b: OutcomePatternModel): boolean {
     if (a === b) return true;
-    return sameList(a.from, b.from, ($164: string, $165: string) => $164 === $165) && sameList(a.to, b.to, ($166: string, $167: string) => $166 === $167);
+    return sameList(a.from, b.from, ($172: string, $173: string) => $172 === $173) && sameList(a.to, b.to, ($174: string, $175: string) => $174 === $175);
 }
 
 /**
@@ -1355,7 +1406,7 @@ export function equalOutcomePatternModel(a: OutcomePatternModel, b: OutcomePatte
  * outcomes that match `when` (every outcome without it). On failure it emits nothing.
  * @invariant integer.lower: lower contains only integers
  * @invariant integer.upper: upper contains only integers
- * @see contexts/modeling/model/model.dt:402
+ * @see contexts/modeling/model/model.dt:442
  */
 export interface EmitModel {
     /** Qualified event name. */
@@ -1372,16 +1423,16 @@ export interface EmitModel {
 
 /**
  * Whether two EmitModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:402
+ * @see contexts/modeling/model/model.dt:442
  */
 export function equalEmitModel(a: EmitModel, b: EmitModel): boolean {
     if (a === b) return true;
-    return a.event === b.event && a.cardinality === b.cardinality && a.multiplicity === b.multiplicity && a.lower === b.lower && sameOptional(a.upper, b.upper, ($168: number, $169: number) => $168 === $169) && sameOptional(a.when, b.when, equalOutcomePatternModel);
+    return a.event === b.event && a.cardinality === b.cardinality && a.multiplicity === b.multiplicity && a.lower === b.lower && sameOptional(a.upper, b.upper, ($176: number, $177: number) => $176 === $177) && sameOptional(a.when, b.when, equalOutcomePatternModel);
 }
 
 /**
  * The invariants of EmitModel that a value violates, in declaration order; empty when it holds them all.
- * @see contexts/modeling/model/model.dt:402
+ * @see contexts/modeling/model/model.dt:442
  */
 export function checkEmitModel(emitModel: EmitModel): readonly ('integer.lower' | 'integer.upper')[] {
     const violated: ('integer.lower' | 'integer.upper')[] = [];
@@ -1392,7 +1443,7 @@ export function checkEmitModel(emitModel: EmitModel): readonly ('integer.lower' 
 
 /**
  * A command of an aggregate.
- * @see contexts/modeling/model/model.dt:416
+ * @see contexts/modeling/model/model.dt:456
  */
 export interface CommandModel extends Described {
     readonly id: ElementId;
@@ -1428,17 +1479,17 @@ export interface CommandModel extends Described {
 
 /**
  * Whether two CommandModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:416
+ * @see contexts/modeling/model/model.dt:456
  */
 export function equalCommandModel(a: CommandModel, b: CommandModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($170: string, $171: string) => $170 === $171) && sameOptional(a.doc, b.doc, ($172: string, $173: string) => $172 === $173) && a.id === b.id && a.name === b.name && a.factory === b.factory && a.reaction === b.reaction && sameList(a.params, b.params, equalFieldModel) && sameList(a.transitions, b.transitions, equalTransitionModel) && sameList(a.outcomes, b.outcomes, equalOutcomeModel) && a.legacy === b.legacy && sameOptional(a.kind, b.kind, ($174: string, $175: string) => $174 === $175) && sameList(a.requires, b.requires, equalRequirementModel) && sameList(a.changes, b.changes, ($176: string, $177: string) => $176 === $177) && sameList(a.assignments, b.assignments, equalChangeAssignmentModel) && sameList(a.emits, b.emits, equalEmitModel) && sameOptional(a.ensures, b.ensures, equalEnsuresModel) && sameList(a.errors, b.errors, ($178: QualifiedName, $179: QualifiedName) => $178 === $179) && sameList(a.declaredErrors, b.declaredErrors, ($180: QualifiedName, $181: QualifiedName) => $180 === $181) && Kernel.equalLocation(a.location, b.location);
+    return sameOptional(a.label, b.label, ($178: string, $179: string) => $178 === $179) && sameOptional(a.doc, b.doc, ($180: string, $181: string) => $180 === $181) && a.id === b.id && a.name === b.name && a.factory === b.factory && a.reaction === b.reaction && sameList(a.params, b.params, equalFieldModel) && sameList(a.transitions, b.transitions, equalTransitionModel) && sameList(a.outcomes, b.outcomes, equalOutcomeModel) && a.legacy === b.legacy && sameOptional(a.kind, b.kind, ($182: string, $183: string) => $182 === $183) && sameList(a.requires, b.requires, equalRequirementModel) && sameList(a.changes, b.changes, ($184: string, $185: string) => $184 === $185) && sameList(a.assignments, b.assignments, equalChangeAssignmentModel) && sameList(a.emits, b.emits, equalEmitModel) && sameOptional(a.ensures, b.ensures, equalEnsuresModel) && sameList(a.errors, b.errors, ($186: QualifiedName, $187: QualifiedName) => $186 === $187) && sameList(a.declaredErrors, b.declaredErrors, ($188: QualifiedName, $189: QualifiedName) => $188 === $189) && Kernel.equalLocation(a.location, b.location);
 }
 
 /**
  * `policy Name when Event -> Aggregate.command`: when the event happens, the command is eventually run, by whatever
  * mechanism (the same use case, an event bus, a batch). The aggregate belongs to the policy's context.
- * @see contexts/modeling/model/model.dt:452
+ * @see contexts/modeling/model/model.dt:492
  */
 export interface PolicyModel {
     /** Qualified event name (as written when unresolved). */
@@ -1454,17 +1505,17 @@ export interface PolicyModel {
 
 /**
  * Whether two PolicyModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:452
+ * @see contexts/modeling/model/model.dt:492
  */
 export function equalPolicyModel(a: PolicyModel, b: PolicyModel): boolean {
     if (a === b) return true;
     return a.event === b.event && a.aggregate === b.aggregate && a.command === b.command && equalPolicyBindingModel(a.binding, b.binding) && sameOptional(a.selection, b.selection, equalPolicySelectionModel);
 }
 
-/** @see contexts/modeling/model/model.dt:464 */
+/** @see contexts/modeling/model/model.dt:504 */
 export type PolicyBindingStatus = 'application' | 'automatic' | 'explicit' | 'fanOut' | 'factory' | 'invalid';
 
-/** @see contexts/modeling/model/model.dt:466 */
+/** @see contexts/modeling/model/model.dt:506 */
 export interface PolicyBindingModel {
     readonly status: PolicyBindingStatus;
     /** Present for each resolved binding other than application selection. */
@@ -1475,14 +1526,14 @@ export interface PolicyBindingModel {
 
 /**
  * Whether two PolicyBindingModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:466
+ * @see contexts/modeling/model/model.dt:506
  */
 export function equalPolicyBindingModel(a: PolicyBindingModel, b: PolicyBindingModel): boolean {
     if (a === b) return true;
     return a.status === b.status && sameOptional(a.route, b.route, equalPolicyRouteModel) && sameOptional(a.factory, b.factory, equalPolicyFactoryModel);
 }
 
-/** @see contexts/modeling/model/model.dt:474 */
+/** @see contexts/modeling/model/model.dt:514 */
 export interface PolicyRouteModel {
     readonly targetField: string;
     readonly eventField: string;
@@ -1493,28 +1544,28 @@ export interface PolicyRouteModel {
 
 /**
  * Whether two PolicyRouteModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:474
+ * @see contexts/modeling/model/model.dt:514
  */
 export function equalPolicyRouteModel(a: PolicyRouteModel, b: PolicyRouteModel): boolean {
     if (a === b) return true;
     return a.targetField === b.targetField && a.eventField === b.eventField && a.aggregate === b.aggregate && a.fromEmitter === b.fromEmitter;
 }
 
-/** @see contexts/modeling/model/model.dt:482 */
+/** @see contexts/modeling/model/model.dt:522 */
 export interface PolicyFactoryModel {
     readonly parameters: readonly PolicyFactoryParameter[];
 }
 
 /**
  * Whether two PolicyFactoryModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:482
+ * @see contexts/modeling/model/model.dt:522
  */
 export function equalPolicyFactoryModel(a: PolicyFactoryModel, b: PolicyFactoryModel): boolean {
     if (a === b) return true;
     return sameList(a.parameters, b.parameters, equalPolicyFactoryParameter);
 }
 
-/** @see contexts/modeling/model/model.dt:486 */
+/** @see contexts/modeling/model/model.dt:526 */
 export interface PolicyFactoryParameter {
     /** The named outcome, when declared, and its kind for an `on` case. */
     readonly outcome?: string;
@@ -1524,14 +1575,14 @@ export interface PolicyFactoryParameter {
 
 /**
  * Whether two PolicyFactoryParameter values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:486
+ * @see contexts/modeling/model/model.dt:526
  */
 export function equalPolicyFactoryParameter(a: PolicyFactoryParameter, b: PolicyFactoryParameter): boolean {
     if (a === b) return true;
-    return sameOptional(a.outcome, b.outcome, ($182: string, $183: string) => $182 === $183) && sameOptional(a.kind, b.kind, ($184: string, $185: string) => $184 === $185) && a.parameter === b.parameter;
+    return sameOptional(a.outcome, b.outcome, ($190: string, $191: string) => $190 === $191) && sameOptional(a.kind, b.kind, ($192: string, $193: string) => $192 === $193) && a.parameter === b.parameter;
 }
 
-/** @see contexts/modeling/model/model.dt:493 */
+/** @see contexts/modeling/model/model.dt:533 */
 export interface PolicySelectionModel {
     readonly targetField: string;
     readonly eventField?: string;
@@ -1540,17 +1591,17 @@ export interface PolicySelectionModel {
 
 /**
  * Whether two PolicySelectionModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:493
+ * @see contexts/modeling/model/model.dt:533
  */
 export function equalPolicySelectionModel(a: PolicySelectionModel, b: PolicySelectionModel): boolean {
     if (a === b) return true;
-    return a.targetField === b.targetField && sameOptional(a.eventField, b.eventField, ($186: string, $187: string) => $186 === $187) && a.all === b.all;
+    return a.targetField === b.targetField && sameOptional(a.eventField, b.eventField, ($194: string, $195: string) => $194 === $195) && a.all === b.all;
 }
 
 /**
  * `verified X of T for C? errors E`: evidence that a check outside the aggregate was made — a value of `of` that
  * only its factory makes, from the value and the context of `for`, failing with one of `errors`.
- * @see contexts/modeling/model/model.dt:501
+ * @see contexts/modeling/model/model.dt:541
  */
 export interface VerifiedModel {
     readonly of: TypeExpr;
@@ -1562,16 +1613,16 @@ export interface VerifiedModel {
 
 /**
  * Whether two VerifiedModel values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:501
+ * @see contexts/modeling/model/model.dt:541
  */
 export function equalVerifiedModel(a: VerifiedModel, b: VerifiedModel): boolean {
     if (a === b) return true;
-    return equalTypeExpr(a.of, b.of) && sameOptional(a.for, b.for, equalVerifiedFor) && sameList(a.errors, b.errors, ($188: QualifiedName, $189: QualifiedName) => $188 === $189);
+    return equalTypeExpr(a.of, b.of) && sameOptional(a.for, b.for, equalVerifiedFor) && sameList(a.errors, b.errors, ($196: QualifiedName, $197: QualifiedName) => $196 === $197);
 }
 
 /**
  * `for C?` of a verified type.
- * @see contexts/modeling/model/model.dt:510
+ * @see contexts/modeling/model/model.dt:550
  */
 export interface VerifiedFor {
     readonly type: TypeExpr;
@@ -1580,7 +1631,7 @@ export interface VerifiedFor {
 
 /**
  * Whether two VerifiedFor values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/model.dt:510
+ * @see contexts/modeling/model/model.dt:550
  */
 export function equalVerifiedFor(a: VerifiedFor, b: VerifiedFor): boolean {
     if (a === b) return true;
@@ -1588,27 +1639,27 @@ export function equalVerifiedFor(a: VerifiedFor, b: VerifiedFor): boolean {
 }
 
 /** @see contexts/modeling/model/semantic.dt:2 */
-export type SemanticDeclarationKind = 'id' | 'primitive' | 'verified' | 'enum' | 'valueObject' | 'union' | 'entity' | 'aggregate' | 'event' | 'error' | 'fieldSet' | 'policy' | 'rule' | 'ruleParticipant' | 'field' | 'invariant' | 'state' | 'command' | 'parameter' | 'requirement' | 'outcome' | 'kind' | 'variant' | 'variantField' | 'enumValue' | 'onCase' | 'function';
+export type SemanticDeclarationKind = 'id' | 'primitive' | 'verified' | 'enum' | 'valueObject' | 'union' | 'entity' | 'aggregate' | 'event' | 'error' | 'fieldSet' | 'policy' | 'rule' | 'undecided' | 'ruleParticipant' | 'field' | 'invariant' | 'state' | 'command' | 'parameter' | 'requirement' | 'outcome' | 'kind' | 'variant' | 'variantField' | 'enumValue' | 'onCase' | 'function';
 
-/** @see contexts/modeling/model/semantic.dt:33 */
+/** @see contexts/modeling/model/semantic.dt:34 */
 export type SemanticSymbolKind = 'field' | 'parameter' | 'lambda' | 'value' | 'state' | 'kind' | 'enumValue' | 'type' | 'unionTag' | 'discriminator' | 'context' | 'function' | 'frame';
 
-/** @see contexts/modeling/model/semantic.dt:50 */
+/** @see contexts/modeling/model/semantic.dt:51 */
 export type SemanticCardinality = 'one' | 'optional' | 'many' | 'nonEmpty';
 
-/** @see contexts/modeling/model/semantic.dt:51 */
+/** @see contexts/modeling/model/semantic.dt:52 */
 export type SemanticComparisonKind = 'primitive' | 'domainPrimitive' | 'entityStructural' | 'valueObjectStructural' | 'unionStructural' | 'ordered' | 'enumValue' | 'notComparable';
 
-/** @see contexts/modeling/model/semantic.dt:61 */
+/** @see contexts/modeling/model/semantic.dt:62 */
 export type SemanticObligationKind = 'externalCheck' | 'naturalLanguage';
 
-/** @see contexts/modeling/model/semantic.dt:62 */
+/** @see contexts/modeling/model/semantic.dt:63 */
 export type SemanticUnspecifiedKind = 'createField' | 'targetOnlyField' | 'changesWithoutExpression' | 'expressionFreeRequirement';
 
-/** @see contexts/modeling/model/semantic.dt:63 */
+/** @see contexts/modeling/model/semantic.dt:64 */
 export type SemanticProvenanceKind = 'parameter' | 'explicitAssignment' | 'carried' | 'unspecified' | 'selectedChoice';
 
-/** @see contexts/modeling/model/semantic.dt:64 */
+/** @see contexts/modeling/model/semantic.dt:65 */
 export type SemanticSelectKind = 'executable' | 'naturalLanguage' | 'externalCheck' | 'absent';
 
 /**
@@ -1616,7 +1667,7 @@ export type SemanticSelectKind = 'executable' | 'naturalLanguage' | 'externalChe
  * @invariant integer.startColumn: startColumn contains only integers
  * @invariant integer.endLine: endLine contains only integers
  * @invariant integer.endColumn: endColumn contains only integers
- * @see contexts/modeling/model/semantic.dt:66
+ * @see contexts/modeling/model/semantic.dt:67
  */
 export interface SemanticSpan {
     readonly file: string;
@@ -1628,7 +1679,7 @@ export interface SemanticSpan {
 
 /**
  * Whether two SemanticSpan values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:66
+ * @see contexts/modeling/model/semantic.dt:67
  */
 export function equalSemanticSpan(a: SemanticSpan, b: SemanticSpan): boolean {
     if (a === b) return true;
@@ -1637,7 +1688,7 @@ export function equalSemanticSpan(a: SemanticSpan, b: SemanticSpan): boolean {
 
 /**
  * The invariants of SemanticSpan that a value violates, in declaration order; empty when it holds them all.
- * @see contexts/modeling/model/semantic.dt:66
+ * @see contexts/modeling/model/semantic.dt:67
  */
 export function checkSemanticSpan(semanticSpan: SemanticSpan): readonly ('integer.startLine' | 'integer.startColumn' | 'integer.endLine' | 'integer.endColumn')[] {
     const violated: ('integer.startLine' | 'integer.startColumn' | 'integer.endLine' | 'integer.endColumn')[] = [];
@@ -1650,7 +1701,7 @@ export function checkSemanticSpan(semanticSpan: SemanticSpan): readonly ('intege
 
 /**
  * @invariant integer.scale: scale contains only integers
- * @see contexts/modeling/model/semantic.dt:74
+ * @see contexts/modeling/model/semantic.dt:75
  */
 export interface SemanticType {
     readonly name: string;
@@ -1662,16 +1713,16 @@ export interface SemanticType {
 
 /**
  * Whether two SemanticType values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:74
+ * @see contexts/modeling/model/semantic.dt:75
  */
 export function equalSemanticType(a: SemanticType, b: SemanticType): boolean {
     if (a === b) return true;
-    return a.name === b.name && a.cardinality === b.cardinality && a.tag === b.tag && sameOptional(a.scale, b.scale, ($190: number, $191: number) => $190 === $191);
+    return a.name === b.name && a.cardinality === b.cardinality && a.tag === b.tag && sameOptional(a.scale, b.scale, ($198: number, $199: number) => $198 === $199);
 }
 
 /**
  * The invariants of SemanticType that a value violates, in declaration order; empty when it holds them all.
- * @see contexts/modeling/model/semantic.dt:74
+ * @see contexts/modeling/model/semantic.dt:75
  */
 export function checkSemanticType(semanticType: SemanticType): readonly 'integer.scale'[] {
     const violated: 'integer.scale'[] = [];
@@ -1679,7 +1730,7 @@ export function checkSemanticType(semanticType: SemanticType): readonly 'integer
     return violated;
 }
 
-/** @see contexts/modeling/model/semantic.dt:82 */
+/** @see contexts/modeling/model/semantic.dt:83 */
 export interface SemanticSymbol {
     readonly id: string;
     readonly kind: SemanticSymbolKind;
@@ -1688,7 +1739,7 @@ export interface SemanticSymbol {
 
 /**
  * Whether two SemanticSymbol values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:82
+ * @see contexts/modeling/model/semantic.dt:83
  */
 export function equalSemanticSymbol(a: SemanticSymbol, b: SemanticSymbol): boolean {
     if (a === b) return true;
@@ -1697,7 +1748,7 @@ export function equalSemanticSymbol(a: SemanticSymbol, b: SemanticSymbol): boole
 
 /**
  * A syntax expression node augmented with source identity, resolved symbol and checked static type when available.
- * @see contexts/modeling/model/semantic.dt:89
+ * @see contexts/modeling/model/semantic.dt:90
  */
 export interface SemanticExpression {
     readonly id: string;
@@ -1715,14 +1766,14 @@ export interface SemanticExpression {
 
 /**
  * Whether two SemanticExpression values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:89
+ * @see contexts/modeling/model/semantic.dt:90
  */
 export function equalSemanticExpression(a: SemanticExpression, b: SemanticExpression): boolean {
     if (a === b) return true;
-    return a.id === b.id && a.owner === b.owner && a.root === b.root && a.path === b.path && equalSemanticSpan(a.site, b.site) && a.syntaxKind === b.syntaxKind && a.source === b.source && sameOptional(a.symbol, b.symbol, equalSemanticSymbol) && sameOptional(a.type, b.type, equalSemanticType) && sameList(a.children, b.children, equalSemanticExpression) && sameOptional(a.comparison, b.comparison, ($192: string, $193: string) => $192 === $193);
+    return a.id === b.id && a.owner === b.owner && a.root === b.root && a.path === b.path && equalSemanticSpan(a.site, b.site) && a.syntaxKind === b.syntaxKind && a.source === b.source && sameOptional(a.symbol, b.symbol, equalSemanticSymbol) && sameOptional(a.type, b.type, equalSemanticType) && sameList(a.children, b.children, equalSemanticExpression) && sameOptional(a.comparison, b.comparison, ($200: string, $201: string) => $200 === $201);
 }
 
-/** @see contexts/modeling/model/semantic.dt:103 */
+/** @see contexts/modeling/model/semantic.dt:104 */
 export interface SemanticPresenceFact {
     readonly expression: string;
     readonly path: string;
@@ -1730,14 +1781,14 @@ export interface SemanticPresenceFact {
 
 /**
  * Whether two SemanticPresenceFact values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:103
+ * @see contexts/modeling/model/semantic.dt:104
  */
 export function equalSemanticPresenceFact(a: SemanticPresenceFact, b: SemanticPresenceFact): boolean {
     if (a === b) return true;
     return a.expression === b.expression && a.path === b.path;
 }
 
-/** @see contexts/modeling/model/semantic.dt:108 */
+/** @see contexts/modeling/model/semantic.dt:109 */
 export interface SemanticScopeFact {
     readonly expression: string;
     readonly site: SemanticSpan;
@@ -1754,14 +1805,14 @@ export interface SemanticScopeFact {
 
 /**
  * Whether two SemanticScopeFact values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:108
+ * @see contexts/modeling/model/semantic.dt:109
  */
 export function equalSemanticScopeFact(a: SemanticScopeFact, b: SemanticScopeFact): boolean {
     if (a === b) return true;
-    return a.expression === b.expression && equalSemanticSpan(a.site, b.site) && a.owner === b.owner && sameOptional(a.command, b.command, ($194: string, $195: string) => $194 === $195) && sameOptional(a.onCase, b.onCase, ($196: string, $197: string) => $196 === $197) && sameList(a.fields, b.fields, equalSemanticSymbol) && sameList(a.parameters, b.parameters, equalSemanticSymbol) && sameList(a.lambdas, b.lambdas, equalSemanticSymbol) && sameList(a.sourceStates, b.sourceStates, ($198: string, $199: string) => $198 === $199) && sameOptional(a.targetOutcome, b.targetOutcome, ($200: string, $201: string) => $200 === $201) && sameOptional(a.kind, b.kind, ($202: string, $203: string) => $202 === $203);
+    return a.expression === b.expression && equalSemanticSpan(a.site, b.site) && a.owner === b.owner && sameOptional(a.command, b.command, ($202: string, $203: string) => $202 === $203) && sameOptional(a.onCase, b.onCase, ($204: string, $205: string) => $204 === $205) && sameList(a.fields, b.fields, equalSemanticSymbol) && sameList(a.parameters, b.parameters, equalSemanticSymbol) && sameList(a.lambdas, b.lambdas, equalSemanticSymbol) && sameList(a.sourceStates, b.sourceStates, ($206: string, $207: string) => $206 === $207) && sameOptional(a.targetOutcome, b.targetOutcome, ($208: string, $209: string) => $208 === $209) && sameOptional(a.kind, b.kind, ($210: string, $211: string) => $210 === $211);
 }
 
-/** @see contexts/modeling/model/semantic.dt:123 */
+/** @see contexts/modeling/model/semantic.dt:124 */
 export interface SemanticDeclaration {
     readonly id: string;
     readonly kind: SemanticDeclarationKind;
@@ -1771,14 +1822,14 @@ export interface SemanticDeclaration {
 
 /**
  * Whether two SemanticDeclaration values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:123
+ * @see contexts/modeling/model/semantic.dt:124
  */
 export function equalSemanticDeclaration(a: SemanticDeclaration, b: SemanticDeclaration): boolean {
     if (a === b) return true;
     return a.id === b.id && a.kind === b.kind && a.name === b.name && equalSemanticSpan(a.site, b.site);
 }
 
-/** @see contexts/modeling/model/semantic.dt:130 */
+/** @see contexts/modeling/model/semantic.dt:131 */
 export interface SemanticValueCycleEnding {
     readonly union: string;
     readonly variant: string;
@@ -1786,14 +1837,14 @@ export interface SemanticValueCycleEnding {
 
 /**
  * Whether two SemanticValueCycleEnding values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:130
+ * @see contexts/modeling/model/semantic.dt:131
  */
 export function equalSemanticValueCycleEnding(a: SemanticValueCycleEnding, b: SemanticValueCycleEnding): boolean {
     if (a === b) return true;
     return a.union === b.union && a.variant === b.variant;
 }
 
-/** @see contexts/modeling/model/semantic.dt:135 */
+/** @see contexts/modeling/model/semantic.dt:136 */
 export interface SemanticValueCycle {
     readonly members: readonly [string, ...string[]];
     readonly ending: readonly SemanticValueCycleEnding[];
@@ -1801,14 +1852,14 @@ export interface SemanticValueCycle {
 
 /**
  * Whether two SemanticValueCycle values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:135
+ * @see contexts/modeling/model/semantic.dt:136
  */
 export function equalSemanticValueCycle(a: SemanticValueCycle, b: SemanticValueCycle): boolean {
     if (a === b) return true;
-    return sameList(a.members, b.members, ($204: string, $205: string) => $204 === $205) && sameList(a.ending, b.ending, equalSemanticValueCycleEnding);
+    return sameList(a.members, b.members, ($212: string, $213: string) => $212 === $213) && sameList(a.ending, b.ending, equalSemanticValueCycleEnding);
 }
 
-/** @see contexts/modeling/model/semantic.dt:140 */
+/** @see contexts/modeling/model/semantic.dt:141 */
 export interface SemanticObligation {
     readonly kind: SemanticObligationKind;
     readonly declaration: string;
@@ -1818,14 +1869,14 @@ export interface SemanticObligation {
 
 /**
  * Whether two SemanticObligation values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:140
+ * @see contexts/modeling/model/semantic.dt:141
  */
 export function equalSemanticObligation(a: SemanticObligation, b: SemanticObligation): boolean {
     if (a === b) return true;
     return a.kind === b.kind && a.declaration === b.declaration && a.reason === b.reason && equalSemanticSpan(a.site, b.site);
 }
 
-/** @see contexts/modeling/model/semantic.dt:147 */
+/** @see contexts/modeling/model/semantic.dt:148 */
 export interface SemanticUnspecified {
     readonly kind: SemanticUnspecifiedKind;
     readonly declaration: string;
@@ -1836,14 +1887,14 @@ export interface SemanticUnspecified {
 
 /**
  * Whether two SemanticUnspecified values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:147
+ * @see contexts/modeling/model/semantic.dt:148
  */
 export function equalSemanticUnspecified(a: SemanticUnspecified, b: SemanticUnspecified): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && a.declaration === b.declaration && sameOptional(a.field, b.field, ($206: string, $207: string) => $206 === $207) && sameOptional(a.source, b.source, ($208: string, $209: string) => $208 === $209) && equalSemanticSpan(a.site, b.site);
+    return a.kind === b.kind && a.declaration === b.declaration && sameOptional(a.field, b.field, ($214: string, $215: string) => $214 === $215) && sameOptional(a.source, b.source, ($216: string, $217: string) => $216 === $217) && equalSemanticSpan(a.site, b.site);
 }
 
-/** @see contexts/modeling/model/semantic.dt:155 */
+/** @see contexts/modeling/model/semantic.dt:156 */
 export interface SemanticProvenance {
     readonly kind: SemanticProvenanceKind;
     readonly declaration: string;
@@ -1854,14 +1905,14 @@ export interface SemanticProvenance {
 
 /**
  * Whether two SemanticProvenance values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:155
+ * @see contexts/modeling/model/semantic.dt:156
  */
 export function equalSemanticProvenance(a: SemanticProvenance, b: SemanticProvenance): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && a.declaration === b.declaration && sameOptional(a.field, b.field, ($210: string, $211: string) => $210 === $211) && sameOptional(a.source, b.source, ($212: string, $213: string) => $212 === $213) && equalSemanticSpan(a.site, b.site);
+    return a.kind === b.kind && a.declaration === b.declaration && sameOptional(a.field, b.field, ($218: string, $219: string) => $218 === $219) && sameOptional(a.source, b.source, ($220: string, $221: string) => $220 === $221) && equalSemanticSpan(a.site, b.site);
 }
 
-/** @see contexts/modeling/model/semantic.dt:163 */
+/** @see contexts/modeling/model/semantic.dt:164 */
 export interface SemanticOutcome {
     readonly id: string;
     readonly command: string;
@@ -1880,14 +1931,14 @@ export interface SemanticOutcome {
 
 /**
  * Whether two SemanticOutcome values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:163
+ * @see contexts/modeling/model/semantic.dt:164
  */
 export function equalSemanticOutcome(a: SemanticOutcome, b: SemanticOutcome): boolean {
     if (a === b) return true;
-    return a.id === b.id && a.command === b.command && sameOptional(a.kind, b.kind, ($214: string, $215: string) => $214 === $215) && a.name === b.name && sameList(a.from, b.from, ($216: string, $217: string) => $216 === $217) && sameOptional(a.to, b.to, ($218: string, $219: string) => $218 === $219) && a.selectKind === b.selectKind && sameOptional(a.select, b.select, equalSemanticExpression) && sameList(a.changes, b.changes, ($220: string, $221: string) => $220 === $221) && sameList(a.set, b.set, ($222: string, $223: string) => $222 === $223) && sameList(a.carried, b.carried, ($224: string, $225: string) => $224 === $225) && sameList(a.dropped, b.dropped, ($226: string, $227: string) => $226 === $227) && equalSemanticSpan(a.site, b.site);
+    return a.id === b.id && a.command === b.command && sameOptional(a.kind, b.kind, ($222: string, $223: string) => $222 === $223) && a.name === b.name && sameList(a.from, b.from, ($224: string, $225: string) => $224 === $225) && sameOptional(a.to, b.to, ($226: string, $227: string) => $226 === $227) && a.selectKind === b.selectKind && sameOptional(a.select, b.select, equalSemanticExpression) && sameList(a.changes, b.changes, ($228: string, $229: string) => $228 === $229) && sameList(a.set, b.set, ($230: string, $231: string) => $230 === $231) && sameList(a.carried, b.carried, ($232: string, $233: string) => $232 === $233) && sameList(a.dropped, b.dropped, ($234: string, $235: string) => $234 === $235) && equalSemanticSpan(a.site, b.site);
 }
 
-/** @see contexts/modeling/model/semantic.dt:179 */
+/** @see contexts/modeling/model/semantic.dt:180 */
 export interface SemanticChoice {
     readonly kind: string;
     readonly source?: string;
@@ -1896,14 +1947,14 @@ export interface SemanticChoice {
 
 /**
  * Whether two SemanticChoice values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:179
+ * @see contexts/modeling/model/semantic.dt:180
  */
 export function equalSemanticChoice(a: SemanticChoice, b: SemanticChoice): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && sameOptional(a.source, b.source, ($228: string, $229: string) => $228 === $229) && sameList(a.outcomes, b.outcomes, ($230: string, $231: string) => $230 === $231);
+    return a.kind === b.kind && sameOptional(a.source, b.source, ($236: string, $237: string) => $236 === $237) && sameList(a.outcomes, b.outcomes, ($238: string, $239: string) => $238 === $239);
 }
 
-/** @see contexts/modeling/model/semantic.dt:185 */
+/** @see contexts/modeling/model/semantic.dt:186 */
 export interface SemanticKindLifecycle {
     readonly kind: string;
     readonly initialStates: readonly string[];
@@ -1913,14 +1964,14 @@ export interface SemanticKindLifecycle {
 
 /**
  * Whether two SemanticKindLifecycle values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:185
+ * @see contexts/modeling/model/semantic.dt:186
  */
 export function equalSemanticKindLifecycle(a: SemanticKindLifecycle, b: SemanticKindLifecycle): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && sameList(a.initialStates, b.initialStates, ($232: string, $233: string) => $232 === $233) && sameList(a.validStates, b.validStates, ($234: string, $235: string) => $234 === $235) && sameList(a.onCases, b.onCases, equalSemanticOutcome);
+    return a.kind === b.kind && sameList(a.initialStates, b.initialStates, ($240: string, $241: string) => $240 === $241) && sameList(a.validStates, b.validStates, ($242: string, $243: string) => $242 === $243) && sameList(a.onCases, b.onCases, equalSemanticOutcome);
 }
 
-/** @see contexts/modeling/model/semantic.dt:192 */
+/** @see contexts/modeling/model/semantic.dt:193 */
 export interface SemanticRequirement {
     readonly id: string;
     readonly name: string;
@@ -1932,14 +1983,14 @@ export interface SemanticRequirement {
 
 /**
  * Whether two SemanticRequirement values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:192
+ * @see contexts/modeling/model/semantic.dt:193
  */
 export function equalSemanticRequirement(a: SemanticRequirement, b: SemanticRequirement): boolean {
     if (a === b) return true;
-    return a.id === b.id && a.name === b.name && sameOptional(a.expression, b.expression, equalSemanticExpression) && a.error === b.error && sameOptional(a.externalReason, b.externalReason, ($236: string, $237: string) => $236 === $237) && equalSemanticSpan(a.site, b.site);
+    return a.id === b.id && a.name === b.name && sameOptional(a.expression, b.expression, equalSemanticExpression) && a.error === b.error && sameOptional(a.externalReason, b.externalReason, ($244: string, $245: string) => $244 === $245) && equalSemanticSpan(a.site, b.site);
 }
 
-/** @see contexts/modeling/model/semantic.dt:201 */
+/** @see contexts/modeling/model/semantic.dt:202 */
 export interface SemanticAggregate {
     readonly id: string;
     readonly initialStates: readonly string[];
@@ -1952,17 +2003,17 @@ export interface SemanticAggregate {
 
 /**
  * Whether two SemanticAggregate values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:201
+ * @see contexts/modeling/model/semantic.dt:202
  */
 export function equalSemanticAggregate(a: SemanticAggregate, b: SemanticAggregate): boolean {
     if (a === b) return true;
-    return a.id === b.id && sameList(a.initialStates, b.initialStates, ($238: string, $239: string) => $238 === $239) && sameList(a.validStates, b.validStates, ($240: string, $241: string) => $240 === $241) && sameList(a.kinds, b.kinds, equalSemanticKindLifecycle) && sameList(a.outcomes, b.outcomes, equalSemanticOutcome) && sameList(a.choices, b.choices, equalSemanticChoice) && sameList(a.requirements, b.requirements, equalSemanticRequirement);
+    return a.id === b.id && sameList(a.initialStates, b.initialStates, ($246: string, $247: string) => $246 === $247) && sameList(a.validStates, b.validStates, ($248: string, $249: string) => $248 === $249) && sameList(a.kinds, b.kinds, equalSemanticKindLifecycle) && sameList(a.outcomes, b.outcomes, equalSemanticOutcome) && sameList(a.choices, b.choices, equalSemanticChoice) && sameList(a.requirements, b.requirements, equalSemanticRequirement);
 }
 
 /**
  * @internal Beta Semantic IR; its shape has no compatibility promise before 1.0.
  * @invariant integer.version: version contains only integers
- * @see contexts/modeling/model/semantic.dt:212
+ * @see contexts/modeling/model/semantic.dt:213
  */
 export interface SemanticIR {
     /** The beta Semantic IR. Versioned independently of the Typed Model; it retains source sites and resolved facts for formal verification and does not change the Live View payload. */
@@ -1980,7 +2031,7 @@ export interface SemanticIR {
 
 /**
  * Whether two SemanticIR values are equal: by all their fields (ADR 0016).
- * @see contexts/modeling/model/semantic.dt:212
+ * @see contexts/modeling/model/semantic.dt:213
  */
 export function equalSemanticIR(a: SemanticIR, b: SemanticIR): boolean {
     if (a === b) return true;
@@ -1989,7 +2040,7 @@ export function equalSemanticIR(a: SemanticIR, b: SemanticIR): boolean {
 
 /**
  * The invariants of SemanticIR that a value violates, in declaration order; empty when it holds them all.
- * @see contexts/modeling/model/semantic.dt:212
+ * @see contexts/modeling/model/semantic.dt:213
  */
 export function checkSemanticIR(semanticIR: SemanticIR): readonly 'integer.version'[] {
     const violated: 'integer.version'[] = [];

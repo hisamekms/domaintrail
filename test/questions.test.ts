@@ -2394,6 +2394,7 @@ type LedgerRow = {
         | 'previously recorded, still open'
         | 'narrowed from an earlier sheet';
     narrowedFrom?: { sheet: number; row: number; text: string; residual: string };
+    deferredBy?: { name: string; said: string; on: string };
     earlierPreview?: { identity: string; text: string; relation: 'related' | 'covered' };
 };
 
@@ -2904,7 +2905,7 @@ test('evaluated refusal removes the window and conditional refusal preserves the
     });
 });
 
-test('an equal-value obligation becomes new when its side effect changes', async () => {
+test('an equal-value obligation with a changed side effect retains its open row and matches the same wording', async () => {
     await withQuestionsModel(async (read, args) => {
         const ledger = join(args[1], 'asked.json');
         const source = (units: number) =>
@@ -2920,7 +2921,7 @@ test('an equal-value obligation becomes new when its side effect changes', async
         const rows = await ledgerRows(args, '--asked', ledger);
         const changed = rows.filter(({ identity }) => identity.includes('|equalValue|'));
         expect(changed).toHaveLength(initial.length);
-        expect(changed.every(({ text, annotation }) => !text.includes('units = 1') && annotation === 'new')).toBe(true);
+        expect(changed.every(({ text, annotation }) => !text.includes('units = 1') && annotation === 'previously recorded, still open')).toBe(true);
         await expectExactObligations(source(1), rows);
     });
 });
@@ -3125,6 +3126,11 @@ test('Y1q waiver rule leaks into the cancel-line then cancel admission from roun
                 '    command dispatch()',
                 '    command cancel() Requested -> Cancelled\n    command removeLine() Requested -> Requested\n    command dispatch()',
             );
+    const deferred = `undecided CancelAfterLineCancel {
+      between Order.cancelLine -> Order.cancel
+      about admission
+      said "I have no decision." on 2026-12-03
+    }`;
     const rule = `rule WaiverRequiresInvoice "Only orders with an invoice can be waived" {
       for o: Order, i: Invoice? by order
       never (o.invoiceWaived && i == null)
@@ -3137,17 +3143,19 @@ test('Y1q waiver rule leaks into the cancel-line then cancel admission from roun
         return first === cancelLine && second === cancel;
     };
     await withQuestionsModel(async (read, args) => {
-        const previous = await read(model('').replaceAll('references orderId: OrderId -> Order from emitter', 'orderId: OrderId'));
+        const previous = await read(model(deferred).replaceAll('references orderId: OrderId -> Order from emitter', 'orderId: OrderId'));
         expect(closureItem(previous, cancelLine, cancel, 'admission').status).toBe('open');
         commitBaseline(args[1]);
         const base = [...args, '--base', 'HEAD'];
-        const roundOne = await read(model(rule.replace('o.invoiceWaived && i == null', 'i == null && o.invoiceWaived changes')));
+        const roundOne = await read(model(deferred + rule.replace('o.invoiceWaived && i == null', 'i == null && o.invoiceWaived changes')));
         expect(closureItem(roundOne, cancelLine, cancel, 'admission').status).toBe('answered');
         const ledger = join(args[1], 'asked.json');
         await ledgerRows(base, '--record', ledger);
-        const current = await read(model(rule));
+        const current = await read(model(deferred + rule));
         expect(closureItem(current, cancelLine, cancel, 'admission')).toMatchObject({ status: 'open' });
-        expect((await ledgerRows(base, '--asked', ledger)).find(afterLineCancellation)).toMatchObject({
+        const reopened = (await ledgerRows(base, '--asked', ledger)).find(afterLineCancellation);
+        expect(reopened?.deferredBy).toBeUndefined();
+        expect(reopened).toMatchObject({
             annotation: 'new',
             reopenedBy: [
                 'Condition comes from rule Sales.WaiverRequiresInvoice (Only orders with an invoice can be waived), added in this change for another question. If no requester answer asked for Sales.WaiverRequiresInvoice, revisit Sales.WaiverRequiresInvoice; otherwise ask the remaining condition.',
@@ -4773,6 +4781,148 @@ test('proven M049 exits 2 and an externally sourced event skips M049', async () 
         );
         const external = JSON.parse((await run(...args)).out[0]!);
         expect(external.diagnostics.some(({ code }: { code: string }) => code === 'M049')).toBe(false);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('undecided round-trips, gates new declarations by recorded row, and keeps check and revisit open', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-undecided-'));
+    const ordering = join(root, 'ordering.dt');
+    const shipment = join(root, 'dispatch.dt');
+    const args = ['-r', root, 'check'];
+    const base = [...args, '--base', 'HEAD'];
+    const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
+    const ledger = join(root, 'asked.json');
+    const declaration = `  undecided ShipAfterCancel "Shipping after cancellation" { between Order.cancel -> Dispatch.Shipment.dispatch about admission, outcome said "I have no decision on that." on 2026-12-03 }
+`;
+    const withDeferral = ORDER.replace('  event OrderCancelled', declaration + '  event OrderCancelled');
+    const selection = (row: LedgerRow) => {
+        const [, first, second] = JSON.parse(decodeURIComponent(row.identity.split('|')[2]));
+        return (
+            row.topic === topic &&
+            first === 'Ordering.Order:cancel' &&
+            second === 'Dispatch.Shipment:dispatch' &&
+            /^dtq\/1\|(admission|outcome|previewWindow|commitTime)\|/.test(row.identity)
+        );
+    };
+    try {
+        await writeFile(ordering, ORDER);
+        await writeFile(shipment, SHIPMENT);
+        await writeFile(join(root, 'domaintrail.jsonc'), '{"rules":{"contexts":{"Dispatch":{"level":"questions","open":"fail"}}}}');
+        const repo = commitBaseline(root);
+        await writeFile(shipment, SHIPMENT.replace('command dispatch()', 'command dispatch() "Send shipment"'));
+        const originalRows = await ledgerRows(base, '--record', ledger);
+        const admission = originalRows.find((row) => selection(row) && row.identity.includes('|admission|'))!;
+        expect(admission).toBeDefined();
+        expect(originalRows.some((row) => selection(row) && row.identity.includes('|outcome|'))).toBe(true);
+        await replayLedger(ledger, ledger, [admission]);
+        const before = await run(...base);
+        const beforeJson = await run(...base, '--json');
+        expect(before.code).toBe(1);
+
+        await writeFile(ordering, withDeferral);
+        for (const invalid of [
+            withDeferral.replace('Order.cancel ->', 'Order.unknown ->'),
+            withDeferral.replace('admission, outcome', 'all'),
+            withDeferral.replace(' said "I have no decision on that." on 2026-12-03', ''),
+            withDeferral.replace(' on 2026-12-03', ''),
+            withDeferral.replace('2026-12-03', '2026-02-30'),
+        ]) {
+            await writeFile(ordering, invalid);
+            const checked = await run(...args);
+            expect(checked.code).toBe(2);
+            expect(checked.err.join('\n')).toContain('M050');
+        }
+        await writeFile(ordering, withDeferral);
+        expect((await run('-r', root, 'fmt')).code).toBe(0);
+        const formatted = await readFile(ordering, 'utf8');
+        expect(formatted).toContain('\n    about admission, outcome\n    said "I have no decision on that." on 2026-12-03\n');
+        expect((await run('-r', root, 'fmt', '--check')).code).toBe(0);
+        const shown = await run('-r', root, 'show', topic);
+        expect(shown.out.join('\n')).toContain('Ordering.ShipAfterCancel · "I have no decision on that." · 2026-12-03');
+        await expectReportSchema(JSON.parse((await run('-r', root, 'show', topic, '--json')).out[0]!));
+
+        const naked = await ledgerRows(base);
+        expect(naked.filter(selection).every((row) => row.annotation === 'new' && !row.deferredBy)).toBe(true);
+        const withoutLedger = await runAsk(base);
+        expect(withoutLedger.out.join('\n')).toContain('undecided ShipAfterCancel covers a question never shown on a sheet — ask it or remove the declaration');
+        const annotated = await ledgerRows(base, '--asked', ledger);
+        expect(annotated.map(({ identity }) => identity)).toEqual(originalRows.map(({ identity }) => identity));
+        expect(annotated.find(({ identity }) => identity === admission.identity)?.deferredBy).toEqual({
+            name: 'ShipAfterCancel',
+            said: 'I have no decision on that.',
+            on: '2026-12-03',
+        });
+        expect(annotated.find((row) => selection(row) && row.identity.includes('|outcome|'))?.annotation).toBe('new');
+        const sheet = (await runAsk(base, '--asked', ledger)).out.join('\n');
+        expect(sheet).toContain('## Deferred by the requester');
+        expect(sheet).toContain('Report it in the PR.');
+        expect(sheet).toContain('subject to open: "fail"');
+        const after = await run(...base);
+        expect({ ...after, out: after.out.filter((line) => line !== 'undecided declarations: 1') }).toEqual(before);
+        // Formatting moved source locations, so compare the JSON after restoring the original file layout.
+        await writeFile(ordering, ORDER + `context Ordering {\n${declaration}}\n`);
+        await writeFile(shipment, SHIPMENT.replace('command dispatch()', 'command dispatch() "Send shipment"'));
+        expect(await run(...base, '--json')).toEqual(beforeJson);
+
+        repo.git('add', 'ordering.dt', 'dispatch.dt');
+        repo.commit('record deferral');
+        const untouched = await ledgerRows(base);
+        const revisited = await ledgerRows(base, '--revisit');
+        expect(revisited.length).toBeGreaterThan(untouched.length);
+        expect(revisited.some((row) => selection(row) && row.annotation === 'new' && !row.deferredBy)).toBe(true);
+        await writeFile(shipment, SHIPMENT.replace('command dispatch()', 'command dispatch() "Dispatch shipment"'));
+        const held = await ledgerRows(base);
+        expect(held.some((row) => selection(row) && row.deferredBy?.name === 'ShipAfterCancel')).toBe(true);
+        expect((await ledgerRows(base, '--revisit')).filter(selection).every((row) => !row.deferredBy)).toBe(true);
+        await writeFile(ordering, (ORDER + `context Ordering {\n${declaration}}\n`).replace('I have no decision on that.', 'Still undecided.'));
+        const changed = await ledgerRows(base);
+        expect(changed.filter(selection).every((row) => row.annotation === 'new' && !row.deferredBy)).toBe(true);
+        const stale = declaration.replace('ShipAfterCancel', 'NoEqualValue').replace('about admission, outcome', 'about equalValue');
+        await writeFile(ordering, ORDER + `context Ordering {\n${stale}}\n`);
+        expect((await runAsk(base)).out.join('\n')).toContain('Stale undecided NoEqualValue matches no open row.');
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('X4q binding status and route can change while exact wording stays recorded and open', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-x4q-wording-'));
+    try {
+        const fixture = join(import.meta.dir, 'fixtures/decisions-x4q');
+        for (const name of (await readdir(fixture)).filter((name) => name.endsWith('.dt'))) {
+            await writeFile(join(root, name), await readFile(join(fixture, name)));
+        }
+        const file = join(root, 'dispatch.dt');
+        const model = await readFile(file, 'utf8');
+        const application = model.replace(
+            'references order: Ordering.OrderId -> Ordering.PurchaseOrder from emitter\n    dispatchedAt:',
+            'order: Ordering.OrderId\n    dispatchedAt:',
+        );
+        expect(application).not.toBe(model);
+        await writeFile(file, application);
+        const args = ['-r', root, 'ask'];
+        const ledger = join(root, 'asked.json');
+        const inExample = ({ identity, topic }: LedgerRow) =>
+            topic === 'Billing.CreditLine.refuse~Dispatch.Shipment.dispatch' &&
+            identity.includes('|admission|') &&
+            decodeURIComponent(identity).includes('MarkOrderShippedOnDispatch');
+        const before = (await ledgerRows(args, '--record', ledger)).filter(inExample);
+        expect(before.length).toBeGreaterThan(0);
+        await writeFile(file, model);
+        const after = (await ledgerRows(args, '--asked', ledger)).filter(inExample);
+        expect(
+            after.some(
+                (row) =>
+                    !before.some((prior) => prior.identity === row.identity) &&
+                    before.some((prior) => prior.text === row.text) &&
+                    row.annotation === 'previously recorded, still open',
+            ),
+        ).toBe(true);
+        expect((await run(...args, '--asked', ledger)).out.join('\n')).toMatch(
+            /Same wording as an earlier sheet \(sheet 1, row \d+\); identity changed by binding status \/ route\./,
+        );
     } finally {
         await rm(root, { recursive: true, force: true });
     }

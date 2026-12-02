@@ -28,6 +28,10 @@
 (field_set_declaration name: (identifier) @type)
 (rule_declaration name: (identifier) @type)
 (rule_declaration ["rule" "for"] @keyword)
+(undecided_declaration name: (identifier) @type)
+(undecided_declaration ["undecided" "between" "about" "said" "on"] @keyword)
+(undecided_about ["step" "target"] @keyword)
+(undecided_date) @number
 (never_clause "never" @keyword)
 (settled_clause "settled" @keyword)
 (allow_clause ["allow" "while"] @keyword)
