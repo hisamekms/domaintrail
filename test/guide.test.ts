@@ -50,8 +50,8 @@ describe('dt guide', () => {
         const lines: string[] = [];
         expect(await runCli(['guide', 'decisions'], { out: (line) => lines.push(line), err: (line) => lines.push(line) }, cliDeps())).toBe(0);
         const topic = lines.join('\n');
-        expect(topic).toContain('dt ask --base <base> --record asked.json');
-        expect(topic).toContain('dt ask --base <base> --asked asked.json');
+        expect(topic).toContain('`npx dt ask --base <base> --record`');
+        expect(topic).toContain('`npx dt ask --base <base> --asked`');
         expect(topic).toContain('Report every row that stays');
     });
 

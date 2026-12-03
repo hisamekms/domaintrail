@@ -79,7 +79,9 @@ test.each([...modelFixtures, EXAMPLES, path.resolve(EXAMPLES, '../lifecycle-revi
             expect(sheet.code).toBe(0);
             const json = await run(root, ...args, '--json', '--record', ledger);
             expect(json.code).toBe(0);
-            const { rows } = JSON.parse(json.lines[0].slice('out: '.length)) as {
+            const stdout = json.lines.find((line) => line.startsWith('out: '));
+            expect(stdout).toBeDefined();
+            const { rows } = JSON.parse(stdout!.slice('out: '.length)) as {
                 rows: { identity: string; text: string; covers?: PreviewCoverage }[];
             };
             const saved = JSON.parse(await readFile(ledger, 'utf8')).sheets[0].rows as { identity: string; text: string }[];

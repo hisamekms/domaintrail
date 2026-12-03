@@ -1307,6 +1307,8 @@ the repository, was read by every tool that walks the workspace, and had to be k
   - the **state** — `session.db` and its WAL files, `blobs/`, `server.json`, `generated.json` (the record of the files
     written, which no run can make again: losing it leaves stale generated files behind), and the seed script's
     `seed.json` — in `$XDG_STATE_HOME/domaintrail/<workspace>/`, by default `~/.local/state/domaintrail/<workspace>/`;
+  - also in **state**, `asked/<base>.json` is the requester-sheet ledger, named for the first 12 hex digits of the
+    resolved base commit or `no-base.json` when there is no base;
   - the **cache** — `layout.json`, laid out again from scratch when missing — in `$XDG_CACHE_HOME/domaintrail/<workspace>/`,
     by default `~/.cache/domaintrail/<workspace>/`.
   - *Decided by the maintainer*: **macOS uses the XDG paths too** (as `trust.json` does, `~/.config/domaintrail/`), and
@@ -1319,7 +1321,7 @@ the repository, was read by every tool that walks the workspace, and had to be k
   the directories; the collaboration's persistence (`openSessionDatabase`, `openSessionBlobs`, `server.json`), the
   layout store and the generated output take the directory they are given. The app opens the directories once per
   command (`wiring/state.ts`): `dt open`, `dt collab`, `dt open link`, `dt collab link` / `invite` / `agent-link`,
-  `dt agent` (the running server's `server.json`) and `dt generate ts`.
+  `dt agent` (the running server's `server.json`), `dt generate ts`, and `dt ask` with the default ledger.
 - **Safety.** Directories 0700 and files 0600 whatever the umask (the existing `restrict` and `PRIVATE_*` helpers; the
   database still made 0600 before SQLite opens it, the WAL files only looked at while the connection is open). A
   workspace's directory and what dt writes in it are never symbolic links (refused); the roots are the user's and may be

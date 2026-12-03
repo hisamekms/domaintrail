@@ -1,6 +1,6 @@
 // The workspace's state and cache directories, outside the workspace (ADR 0026, State outside the workspace), as the
 // commands use them: opened (an older version's `.domaintrail/` moved there first) by every command that reads or
-// writes them — the servers, the links and codes, `dt agent`, `dt generate ts` — and refused as a `StateError`.
+// writes them — the servers, the links and codes, `dt agent`, `dt generate ts`, `dt ask` — and refused as a `StateError`.
 import { cleanMovedDatabase } from '@domaintrail/collaboration';
 import { openWorkspaceState, StateDirError, type WorkspaceDirs } from '@domaintrail/workspace';
 import { StateError } from '../cli/ports.js';

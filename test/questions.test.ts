@@ -2,11 +2,12 @@ import { expect, test } from 'bun:test';
 import { rejects } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cliDeps, decisions, runCli } from '@domaintrail/dt';
 import { analyzeDomain, commandId, policyQuestions, questionAnswers, questionOccurrences, ruleObservations, type PreviewCoverage } from '@domaintrail/modeling';
+import { workspaceDirs } from '@domaintrail/workspace';
 import Ajv from 'ajv';
 
 const ORDER = `context Ordering {
@@ -542,6 +543,129 @@ function commitBaseline(root: string) {
     repo.commit('baseline');
     return repo;
 }
+
+async function withLedgerWorkspace(
+    testLedger: (fixture: {
+        root: string;
+        stateRoot: string;
+        state: string;
+        dt: (...args: string[]) => Promise<{ code: number; out: string; err: string }>;
+    }) => Promise<void>,
+) {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'dt-ask-state-')));
+    try {
+        const root = join(dir, 'workspace');
+        const stateRoot = join(dir, 'state');
+        const env = { ...process.env, DOMAINTRAIL_STATE_DIR: stateRoot, XDG_CACHE_HOME: join(dir, 'cache'), LOCALAPPDATA: dir };
+        await mkdir(root);
+        await writeFile(join(root, 'ordering.dt'), ORDER);
+        await writeFile(join(root, 'dispatch.dt'), SHIPMENT);
+        const dt = async (...args: string[]) => {
+            const proc = Bun.spawn([process.execPath, join(import.meta.dir, '../bin/dt.ts'), ...args], {
+                cwd: dir,
+                env,
+                stdout: 'pipe',
+                stderr: 'pipe',
+            });
+            const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+            return { code, out, err };
+        };
+        await testLedger({ root, stateRoot, state: workspaceDirs(root, { env, platform: process.platform, home: dir }).state, dt });
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+}
+
+test('dt ask uses the private workspace ledger, preserves stdout and supports cwd-relative files', async () => {
+    await withLedgerWorkspace(async ({ root, state, dt }) => {
+        const ask = (...args: string[]) => dt('-r', root, 'ask', ...args);
+        const dir = join(state, 'asked');
+        const file = join(dir, 'no-base.json');
+        expect(await ask('--asked')).toEqual({ code: 3, out: '', err: `Question ledger not found at ${file}. Use --record to write it.\n` });
+        const plain = await ask();
+        const json = await ask('--json');
+        expect(await ask('--record')).toEqual({ ...plain, code: 0, err: `Recorded sheet 1 in ${file}\n` });
+        expect(await ask('--record', '--json')).toEqual({ ...json, code: 0, err: `Recorded sheet 2 in ${file}\n` });
+        expect(JSON.parse(await readFile(file, 'utf8')).scope.base).toBeNull();
+        expect(JSON.parse(await readFile(join(state, 'workspace.json'), 'utf8'))).toEqual({ version: 1, path: root });
+        if (process.platform !== 'win32') {
+            expect((await stat(state)).mode & 0o777).toBe(0o700);
+            expect((await stat(dir)).mode & 0o777).toBe(0o700);
+            expect((await stat(file)).mode & 0o777).toBe(0o600);
+        }
+        const explicit = join(root, '..', 'explicit.json');
+        expect(await ask('--record', 'explicit.json')).toEqual({ ...plain, code: 0, err: `Recorded sheet 1 in ${explicit}\n` });
+        expect(await ask('--asked', '--json')).toEqual(await ask('--asked', 'explicit.json', '--json'));
+        expect((await ask('--asked', '--record')).err).toBe(`Recorded sheet 3 in ${file}\n`);
+        expect(await readdir(root)).toEqual(['dispatch.dt', 'ordering.dt']);
+
+        await rm(root, { recursive: true });
+        expect((await dt('session', 'prune', '--yes')).code).toBe(0);
+        expect(await Bun.file(file).exists()).toBe(false);
+        expect(await Bun.file(explicit).exists()).toBe(true);
+    });
+});
+
+test('dt ask puts each resolved base in its own ledger', async () => {
+    await withLedgerWorkspace(async ({ root, state, dt }) => {
+        const { git, commit } = commitBaseline(root);
+        const first = git('rev-parse', 'HEAD');
+        commit('second baseline');
+        const second = git('rev-parse', 'HEAD');
+        for (const [ref, hash] of [
+            ['HEAD^', first],
+            ['HEAD', second],
+        ] as const) {
+            const file = join(state, 'asked', `${hash.slice(0, 12)}.json`);
+            const result = await dt('-r', root, 'ask', '--base', ref, '--record');
+            expect(result.code).toBe(0);
+            expect(result.err).toBe(`Recorded sheet 1 in ${file}\n`);
+            expect(JSON.parse(await readFile(file, 'utf8')).scope.base).toBe(hash);
+        }
+        expect((await readdir(join(state, 'asked'))).sort()).toEqual([first, second].map((hash) => `${hash.slice(0, 12)}.json`).sort());
+    });
+});
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('dt ask reports an unwritable state root for both flags', async () => {
+    await withLedgerWorkspace(async ({ root, stateRoot, state, dt }) => {
+        await mkdir(stateRoot, { mode: 0o500 });
+        try {
+            for (const flag of ['--record', '--asked']) {
+                const result = await dt('-r', root, 'ask', flag);
+                expect(result).toMatchObject({ code: 3, out: '' });
+                expect(result.err.trimEnd().split('\n')).toHaveLength(1);
+                expect(result.err).toContain(join(state, 'asked', 'no-base.json'));
+                expect(result.err).toContain('EACCES');
+                expect(result.err).toContain('Set DOMAINTRAIL_STATE_DIR to a writable directory or pass a file to --record or --asked.');
+            }
+            expect((await dt('-r', root, 'ask', '--record', 'explicit.json')).code).toBe(0);
+            expect((await dt('-r', root, 'ask', '--asked', 'explicit.json')).code).toBe(0);
+        } finally {
+            await chmod(stateRoot, 0o700);
+        }
+    });
+});
+
+test.skipIf(process.platform === 'win32')('dt ask refuses links in the default ledger path', async () => {
+    await withLedgerWorkspace(async ({ root, state, dt }) => {
+        const dir = join(state, 'asked');
+        const file = join(dir, 'no-base.json');
+        const ask = (...args: string[]) => dt('-r', root, 'ask', ...args);
+        expect((await ask('--record')).code).toBe(0);
+        await rm(dir, { recursive: true });
+        for (const linked of [dir, file]) {
+            if (linked === file) await mkdir(dir);
+            await symlink(root, linked);
+            for (const flag of ['--asked', '--record']) {
+                const result = await ask(flag);
+                expect(result).toMatchObject({ code: 3, out: '' });
+                expect(result.err).toContain(`${linked} is a symbolic link`);
+                expect(result.err).toContain('Set DOMAINTRAIL_STATE_DIR');
+            }
+            await rm(linked);
+        }
+    });
+});
 
 test('dt check --base reports new, gone and touched scenarios from working tree edits', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-base-questions-'));
@@ -2400,7 +2524,7 @@ type LedgerRow = {
 
 async function ledgerRows(args: string[], ...options: string[]) {
     const result = await runAsk(args, ...options, '--json');
-    expect(result.err).toEqual([]);
+    expect(result.err).toEqual(options.includes('--record') ? [expect.stringMatching(/^Recorded sheet \d+ in /)] : []);
     expect(result.code).toBe(0);
     const sheet = JSON.parse(result.out[0]!);
     await expectReportSchema(sheet);
@@ -2480,12 +2604,13 @@ test('X4q first-sheet ledger relates timing and outcomes and covers delivery fai
         const japanese = await run(...args, '--lang', 'ja');
         const recorded = JSON.parse(await readFile(file, 'utf8')).sheets[0].rows as LedgerRow[];
         expect(recorded).toHaveLength(140);
+        expect(english.err).toEqual([`Recorded sheet 1 in ${file}`]);
+        expect(japanese.err).toEqual([]);
         for (const [sheet, chars, guide] of [
             [english, 8_800, 'A leading status is the status already reached. Steps listed at the end are in the order they happen.'],
             [japanese, 6_400, '先頭の状態はすでに到達した状態です。末尾の順序は処理が行われる順番です。'],
         ] as const) {
             expect(sheet.code).toBe(0);
-            expect(sheet.err).toEqual([]);
             const text = sheet.out.join('\n').split('\n## ')[0].trimEnd();
             expect(text.match(/^ +\d+\. /gm)).toHaveLength(23);
             expect(text.match(/^ +\d+\) /gm)).toHaveLength(21);

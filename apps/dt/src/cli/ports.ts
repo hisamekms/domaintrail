@@ -41,6 +41,8 @@ export interface CliDeps {
     /** What `dt generate ts` prints after `hint: ` when no lint rule against casts is found from `root` up; else undefined. */
     castLintHint(root: string): Promise<string | undefined>;
     generatedOutput: GeneratedOutput;
+    /** Opens the workspace's private state and cache directories. */
+    openWorkspaceState(root: string, log: (line: string) => void): Promise<void>;
     /**
      * Starts the Live View alone (`dt open --host <non-loopback>`: read-only); rejects with `UnknownRevisionError` for an
      * unknown `base`, or a system error (`EADDRINUSE`).
