@@ -624,7 +624,7 @@ test('dt ask uses the private workspace ledger, preserves stdout and supports cw
         expect(await ask('--record', 'explicit.json')).toEqual({ ...plain, code: 0, err: `Recorded sheet 1 in ${explicit}\n` });
         expect(await ask('--asked', '--json')).toEqual(await ask('--asked', 'explicit.json', '--json'));
         expect((await ask('--asked', '--record')).err).toBe(`Recorded sheet 3 in ${file}\n`);
-        expect(await readdir(root)).toEqual(['dispatch.dt', 'ordering.dt']);
+        expect((await readdir(root)).sort()).toEqual(['dispatch.dt', 'ordering.dt']);
 
         await rm(root, { recursive: true });
         expect((await dt('session', 'prune', '--yes')).code).toBe(0);
