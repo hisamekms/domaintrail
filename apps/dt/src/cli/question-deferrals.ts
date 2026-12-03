@@ -24,10 +24,12 @@ export function deferralKey(identity: string) {
     if (!parsed) return undefined;
     const {
         kind,
-        tuple: [topic, first, second, , , , payload],
+        tuple: [topic, first, second, path, , , payload],
     } = parsed;
     const pair = { first, second };
-    const key = (selection: Selection, detail?: unknown) => ({ selection, key: JSON.stringify([kind, topic, first, second, detail]) });
+    // A new policy path is a new question even when the order and aspect are the same.
+    const steps = path.map((edge) => (Array.isArray(edge) ? edge.slice(0, 3) : edge));
+    const key = (selection: Selection, detail?: unknown) => ({ selection, key: JSON.stringify([kind, topic, first, second, steps, detail]) });
     switch (kind) {
         case 'admission':
             return key({ ...pair, aspect: 'admission' });
@@ -70,7 +72,7 @@ export function deferralMatches(declaration: Declaration, row: Selection) {
     );
 }
 
-export function changedDeferrals(current: Declaration[], baseline?: DomainModel) {
+export function changedDeferrals(current: Declaration[], baseline: DomainModel) {
     const previous = new Map(undecidedDeclarations(baseline).map((decl) => [decl.id, decl]));
     return new Set(
         current

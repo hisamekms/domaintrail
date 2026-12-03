@@ -584,10 +584,10 @@ export function decisions(
             );
         }
         const scope = options.topic === undefined && comparison ? comparison.affectedEvidence : undefined;
-        const withObligations = (group: FindingGroup, evidence: Evidence[]) => ({
+        const withObligations = (group: FindingGroup, evidence: Evidence[], source = occurrences) => ({
             ...group,
             evidence,
-            obligations: evidence.flatMap((entry) => occurrences.obligations(entry.result?.obligations).filter(({ obligation }) => !obligation.dischargedBy)),
+            obligations: evidence.flatMap((entry) => source.obligations(entry.result?.obligations).filter(({ obligation }) => !obligation.dischargedBy)),
         });
         const sheetItems = allGroups.flatMap((group) => {
             if (options.topic !== undefined && group.topic !== options.topic) return [];
@@ -631,42 +631,62 @@ export function decisions(
             return item.questions.length || item.obligations?.length || item.deliveryPreviews?.length ? [item] : [];
         });
         if (declarations.length) {
-            const changed = changedDeferrals(declarations, baseline?.model);
-            const earlier = new Set([...(requester.asked ?? [])].flatMap((identity) => deferralKey(identity)?.key ?? []));
+            const changed = baseline ? changedDeferrals(declarations, baseline.model) : new Set<string>();
+            const keysOf = (identities: Iterable<string>) => new Set([...identities].flatMap((identity) => deferralKey(identity)?.key ?? []));
+            const earlier = keysOf(requester.asked ?? []);
             const matchingTopics = new Set(declarations.map(({ undecided }) => undecidedTopic(undecided)));
-            const fullGroups = comparison
-                ? allGroups.filter(({ topic }) => matchingTopics.has(topic)).map((group) => withObligations(group, group.evidence))
-                : [];
+            const fullGroups = (groups: Iterable<FindingGroup>, source: QuestionOccurrences) =>
+                [...groups].filter(({ topic }) => matchingTopics.has(topic)).map((group) => withObligations(group, group.evidence, source));
+            const fullTopics = (
+                model: QuestionModel,
+                allQuestions: PolicyQuestion[],
+                groups: ReturnType<typeof fullGroups>,
+                evaluation: RequesterEvaluation,
+                reviewFor: (id: string) => TopicReview | undefined,
+            ) =>
+                groupTopics(
+                    allQuestions.flatMap((question) =>
+                        question.topics
+                            .filter(({ id }) => matchingTopics.has(id))
+                            .map((topic) => describeScenario(model.model, question, topic, lang, { review: reviewFor(topic.id) })),
+                    ),
+                ).flatMap(({ topic, findings }) => {
+                    const items = groups.filter((item) => item.topic === topic.id);
+                    return items.length ? [requesterTopic(model.model, topic, findings, items, lang, model.stormings?.commandIssuance.actors, evaluation)] : [];
+                });
             const fullRequester = requesterEvaluation();
             fullRequester.current = occurrences;
-            const fullItems = groupTopics(
-                all.flatMap((question) =>
-                    comparison
-                        ? question.topics
-                              .filter(({ id }) => matchingTopics.has(id))
-                              .map((topic) => describeScenario(current.model, question, topic, lang, { review: { scope: 'existing' } }))
-                        : [],
-                ),
-            ).flatMap(({ topic, findings }) => {
-                const items = fullGroups.filter((item) => item.topic === topic.id);
-                return items.length
-                    ? [requesterTopic(current.model, topic, findings, items, lang, current.stormings?.commandIssuance.actors, fullRequester)]
-                    : [];
-            });
+            fullRequester.audit = requester.audit;
+            const completeGroups = comparison ? fullGroups(allGroups, occurrences) : [];
+            const fullItems = comparison ? fullTopics(current, all, completeGroups, fullRequester, (id) => reviews.get(id) ?? { scope: 'existing' }) : [];
+            const baseRequester = requesterEvaluation();
+            baseRequester.current = prior;
+            const baseKeys = keysOf(
+                baseline && previous && previousItems
+                    ? fullTopics(baseline, previous, fullGroups(previousItems.values(), prior), baseRequester, () => undefined).flatMap(requesterIdentities)
+                    : [],
+            );
             const currentRows = new Set(requester.items.flatMap(requesterIdentities));
             const fullRows = new Set([...currentRows, ...fullItems.flatMap(requesterIdentities)]);
             const matched = new Set<string>();
             const neverShown = new Set<string>();
+            const created = new Map<string, Set<string>>();
             const held = new Map<string, Deferral>();
             const unshown = new Set<string>();
             for (const identity of fullRows) {
-                if (requester.reopenedRows.has(identity)) continue;
+                if (requester.reopenedRows.has(identity) || fullRequester.reopenedRows.has(identity)) continue;
                 const row = deferralKey(identity);
                 if (!row) continue;
                 for (const declaration of declarations) {
                     if (!deferralMatches(declaration, row.selection)) continue;
                     matched.add(declaration.id);
-                    if (changed.has(declaration.id) && !earlier.has(row.key)) {
+                    const isChanged = changed.has(declaration.id);
+                    if (baseline && !isChanged && !baseKeys.has(row.key)) {
+                        const names = created.get(identity) ?? new Set<string>();
+                        names.add(declaration.name);
+                        created.set(identity, names);
+                        unshown.add(identity);
+                    } else if (isChanged && !earlier.has(row.key)) {
                         neverShown.add(declaration.name);
                         unshown.add(identity);
                     } else if (!held.has(identity)) held.set(identity, deferralBasis(declaration));
@@ -675,11 +695,33 @@ export function decisions(
 
             if (options.revisit) {
                 const include = (identity: string) => held.has(identity) && !currentRows.has(identity);
+                const items = new Map(requester.items.map((item) => [item.topic.id, item]));
                 for (const item of fullItems) {
-                    const selected = selectRequesterItem(item, include, fullRequester.orderWording);
-                    if (selected) requester.items.push(selected);
+                    if (!requesterIdentities(item).some(include)) continue;
+                    const selected = selectRequesterItem(item, (identity) => currentRows.has(identity) || include(identity), fullRequester.orderWording);
+                    if (selected) {
+                        const scoped = items.get(item.topic.id);
+                        // The wider evidence can supply a preview that supersedes a scoped fallback preview.
+                        // Keep both rows when the fallback was already on the change sheet.
+                        const previews = new Map(selected.deliveryPreviews?.map((row) => [row.identity, row]));
+                        for (const row of scoped?.deliveryPreviews ?? []) if (!previews.has(row.identity)) previews.set(row.identity, row);
+                        items.set(item.topic.id, {
+                            ...selected,
+                            topic: scoped?.topic ?? selected.topic,
+                            ...(previews.size && { deliveryPreviews: [...previews.values()] }),
+                        });
+                        for (const { identities } of selected.questions) {
+                            const wording = fullRequester.orderWording.get(identities[0]);
+                            if (wording) requester.orderWording.set(identities[0], wording);
+                            for (const identity of identities) {
+                                const residual = fullRequester.residualWording.get(identity);
+                                if (residual) requester.residualWording.set(identity, residual);
+                            }
+                        }
+                    }
                 }
-                sheetItems.push(...fullGroups.map((group) => ({ ...group, obligations: group.obligations.filter(({ identity }) => include(identity)) })));
+                requester.items = [...items.values()];
+                sheetItems.push(...completeGroups.map((group) => ({ ...group, obligations: group.obligations.filter(({ identity }) => include(identity)) })));
             }
             requester.deferrals = {
                 held,
@@ -688,6 +730,7 @@ export function decisions(
                 changed: declarations.filter(({ id }) => changed.has(id)).map(deferralBasis),
                 stale: declarations.filter(({ id }) => !matched.has(id)).map(({ name }) => name),
                 neverShown: [...neverShown],
+                created,
                 failingTopics: [],
             };
         }
@@ -1650,6 +1693,7 @@ export function requesterEvaluation(
                   changed: Deferral[];
                   stale: string[];
                   neverShown: string[];
+                  created: ReadonlyMap<string, ReadonlySet<string>>;
                   failingTopics: string[];
               }
             | undefined,
@@ -2094,13 +2138,15 @@ function selectRequesterItem(item: RequesterEvaluation['items'][number], include
     const questions = item.questions.flatMap((question) => {
         const identities = question.identities.filter(include);
         if (!identities.length) return [];
+        const format = wording.get(question.identities[0]);
+        if (format && identities[0] !== question.identities[0]) wording.set(identities[0], format);
         const previews = question.previews?.filter(({ identity }) => include(identity));
         const relationQuestions = question.relationQuestions?.filter(({ identity }) => include(identity));
         return [
             {
                 ...question,
                 identities,
-                text: identities.length === question.identities.length ? question.text : (wording.get(question.identities[0])?.(identities) ?? question.text),
+                text: identities.length === question.identities.length ? question.text : (format?.(identities) ?? question.text),
                 ...(question.previews && { previews }),
                 ...(question.relationQuestions && { relationQuestions }),
             },
@@ -2296,7 +2342,7 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
             lang,
             [...(deliveryPreviews ?? []), ...(obligations ?? []).filter((row): row is typeof row & { delivery: string } => !!row.delivery)],
             obligationEvidence,
-            (identity) => (isDeferred(identity) ? 'deferred' : rowsById.get(identity)?.annotation),
+            (identity) => (isDeferred(identity) ? 'deferred' : asked ? rowsById.get(identity)?.annotation : undefined),
             !asked && questions.length === 2 ? topicOrders : undefined,
         );
         for (const { identities, text } of prompts) {
@@ -2309,12 +2355,19 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
         const key = wordingKey(row.identity, row.text);
         const prior = key && requester.wordings.get(key);
         if (!prior) continue;
+        const changes = sameWordingChanges(prior.identity, row.identity);
+        if (!changes.length) continue;
         row.annotation = 'previously recorded, still open';
-        row.sameWording = { sheet: prior.sheet, row: prior.row, changes: sameWordingChanges(prior.identity, row.identity) };
+        row.sameWording = { sheet: prior.sheet, row: prior.row, changes };
         delete row.narrowedFrom;
         delete row.earlierPreview;
     }
     const deferred = rows.filter(({ deferredBy }) => deferredBy).length;
+    const createdDeferralRows = deferrals?.created.size
+        ? rows.flatMap(({ identity }, index) =>
+              deferrals.held.has(identity) ? [] : [...(deferrals.created.get(identity) ?? [])].map((name) => ({ name, row: index + 1 })),
+          )
+        : [];
     const deferredWithOpenFail = [
         ...new Set(rows.filter(({ identity, topic }) => deferrals?.held.has(identity) && deferrals.failingTopics.includes(topic)).map(({ topic }) => topic)),
     ];
@@ -2347,6 +2400,7 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
                     ...(deferrals.changed.length > 0 && { changedDeferrals: deferrals.changed }),
                     ...(deferrals.stale.length > 0 && { staleDeferrals: deferrals.stale }),
                     ...(deferrals.neverShown.length > 0 && { neverShownDeferrals: deferrals.neverShown }),
+                    ...(createdDeferralRows.length > 0 && { createdDeferralRows }),
                     ...(deferredWithOpenFail.length > 0 && { deferredWithOpenFail }),
                 }),
                 ...(advisory.length && {
@@ -2647,7 +2701,7 @@ export function sheetText(
         groupSheetPrompts(
             entries,
             ({ identity, text }) => {
-                const annotation = references.get(identity)?.annotation;
+                const annotation = totals ? references.get(identity)?.annotation : undefined;
                 return JSON.stringify([evidence.get(identity)!.promptKey, annotation, annotation === 'related to an earlier preview' ? text : undefined]);
             },
             (group) => ({
@@ -2697,11 +2751,11 @@ export function sheetText(
     const topics = items.map(({ topic, topicOrders, followUps, questions, obligations, deliveryPreviews }) => {
         const folded = new Set<string>();
         const hasWindow = questions.some(({ previews }) => previews?.length);
-        const orders = questions.flatMap((question) =>
-            groupSheetPrompts(
+        const orders = questions.flatMap((question) => {
+            const groups = groupSheetPrompts(
                 question.identities.filter(prompted),
                 (identity) => {
-                    const annotation = references.get(identity)?.annotation;
+                    const annotation = totals ? references.get(identity)?.annotation : undefined;
                     return annotation === 'narrowed from an earlier sheet' ? identity : (annotation ?? '');
                 },
                 (identities) => {
@@ -2713,18 +2767,30 @@ export function sheetText(
                         return { text: `${order} · ${questionLabel(kind, lang)}`, identities };
                     }
                     const narrowed = question.identities.some((identity) => references.get(identity)?.narrowedFrom || !prompted(identity));
-                    const orderText = narrowed ? (requester.orderWording.get(question.identities[0])?.(identities) ?? question.text) : question.text;
-                    const relations = (question.relationQuestions ?? []).filter(
-                        ({ identity }) => prompted(identity) && (!totals || references.get(identity)?.annotation === annotation),
-                    );
-                    for (const { identity } of relations) folded.add(identity);
-                    return {
-                        text: [orderText, ...relations.map(({ text }) => text)].join('\n'),
-                        identities: [...identities, ...relations.map(({ identity }) => identity)],
-                    };
+                    const text = narrowed ? (requester.orderWording.get(question.identities[0])?.(identities) ?? question.text) : question.text;
+                    return { text, identities };
                 },
-            ),
-        );
+            );
+            const prompts = requester.deferrals
+                ? groupSheetPrompts(
+                      groups,
+                      ({ text }) => text,
+                      (group) => ({ text: group[0].text, identities: group.flatMap(({ identities }) => identities) }),
+                  )
+                : groups;
+            return prompts.map(({ text, identities }) => {
+                const statuses = new Set(identities.map((identity) => references.get(identity)?.annotation));
+                if (statuses.size === 1 && statuses.has('narrowed from an earlier sheet')) return { text, identities };
+                const relations = (question.relationQuestions ?? []).filter(
+                    ({ identity }) => !folded.has(identity) && prompted(identity) && (!totals || statuses.has(references.get(identity)?.annotation)),
+                );
+                for (const { identity } of relations) folded.add(identity);
+                return {
+                    text: [text, ...relations.map(({ text }) => text)].join('\n'),
+                    identities: [...identities, ...relations.map(({ identity }) => identity)],
+                };
+            });
+        });
         return {
             topic,
             followUps,
@@ -2741,7 +2807,7 @@ export function sheetText(
                         ({ identity }) => prompted(identity),
                     ),
                     evidence,
-                    (identity) => references.get(identity)?.annotation,
+                    (identity) => (totals ? references.get(identity)?.annotation : undefined),
                     !totals && questions.length === 2 ? topicOrders : undefined,
                 ),
             ),
@@ -2922,6 +2988,11 @@ export function sheetText(
                 lang === 'ja'
                     ? `- undecided ${name} の対象に質問票に載っていない質問があります。質問するか、宣言を削除してください。`
                     : `- undecided ${name} covers a question never shown on a sheet — ask it or remove the declaration`,
+            ),
+            ...(developer.createdDeferralRows ?? []).map(({ name, row }) =>
+                lang === 'ja'
+                    ? `- undecided ${name} の対象に #${row} は含まれません。今回の変更で生じた質問なので、質問してください。`
+                    : `- undecided ${name} does not cover #${row}: the change created it — ask it`,
             ),
             ...(developer.staleDeferrals ?? []).map((name) =>
                 lang === 'ja' ? `- undecided ${name} に該当する未解決の質問はありません。` : `- Stale undecided ${name} matches no open row.`,

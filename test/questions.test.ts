@@ -2905,7 +2905,7 @@ test('evaluated refusal removes the window and conditional refusal preserves the
     });
 });
 
-test('an equal-value obligation with a changed side effect retains its open row and matches the same wording', async () => {
+test('an equal-value obligation becomes new when its side effect changes', async () => {
     await withQuestionsModel(async (read, args) => {
         const ledger = join(args[1], 'asked.json');
         const source = (units: number) =>
@@ -2921,7 +2921,7 @@ test('an equal-value obligation with a changed side effect retains its open row 
         const rows = await ledgerRows(args, '--asked', ledger);
         const changed = rows.filter(({ identity }) => identity.includes('|equalValue|'));
         expect(changed).toHaveLength(initial.length);
-        expect(changed.every(({ text, annotation }) => !text.includes('units = 1') && annotation === 'previously recorded, still open')).toBe(true);
+        expect(changed.every(({ text, annotation }) => !text.includes('units = 1') && annotation === 'new')).toBe(true);
         await expectExactObligations(source(1), rows);
     });
 });
@@ -3161,6 +3161,9 @@ test('Y1q waiver rule leaks into the cancel-line then cancel admission from roun
                 'Condition comes from rule Sales.WaiverRequiresInvoice (Only orders with an invoice can be waived), added in this change for another question. If no requester answer asked for Sales.WaiverRequiresInvoice, revisit Sales.WaiverRequiresInvoice; otherwise ask the remaining condition.',
             ],
         });
+        const revisited = (await ledgerRows(base, '--asked', ledger, '--revisit')).filter(afterLineCancellation);
+        expect(revisited.find(({ identity }) => identity === reopened?.identity)).toEqual(reopened);
+        expect(revisited.filter(({ identity }) => identity === reopened?.identity)).toHaveLength(1);
     });
 });
 
@@ -3550,6 +3553,19 @@ test('N4 requires a bindable restore target and a settled equality on the writte
         const original = repeatedDelivery(rows);
         expect(decodeURIComponent(original!.identity)).toContain('"Shipping.RestoreOnCancel","Shipping.OrderCancelled","Shipping.CreditLine:restore"');
         expect(decodeURIComponent(original!.identity)).toContain('"Shipping.RestoreOnDispatch","Shipping.Shipped","Shipping.CreditLine:restore"');
+        const withTarget = (field: string) => `${model}
+context Shipping {
+  undecided RestoreTwice {
+    between Order.cancel -> Shipment.dispatch
+    about repeatedEffect target CreditLine.${field}
+    said "No decision." on 2026-12-03
+  }
+}
+`;
+        await read(withTarget('used'));
+        expect(repeatedDelivery(await ledgerRows(args))).toMatchObject({ identity: original!.identity, deferredBy: { name: 'RestoreTwice' } });
+        await read(withTarget('id'));
+        expect(repeatedDelivery(await ledgerRows(args))?.deferredBy).toBeUndefined();
         await read(differing);
         const rerouted = repeatedDelivery(await ledgerRows(args, '--asked', ledger));
         expect(rerouted?.annotation).toBe('new');
@@ -4825,6 +4841,8 @@ test('undecided round-trips, gates new declarations by recorded row, and keeps c
         for (const invalid of [
             withDeferral.replace('Order.cancel ->', 'Order.unknown ->'),
             withDeferral.replace('admission, outcome', 'all'),
+            withDeferral.replace('admission, outcome', 'followUpFailure step Dispatch.Unknown'),
+            withDeferral.replace('admission, outcome', 'repeatedEffect target Order.nope'),
             withDeferral.replace(' said "I have no decision on that." on 2026-12-03', ''),
             withDeferral.replace(' on 2026-12-03', ''),
             withDeferral.replace('2026-12-03', '2026-02-30'),
@@ -4834,6 +4852,12 @@ test('undecided round-trips, gates new declarations by recorded row, and keeps c
             expect(checked.code).toBe(2);
             expect(checked.err.join('\n')).toContain('M050');
         }
+        await writeFile(ordering, withDeferral.replace(declaration, declaration.repeat(3)));
+        const duplicate = await run(...args);
+        expect(duplicate.code).toBe(2);
+        expect(duplicate.err.join('\n')).toContain('M002');
+        expect(duplicate.out).toContain('undecided declarations: 3');
+        expect(duplicate.out.indexOf('undecided declarations: 3')).toBeLessThan(duplicate.out.indexOf('next: fix errors first.'));
         await writeFile(ordering, withDeferral);
         expect((await run('-r', root, 'fmt')).code).toBe(0);
         const formatted = await readFile(ordering, 'utf8');
@@ -4847,14 +4871,41 @@ test('undecided round-trips, gates new declarations by recorded row, and keeps c
         expect(naked.filter(selection).every((row) => row.annotation === 'new' && !row.deferredBy)).toBe(true);
         const withoutLedger = await runAsk(base);
         expect(withoutLedger.out.join('\n')).toContain('undecided ShipAfterCancel covers a question never shown on a sheet — ask it or remove the declaration');
-        const annotated = await ledgerRows(base, '--asked', ledger);
+        const plain = await ledgerRows(args);
+        expect(plain.filter(selection)).not.toHaveLength(0);
+        expect(plain.filter(selection).every((row) => row.deferredBy?.name === 'ShipAfterCancel')).toBe(true);
+        const plainText = (await runAsk(args)).out.join('\n');
+        expect(plainText).toContain('## Deferred by the requester');
+        expect(plainText).not.toMatch(/added or changed in this change|never shown on a sheet|the change created it/);
+        const annotated = await ledgerRows(base, '--asked', ledger, '--record', ledger);
         expect(annotated.map(({ identity }) => identity)).toEqual(originalRows.map(({ identity }) => identity));
         expect(annotated.find(({ identity }) => identity === admission.identity)?.deferredBy).toEqual({
             name: 'ShipAfterCancel',
             said: 'I have no decision on that.',
             on: '2026-12-03',
         });
-        expect(annotated.find((row) => selection(row) && row.identity.includes('|outcome|'))?.annotation).toBe('new');
+        const outcomeIndex = annotated.findIndex((row) => selection(row) && row.identity.includes('|outcome|'));
+        expect(annotated[outcomeIndex]?.annotation).toBe('new');
+        expect(annotated.findIndex(({ deferredBy }) => deferredBy)).toBeLessThan(outcomeIndex);
+        const outcome = annotated[outcomeIndex];
+        const recorded = JSON.parse(await readFile(ledger, 'utf8'));
+        const recordedOutcome = recorded.sheets[1].rows.find(({ identity }: LedgerRow) => identity === outcome.identity);
+        expect(recordedOutcome.position).toBe(outcomeIndex + 1);
+        // Simulate a compatible binding change since this row was recorded.
+        const [version, kind, encoded] = outcome.identity.split('|');
+        const tuple = JSON.parse(decodeURIComponent(encoded));
+        const edge = tuple[3][0];
+        edge[3] = edge[3] === 'automatic' ? 'application' : 'automatic';
+        recordedOutcome.identity = [version, kind, encodeURIComponent(JSON.stringify(tuple))].join('|');
+        recorded.digest = createHash('sha256').update(JSON.stringify(recorded.sheets)).digest('hex');
+        await writeFile(ledger, JSON.stringify(recorded));
+        await writeFile(ordering, formatted.replace('about admission, outcome', 'about admission'));
+        expect((await runAsk(base, '--asked', ledger)).out.join('\n')).toContain(
+            `Same wording as an earlier sheet (sheet 2, row ${outcomeIndex + 1}); identity changed by binding status.`,
+        );
+        // Keep the first exchange as the input for the remaining gate assertions.
+        await writeFile(ordering, formatted);
+        await replayLedger(ledger, ledger, [admission]);
         const sheet = (await runAsk(base, '--asked', ledger)).out.join('\n');
         expect(sheet).toContain('## Deferred by the requester');
         expect(sheet).toContain('Report it in the PR.');
@@ -4923,6 +4974,92 @@ test('X4q binding status and route can change while exact wording stays recorded
         expect((await run(...args, '--asked', ledger)).out.join('\n')).toMatch(
             /Same wording as an earlier sheet \(sheet 1, row \d+\); identity changed by binding status \/ route\./,
         );
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('a base deferral leaves new HoldOnOrderCancelled questions open and revisit keeps one prompt per order', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-undecided-hold-'));
+    const ordering = join(root, 'ordering.dt');
+    const dispatch = join(root, 'dispatch.dt');
+    const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
+    const args = ['-r', root, 'ask'];
+    const base = [...args, '--base', 'HEAD'];
+    const ledger = join(root, 'asked.json');
+    const declaration = `context Ordering {
+  undecided ShipAfterCancel {
+    between Order.cancel -> Dispatch.Shipment.dispatch
+    about admission, followUpFailure
+    said "No decision." on 2026-12-03
+  }
+}
+`;
+    const original = SHIPMENT.replace('command dispatch()', 'command dispatch() "Send shipment"')
+        .replace('    state Cancelled', '    state Cancelled\n    state Held')
+        .replace('    command cancel()', '    command hold() Requested -> Held\n    command cancel()');
+    const changed = original.replace(
+        '  policy CancelShipment',
+        '  policy HoldOnOrderCancelled when Ordering.OrderCancelled -> Shipment.hold\n  policy CancelShipment',
+    );
+    const prompt = 'After “cancel”, may “Send shipment” still go ahead, and what should happen if both succeed?';
+    const holdRow = ({ identity, topic: rowTopic }: LedgerRow) => rowTopic === topic && decodeURIComponent(identity).includes('Dispatch.HoldOnOrderCancelled');
+    const kind = (row: LedgerRow, value: string) => row.identity.startsWith(`dtq/1|${value}|`);
+    try {
+        await writeFile(ordering, ORDER);
+        await writeFile(dispatch, original.replace(' "Send shipment"', ''));
+        const repo = commitBaseline(root);
+        await writeFile(dispatch, changed);
+        await writeFile(ordering, ORDER + declaration.replace('admission, followUpFailure', 'admission'));
+        const ungated = (await run(...base)).out.join('\n');
+        expect(ungated.split(prompt)).toHaveLength(2);
+        expect(ungated).toContain('New identities:');
+
+        await writeFile(dispatch, original.replace(' "Send shipment"', ''));
+        await writeFile(ordering, ORDER + declaration);
+        repo.git('add', 'ordering.dt');
+        repo.commit('record deferral');
+        await writeFile(dispatch, original);
+        const first = await ledgerRows(base, '--revisit', '--record', ledger);
+        expect(first.some(({ topic: rowTopic }) => rowTopic === topic)).toBe(true);
+        await writeFile(dispatch, changed);
+        const rows = await ledgerRows(base, '--asked', ledger);
+        const newRows = rows.filter(holdRow);
+        for (const type of ['admission', 'previewDelivery']) {
+            const row = newRows.find((row) => kind(row, type) && row.annotation === 'new');
+            expect(row).toBeDefined();
+            expect(row?.deferredBy).toBeUndefined();
+        }
+        expect(newRows.some((row) => kind(row, 'outcome') && row.annotation === 'new' && first.some(({ text }) => text === row.text))).toBe(true);
+        const text = (await run(...base, '--asked', ledger)).out.join('\n');
+        expect(text).toContain('## Deferred by the requester');
+        expect(text).toMatch(/undecided ShipAfterCancel does not cover #\d+: the change created it — ask it/);
+        const revisit = await ledgerRows(base, '--revisit');
+        expect(new Set(revisit.map(({ identity }) => identity)).size).toBe(revisit.length);
+        expect(revisit.map(({ identity }) => identity)).toEqual(expect.arrayContaining(rows.map(({ identity }) => identity)));
+        const revisitText = (await run(...base, '--revisit')).out.join('\n');
+        expect(revisitText.match(/^\d+\. “Send shipment” \/ “cancel”/gm)).toHaveLength(1);
+        expect(revisitText.split(prompt)).toHaveLength(2);
+        expect(revisitText).not.toContain('## Deferred by the requester');
+
+        await writeFile(dispatch, original);
+        repo.git('add', 'dispatch.dt');
+        repo.commit('label shipment dispatch');
+        await writeFile(dispatch, changed);
+        const scoped = await ledgerRows(base);
+        const expanded = await ledgerRows(base, '--revisit');
+        expect(expanded.length).toBeGreaterThan(scoped.length);
+        expect(expanded.map(({ identity }) => identity)).toEqual(expect.arrayContaining(scoped.map(({ identity }) => identity)));
+        const expandedText = (await run(...base, '--revisit')).out.join('\n');
+        expect(expandedText.match(/^\d+\. “Send shipment” \/ “cancel”/gm)).toHaveLength(1);
+        expect(expandedText.split(prompt)).toHaveLength(2);
+
+        const narrowed = declaration.replace('about admission, followUpFailure', 'about followUpFailure step Dispatch.CancelShipmentOnOrderCancelled');
+        await writeFile(ordering, ORDER + narrowed + narrowed.replace('ShipAfterCancel', 'AlsoAfterCancel'));
+        const selected = (await ledgerRows(args)).filter((row) => row.topic === topic && kind(row, 'previewDelivery'));
+        expect(selected.some(({ deferredBy }) => deferredBy?.name === 'ShipAfterCancel')).toBe(true);
+        expect(selected.filter(holdRow)).not.toHaveLength(0);
+        expect(selected.filter(holdRow).every(({ deferredBy }) => !deferredBy)).toBe(true);
     } finally {
         await rm(root, { recursive: true, force: true });
     }

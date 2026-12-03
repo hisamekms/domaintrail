@@ -19,8 +19,8 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ### Added
 
-- `dt ask --asked` recognizes previously recorded questions when their identity changes but their kind, topic,
-  order and wording stay the same. Record an explicit requester deferral with `undecided` and use
+- `dt ask --asked` recognizes identically worded questions when their identity changes only in binding status,
+  binding route or emissions. Record an explicit requester deferral with `undecided` and use
   `dt ask --revisit` to bring it back for review. Deferred items stay open, including under `open: "fail"`.
 
 - **Requester sheets** can record exact question identities with `dt ask --record asked.json`. Use

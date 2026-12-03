@@ -34,7 +34,6 @@ import { compareDiagnostics, formatDiagnostic, jsonDiagnostic, type JsonDiagnost
 import { JOURNEY_FILE, journeyDiagnostics, journeyNames } from '@domaintrail/collaboration';
 import { KNOWLEDGE_DIR, knowledgeDiagnostics, readKnowledgeFiles } from '@domaintrail/knowledge';
 import { checkRuleContexts, checkTestsTypes, checkTsContexts, ConfigError, type ResolvedConfig, ruleLevel, withLanguage } from '../config/config.js';
-import { undecidedDeclarations } from './question-deferrals.js';
 import { guideOverview, guideTopic, parseGuide, practiceOf } from './guide.js';
 import {
     AGENT_ROLES,
@@ -474,9 +473,13 @@ Examples:
                 const result = a.model ? await decisionReport(cfg, a, a.model, opts, base?.value) : emptyDecisions;
                 if (report) report.decisions = opts.onlyOpen ? openDecisionReport(result) : result;
                 else {
-                    for (const line of decisionSummary(result, !a.ok, opts.lang, opts.onlyOpen)) io.out(line);
-                    const count = undecidedDeclarations(a.model).length;
-                    if (count) io.out(opts.lang === 'ja' ? `保留宣言: ${count} 件` : `undecided declarations: ${count}`);
+                    const lines = decisionSummary(result, !a.ok, opts.lang, opts.onlyOpen);
+                    const count = a.index.elements.filter(({ $type }) => $type === 'UndecidedDecl').length;
+                    if (count) {
+                        const next = lines.findIndex((line) => line.startsWith(opts.lang === 'ja' ? '次の操作:' : 'next:'));
+                        lines.splice(next < 0 ? lines.length : next, 0, opts.lang === 'ja' ? `保留宣言: ${count} 件` : `undecided declarations: ${count}`);
+                    }
+                    for (const line of lines) io.out(line);
                 }
                 if (exitCode === 0 && result.categories.failing) exitCode = 1;
             },
@@ -1569,15 +1572,7 @@ Examples:
             const requester = requesterEvaluation(asked?.identities, asked?.previews, asked?.wholeQuestions, asked?.wordings);
             const result = await decisionReport(cfg, analysis, model, { ...opts, ask: true }, base, requester);
             const sheet = questionSheet(model, result, requester, opts.lang);
-            if (opts.record !== undefined && scope)
-                await ledger(
-                    recordQuestionLedger(
-                        opts.record,
-                        scope,
-                        sheet.rows.filter(({ deferredBy }) => !deferredBy),
-                        asked,
-                    ),
-                );
+            if (opts.record !== undefined && scope) await ledger(recordQuestionLedger(opts.record, scope, sheet.rows, asked));
             if (opts.json) io.out(JSON.stringify(sheet, null, 2));
             else for (const line of sheetText(sheet, model, requester, opts)) io.out(line);
         });

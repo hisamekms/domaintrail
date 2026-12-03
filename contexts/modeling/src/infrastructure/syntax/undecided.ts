@@ -2,7 +2,8 @@ import type { Diagnostic } from '@domaintrail/kernel';
 import { GrammarUtils } from 'langium';
 import { commandId, elementId } from '../../domain/ids.js';
 import type { UndecidedAbout, UndecidedModel } from '../../generated/Modeling.js';
-import { isKind, type UndecidedCommand, type UndecidedDecl } from './generated/ast.js';
+import { isAggregate, isKind, type UndecidedCommand, type UndecidedDecl } from './generated/ast.js';
+import { commonFields, includedFields, kindsOf, type ModelIndex } from './model-index.js';
 import { siteOf, type FileResolver } from './site.js';
 
 function aspectOf(aspect: string): UndecidedAbout['aspect'] | undefined {
@@ -28,6 +29,10 @@ function command({ command }: UndecidedCommand) {
 
 const dateOf = (node: UndecidedDecl) => GrammarUtils.findNodeForProperty(node.$cstNode, 'on')?.text.replace(/\s/g, '') ?? '';
 
+function qualifiedTarget(node: UndecidedDecl, target: string) {
+    return target.split('.').length === 2 ? `${node.$container.name}.${target}` : target;
+}
+
 export function undecidedModel(node: UndecidedDecl): UndecidedModel {
     return {
         first: command(node.first),
@@ -39,7 +44,7 @@ export function undecidedModel(node: UndecidedDecl): UndecidedModel {
                       {
                           aspect: valid,
                           ...(step && { step: nameOf(step) }),
-                          ...(target && { target: target.split('.').length === 2 ? `${node.$container.name}.${target}` : target }),
+                          ...(target && { target: qualifiedTarget(node, target) }),
                       },
                   ]
                 : [];
@@ -49,7 +54,7 @@ export function undecidedModel(node: UndecidedDecl): UndecidedModel {
     };
 }
 
-export function undecidedDiagnostics(node: UndecidedDecl, fileOf: FileResolver): Diagnostic[] {
+export function undecidedDiagnostics(node: UndecidedDecl, fileOf: FileResolver, index: ModelIndex): Diagnostic[] {
     const diagnostics: Diagnostic[] = [];
     const report = (at: ReturnType<typeof siteOf>, message: string) => diagnostics.push({ ...at, severity: 'error', code: 'M050', message });
     if (!node.said?.trim()) report(siteOf(node, fileOf, 'said'), 'An undecided declaration requires the requester’s quoted words after said.');
@@ -61,6 +66,19 @@ export function undecidedDiagnostics(node: UndecidedDecl, fileOf: FileResolver):
         if (!aspectOf(aspect)) report(siteOf(entry, fileOf, 'aspect'), `Unknown undecided aspect '${aspect}'.`);
         else if (step && aspect !== 'followUpFailure') report(siteOf(entry, fileOf, 'step'), 'Only followUpFailure can select a step.');
         else if (target && aspect !== 'repeatedEffect') report(siteOf(entry, fileOf, 'target'), 'Only repeatedEffect can select a target.');
+        else if (target) {
+            const [context, name, field] = qualifiedTarget(node, target).split('.');
+            const aggregate = index.lookup(`${context}.${name}`);
+            const fields = isAggregate(aggregate)
+                ? [...commonFields(aggregate), ...includedFields(aggregate).map(({ field }) => field), ...kindsOf(aggregate).flatMap((kind) => kind.members)]
+                : [];
+            if (
+                !fields.some(
+                    (member) => (member.$type === 'Field' || member.$type === 'ReferenceField' || member.$type === 'OwnsField') && member.name === field,
+                )
+            )
+                report(siteOf(entry, fileOf, 'target'), `Unknown target '${target}' in undecided declaration.`);
+        }
     }
     return diagnostics;
 }

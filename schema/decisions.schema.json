@@ -897,6 +897,15 @@
           "properties": {
             "changedDeferrals": { "type": "array", "items": { "$ref": "#/definitions/deferralBasis" } },
             "staleDeferrals": { "type": "array", "items": { "type": "string" } },
+            "createdDeferralRows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name", "row"],
+                "properties": { "name": { "type": "string" }, "row": { "type": "integer", "minimum": 1 } },
+                "additionalProperties": false
+              }
+            },
             "neverShownDeferrals": { "type": "array", "items": { "type": "string" } },
             "deferredWithOpenFail": { "type": "array", "items": { "type": "string" } },
             "missingFacts": {

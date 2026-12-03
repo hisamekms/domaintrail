@@ -1962,14 +1962,14 @@ remaining condition. For Closed by declaration lines, state the basis or revert.
 unresolved parts. For Narrowed rows, quote the
 requester's earlier answer if it decides the remaining condition. Otherwise ask only about that condition. For
 Related rows, use the earlier answer if it states the specific relation. Otherwise ask. For previously recorded or
-preview-covered rows, use the answers you have and ask about any remaining parts. An identical question for the same
-kind, topic and order counts as previously recorded even if its identity changed. When the requester said a question
-was undecided, record their words with `undecided` and skip re-asking it during this change. Report every row that stays
-open, including deferrals.
+preview-covered rows, use the answers you have and ask about any remaining parts. An identically worded row counts as
+previously recorded when its identity changed only in binding status, binding route or emissions. When the requester
+said a question was undecided, record their words with `undecided` and skip re-asking it during this change.
+Report every row that stays open, including deferrals.
 
-The ledger stores wording by identity. New row numbers are 1-based positions in JSON `rows`. The root, config paths,
-model selection and resolved base must match. With a valid ledger in another format, `--asked` warns and marks
-every row New. `--record` writes `dt-asked/2` and exits 3 for another format. Delete the old file or record into a new one.
+The ledger stores wording by identity. Row numbers are 1-based positions in JSON `rows`, including positions occupied by
+deferred rows. The root, config paths, model selection and resolved base must match. With a valid ledger in another
+format, `--asked` warns and marks every row New. `--record` writes `dt-asked/2` and exits 3 for another format. Delete the old file or record into a new one.
 
 **Admission** asks whether the second action may succeed after the first. **Outcome** asks what should hold if both
 succeed. Record each answer as behaviour when one aggregate can express it, or as a [cross-aggregate rule](#cross-aggregate-rules).
@@ -2140,9 +2140,10 @@ timing), `followUpFailure` (optionally `step PolicyName` or `step EventName`), `
 go through the usual review. M050 reports invalid declarations.
 
 `dt ask --base <base>` lists held rows under **Deferred by the requester**. For a new or changed declaration,
-use `--asked asked.json` so the tool can check that each row's kind, order, and applicable step or effect appeared
-on an earlier sheet. Keep asking newly exposed parts. Use `dt ask --revisit` to put deferred rows on the sheet
-for a review. `dt show <topic>` lists the declarations. Open items still count towards `open: "fail"`.
+use `--asked asked.json` so the tool can check that each row's kind, order, path and applicable step or effect appeared
+on an earlier sheet. A declaration already at base can hold rows from the base model. Ask about rows introduced by
+new paths or steps. Without `--base`, declarations hold matching rows on the current sheet. Use `dt ask --revisit` to put
+deferred rows on the sheet for a review. `dt show <topic>` lists the declarations. Open items still count towards `open: "fail"`.
 
 <!-- topic: modeling-practice -->
 ### Modeling with DomainTrail
