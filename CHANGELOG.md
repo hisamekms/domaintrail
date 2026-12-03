@@ -11,6 +11,21 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ## [Unreleased]
 
+### Upgrading
+
+- Run `dt check` again. Models that passed before can now fail with M049 (exit code 2) when `never` rules make a policy
+  reaction undeliverable. Review the policy and the blocking rules, then correct the model.
+- Add `--full` to scripts or agent prompts that read detailed text from `dt show <command>` or `dt show <topic>`. The
+  default text is compact. Text parsers for `dt check` should also accept a `reported` count on `open` rows for topics
+  that have both open and reported details.
+- Update `dt ask --json` consumers to read the required `rows` array, handle `decisionQuestions` entries as objects, and
+  read structured `developer.readiness` entries in place of `developer.pathNotes`.
+- Rerun `dt generate ts` to refresh generated TypeScript and contract tests.
+- The language version remains 1, so existing `.dt` models carry forward without a language migration.
+  `undecided`, `between`, `about`, `step`, `target` and `said` remain usable as names.
+- The new question ledger used by `dt ask --record` and `--asked` is stored outside the repository by default. Run
+  `dt ask --revisit` to put deferred questions back on the requester sheet. There is no automatic “still undecided?” prompt.
+
 ### Fixed
 
 - Generated contract test arbitraries use direct list-length bounds from invariants. When input generation exhausts
@@ -55,9 +70,8 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
   and groups items closed without an exact ledger entry by declaration.
 - `dt ask --asked` points narrowed admission and outcome questions to an unambiguous whole question on an earlier
   sheet. Narrowed rows stay open and repeated recordings point to the earliest sheet. Opting into rule tests preserves the ledger scope.
-- Requester ledgers use `dt-asked/2` for the updated scope binding. On a valid ledger with another format, `--asked`
-  warns and treats every row as new. `--record` exits with code 3 for a different format. Delete the old ledger
-  or record into a new file. Question identities still use `dtq/1`.
+- Requester ledgers use the `dt-asked/2` format. `dt ask --record` exits with code 3 if the destination ledger uses a
+  different format.
 
 - `dt ask --json` now requires a `rows` array with one entry per exact identity. `decisionQuestions` contains row
   objects instead of strings, and `externalReactions` entries include an `identity`. The text sheet groups

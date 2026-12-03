@@ -1979,9 +1979,8 @@ the working directory. A successful `--record` prints `Recorded sheet N in <path
 and explicit files. A sandboxed agent that cannot write to the default location can set `DOMAINTRAIL_STATE_DIR`
 to a writable directory or pass a writable file path. Never commit the ledger.
 
-With a valid ledger in another format, `--asked` warns and marks every row New. `--record` writes `dt-asked/2`
-and exits 3 for another format. To start a fresh ledger, delete the file at the reported path and run `--record`
-again, or give `--record` a new file path and use the same path with `--asked`.
+The question ledger uses the `dt-asked/2` format. `dt ask --record` exits with code 3 if the destination ledger
+uses a different format. To start a fresh ledger, delete the file at the reported path.
 
 **Admission** asks whether the second action may succeed after the first. **Outcome** asks what should hold if both
 succeed. Record each answer as behaviour when one aggregate can express it, or as a [cross-aggregate rule](#cross-aggregate-rules).
