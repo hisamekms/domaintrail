@@ -472,7 +472,15 @@ Examples:
                 if (base?.status === 'rejected') throw base.reason;
                 const result = a.model ? await decisionReport(cfg, a, a.model, opts, base?.value) : emptyDecisions;
                 if (report) report.decisions = opts.onlyOpen ? openDecisionReport(result) : result;
-                else for (const line of decisionSummary(result, !a.ok, opts.lang, opts.onlyOpen)) io.out(line);
+                else {
+                    const lines = decisionSummary(result, !a.ok, opts.lang, opts.onlyOpen);
+                    const count = a.index.elements.filter(({ $type }) => $type === 'UndecidedDecl').length;
+                    if (count) {
+                        const next = lines.findIndex((line) => line.startsWith(opts.lang === 'ja' ? '次の操作:' : 'next:'));
+                        lines.splice(next < 0 ? lines.length : next, 0, opts.lang === 'ja' ? `保留宣言: ${count} 件` : `undecided declarations: ${count}`);
+                    }
+                    for (const line of lines) io.out(line);
+                }
                 if (exitCode === 0 && result.categories.failing) exitCode = 1;
             },
         );
@@ -1538,6 +1546,7 @@ Examples:
         .addOption(baseOption())
         .addOption(langOption())
         .option('--asked <file>', 'annotate questions recorded in an earlier requester sheet')
+        .option('--revisit', 'put deferred decisions back in the requester prompts')
         .option('--record <file>', 'append this sheet to the ledger when sending it to the requester')
         .option('--json', 'print the requester sheet as JSON')
         .addHelpText(
@@ -1560,7 +1569,7 @@ Examples:
             const scope = opts.asked === undefined && opts.record === undefined ? undefined : await ledger(ledgerScope(cfg, base?.hash));
             const asked =
                 opts.asked !== undefined && scope ? await ledger(readQuestionLedger(opts.asked, scope, (warning) => io.err(`Warning: ${warning}`))) : undefined;
-            const requester = requesterEvaluation(asked?.identities, asked?.previews, asked?.wholeQuestions);
+            const requester = requesterEvaluation(asked?.identities, asked?.previews, asked?.wholeQuestions, asked?.wordings);
             const result = await decisionReport(cfg, analysis, model, { ...opts, ask: true }, base, requester);
             const sheet = questionSheet(model, result, requester, opts.lang);
             if (opts.record !== undefined && scope) await ledger(recordQuestionLedger(opts.record, scope, sheet.rows, asked));
@@ -1645,6 +1654,14 @@ Examples:
                         ? topicText(model, result, opts)
                         : compactTopicText(model, result, opts.lang, analysis.stormings.commandIssuance.actors);
                     for (const line of lines) io.out(line);
+                    if (result.undecided?.length) {
+                        io.out(opts.lang === 'ja' ? '保留宣言' : 'Undecided declarations');
+                        for (const {
+                            id,
+                            undecided: { said, on },
+                        } of result.undecided)
+                            io.out(`  ${id} · ${JSON.stringify(said)} · ${on}`);
+                    }
                     if (!opts.full)
                         io.out(opts.lang === 'ja' ? '詳細を表示するには --full を追加してください。' : 'Add --full for findings and rule evidence.');
                 }

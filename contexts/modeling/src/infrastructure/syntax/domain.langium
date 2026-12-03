@@ -21,7 +21,7 @@ TermEntry:
     name=FeatureName ':' label=STRING;
 
 ContextElement:
-    IdType | PrimitiveDecl | VerifiedDecl | EnumDecl | ValueObject | UnionDecl | Entity | Aggregate | EventDecl | ErrorDecl | FieldSet | Policy | RuleDecl;
+    IdType | PrimitiveDecl | VerifiedDecl | EnumDecl | ValueObject | UnionDecl | Entity | Aggregate | EventDecl | ErrorDecl | FieldSet | Policy | RuleDecl | UndecidedDecl;
 
 // Types that may appear on the right-hand side of a field declaration.
 type TypeDecl = IdType | PrimitiveDecl | VerifiedDecl | EnumDecl | ValueObject | UnionDecl | Entity | Aggregate;
@@ -192,6 +192,26 @@ RuleDecl:
     'rule' name=Identifier label=STRING? '{' 'for' participants+=RuleParticipant (',' participants+=RuleParticipant)*
     ';'? clauses+=RuleClause* '}';
 
+UndecidedDecl:
+    'undecided' name=Identifier label=STRING? '{'
+    'between' first=UndecidedCommand '->' second=UndecidedCommand
+    'about' about+=UndecidedAbout (',' about+=UndecidedAbout)*
+    ('said' said=STRING ('on' on=UndecidedDate)?)? '}';
+
+UndecidedCommand:
+    command=[Command:UndecidedPath];
+
+UndecidedPath returns string:
+    Identifier '.' FeatureName ('.' FeatureName)?;
+
+UndecidedAbout:
+    aspect=FeatureName ('step' step=[UndecidedStep:QualifiedName] | 'target' target=UndecidedPath)?;
+
+type UndecidedStep = Policy | EventDecl;
+
+UndecidedDate returns string:
+    INT '-' INT '-' INT;
+
 RuleClause:
     StateRuleClause | AllowClause;
 
@@ -321,7 +341,7 @@ FeatureName returns string:
     BindingName | 'application';
 
 BindingName returns string:
-    ID | 'rule' | 'never' | 'settled' | 'allow' | 'while' | 'reaction' | 'is' | 'becomes' | 'from' | 'emitter' | 'id' | 'value' | 'by' | 'persistent' | 'fields' | 'with' | 'requires' | 'else' | 'when' | 'changes' | 'verified' | 'of' | 'for' | 'policy'
+    ID | 'undecided' | 'between' | 'about' | 'step' | 'target' | 'said' | 'rule' | 'never' | 'settled' | 'allow' | 'while' | 'reaction' | 'is' | 'becomes' | 'from' | 'emitter' | 'id' | 'value' | 'by' | 'persistent' | 'fields' | 'with' | 'requires' | 'else' | 'when' | 'changes' | 'verified' | 'of' | 'for' | 'policy'
     | 'context' | 'shared' | 'terms' | 'primitive' | 'enum' | 'union' | 'entity' | 'aggregate' | 'state' | 'owns' | 'references' | 'create'
     | 'command' | 'emits' | 'errors' | 'event' | 'error' | 'invariant'
     | 'readonly' | 'initial' | 'kind' | 'on' | 'outcome' | 'select'
@@ -338,7 +358,7 @@ QualifiedName returns string:
 
 // Contextual keywords added for correlation are identifiers outside their clauses.
 Identifier returns string:
-    ID | 'from' | 'emitter' | 'application' | 'rule' | 'never' | 'settled' | 'allow' | 'while' | 'reaction' | 'is' | 'becomes';
+    ID | 'undecided' | 'between' | 'about' | 'step' | 'target' | 'said' | 'from' | 'emitter' | 'application' | 'rule' | 'never' | 'settled' | 'allow' | 'while' | 'reaction' | 'is' | 'becomes';
 
 hidden terminal WS: /\s+/;
 terminal DECIMAL returns string: /\d+\.\d+/;

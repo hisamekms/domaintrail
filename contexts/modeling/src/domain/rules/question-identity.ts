@@ -123,7 +123,9 @@ export function obligationIdentity(
     };
 }
 
-function parseQuestionIdentity(identity: string) {
+type IdentityTuple = [topic: string, first: string, second: string, path: unknown[], cases: unknown[], roles: unknown[], payload: unknown];
+
+export function parseQuestionIdentity(identity: string): { kind: string; tuple: IdentityTuple } | undefined {
     const [version, kind, encoded, extra] = identity.split('|');
     if (
         version !== 'dtq/1' ||
@@ -136,14 +138,18 @@ function parseQuestionIdentity(identity: string) {
         return undefined;
     try {
         const value: unknown = JSON.parse(decodeURIComponent(encoded));
+        if (!Array.isArray(value) || value.length !== 7 || encodeURIComponent(JSON.stringify(value)) !== encoded) return undefined;
+        const [topic, first, second, path, cases, roles, payload]: unknown[] = value;
         if (
-            Array.isArray(value) &&
-            value.length === 7 &&
-            value.slice(0, 3).every((entry) => typeof entry === 'string') &&
-            value.slice(3, 6).every(Array.isArray) &&
-            encodeURIComponent(JSON.stringify(value)) === encoded
-        )
-            return { kind, tuple: value };
+            typeof topic === 'string' &&
+            typeof first === 'string' &&
+            typeof second === 'string' &&
+            Array.isArray(path) &&
+            Array.isArray(cases) &&
+            Array.isArray(roles)
+        ) {
+            return { kind, tuple: [topic, first, second, path, cases, roles, payload] };
+        }
     } catch {
         return undefined;
     }

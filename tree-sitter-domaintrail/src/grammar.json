@@ -267,6 +267,10 @@
         {
           "type": "SYMBOL",
           "name": "rule_declaration"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "undecided_declaration"
         }
       ]
     },
@@ -2739,6 +2743,30 @@
                           "members": [
                             {
                               "type": "STRING",
+                              "value": "undecided"
+                            },
+                            {
+                              "type": "STRING",
+                              "value": "between"
+                            },
+                            {
+                              "type": "STRING",
+                              "value": "about"
+                            },
+                            {
+                              "type": "STRING",
+                              "value": "step"
+                            },
+                            {
+                              "type": "STRING",
+                              "value": "target"
+                            },
+                            {
+                              "type": "STRING",
+                              "value": "said"
+                            },
+                            {
+                              "type": "STRING",
                               "value": "rule"
                             },
                             {
@@ -3137,6 +3165,273 @@
         {
           "type": "STRING",
           "value": "}"
+        }
+      ]
+    },
+    "undecided_declaration": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "undecided"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_name"
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "label",
+              "content": {
+                "type": "SYMBOL",
+                "name": "string"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "{"
+        },
+        {
+          "type": "STRING",
+          "value": "between"
+        },
+        {
+          "type": "FIELD",
+          "name": "first",
+          "content": {
+            "type": "SYMBOL",
+            "name": "undecided_path"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "->"
+        },
+        {
+          "type": "FIELD",
+          "name": "second",
+          "content": {
+            "type": "SYMBOL",
+            "name": "undecided_path"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "about"
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "undecided_about"
+            },
+            {
+              "type": "REPEAT",
+              "content": {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": ","
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "undecided_about"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "said"
+                },
+                {
+                  "type": "FIELD",
+                  "name": "said",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "string"
+                  }
+                },
+                {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SEQ",
+                      "members": [
+                        {
+                          "type": "STRING",
+                          "value": "on"
+                        },
+                        {
+                          "type": "FIELD",
+                          "name": "on",
+                          "content": {
+                            "type": "SYMBOL",
+                            "name": "undecided_date"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "type": "BLANK"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "}"
+        }
+      ]
+    },
+    "undecided_about": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "FIELD",
+          "name": "aspect",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_feature_name"
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": "step"
+                    },
+                    {
+                      "type": "FIELD",
+                      "name": "step",
+                      "content": {
+                        "type": "SYMBOL",
+                        "name": "qualified_name"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": "target"
+                    },
+                    {
+                      "type": "FIELD",
+                      "name": "target",
+                      "content": {
+                        "type": "SYMBOL",
+                        "name": "undecided_path"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "undecided_path": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_name"
+        },
+        {
+          "type": "STRING",
+          "value": "."
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_feature_name"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "."
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "_feature_name"
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "undecided_date": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "PATTERN",
+          "value": "[0-9]+"
+        },
+        {
+          "type": "STRING",
+          "value": "-"
+        },
+        {
+          "type": "PATTERN",
+          "value": "[0-9]+"
+        },
+        {
+          "type": "STRING",
+          "value": "-"
+        },
+        {
+          "type": "PATTERN",
+          "value": "[0-9]+"
         }
       ]
     },
@@ -4410,6 +4705,30 @@
                     "members": [
                       {
                         "type": "STRING",
+                        "value": "undecided"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "between"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "about"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "step"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "target"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "said"
+                      },
+                      {
+                        "type": "STRING",
                         "value": "from"
                       },
                       {
@@ -4974,6 +5293,30 @@
           "content": {
             "type": "CHOICE",
             "members": [
+              {
+                "type": "STRING",
+                "value": "undecided"
+              },
+              {
+                "type": "STRING",
+                "value": "between"
+              },
+              {
+                "type": "STRING",
+                "value": "about"
+              },
+              {
+                "type": "STRING",
+                "value": "step"
+              },
+              {
+                "type": "STRING",
+                "value": "target"
+              },
+              {
+                "type": "STRING",
+                "value": "said"
+              },
               {
                 "type": "STRING",
                 "value": "from"

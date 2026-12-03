@@ -2,6 +2,8 @@ import { isQuestionIdentity, questionPayloadScope, type PreviewCoverage } from '
 import { createHash, randomUUID } from 'node:crypto';
 import { open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import type { Deferral } from './question-deferrals.js';
+import { wordingKey, type RecordedWording } from './question-wording-match.js';
 import type { ResolvedConfig } from '../config/config.js';
 
 const format = 'dt-asked/2';
@@ -24,7 +26,7 @@ interface RowText {
     text: string;
 }
 export type PreviewRow = RowText & { tier: 'preview'; covers: PreviewCoverage };
-type RecordedRow = (RowText & { tier: 'exact' }) | PreviewRow;
+type RecordedRow = ((RowText & { tier: 'exact' }) | PreviewRow) & { position?: number };
 export type SheetRow = RowText & { covers?: PreviewCoverage };
 export type EarlierSheetRow = { sheet: number; row: number; text: string };
 export type QuestionAnnotation =
@@ -130,18 +132,26 @@ function readSheets(document: Record<string, unknown>, scope: Scope): Sheet[] {
         if (!object(sheet) || Object.keys(sheet).length !== 2 || sheet.seq !== index + 1 || !Array.isArray(sheet.rows))
             throw new Error('invalid sheet sequence or rows');
         const seen = new Set<string>();
+        let lastPosition = 0;
         return {
             seq: sheet.seq,
-            rows: sheet.rows.map((row: unknown) => {
+            rows: sheet.rows.map((row: unknown, index: number) => {
                 if (!object(row) || typeof row.text !== 'string' || !row.text.trim() || typeof row.identity !== 'string' || !isQuestionIdentity(row.identity))
                     throw new Error('invalid ledger row');
                 if (seen.has(row.identity)) throw new Error('duplicate identity in a sheet');
                 seen.add(row.identity);
                 const preview = /^dtq\/1\|preview(Window|Delivery)\|/.exec(row.identity)?.[1];
-                const { identity, text, covers } = row;
-                if (!preview && row.tier === 'exact' && Object.keys(row).length === 3) return { identity, text, tier: 'exact' };
-                if (preview && row.tier === 'preview' && Object.keys(row).length === 4 && previewCoverage(covers) && covers.kind === preview.toLowerCase())
-                    return { identity, text, tier: 'preview', covers };
+                const { identity, text, covers, position } = row;
+                if (position !== undefined && (typeof position !== 'number' || !Number.isSafeInteger(position) || position < index + 1))
+                    throw new Error('invalid sheet row position');
+                const number = position ?? index + 1;
+                if (number <= lastPosition) throw new Error('invalid sheet row position');
+                lastPosition = number;
+                const fields = Object.keys(row).length - (position === undefined ? 0 : 1);
+                const location = position === undefined ? {} : { position };
+                if (!preview && row.tier === 'exact' && fields === 3) return { identity, text, tier: 'exact', ...location };
+                if (preview && row.tier === 'preview' && fields === 4 && previewCoverage(covers) && covers.kind === preview.toLowerCase())
+                    return { identity, text, tier: 'preview', covers, ...location };
                 throw new Error('invalid ledger row');
             }),
         };
@@ -193,13 +203,17 @@ export async function readQuestionLedger(file: string, scope: Scope, warn?: (mes
     if (ignoredFormat) warn?.(`ledger ${file} uses format ${ignoredFormat}; this dt reads ${format} — ignoring it, every row is treated as new`);
     const rows = sheets.flatMap(({ rows }) => rows);
     const wholeQuestions = new Map<string, EarlierSheetRow>();
+    const wordings = new Map<string, RecordedWording>();
     for (const { seq, rows } of sheets) {
-        rows.forEach(({ identity, text }, index) => {
+        rows.forEach(({ identity, text, position }, index) => {
+            const row = position ?? index + 1;
+            const key = wordingKey(identity, text);
+            if (key && !wordings.has(key)) wordings.set(key, { identity, sheet: seq, row, text });
             const scope = questionPayloadScope(identity);
             // A whole question has a canonical null payload, so its scope key
             // determines exactly one identity. Keep the first recording.
             if (scope?.whole && !wholeQuestions.has(scope.key)) {
-                wholeQuestions.set(scope.key, { sheet: seq, row: index + 1, text });
+                wholeQuestions.set(scope.key, { sheet: seq, row, text });
             }
         });
     }
@@ -208,11 +222,17 @@ export async function readQuestionLedger(file: string, scope: Scope, warn?: (mes
         version: hash(contents!),
         identities: new Set(rows.map(({ identity }) => identity)),
         wholeQuestions,
+        wordings,
         previews: rows.filter((row): row is PreviewRow => row.tier === 'preview'),
     };
 }
 
-export async function recordQuestionLedger(file: string, scope: Scope, rows: readonly SheetRow[], observed?: Awaited<ReturnType<typeof readQuestionLedger>>) {
+export async function recordQuestionLedger(
+    file: string,
+    scope: Scope,
+    rows: readonly (SheetRow & { deferredBy?: Deferral })[],
+    observed?: Awaited<ReturnType<typeof readQuestionLedger>>,
+) {
     const destination = await canonicalPath(file);
     const lock = `${destination}.lock`;
     const conflict = () => new Error(`Asked ledger '${file}': conflicting append. Rerun dt ask.`);
@@ -230,10 +250,17 @@ export async function recordQuestionLedger(file: string, scope: Scope, rows: rea
         const { sheets, contents } = await load(destination, scope, true);
         if (observed?.destination === destination && (contents === undefined || observed.version !== hash(contents))) throw conflict();
         const unique = new Map<string, RecordedRow>();
-        for (const { identity, text, covers } of rows) {
+        for (const [index, { identity, text, covers, deferredBy }] of rows.entries()) {
+            if (deferredBy) continue;
             const row: RecordedRow = covers ? { identity, text, tier: 'preview', covers } : { identity, text, tier: 'exact' };
             const prior = unique.get(identity);
-            if (prior && JSON.stringify(prior) !== JSON.stringify(row)) throw new Error('Conflicting text for one question in the sheet');
+            if (prior) {
+                const { position: _position, ...recorded } = prior;
+                if (JSON.stringify(recorded) !== JSON.stringify(row)) throw new Error('Conflicting text for one question in the sheet');
+                continue;
+            }
+            // A held row still occupies a position in the published sheet.
+            if (index !== unique.size) row.position = index + 1;
             unique.set(identity, row);
         }
         sheets.push({ seq: sheets.length + 1, rows: [...unique.values()] });

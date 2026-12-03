@@ -33,6 +33,8 @@ export type {
     OutcomeModel,
     PolicyModel,
     RuleModel,
+    UndecidedModel,
+    UndecidedAbout,
     RuleClauseModel,
     RuleParticipantModel,
     RuleForm,

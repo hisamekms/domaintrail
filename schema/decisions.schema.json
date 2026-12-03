@@ -11,6 +11,54 @@
     }
   ],
   "definitions": {
+    "deferralBasis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "said", "on"],
+      "properties": {
+        "name": { "type": "string" },
+        "said": { "type": "string", "minLength": 1 },
+        "on": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+      }
+    },
+    "undecidedDeclaration": {
+      "type": "object",
+      "required": ["kind", "id", "context", "name", "location", "undecided"],
+      "properties": {
+        "kind": { "const": "undecided" },
+        "id": { "type": "string" },
+        "context": { "type": "string" },
+        "name": { "type": "string" },
+        "label": { "type": "string" },
+        "doc": { "type": "string" },
+        "location": { "type": "object" },
+        "undecided": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["first", "second", "about", "said", "on"],
+          "properties": {
+            "first": { "type": "string" },
+            "second": { "type": "string" },
+            "about": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["aspect"],
+                "properties": {
+                  "aspect": { "enum": ["admission", "outcome", "followUpFailure", "repeatedEffect", "equalValue"] },
+                  "step": { "type": "string" },
+                  "target": { "type": "string" }
+                }
+              }
+            },
+            "said": { "type": "string", "minLength": 1 },
+            "on": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+          }
+        }
+      }
+    },
     "dependencyEntry": {
       "type": "object",
       "additionalProperties": false,
@@ -641,6 +689,7 @@
           },
           "description": "Current evidence for persistent groups outside the selected topics."
         },
+        "undecided": { "type": "array", "items": { "$ref": "#/definitions/undecidedDeclaration" } },
         "topicResults": {
           "description": "Per-topic sizes. A topic is closed when openItems is zero.",
           "type": "array",
@@ -768,6 +817,17 @@
         "annotation": {
           "enum": ["new", "narrowed from an earlier sheet", "covered by an earlier preview", "related to an earlier preview", "previously recorded, still open"]
         },
+        "deferredBy": { "$ref": "#/definitions/deferralBasis" },
+        "sameWording": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sheet", "row", "changes"],
+          "properties": {
+            "sheet": { "type": "integer", "minimum": 1 },
+            "row": { "type": "integer", "minimum": 1 },
+            "changes": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+          }
+        },
         "narrowedFrom": {
           "type": "object",
           "additionalProperties": false,
@@ -818,6 +878,7 @@
             "covered": { "type": "integer", "minimum": 1 },
             "related": { "type": "integer", "minimum": 1 },
             "narrowed": { "type": "integer", "minimum": 1 },
+            "deferred": { "type": "integer", "minimum": 1 },
             "previouslyRecorded": { "type": "integer", "minimum": 0 }
           }
         },
@@ -834,6 +895,19 @@
           "additionalProperties": false,
           "required": ["missingFacts", "readiness"],
           "properties": {
+            "changedDeferrals": { "type": "array", "items": { "$ref": "#/definitions/deferralBasis" } },
+            "staleDeferrals": { "type": "array", "items": { "type": "string" } },
+            "createdDeferralRows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name", "row"],
+                "properties": { "name": { "type": "string" }, "row": { "type": "integer", "minimum": 1 } },
+                "additionalProperties": false
+              }
+            },
+            "neverShownDeferrals": { "type": "array", "items": { "type": "string" } },
+            "deferredWithOpenFail": { "type": "array", "items": { "type": "string" } },
             "missingFacts": {
               "type": "array",
               "items": { "type": "string" },
