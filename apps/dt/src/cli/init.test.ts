@@ -50,8 +50,8 @@ describe('AI-first init', () => {
         const instructions = await readFile(path.join(root, 'AGENTS.md'), 'utf8');
         expect(instructions).toContain('The `.dt` model is the source of truth');
         expect(instructions).toContain('`npx dt fmt`, then `npx dt check --base <base>`');
-        expect(instructions).toContain('`npx dt ask --base <base> --asked asked.json`');
-        expect(instructions).toContain('npx dt ask --base <base> --record asked.json');
+        expect(instructions).toContain('`npx dt ask --base <base> --asked`');
+        expect(instructions).toContain('`npx dt ask --base <base> --record`');
         expect(instructions).toContain('Wait for answers before recording them as behaviour or rules.');
         expect(instructions).toContain('return `RuleRefused` for rule refusals');
         expect(instructions).toContain("quote reported lines in the requester's words");

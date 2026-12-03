@@ -24,9 +24,15 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
   依頼者が明示的に保留した判断は `undecided` で記録し、`dt ask --revisit` で再確認できます。
   保留した項目は未解決のままで、`open: "fail"` の対象です。
 
-- **依頼者向けの質問票**で、`dt ask --record asked.json` を使って質問の識別子を記録できます。
-  `--asked asked.json` で、新しい質問と記録済みで未解決の質問を区別できます。台帳は質問票の注記に使い、
-  `dt check` はすべての未解決項目を引き続き報告します。
+- **依頼者向けの質問票**で、`dt ask --record` を使って質問の識別子を記録できます。
+  `--asked` で、新しい質問と記録済みで未解決の質問を区別できます。既定では、台帳はリポジトリ外にある
+  ワークスペースの状態ディレクトリの `asked/<base>.json` に、基点ごとに保存されます
+  （`--base` を省略すると `no-base.json`）。状態の保存先は `$XDG_STATE_HOME/domaintrail/` 配下です。
+  `XDG_STATE_HOME` が未設定なら、macOS を含めて `~/.local/state/domaintrail/` 配下になります。
+  Windows では `%LOCALAPPDATA%\domaintrail\state\` 配下です。
+  `DOMAINTRAIL_STATE_DIR` で状態の保存先を変更するか、各フラグにファイルを指定できます。
+  `--record` が成功すると、既定のファイルでも明示的に指定したファイルでも、標準エラー出力に
+  `Recorded sheet N in <path>` を表示します。台帳は質問票の注記に使い、`dt check` はすべての未解決項目を引き続き報告します。
 
 - 質問票は、後続処理によって結果が変わる場合に、操作完了時と後続処理完了後の両方を尋ねます。
   後続処理が実行されない場合は、配信ごとに処理自体の条件とルールによる拒否を区別します。

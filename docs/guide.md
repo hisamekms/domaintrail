@@ -138,7 +138,7 @@ change the DSL, not the implementation: never emit an event or set a field only 
 | Step | Command and action |
 |---|---|
 | Written | Edit the model first, run `dt fmt`, then `dt check` and fix static errors. Use `--base <ref>` against the starting commit when changing an existing model. |
-| Answered | Send the sheet with `dt ask --base <base> --record asked.json`. Use `dt show <topic> --full` for the evidence behind an order. Record the answers you receive and quote reported lines in the requester's words. |
+| Answered | Send the sheet with `dt ask --base <base> --record`. Use `dt show <topic> --full` for the evidence behind an order. Record the answers you receive and quote reported lines in the requester's words. |
 | Holds in the model | Rerun `dt check` to review stated answers and obligations. `dt verify` currently runs the static prerequisite and reports that TLA+ rule verification is unavailable. |
 | Holds in the implementation | Run `dt generate ts`, implement the contracts and type-check the code. `dt` does not run the TypeScript compiler. Contract tests need `generate.ts.tests` configured unless you generate rule scenarios with the `tests` rule level. Run the generated tests with your test runner. A passing scenario covers the binding and schedule it exercised. |
 
@@ -1953,10 +1953,10 @@ Before the first model edit, establish a basis in code, task text or a requester
 declaration (`reaction command`, binding, `unique`, `from emitter`). A reaction command starts only through policies.
 Write a rule only for what the requester answered.
 Run `npx dt check --base <base>` and fix errors first. Send the sheet with
-`npx dt ask --base <base> --record asked.json`, including existing affected topics. If nobody is reachable, paste the
+`npx dt ask --base <base> --record`, including existing affected topics. If nobody is reachable, paste the
 sheet into the PR description and wait for the answers before recording them. Use `--lang ja` for Japanese or `--lang en` for English, the default.
 
-After recording the answers, run `npx dt ask --base <base> --asked asked.json`. When a condition comes from a rule
+After recording the answers, run `npx dt ask --base <base> --asked`. When a condition comes from a rule
 added or changed for another question, revisit the rule if no requester answer asked for it. Otherwise ask the
 remaining condition. For Closed by declaration lines, state the basis or revert. Ask the remaining New rows and
 unresolved parts. For Narrowed rows, quote the
@@ -1968,8 +1968,20 @@ said a question was undecided, record their words with `undecided` and skip re-a
 Report every row that stays open, including deferrals.
 
 The ledger stores wording by identity. Row numbers are 1-based positions in JSON `rows`, including positions occupied by
-deferred rows. The root, config paths, model selection and resolved base must match. With a valid ledger in another
-format, `--asked` warns and marks every row New. `--record` writes `dt-asked/2` and exits 3 for another format. Delete the old file or record into a new one.
+deferred rows. The root, config paths, model selection and resolved base must match. By default, `--record` and
+`--asked` use `$XDG_STATE_HOME/domaintrail/<workspace>/asked/<base>.json` outside the repository. If
+`XDG_STATE_HOME` is unset, the path is `~/.local/state/domaintrail/<workspace>/asked/<base>.json`, including on
+macOS. On Windows it is `%LOCALAPPDATA%\domaintrail\state\<workspace>\asked\<base>.json`. Each workspace has
+one file per base, named with the first 12 hex digits of the resolved commit, or `no-base.json` without `--base`.
+`dt session prune --yes` removes the ledger with the rest of the state for a gone workspace. Set
+`DOMAINTRAIL_STATE_DIR` to replace the state root, or pass a file to either flag. Relative paths are resolved from
+the working directory. A successful `--record` prints `Recorded sheet N in <path>` to stderr for both default
+and explicit files. A sandboxed agent that cannot write to the default location can set `DOMAINTRAIL_STATE_DIR`
+to a writable directory or pass a writable file path. Never commit the ledger.
+
+With a valid ledger in another format, `--asked` warns and marks every row New. `--record` writes `dt-asked/2`
+and exits 3 for another format. To start a fresh ledger, delete the file at the reported path and run `--record`
+again, or give `--record` a new file path and use the same path with `--asked`.
 
 **Admission** asks whether the second action may succeed after the first. **Outcome** asks what should hold if both
 succeed. Record each answer as behaviour when one aggregate can express it, or as a [cross-aggregate rule](#cross-aggregate-rules).
@@ -2140,7 +2152,7 @@ timing), `followUpFailure` (optionally `step PolicyName` or `step EventName`), `
 go through the usual review. M050 reports invalid declarations.
 
 `dt ask --base <base>` lists held rows under **Deferred by the requester**. For a new or changed declaration,
-use `--asked asked.json` so the tool can check that each row's kind, order, path and applicable step or effect appeared
+use `--asked` so the tool can check that each row's kind, order, path and applicable step or effect appeared
 on an earlier sheet. A declaration already at base can hold rows from the base model. Ask about rows introduced by
 new paths or steps. Without `--base`, declarations hold matching rows on the current sheet. Use `dt ask --revisit` to put
 deferred rows on the sheet for a review. `dt show <topic>` lists the declarations. Open items still count towards `open: "fail"`.

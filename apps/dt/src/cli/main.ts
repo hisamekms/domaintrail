@@ -62,7 +62,7 @@ import {
     topicText,
     type DecisionOptions,
 } from './decisions.js';
-import { ledgerScope, readQuestionLedger, recordQuestionLedger } from './question-ledger.js';
+import { defaultQuestionLedger, ledgerScope, readQuestionLedger, recordQuestionLedger, useDefaultQuestionLedger } from './question-ledger.js';
 import { isModelSource, questionBaseline, QuestionBaselineError, resolveQuestionBase } from './question-baseline.js';
 import { compareDependencies, dependenciesText, dependencyCatalog, dependencyChangeText, dependencyNotes } from './dependencies.js';
 import { lookup, showJson, showText } from './show.js';
@@ -1545,15 +1545,15 @@ Examples:
         .exitOverride(usageErrorWithExitThree)
         .addOption(baseOption())
         .addOption(langOption())
-        .option('--asked <file>', 'annotate questions recorded in an earlier requester sheet')
+        .option('--asked [file]', 'annotate previously recorded questions (default: workspace state, asked/<base>.json)')
         .option('--revisit', 'put deferred decisions back in the requester prompts')
-        .option('--record <file>', 'append this sheet to the ledger when sending it to the requester')
+        .option('--record [file]', 'append this sheet when sending it to the requester (default: workspace state, asked/<base>.json)')
         .option('--json', 'print the requester sheet as JSON')
         .addHelpText(
             'after',
-            '\nOutputs Markdown for the requester or a PR description. See `dt guide decisions`.\nExit codes: 0 when the sheet was produced, 2 for model or storming errors, 3 for configuration, I/O or usage errors.',
+            '\nOutputs Markdown for the requester or a PR description. See `dt guide decisions`.\nThe default ledger uses the first 12 hex digits of the resolved base commit, or no-base without --base.\nExit codes: 0 when the sheet was produced, 2 for model or storming errors, 3 for configuration, I/O or usage errors.',
         )
-        .action(async (opts: DecisionOptions & { json?: boolean; asked?: string; record?: string }) => {
+        .action(async (opts: DecisionOptions & { json?: boolean; asked?: string | true; record?: string | true }) => {
             operationalErrorCode = 3;
             const cfg = await config();
             const sources = await loadCheckSources(cfg, deps);
@@ -1567,12 +1567,24 @@ Examples:
                     throw new CliError(error instanceof Error ? error.message : String(error), 3);
                 });
             const scope = opts.asked === undefined && opts.record === undefined ? undefined : await ledger(ledgerScope(cfg, base?.hash));
-            const asked =
-                opts.asked !== undefined && scope ? await ledger(readQuestionLedger(opts.asked, scope, (warning) => io.err(`Warning: ${warning}`))) : undefined;
+            const defaultFile = (record: boolean) =>
+                defaultQuestionLedger(base?.hash, record, (shouldOpen) => deps.openWorkspaceState(cfg.root, (line) => io.err(line), shouldOpen));
+            const defaultReadFile = opts.asked === true ? await ledger(defaultFile(false)) : undefined;
+            const askedFile = typeof opts.asked === 'string' ? opts.asked : defaultReadFile;
+            let asked: Awaited<ReturnType<typeof readQuestionLedger>> | undefined;
+            if (askedFile !== undefined && scope) {
+                const read = readQuestionLedger(askedFile, scope, (warning) => io.err(`Warning: ${warning}`), defaultReadFile !== undefined);
+                asked = await ledger(defaultReadFile === undefined ? read : useDefaultQuestionLedger(defaultReadFile, read, true));
+            }
             const requester = requesterEvaluation(asked?.identities, asked?.previews, asked?.wholeQuestions, asked?.wordings);
             const result = await decisionReport(cfg, analysis, model, { ...opts, ask: true }, base, requester);
             const sheet = questionSheet(model, result, requester, opts.lang);
-            if (opts.record !== undefined && scope) await ledger(recordQuestionLedger(opts.record, scope, sheet.rows, asked));
+            if (opts.record !== undefined && scope) {
+                const file = opts.record === true ? (defaultReadFile ?? (await ledger(defaultFile(true)))) : opts.record;
+                const write = recordQuestionLedger(file, scope, sheet.rows, asked, opts.record === true);
+                const seq = await ledger(opts.record === true ? useDefaultQuestionLedger(file, write) : write);
+                io.err(`Recorded sheet ${seq} in ${shownHome(path.resolve(file))}`);
+            }
             if (opts.json) io.out(JSON.stringify(sheet, null, 2));
             else for (const line of sheetText(sheet, model, requester, opts)) io.out(line);
         });
