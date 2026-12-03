@@ -10,7 +10,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 従ってください。このファイルはパッケージに含まれています: `node_modules/domaintrail/CHANGELOG.ja.md`（英語版は
 `CHANGELOG.md`）。
 
-## [Unreleased]
+## [0.17.0] - 2026-12-03
 
 ### アップグレード手順
 
@@ -1440,7 +1440,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 - Live View（`dt view`）: コンテキストマップ、構造図（3 段階）、カタログ、状態遷移図、ソースを表示するインスペクタ、問題と
   変更の一覧。保存のたびに更新されます。日本語と英語、ライトとダーク。
 
-[Unreleased]: https://github.com/hisamekms/domaintrail/compare/v0.16.0...main
+[0.17.0]: https://github.com/hisamekms/domaintrail/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/hisamekms/domaintrail/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hisamekms/domaintrail/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hisamekms/domaintrail/compare/v0.13.1...v0.14.0
