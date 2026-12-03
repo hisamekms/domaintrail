@@ -9,7 +9,7 @@ code).
 **After upgrading domaintrail**, read the **Upgrading** section of every version between the one you had and the new
 one, oldest first, and follow its steps. This file is in the package: `node_modules/domaintrail/CHANGELOG.md`.
 
-## [Unreleased]
+## [0.17.0] - 2026-12-03
 
 ### Upgrading
 
@@ -1428,7 +1428,7 @@ The first published version.
 - The Live View (`dt view`): the context map, the structure diagram (three levels), the catalog, the state diagram,
   the inspector with the source, problems and changes, updated on every save; in Japanese or English, light or dark.
 
-[Unreleased]: https://github.com/hisamekms/domaintrail/compare/v0.16.0...main
+[0.17.0]: https://github.com/hisamekms/domaintrail/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/hisamekms/domaintrail/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hisamekms/domaintrail/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hisamekms/domaintrail/compare/v0.13.1...v0.14.0
