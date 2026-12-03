@@ -24,18 +24,22 @@ export interface WorkspaceStateOptions {
     /** Where the move of `.domaintrail/` and the hints are said. */
     readonly log?: (line: string) => void;
     readonly environment?: StateEnvironment;
+    /** A read-only check on the resolved directories. False returns them without opening workspace state. */
+    readonly shouldOpen?: (dirs: WorkspaceDirs) => Promise<boolean>;
     /** Checks and cleans the session database moved from `.domaintrail/` (the app's); absent: no database is moved. */
     readonly cleanDatabase?: CleanDatabase;
 }
 
 /**
  * The state and cache directories of the workspace at `root`, made (0700) and recorded, `.domaintrail/` moved there
- * first. Rejects with `StateDirError` when they cannot be used: inside the workspace (or it inside them), recorded for
+ * first. If `shouldOpen` returns false, only resolves the paths. Rejects with `StateDirError` when the directories cannot
+ * be used: inside the workspace (or it inside them), recorded for
  * another workspace, links, or an older version's server running on `.domaintrail/`.
  */
 export async function openWorkspaceState(root: string, options: WorkspaceStateOptions = {}): Promise<WorkspaceDirs> {
     const log = options.log ?? (() => {});
     const dirs = workspaceDirs(root, options.environment ?? currentEnvironment());
+    if (options.shouldOpen && !(await options.shouldOpen(dirs))) return dirs;
     checkOutsideWorkspace(dirs);
     await moveLegacyState(dirs, log, options.cleanDatabase);
     const { made } = await workspaceDirectory(dirs.roots.state, dirs.state, dirs.workspace);

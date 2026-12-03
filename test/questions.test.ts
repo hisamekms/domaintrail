@@ -549,6 +549,7 @@ async function withLedgerWorkspace(
         root: string;
         stateRoot: string;
         state: string;
+        cacheRoot: string;
         dt: (...args: string[]) => Promise<{ code: number; out: string; err: string }>;
     }) => Promise<void>,
 ) {
@@ -570,18 +571,44 @@ async function withLedgerWorkspace(
             const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
             return { code, out, err };
         };
-        await testLedger({ root, stateRoot, state: workspaceDirs(root, { env, platform: process.platform, home: dir }).state, dt });
+        const { state, roots } = workspaceDirs(root, { env, platform: process.platform, home: dir });
+        await testLedger({ root, stateRoot, state, cacheRoot: roots.cache, dt });
     } finally {
         await rm(dir, { recursive: true, force: true });
     }
 }
+
+test.each(['--asked', '--asked --record'])('dt ask %s leaves the filesystem alone when the default ledger is missing', async (flags) => {
+    await withLedgerWorkspace(async ({ root, stateRoot, state, cacheRoot, dt }) => {
+        const legacy = join(root, '.domaintrail');
+        const marker = join(legacy, 'generated.json');
+        const file = join(state, 'asked', 'no-base.json');
+        await mkdir(legacy);
+        await writeFile(marker, '{}\n');
+        const missing = {
+            code: 3,
+            out: '',
+            err: `Question ledger not found at ${file}. Record the first sheet with dt ask --record (without --asked), keeping any --base option.\n`,
+        };
+        const ask = () => dt('-r', root, 'ask', ...flags.split(' '));
+        expect(await ask()).toEqual(missing);
+        await rejects(stat(stateRoot), { code: 'ENOENT' });
+
+        await mkdir(join(state, 'asked'), { recursive: true });
+        expect(await ask()).toEqual(missing);
+        expect(await readdir(state)).toEqual(['asked']);
+        expect(await readdir(join(state, 'asked'))).toEqual([]);
+        await rejects(stat(cacheRoot), { code: 'ENOENT' });
+        expect(await readdir(legacy)).toEqual(['generated.json']);
+        expect(await readFile(marker, 'utf8')).toBe('{}\n');
+    });
+});
 
 test('dt ask uses the private workspace ledger, preserves stdout and supports cwd-relative files', async () => {
     await withLedgerWorkspace(async ({ root, state, dt }) => {
         const ask = (...args: string[]) => dt('-r', root, 'ask', ...args);
         const dir = join(state, 'asked');
         const file = join(dir, 'no-base.json');
-        expect(await ask('--asked')).toEqual({ code: 3, out: '', err: `Question ledger not found at ${file}. Use --record to write it.\n` });
         const plain = await ask();
         const json = await ask('--json');
         expect(await ask('--record')).toEqual({ ...plain, code: 0, err: `Recorded sheet 1 in ${file}\n` });
@@ -606,6 +633,24 @@ test('dt ask uses the private workspace ledger, preserves stdout and supports cw
     });
 });
 
+test('dt ask reads an explicit ledger and records to the default ledger', async () => {
+    await withLedgerWorkspace(async ({ root, state, dt }) => {
+        const ask = (...args: string[]) => dt('-r', root, 'ask', ...args);
+        const explicit = join(root, '..', 'explicit.json');
+        const file = join(state, 'asked', 'no-base.json');
+        expect((await ask('--record', 'explicit.json')).code).toBe(0);
+        const original = await readFile(explicit, 'utf8');
+        const annotated = await ask('--asked', 'explicit.json', '--json');
+        expect(annotated.code).toBe(0);
+        expect(await ask('--asked', 'explicit.json', '--record', '--json')).toEqual({
+            ...annotated,
+            err: `Recorded sheet 1 in ${file}\n`,
+        });
+        expect(await readFile(explicit, 'utf8')).toBe(original);
+        expect(JSON.parse(await readFile(file, 'utf8')).sheets.map(({ seq }: { seq: number }) => seq)).toEqual([1]);
+    });
+});
+
 test('dt ask puts each resolved base in its own ledger', async () => {
     await withLedgerWorkspace(async ({ root, state, dt }) => {
         const { git, commit } = commitBaseline(root);
@@ -626,22 +671,42 @@ test('dt ask puts each resolved base in its own ledger', async () => {
     });
 });
 
-test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('dt ask reports an unwritable state root for both flags', async () => {
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('dt ask reports state root permission errors for both flags', async () => {
     await withLedgerWorkspace(async ({ root, stateRoot, state, dt }) => {
-        await mkdir(stateRoot, { mode: 0o500 });
+        await mkdir(stateRoot);
         try {
-            for (const flag of ['--record', '--asked']) {
+            for (const [flag, mode] of [
+                ['--record', 0o500],
+                ['--asked', 0o400],
+            ] as const) {
+                await chmod(stateRoot, mode);
                 const result = await dt('-r', root, 'ask', flag);
                 expect(result).toMatchObject({ code: 3, out: '' });
                 expect(result.err.trimEnd().split('\n')).toHaveLength(1);
                 expect(result.err).toContain(join(state, 'asked', 'no-base.json'));
                 expect(result.err).toContain('EACCES');
-                expect(result.err).toContain('Set DOMAINTRAIL_STATE_DIR to a writable directory or pass a file to --record or --asked.');
+                expect(result.err).toContain('. Set DOMAINTRAIL_STATE_DIR to a writable directory or pass a file to --record or --asked.\n');
             }
             expect((await dt('-r', root, 'ask', '--record', 'explicit.json')).code).toBe(0);
             expect((await dt('-r', root, 'ask', '--asked', 'explicit.json')).code).toBe(0);
         } finally {
             await chmod(stateRoot, 0o700);
+        }
+    });
+});
+
+test('dt ask keeps the workspace ownership error and its remedy when the default ledger exists', async () => {
+    await withLedgerWorkspace(async ({ root, state, dt }) => {
+        const ask = (...args: string[]) => dt('-r', root, 'ask', ...args);
+        expect((await ask('--record')).code).toBe(0);
+        const missingWorkspace = join(root, '..', 'gone');
+        await writeFile(join(state, 'workspace.json'), JSON.stringify({ version: 1, path: missingWorkspace }));
+        for (const flag of ['--asked', '--record']) {
+            const result = await ask(flag);
+            expect(result).toMatchObject({ code: 3, out: '' });
+            expect(result.err).toContain(`${state} holds the files of ${missingWorkspace}, which no longer exists`);
+            expect(result.err).toContain('`dt session prune --yes` removes them');
+            expect(result.err).not.toContain('Set DOMAINTRAIL_STATE_DIR');
         }
     });
 });
@@ -659,8 +724,7 @@ test.skipIf(process.platform === 'win32')('dt ask refuses links in the default l
             for (const flag of ['--asked', '--record']) {
                 const result = await ask(flag);
                 expect(result).toMatchObject({ code: 3, out: '' });
-                expect(result.err).toContain(`${linked} is a symbolic link`);
-                expect(result.err).toContain('Set DOMAINTRAIL_STATE_DIR');
+                expect(result.err).toBe(`Cannot use the question ledger at ${file}. ${linked} is a symbolic link: dt never writes through one.\n`);
             }
             await rm(linked);
         }

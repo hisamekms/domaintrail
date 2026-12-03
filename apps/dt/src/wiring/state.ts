@@ -5,10 +5,14 @@ import { cleanMovedDatabase } from '@domaintrail/collaboration';
 import { openWorkspaceState, StateDirError, type WorkspaceDirs } from '@domaintrail/workspace';
 import { StateError } from '../cli/ports.js';
 
-/** The directories of the workspace at `root`, ready; `log` says the move of `.domaintrail/`. Rejects with `StateError`. */
-export async function workspaceState(root: string, log: (line: string) => void = () => {}): Promise<WorkspaceDirs> {
+/** Returns the workspace directories and opens them when allowed by `shouldOpen`. Rejects with `StateError`. */
+export async function workspaceState(
+    root: string,
+    log: (line: string) => void = () => {},
+    shouldOpen?: (dirs: WorkspaceDirs) => Promise<boolean>,
+): Promise<WorkspaceDirs> {
     // a session database moved from `.domaintrail/` only when it is one dt made, cleaned of its credentials
-    return openWorkspaceState(root, { log, cleanDatabase: cleanMovedDatabase }).catch((e: unknown) => {
+    return openWorkspaceState(root, { log, cleanDatabase: cleanMovedDatabase, ...(shouldOpen && { shouldOpen }) }).catch((e: unknown) => {
         if (e instanceof StateDirError) throw new StateError(e.message);
         throw e;
     });

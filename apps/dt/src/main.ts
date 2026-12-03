@@ -90,9 +90,7 @@ export function cliDeps(): CliDeps {
         castLintHint: async (root) => ((await hasCastLintRule(root)) ? undefined : LINT_HINT),
         // the manifest in the workspace's state directory (an older `.domaintrail/` moved there first, said on stderr)
         generatedOutput: createGeneratedOutput(GENERATED_MARKER, async (root) => (await workspaceState(root, (line) => console.error(line))).state),
-        openWorkspaceState: async (root, log) => {
-            await workspaceState(root, log);
-        },
+        openWorkspaceState: async (root, log, shouldOpen) => (await workspaceState(root, log, ({ state }) => shouldOpen(state))).state,
         startViewServer: async (options) => (await import('./wiring/view.js')).startViewServer(options),
         startSessionServer: async (options) => {
             const server = await (await import('./wiring/session.js')).startSessionServer(options);

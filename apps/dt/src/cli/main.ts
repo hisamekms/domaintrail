@@ -1568,7 +1568,7 @@ Examples:
                 });
             const scope = opts.asked === undefined && opts.record === undefined ? undefined : await ledger(ledgerScope(cfg, base?.hash));
             const defaultFile = (record: boolean) =>
-                defaultQuestionLedger(cfg.root, base?.hash, record, () => deps.openWorkspaceState(cfg.root, (line) => io.err(line)));
+                defaultQuestionLedger(base?.hash, record, (shouldOpen) => deps.openWorkspaceState(cfg.root, (line) => io.err(line), shouldOpen));
             const defaultReadFile = opts.asked === true ? await ledger(defaultFile(false)) : undefined;
             const askedFile = typeof opts.asked === 'string' ? opts.asked : defaultReadFile;
             let asked: Awaited<ReturnType<typeof readQuestionLedger>> | undefined;

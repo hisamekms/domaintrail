@@ -1969,11 +1969,14 @@ Report every row that stays open, including deferrals.
 
 The ledger stores wording by identity. Row numbers are 1-based positions in JSON `rows`, including positions occupied by
 deferred rows. The root, config paths, model selection and resolved base must match. By default, `--record` and
-`--asked` use `$XDG_STATE_HOME/domaintrail/<workspace>/asked/<base>.json` outside the repository. Each workspace has
+`--asked` use `$XDG_STATE_HOME/domaintrail/<workspace>/asked/<base>.json` outside the repository. If
+`XDG_STATE_HOME` is unset, the path is `~/.local/state/domaintrail/<workspace>/asked/<base>.json`, including on
+macOS. On Windows it is `%LOCALAPPDATA%\domaintrail\state\<workspace>\asked\<base>.json`. Each workspace has
 one file per base, named with the first 12 hex digits of the resolved commit, or `no-base.json` without `--base`.
 `dt session prune --yes` removes the ledger with the rest of the state for a gone workspace. Set
 `DOMAINTRAIL_STATE_DIR` to replace the state root, or pass a file to either flag. Relative paths are resolved from
-the working directory. A sandboxed agent that cannot write to the default location can set `DOMAINTRAIL_STATE_DIR`
+the working directory. A successful `--record` prints `Recorded sheet N in <path>` to stderr for both default
+and explicit files. A sandboxed agent that cannot write to the default location can set `DOMAINTRAIL_STATE_DIR`
 to a writable directory or pass a writable file path. Never commit the ledger.
 
 With a valid ledger in another format, `--asked` warns and marks every row New. `--record` writes `dt-asked/2`

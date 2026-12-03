@@ -25,8 +25,11 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 - **Requester sheets** can record exact question identities with `dt ask --record`. Use `--asked` to distinguish
   new rows from questions previously recorded and still open. The ledger defaults to `asked/<base>.json` in the
-  workspace's state directory outside the repository, one file per base (or `no-base.json` without `--base`). Set
-  `DOMAINTRAIL_STATE_DIR` to replace the state root, or pass a file to either flag. The ledger is advisory.
+  workspace's state directory outside the repository, one file per base (or `no-base.json` without `--base`).
+  Workspace state is under `$XDG_STATE_HOME/domaintrail/`, with `~/.local/state/domaintrail/` as the fallback
+  when `XDG_STATE_HOME` is unset, including on macOS. On Windows it is under `%LOCALAPPDATA%\domaintrail\state\`.
+  Set `DOMAINTRAIL_STATE_DIR` to replace the state root, or pass a file to either flag. A successful `--record`
+  prints `Recorded sheet N in <path>` to stderr for both default and explicit files. The ledger is advisory.
   `dt check` continues to report every open obligation.
 
 - Requester sheets ask about immediate and settled outcomes where follow-ups can change the result. The sheet

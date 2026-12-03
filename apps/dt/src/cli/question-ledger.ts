@@ -1,5 +1,5 @@
 import { isQuestionIdentity, questionPayloadScope, type PreviewCoverage } from '@domaintrail/modeling';
-import { checkPlain, plainDirectory, PRIVATE_FILE, StateDirError, workspaceDirs } from '@domaintrail/workspace';
+import { checkPlain, plainDirectory, PRIVATE_FILE, StateDirError } from '@domaintrail/workspace';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile, realpath, rename, unlink } from 'node:fs/promises';
@@ -66,22 +66,47 @@ function codeOf(error: unknown) {
     return error instanceof Error && (error as NodeJS.ErrnoException).code;
 }
 
-function stateFailure(file: string, error: unknown): Error {
-    const detail = (error instanceof Error ? error.message : String(error)).replace(/[\r\n]+/g, ' ');
-    return new Error(
-        `Cannot use the question ledger at ${file}. ${detail} Set DOMAINTRAIL_STATE_DIR to a writable directory or pass a file to --record or --asked.`,
-    );
+function filesystemError(error: unknown) {
+    return error instanceof Error && typeof (error as NodeJS.ErrnoException).syscall === 'string';
 }
 
-export async function defaultQuestionLedger(root: string, base: string | undefined, record: boolean, openState: () => Promise<void>): Promise<string> {
-    const dir = path.join(workspaceDirs(root).state, 'asked');
-    const file = path.join(dir, `${base?.slice(0, 12) ?? 'no-base'}.json`);
+function stateFailure(file: string, error: unknown): Error {
+    const detail = (error instanceof Error ? error.message : String(error)).replace(/[\r\n]+/g, ' ').trimEnd();
+    const punctuation = /[.!?]$/.test(detail) ? '' : '.';
+    const remedy = filesystemError(error) ? ' Set DOMAINTRAIL_STATE_DIR to a writable directory or pass a file to --record or --asked.' : '';
+    return new Error(`Cannot use the question ledger at ${file}. ${detail}${punctuation}${remedy}`);
+}
+
+function missingLedger(file: string): Error {
+    return new Error(`Question ledger not found at ${file}. Record the first sheet with dt ask --record (without --asked), keeping any --base option.`);
+}
+
+export async function defaultQuestionLedger(
+    base: string | undefined,
+    record: boolean,
+    openState: (shouldOpen: (state: string) => Promise<boolean>) => Promise<string>,
+): Promise<string> {
+    const ledgerPath = (state: string) => path.join(state, 'asked', `${base?.slice(0, 12) ?? 'no-base'}.json`);
+    let candidate: string | undefined;
+    let shouldOpen = false;
+    let file: string;
     try {
-        await openState();
-        if (record || (await checkPlain(dir, 'directory')) === 'present') await plainDirectory(dir);
+        const state = await openState(async (state) => {
+            candidate = ledgerPath(state);
+            shouldOpen =
+                record ||
+                ((await checkPlain(state, 'directory')) === 'present' &&
+                    (await checkPlain(path.dirname(candidate), 'directory')) === 'present' &&
+                    (await checkPlain(candidate, 'file')) === 'present');
+            return shouldOpen;
+        });
+        file = ledgerPath(state);
+        const dir = path.dirname(file);
+        if (shouldOpen && (record || (await checkPlain(dir, 'directory')) === 'present')) await plainDirectory(dir);
     } catch (error) {
-        throw stateFailure(file, error);
+        throw candidate === undefined ? error : stateFailure(candidate, error);
     }
+    if (!shouldOpen) throw missingLedger(file);
     return file;
 }
 
@@ -90,9 +115,8 @@ export async function useDefaultQuestionLedger<T>(file: string, operation: Promi
         return await operation;
     } catch (error) {
         const cause = error instanceof Error ? (error.cause ?? error) : error;
-        const code = codeOf(cause);
-        if (reading && code === 'ENOENT') throw new Error(`Question ledger not found at ${file}. Use --record to write it.`);
-        if (cause instanceof StateDirError || code === 'EACCES' || code === 'EPERM' || code === 'EROFS' || code === 'ELOOP') throw stateFailure(file, cause);
+        if (reading && codeOf(cause) === 'ENOENT') throw missingLedger(file);
+        if (cause instanceof StateDirError || filesystemError(cause)) throw stateFailure(file, cause);
         throw error;
     }
 }
