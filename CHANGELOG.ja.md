@@ -10,6 +10,15 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 従ってください。このファイルはパッケージに含まれています: `node_modules/domaintrail/CHANGELOG.ja.md`（英語版は
 `CHANGELOG.md`）。
 
+## [0.17.1] - 2026-12-06
+
+### 追加
+
+- `matches("...")` のパターンで、エスケープしたバックスラッシュの直後に正規表現のエスケープ文字が続く場合（`"^[^@\\s]+$"`
+  など）、`dt check` が警告（M051）を出すようになりました。パターンは raw で、バックスラッシュは文字列のエスケープではないため、
+  `\\s` は空白ではなく「バックスラッシュか `s`」に一致します。`\s` と書いてください。パターンが raw であることをガイドにも
+  明記しました。
+
 ## [0.17.0] - 2026-12-03
 
 ### アップグレード手順
@@ -1440,6 +1449,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 - Live View（`dt view`）: コンテキストマップ、構造図（3 段階）、カタログ、状態遷移図、ソースを表示するインスペクタ、問題と
   変更の一覧。保存のたびに更新されます。日本語と英語、ライトとダーク。
 
+[0.17.1]: https://github.com/hisamekms/domaintrail/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/hisamekms/domaintrail/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/hisamekms/domaintrail/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hisamekms/domaintrail/compare/v0.14.0...v0.15.0
