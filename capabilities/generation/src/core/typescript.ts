@@ -54,7 +54,7 @@ import {
 } from './checks.js';
 import { emittedModule, type GeneratedExport } from './export-metadata.js';
 import { correlationLookups, factoryParameterNames } from './correlations.js';
-import { emitRule, ruleGeneration, ruleTagGuard, usesRuleTags } from './rules.js';
+import { emitDependencies, emitRule, ruleGeneration, ruleTagGuard, usesRuleTags } from './rules.js';
 import { generateTests, type TestsOptions } from './tests.js';
 import {
     AGGREGATE_TYPE,
@@ -835,11 +835,11 @@ export function generateTypeScript(
     tests?: TestsOptions,
     policies: Readonly<Record<string, PolicyMode>> = {},
     modules: Readonly<Record<string, string>> = {},
-    options: { ir?: SemanticIR; source?: SourceModel; directlyIssued?: ReadonlySet<string> } = {},
+    options: { ir?: SemanticIR; source?: SourceModel; directlyIssued?: ReadonlySet<string>; dependencies?: boolean } = {},
 ): GeneratedFile[] {
     if (!options.ir) throw new Error('generateTypeScript needs the Semantic IR (options.ir)');
     const ir = options.ir;
-    const rules = ruleGeneration(model, ir, options.source, options.directlyIssued);
+    const rules = ruleGeneration(model, ir, options.source, options.directlyIssued, options.dependencies);
     const dirOf = (ctx: string): string => posix.normalize(dirs[ctx] || '.');
     // a context of another package by its module, one of the same directory by relative path
     const moduleOf = (from: string, ctx: string): string => (modules[ctx] && dirOf(ctx) !== from ? modules[ctx] : moduleSpecifier(from, dirOf(ctx), ctx));
@@ -864,6 +864,10 @@ export function generateTypeScript(
                 ...domain,
             });
             if (ruleData.length) files.push({ path: posix.join(dir, `${ctx}.rules.ts`), content: [HEADER, ...ruleData, ''].join('\n') });
+            if (options.dependencies) {
+                const declarations = emitDependencies(model, ctx, rules.dependencies);
+                files.push({ path: posix.join(dir, `${ctx}.dependencies.ts`), content: [HEADER, ...declarations, ''].join('\n') });
+            }
         }
         const index = [
             HEADER,
@@ -1071,7 +1075,7 @@ class ContextEmitter {
     }
 
     emit(): ReturnType<typeof emittedModule> & { ruleData: string[] } {
-        const elements = elementsIn(this.model, this.ctx);
+        const elements = elementsIn(this.model, this.ctx).filter(({ kind }) => kind !== 'undecided');
         if (elements.some((element) => element.kind === 'rule' && element.rule.clauses.some((clause) => usesRuleTags(clause.body)))) this.push(ruleTagGuard);
         for (const el of elements)
             this.withElement(el.id, () => {

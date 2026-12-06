@@ -64,7 +64,7 @@ export function guideOverview(guide: Guide): string {
         guide.intro,
         CHANGE_LOOP,
         ['## Topics', '```text', ...topicList(guide), '```'].join('\n'),
-        '`dt guide <topic>` reads one topic, `dt guide <rule>` one rule (e.g. `dt guide M010`), `dt guide quick` the syntax cheat sheet, `dt guide --all` the full guide.',
+        '`dt guide <topic>`, `dt guide <rule>` (e.g. `dt guide M010`), `dt guide quick`, `dt guide --all`.',
     ].join('\n\n');
 }
 

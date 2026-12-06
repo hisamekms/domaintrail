@@ -26,6 +26,9 @@ import {
     isNullLiteral,
     isPolicy,
     isRuleParticipant,
+    isUndecidedDecl,
+    isUndecidedAbout,
+    isUndecidedCommand,
     isRuleStateAtom,
     isRuleChangeAtom,
     isPrimitiveDecl,
@@ -37,6 +40,7 @@ import {
     type Model,
     type Policy,
 } from './generated/ast.js';
+import { undecidedDiagnostics } from './undecided.js';
 import { createDomainServices } from './domain-module.js';
 import { nameKeywords } from './parser-messages.js';
 import type { FileResolver } from './site.js';
@@ -113,6 +117,7 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
             const node = isLink ? nodeAt(doc, d.range.start.line, d.range.start.character) : undefined;
             if (isLink && (isRuleParticipant(node) || isRuleStateAtom(node) || isRuleChangeAtom(node) || isAllowClause(node))) continue;
             if (isLink && property === 'target' && isEventRoleField(node)) continue;
+            const undecidedLink = isUndecidedCommand(node) ? 'command' : isUndecidedAbout(node) && property === 'step' ? 'step' : undefined;
             const policy = node && AstUtils.getContainerOfType(node, isPolicy);
             const link = policy ? policyLink(index, policy, property, data?.refText ?? '') : undefined;
             if (link === null) continue;
@@ -125,14 +130,18 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                 code: link
                     ? 'M023'
                     : isLink
-                      ? property === 'target' && isReferenceField(node) && node.unique
-                          ? 'M038'
-                          : (LINK_RULES[property] ?? 'M001')
+                      ? undecidedLink
+                          ? 'M050'
+                          : property === 'target' && isReferenceField(node) && node.unique
+                            ? 'M038'
+                            : (LINK_RULES[property] ?? 'M001')
                       : 'SYNTAX',
                 message: link
                     ? link.message
                     : isLink
-                      ? linkMessage(property, data?.refText ?? '')
+                      ? undecidedLink
+                          ? `Unknown ${undecidedLink} '${data?.refText ?? ''}' in undecided declaration.`
+                          : linkMessage(property, data?.refText ?? '')
                       : typeof d.message === 'string'
                         ? d.message
                         : d.message.value,
@@ -157,6 +166,7 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
     // a call `x.name(…)` that is none of the method forms
     for (const doc of documents)
         for (const node of AstUtils.streamAst(doc.parseResult.value)) {
+            if (isUndecidedDecl(node)) diagnostics.push(...undecidedDiagnostics(node, resolveFile, index));
             if (isNullLiteral(node) && node.$cstNode && !nullComparison(node.$container)) {
                 const r = node.$cstNode.range;
                 diagnostics.push({

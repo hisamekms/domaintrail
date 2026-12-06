@@ -12,7 +12,10 @@ function registerSuite(suite: Suite, name: string): void {
     describe(suite.name, () => {
         for (const c of suite.children) {
             if (isSuite(c)) registerSuite(c, name + ' > ' + c.name);
-            else if (c.skip) test.skip(c.name, () => c.run());
+            else if (c.skip) {
+                console.warn('[unsupported] ' + name + ' > ' + c.name + ': ' + c.skip.split('\n', 1)[0]);
+                test.skip(c.name, () => c.run());
+            }
             else if (c.todo) test.todo(c.name);
             else if (c.unsupportedReason) test(c.name, async () => {
                 await c.run();

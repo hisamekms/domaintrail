@@ -196,7 +196,7 @@ describe('cross-aggregate rules', () => {
             label: '取消済みの注文に支払済みの請求書はない',
             rule: { clauses: [{ reading: 'once settled: 注文 is 取消済み and 請求書 is 支払済み' }] },
         });
-        expect(codes(await inspect(wrap('never (!(o is Cancelled) || i is Voided | Refunded)')))).toEqual([]);
+        expect(codes(await inspect(wrap('never (!(o is Cancelled) || i is Voided | Refunded)')))).toEqual([['M049', 'error']]);
     });
 
     test('M044 warns for an always-settled binding and suggests the equivalent rule', async () => {
@@ -518,8 +518,12 @@ describe('static allow conflicts (N8)', () => {
                 } }`,
             );
         const result = await inspect(rules, larger);
-        expect(codes(result)).toEqual([['M047', 'warning']]);
-        const message = result.diagnostics[0]?.message;
+        const allow = result.diagnostics.filter(({ code }) => code === 'M047');
+        expect(allow).toMatchObject([{ severity: 'warning' }]);
+        expect(
+            result.diagnostics.filter(({ code }) => code === 'M049').every(({ severity, message }) => severity === 'warning' && message.includes('Unchecked')),
+        ).toBe(true);
+        const message = allow[0]?.message;
         expect(message).toContain('Binding grid exceeds 4096 rows');
         expect(message).toContain('settled not checked');
         expect(message).toContain("Never 'Billing.Prevent'");

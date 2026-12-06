@@ -10,7 +10,7 @@
  * sources parse, and never serialized: references are the declarations themselves and may form cycles.
  */
 import type { Position } from '@domaintrail/kernel';
-import type { PrimitiveName } from './model.js';
+import type { PrimitiveName, UndecidedModel } from './model.js';
 
 /**
  * Where a diagnostic is reported: a range of a source (1-based, as in a `Diagnostic`) and the stable ID (ids.ts) of the
@@ -323,7 +323,13 @@ export interface RuleDecl extends ElementBase {
     clauses: RuleClause[];
 }
 
+export interface UndecidedDecl extends ElementBase {
+    kind: 'undecided';
+    undecided: UndecidedModel;
+}
+
 export type ElementDecl =
+    | UndecidedDecl
     | RuleDecl
     | IdDecl
     | PrimitiveDecl

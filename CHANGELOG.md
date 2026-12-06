@@ -9,6 +9,96 @@ code).
 **After upgrading domaintrail**, read the **Upgrading** section of every version between the one you had and the new
 one, oldest first, and follow its steps. This file is in the package: `node_modules/domaintrail/CHANGELOG.md`.
 
+## [0.17.0] - 2026-12-03
+
+### Upgrading
+
+- Run `dt check` again. Models that passed before can now fail with M049 (exit code 2) when `never` rules make a policy
+  reaction undeliverable. Review the policy and the blocking rules, then correct the model.
+- Add `--full` to scripts or agent prompts that read detailed text from `dt show <command>` or `dt show <topic>`. The
+  default text is compact. Text parsers for `dt check` should also accept a `reported` count on `open` rows for topics
+  that have both open and reported details.
+- Update `dt ask --json` consumers to read the required `rows` array, handle `decisionQuestions` entries as objects, and
+  read structured `developer.readiness` entries in place of `developer.pathNotes`.
+- Rerun `dt generate ts` to refresh generated TypeScript and contract tests.
+- The language version remains 1, so existing `.dt` models carry forward without a language migration.
+  `undecided`, `between`, `about`, `step`, `target` and `said` remain usable as names.
+- The new question ledger used by `dt ask --record` and `--asked` is stored outside the repository by default. Run
+  `dt ask --revisit` to put deferred questions back on the requester sheet. There is no automatic “still undecided?” prompt.
+
+### Fixed
+
+- Generated contract test arbitraries use direct list-length bounds from invariants. When input generation exhausts
+  its retries, the failure names the rejecting invariants and shows the exact `arbitraries` override to supply.
+  Reversed equality such as `3 == value.length` also tightens length hints for domain primitives.
+
+### Added
+
+- `dt ask --asked` recognizes identically worded questions when their identity changes only in binding status,
+  binding route or emissions. Record an explicit requester deferral with `undecided` and use
+  `dt ask --revisit` to bring it back for review. Deferred items stay open, including under `open: "fail"`.
+
+- **Requester sheets** can record exact question identities with `dt ask --record`. Use `--asked` to distinguish
+  new rows from questions previously recorded and still open. The ledger defaults to `asked/<base>.json` in the
+  workspace's state directory outside the repository, one file per base (or `no-base.json` without `--base`).
+  Workspace state is under `$XDG_STATE_HOME/domaintrail/`, with `~/.local/state/domaintrail/` as the fallback
+  when `XDG_STATE_HOME` is unset, including on macOS. On Windows it is under `%LOCALAPPDATA%\domaintrail\state\`.
+  Set `DOMAINTRAIL_STATE_DIR` to replace the state root, or pass a file to either flag. A successful `--record`
+  prints `Recorded sheet N in <path>` to stderr for both default and explicit files. The ledger is advisory.
+  `dt check` continues to report every open obligation.
+
+- Requester sheets ask about immediate and settled outcomes where follow-ups can change the result. The sheet
+  groups failure questions by delivery and distinguishes local conditions from rule refusal. With `--asked`,
+  it marks matching delivery failures as covered and links open timing and outcome rows to related earlier
+  questions. Each related row still needs an answer to the specific relation it asks about.
+  The developer section lists model facts that can change the questions.
+
+- `dt check --only-open` lists remaining open decisions in text or JSON and preserves diagnostics and exit codes.
+  The JSON `lines` array includes unresolved obligations even when every decision in the topic has an answer.
+
+- M049 reports when `never` rules make a policy reaction undeliverable, including after intervening commits.
+  `dt check --base` reports narrowed delivery for policies that still have a viable path.
+
+- Opt in with `rules.dependencies` to generate standalone TypeScript command dependency descriptors and see
+  coordination pairs and adapter hints in `dt show <command>`. Add `--full` for reads and commands that can change
+  them. Use `dt check --base` or `dt show <command> --base <ref> --full` to review changed entries.
+
+### Changed
+
+- `dt ask` reports immediate admission guard gaps as open developer hints and keeps any other unresolved conditions
+  on the requester sheet. With `--base`, it flags conditions from added or changed rules written for another topic
+  and groups items closed without an exact ledger entry by declaration.
+- `dt ask --asked` points narrowed admission and outcome questions to an unambiguous whole question on an earlier
+  sheet. Narrowed rows stay open and repeated recordings point to the earliest sheet. Opting into rule tests preserves the ledger scope.
+- Requester ledgers use the `dt-asked/2` format. `dt ask --record` exits with code 3 if the destination ledger uses a
+  different format.
+
+- `dt ask --json` now requires a `rows` array with one entry per exact identity. `decisionQuestions` contains row
+  objects instead of strings, and `externalReactions` entries include an `identity`. The text sheet groups
+  equivalent questions across orders and delivery paths while retaining every identity in JSON and the ledger.
+  `developer.readiness` replaces `developer.pathNotes` with structured facts containing `kind`, `subject` and `effect`.
+  `rows` can include the annotation `related to an earlier preview` for current questions linked to earlier
+  wording. The JSON totals include `related` and `covered` when those counts are positive.
+- Generated rule scenario diagnostics name the adapter hook or option, show a short TypeScript example, and link
+  to `npx dt guide rule-scenarios`, which includes a complete adapter.
+- Multiline hints appear in `ruleScenarioSummary()` under `unsupported`, `modelGaps`, and `unsupportedComparisons`,
+  and in `TestCase.skip`, `unsupportedReason()`, and `adapter.report`. A never-exercised failure lists up to
+  the three most frequent reasons with their counts. The generated `_register.ts` prints `[unsupported]` warnings
+  and shows only the headline for skipped cases.
+
+- `dt show` summarizes command contracts and decision topics by default. Use `--full` for payloads, generated
+  declarations, dependency detail, paths and rule evidence. JSON still includes full details.
+  Compact topic text labels each item's status and `unknown:` terms, lists near misses on obligation lines,
+  and puts binding and skipped-scenario notes under `Scenario notes`.
+
+- `dt check` text includes a `reported` count on `open` rows when a topic has both. Policy narrowing shows up to
+  three lost routes and a count of any remaining routes. Reaction marker changes that affect asked paths retain the
+  direction and path count. Removals and delivering policy changes stay separate, and additions with no path effect
+  can share one row.
+
+- `commandRuleRefusals` omits a participant's factory when the rule only tests that participant's absence
+  (for example, `i == null`). Creating it can satisfy a presence test such as `i != null`.
+
 ## [0.16.0] - 2026-12-01
 
 ### Added
@@ -1338,6 +1428,7 @@ The first published version.
 - The Live View (`dt view`): the context map, the structure diagram (three levels), the catalog, the state diagram,
   the inspector with the source, problems and changes, updated on every save; in Japanese or English, light or dark.
 
+[0.17.0]: https://github.com/hisamekms/domaintrail/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/hisamekms/domaintrail/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/hisamekms/domaintrail/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/hisamekms/domaintrail/compare/v0.13.1...v0.14.0

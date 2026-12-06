@@ -33,6 +33,7 @@ import {
     isPolicy,
     isOwnsField,
     isPolicyBinding,
+    isUndecidedCommand,
     isRuleDecl,
     isRuleParticipant,
     isRuleStateAtom,
@@ -89,6 +90,21 @@ export class DomainScopeProvider extends DefaultScopeProvider {
 
     override getScope(context: ReferenceInfo): Scope {
         const node = context.container;
+        if (isUndecidedCommand(node)) {
+            const parts = node.command.$refText.split('.');
+            const name = parts.pop();
+            const aggregateName = parts.length === 1 ? `${node.$container.$container.name}.${parts[0]}` : parts.join('.');
+            const description = this.indexManager.allElements(Aggregate.$type).find((entry) => entry.name === aggregateName);
+            const root = description && this.documents.getDocument(description.documentUri)?.parseResult.value;
+            const aggregate = root && description && this.locator.getAstNode(root, description.path);
+            return this.createScope(
+                isAggregate(aggregate)
+                    ? commandsOf(aggregate)
+                          .filter((command) => command.name === name)
+                          .map((command) => this.descriptions.createDescription(command, node.command.$refText))
+                    : [],
+            );
+        }
         if (isRuleParticipant(node) && context.property === 'join') {
             const aggregate = node.aggregate?.ref;
             return this.createScopeForNodes(aggregate ? commonFields(aggregate).filter(isReferenceField) : []);

@@ -103,7 +103,7 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
         });
     }
 
-    function forward(instance: Instance, start: RecordState[], pending?: string) {
+    function forward(instance: Instance, start: RecordState[], pending?: string, visit?: (success: Success) => void) {
         const joined = new Map<string, RecordState>();
         const queue: RecordState[] = [];
         function add(state: RecordState) {
@@ -125,7 +125,10 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
         for (const state of queue) {
             for (const { command } of commands.get(instance.aggregate) ?? []) {
                 if (command.factory || command.id === pending) continue;
-                for (const { after } of successes({ aggregate: instance.aggregate, command: command.name, id: command.id }, [state])) add(after);
+                for (const success of successes({ aggregate: instance.aggregate, command: command.name, id: command.id }, [state])) {
+                    visit?.(success);
+                    add(success.after);
+                }
             }
         }
         return [...joined.values()];
@@ -233,6 +236,11 @@ export function questionScenarios(model: DomainModel, source: SourceModel) {
             target,
             immediate,
             lasting,
+            laterSteps(node: Instance) {
+                const steps: Success[] = [];
+                forward(node, immediate.get(node) ?? [], node === target ? pending : undefined, (success) => steps.push(success));
+                return steps;
+            },
             attempts,
             firstSuccesses,
             causal,

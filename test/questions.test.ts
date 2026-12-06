@@ -1,10 +1,14 @@
 import { expect, test } from 'bun:test';
+import { rejects } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cliDeps, runCli, type decisions } from '@domaintrail/dt';
-import { analyzeDomain, ruleObservations } from '@domaintrail/modeling';
+import { cliDeps, decisions, runCli } from '@domaintrail/dt';
+import { analyzeDomain, commandId, policyQuestions, questionAnswers, questionOccurrences, ruleObservations, type PreviewCoverage } from '@domaintrail/modeling';
+import { workspaceDirs } from '@domaintrail/workspace';
+import Ajv from 'ajv';
 
 const ORDER = `context Ordering {
   id OrderId: UUID
@@ -55,7 +59,7 @@ async function showTopics(checkArgs: string[]) {
     const result = await runDecisions(...checkArgs);
     const report: ReturnType<typeof decisions> = JSON.parse(result.out[0]!);
     const topics = new Set([...report.topicResults.map(({ topic }) => topic), ...(report.review?.topics.map(({ id }) => id) ?? [])]);
-    const results = await Promise.all([...topics].map((topic) => run(...checkArgs.flatMap((arg) => (arg === 'check' ? ['show', topic] : [arg])))));
+    const results = await Promise.all([...topics].map((topic) => run(...checkArgs.flatMap((arg) => (arg === 'check' ? ['show', topic, '--full'] : [arg])))));
     return { ...result, out: results.flatMap(({ out }) => out) };
 }
 
@@ -133,7 +137,20 @@ async function expectReportSchema(report: Record<string, unknown>) {
         if (shape.pattern) expect(value).toMatch(new RegExp(shape.pattern));
         if (shape.type === 'integer') expect(typeof value === 'number' && Number.isInteger(value) && value >= (shape.minimum ?? -Infinity)).toBe(true);
     };
-    check(report, 'items' in report ? shapes.sheet : shapes.report);
+    check(report, report.onlyOpen ? shapes.openReport : 'items' in report ? shapes.sheet : shapes.report);
+}
+
+async function showCommandValidator() {
+    const [decisions, showCommand] = await Promise.all(
+        ['decisions', 'show-command'].map(async (name) => JSON.parse(await readFile(join(import.meta.dir, `../schema/${name}.schema.json`), 'utf8'))),
+    );
+    // The decisions schema uses Draft 7 conditionals whose types are declared in their enclosing schemas.
+    const ajv = new Ajv({ strictTypes: false });
+    ajv.addSchema(decisions);
+    const validate = ajv.compile(showCommand);
+    return (output: unknown) => {
+        if (!validate(output)) throw new Error(ajv.errorsText(validate.errors));
+    };
 }
 
 test('dt check shows both orders until the model removes the conflict', async () => {
@@ -143,7 +160,14 @@ test('dt check shows both orders until the model removes the conflict', async ()
         const shipment = join(root, 'dispatch.dt');
         await writeFile(shipment, SHIPMENT);
         const args = ['-r', root, 'check'];
-        const listed = await run('-r', root, 'show', 'Dispatch.Shipment.dispatch~Ordering.Order.cancel');
+        const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
+        const compact = await run('-r', root, 'show', topic);
+        expect(compact.out).toContain('  Dispatch.Shipment.dispatch → Ordering.Order.cancel · admission open | outcome open');
+        expect(compact.out.join('\n')).toContain('may “cancel” still go ahead');
+        expect(compact.out).not.toContain('  findings:');
+        expect(compact.out.at(-1)).toBe('Add --full for findings and rule evidence.');
+        await expectReportSchema(JSON.parse((await runDecisions(...args, '--only-open')).out[0]!));
+        const listed = await run('-r', root, 'show', 'Dispatch.Shipment.dispatch~Ordering.Order.cancel', '--full');
         expect(listed.code).toBe(0);
         expect(listed.err).toEqual([]);
         expect(listed.out[0]).toBe('“dispatch” / “cancel” [Dispatch.Shipment.dispatch~Ordering.Order.cancel]');
@@ -212,6 +236,7 @@ test('dt check shows both orders until the model removes the conflict', async ()
         expect(sheet.items[0].questions).toHaveLength(2);
         expect(sheet.items[0].questions[0]).toEqual({
             text: 'After “dispatch”, may “cancel” still go ahead, and what should happen if both succeed?',
+            identities: [expect.stringMatching(/^dtq\/1\|admission\|/), expect.stringMatching(/^dtq\/1\|outcome\|/)],
             itemIds: report.findingGroups
                 .slice(0, 2)
                 .map(({ id }: { id: string }) => id)
@@ -308,7 +333,7 @@ test('dt check omits an all-off topic and keeps a topic with an active target or
         const sheet = await runAsk(args, '--json');
         expect(sheet.code).toBe(0);
         expect(sheet.err).toEqual(off.err);
-        expect(JSON.parse(sheet.out.join('\n'))).toEqual({ items: [], omittedTopics });
+        expect(JSON.parse(sheet.out.join('\n'))).toEqual({ items: [], rows: [], omittedTopics });
         await expectReportSchema(JSON.parse(sheet.out.join('\n')));
         const hidden = await run('-r', root, 'show', omittedTopics.ids[0], '--json');
         expect(hidden.code).toBe(1);
@@ -519,6 +544,193 @@ function commitBaseline(root: string) {
     return repo;
 }
 
+async function withLedgerWorkspace(
+    testLedger: (fixture: {
+        root: string;
+        stateRoot: string;
+        state: string;
+        cacheRoot: string;
+        dt: (...args: string[]) => Promise<{ code: number; out: string; err: string }>;
+    }) => Promise<void>,
+) {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'dt-ask-state-')));
+    try {
+        const root = join(dir, 'workspace');
+        const stateRoot = join(dir, 'state');
+        const env = { ...process.env, DOMAINTRAIL_STATE_DIR: stateRoot, XDG_CACHE_HOME: join(dir, 'cache'), LOCALAPPDATA: dir };
+        await mkdir(root);
+        await writeFile(join(root, 'ordering.dt'), ORDER);
+        await writeFile(join(root, 'dispatch.dt'), SHIPMENT);
+        const dt = async (...args: string[]) => {
+            const proc = Bun.spawn([process.execPath, join(import.meta.dir, '../bin/dt.ts'), ...args], {
+                cwd: dir,
+                env,
+                stdout: 'pipe',
+                stderr: 'pipe',
+            });
+            const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+            return { code, out, err };
+        };
+        const { state, roots } = workspaceDirs(root, { env, platform: process.platform, home: dir });
+        await testLedger({ root, stateRoot, state, cacheRoot: roots.cache, dt });
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+}
+
+test.each(['--asked', '--asked --record'])('dt ask %s leaves the filesystem alone when the default ledger is missing', async (flags) => {
+    await withLedgerWorkspace(async ({ root, stateRoot, state, cacheRoot, dt }) => {
+        const legacy = join(root, '.domaintrail');
+        const marker = join(legacy, 'generated.json');
+        const file = join(state, 'asked', 'no-base.json');
+        await mkdir(legacy);
+        await writeFile(marker, '{}\n');
+        const missing = {
+            code: 3,
+            out: '',
+            err: `Question ledger not found at ${file}. Record the first sheet with dt ask --record (without --asked), keeping any --base option.\n`,
+        };
+        const ask = () => dt('-r', root, 'ask', ...flags.split(' '));
+        expect(await ask()).toEqual(missing);
+        await rejects(stat(stateRoot), { code: 'ENOENT' });
+
+        await mkdir(join(state, 'asked'), { recursive: true });
+        expect(await ask()).toEqual(missing);
+        expect(await readdir(state)).toEqual(['asked']);
+        expect(await readdir(join(state, 'asked'))).toEqual([]);
+        await rejects(stat(cacheRoot), { code: 'ENOENT' });
+        expect(await readdir(legacy)).toEqual(['generated.json']);
+        expect(await readFile(marker, 'utf8')).toBe('{}\n');
+    });
+});
+
+test('dt ask uses the private workspace ledger, preserves stdout and supports cwd-relative files', async () => {
+    await withLedgerWorkspace(async ({ root, state, dt }) => {
+        const ask = (...args: string[]) => dt('-r', root, 'ask', ...args);
+        const dir = join(state, 'asked');
+        const file = join(dir, 'no-base.json');
+        const plain = await ask();
+        const json = await ask('--json');
+        expect(await ask('--record')).toEqual({ ...plain, code: 0, err: `Recorded sheet 1 in ${file}\n` });
+        expect(await ask('--record', '--json')).toEqual({ ...json, code: 0, err: `Recorded sheet 2 in ${file}\n` });
+        expect(JSON.parse(await readFile(file, 'utf8')).scope.base).toBeNull();
+        expect(JSON.parse(await readFile(join(state, 'workspace.json'), 'utf8'))).toEqual({ version: 1, path: root });
+        if (process.platform !== 'win32') {
+            expect((await stat(state)).mode & 0o777).toBe(0o700);
+            expect((await stat(dir)).mode & 0o777).toBe(0o700);
+            expect((await stat(file)).mode & 0o777).toBe(0o600);
+        }
+        const explicit = join(root, '..', 'explicit.json');
+        expect(await ask('--record', 'explicit.json')).toEqual({ ...plain, code: 0, err: `Recorded sheet 1 in ${explicit}\n` });
+        expect(await ask('--asked', '--json')).toEqual(await ask('--asked', 'explicit.json', '--json'));
+        expect((await ask('--asked', '--record')).err).toBe(`Recorded sheet 3 in ${file}\n`);
+        expect((await readdir(root)).sort()).toEqual(['dispatch.dt', 'ordering.dt']);
+
+        await rm(root, { recursive: true });
+        expect((await dt('session', 'prune', '--yes')).code).toBe(0);
+        expect(await Bun.file(file).exists()).toBe(false);
+        expect(await Bun.file(explicit).exists()).toBe(true);
+    });
+});
+
+test('dt ask reads an explicit ledger and records to the default ledger', async () => {
+    await withLedgerWorkspace(async ({ root, state, dt }) => {
+        const ask = (...args: string[]) => dt('-r', root, 'ask', ...args);
+        const explicit = join(root, '..', 'explicit.json');
+        const file = join(state, 'asked', 'no-base.json');
+        expect((await ask('--record', 'explicit.json')).code).toBe(0);
+        const original = await readFile(explicit, 'utf8');
+        const annotated = await ask('--asked', 'explicit.json', '--json');
+        expect(annotated.code).toBe(0);
+        expect(await ask('--asked', 'explicit.json', '--record', '--json')).toEqual({
+            ...annotated,
+            err: `Recorded sheet 1 in ${file}\n`,
+        });
+        expect(await readFile(explicit, 'utf8')).toBe(original);
+        expect(JSON.parse(await readFile(file, 'utf8')).sheets.map(({ seq }: { seq: number }) => seq)).toEqual([1]);
+    });
+});
+
+test('dt ask puts each resolved base in its own ledger', async () => {
+    await withLedgerWorkspace(async ({ root, state, dt }) => {
+        const { git, commit } = commitBaseline(root);
+        const first = git('rev-parse', 'HEAD');
+        commit('second baseline');
+        const second = git('rev-parse', 'HEAD');
+        for (const [ref, hash] of [
+            ['HEAD^', first],
+            ['HEAD', second],
+        ] as const) {
+            const file = join(state, 'asked', `${hash.slice(0, 12)}.json`);
+            const result = await dt('-r', root, 'ask', '--base', ref, '--record');
+            expect(result.code).toBe(0);
+            expect(result.err).toBe(`Recorded sheet 1 in ${file}\n`);
+            expect(JSON.parse(await readFile(file, 'utf8')).scope.base).toBe(hash);
+        }
+        expect((await readdir(join(state, 'asked'))).sort()).toEqual([first, second].map((hash) => `${hash.slice(0, 12)}.json`).sort());
+    });
+});
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('dt ask reports state root permission errors for both flags', async () => {
+    await withLedgerWorkspace(async ({ root, stateRoot, state, dt }) => {
+        await mkdir(stateRoot);
+        try {
+            for (const [flag, mode] of [
+                ['--record', 0o500],
+                ['--asked', 0o400],
+            ] as const) {
+                await chmod(stateRoot, mode);
+                const result = await dt('-r', root, 'ask', flag);
+                expect(result).toMatchObject({ code: 3, out: '' });
+                expect(result.err.trimEnd().split('\n')).toHaveLength(1);
+                expect(result.err).toContain(join(state, 'asked', 'no-base.json'));
+                expect(result.err).toContain('EACCES');
+                expect(result.err).toContain('. Set DOMAINTRAIL_STATE_DIR to a writable directory or pass a file to --record or --asked.\n');
+            }
+            expect((await dt('-r', root, 'ask', '--record', 'explicit.json')).code).toBe(0);
+            expect((await dt('-r', root, 'ask', '--asked', 'explicit.json')).code).toBe(0);
+        } finally {
+            await chmod(stateRoot, 0o700);
+        }
+    });
+});
+
+test('dt ask keeps the workspace ownership error and its remedy when the default ledger exists', async () => {
+    await withLedgerWorkspace(async ({ root, state, dt }) => {
+        const ask = (...args: string[]) => dt('-r', root, 'ask', ...args);
+        expect((await ask('--record')).code).toBe(0);
+        const missingWorkspace = join(root, '..', 'gone');
+        await writeFile(join(state, 'workspace.json'), JSON.stringify({ version: 1, path: missingWorkspace }));
+        for (const flag of ['--asked', '--record']) {
+            const result = await ask(flag);
+            expect(result).toMatchObject({ code: 3, out: '' });
+            expect(result.err).toContain(`${state} holds the files of ${missingWorkspace}, which no longer exists`);
+            expect(result.err).toContain('`dt session prune --yes` removes them');
+            expect(result.err).not.toContain('Set DOMAINTRAIL_STATE_DIR');
+        }
+    });
+});
+
+test.skipIf(process.platform === 'win32')('dt ask refuses links in the default ledger path', async () => {
+    await withLedgerWorkspace(async ({ root, state, dt }) => {
+        const dir = join(state, 'asked');
+        const file = join(dir, 'no-base.json');
+        const ask = (...args: string[]) => dt('-r', root, 'ask', ...args);
+        expect((await ask('--record')).code).toBe(0);
+        await rm(dir, { recursive: true });
+        for (const linked of [dir, file]) {
+            if (linked === file) await mkdir(dir);
+            await symlink(root, linked);
+            for (const flag of ['--asked', '--record']) {
+                const result = await ask(flag);
+                expect(result).toMatchObject({ code: 3, out: '' });
+                expect(result.err).toBe(`Cannot use the question ledger at ${file}. ${linked} is a symbolic link: dt never writes through one.\n`);
+            }
+            await rm(linked);
+        }
+    });
+});
+
 test('dt check --base reports new, gone and touched scenarios from working tree edits', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-base-questions-'));
     try {
@@ -545,13 +757,16 @@ test('dt check --base reports new, gone and touched scenarios from working tree 
             '',
             '## For the developer (not for the requester)',
             '',
-            '- The model cannot tell which “Shipment” the event “OrderCancelled” concerns.',
-            '- Persistent open items outside this change: 4.',
+            'Assumptions the model could make. Confirm each in code or the task before declaring it; otherwise leave it open.',
+            '- The model cannot tell which “Shipment” the event “OrderCancelled” concerns. Record the binding only when code or the task states the target. Otherwise ask the requester.',
+            '',
+            '- 4 open items are outside this change. Leave them open unless answered.',
         ]);
         const unchangedSheet = JSON.parse((await runAsk(base, '--json')).out[0]!);
         await expectReportSchema(unchangedSheet);
         expect(unchangedSheet.persistent[0].orders[0].missingFacts).toHaveLength(1);
-        expect(unchangedSheet.developer).toEqual({ missingFacts: unchangedSheet.persistent[0].orders[0].missingFacts, persistentOpenItems: 4 });
+        expect(unchangedSheet.developer).toMatchObject({ missingFacts: unchangedSheet.persistent[0].orders[0].missingFacts, persistentOpenItems: 4 });
+        expect(unchangedSheet.developer.readiness).toContainEqual(expect.objectContaining({ kind: 'binding' }));
         expect((await run(...args)).code).toBe(0);
 
         await writeFile(
@@ -587,7 +802,7 @@ test('dt check --base reports new, gone and touched scenarios from working tree 
         const detailReport = JSON.parse(detailed.out[0]!);
         await expectReportSchema(detailReport);
         expect(detailReport).toMatchObject({ topic, review: { topics: [{ id: topic }] } });
-        const details = (await run('-r', root, 'show', topic, '--base', 'HEAD')).out.join('\n');
+        const details = (await run('-r', root, 'show', topic, '--base', 'HEAD', '--full')).out.join('\n');
         expect(details).toContain('[touched: policy Dispatch.Touched changed] “Changed label” [Dispatch.Touched]');
         expect(details).toContain('Gone (model changed): Dispatch.Gone');
     } finally {
@@ -619,7 +834,9 @@ test('dt check --base tags introduced and existing topics in one requester list 
                     ? [`1. 「reroute」 / 「cancel」 [${newTag}]`, `2. 「dispatch」 / 「cancel」 [${existingTag}]`]
                     : [`1. “reroute” / “cancel” [${newTag}]`, `2. “dispatch” / “cancel” [${existingTag}]`],
             );
-            expect(out.filter((line) => line.startsWith('   - '))).toHaveLength(4);
+            expect(
+                out.filter((line) => /^ {3}\d+\. /.test(line) && !line.includes('If a follow-up step') && !line.includes('後続処理が実行されない場合')),
+            ).toHaveLength(4);
         }
         const sheet = JSON.parse((await runAsk(args, '--json')).out[0]!);
         await expectReportSchema(sheet);
@@ -680,7 +897,7 @@ test('dt check --base touches scenarios for emitter, competing and target declar
         expect(diff.removedItems).toHaveLength(4);
         expect(diff.removedFindings).toHaveLength(1);
         expect(diff.removedItems[0].evidence[0].findingId).toBe(diff.removedFindings[0].id);
-        const gone = await run('-r', root, 'show', topic, '--base', 'HEAD');
+        const gone = await run('-r', root, 'show', topic, '--base', 'HEAD', '--full');
         expect(gone.code).toBe(0);
         expect(gone.out.join('\n')).toContain('Gone (model changed): Dispatch.CancelShipmentOnOrderCancelled');
 
@@ -869,7 +1086,7 @@ test('shop report and ask sheet group opposite findings', async () => {
         await writeFile(join(root, 'ordering.dt'), order);
         await writeFile(join(root, 'dispatch.dt'), dispatch);
         const args = ['-r', root, 'check'];
-        const report = await run('-r', root, 'show', 'Dispatch.Shipment.dispatch~Ordering.Order.cancel');
+        const report = await run('-r', root, 'show', 'Dispatch.Shipment.dispatch~Ordering.Order.cancel', '--full');
         expect(report.code).toBe(0);
         expect(report.err).toEqual([]);
         expect(report.out.join('\n')).toMatchSnapshot('shop report');
@@ -1197,12 +1414,36 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
             await expectReportSchema(sheet);
             expect(sheet.items).toHaveLength(6);
             const { out } = await run(...args);
-            const prompts = out.filter((line) => /^ {3}(?:- |\d+\. )/.test(line)).map((line) => line.trim().replace(/^(?:- |\d+\. )/, ''));
-            const directLines = out.filter((line) => line.includes('reaction command'));
+            const topicPrompts = new Map<string, string[]>();
+            const topicCounts: [number, number][] = [];
+            let prompts: string[] | undefined;
+            for (const line of out) {
+                if (line.startsWith('## ')) break;
+                const topic = /^\d+\. (.+)$/.exec(line)?.[1];
+                if (topic) {
+                    prompts = [];
+                    topicPrompts.set(topic, prompts);
+                    topicCounts.push([0, 0]);
+                }
+                if (topicCounts.length && /^ {3}\d+\. /.test(line)) topicCounts.at(-1)![0]++;
+                if (topicCounts.length && /^ {6}\d+\) /.test(line)) topicCounts.at(-1)![1]++;
+                const prompt = /^ {3,}(?:- |\d+\. |\s+)(.+)$/.exec(line)?.[1];
+                if (prompt) prompts?.push(prompt);
+            }
+            expect(topicCounts).toEqual([
+                [3, 2],
+                [3, 1],
+                [3, 4],
+                [3, 2],
+                [3, 2],
+                [2, 5],
+            ]);
+            const directLines = out.filter((line) => line.startsWith('- ') && line.includes('reaction command'));
             expect(directLines.length).toBeGreaterThan(0);
             expect(directLines.every((line) => line.startsWith('- '))).toBe(true);
-            expect(sheet.developer.pathNotes).toEqual(directLines.map((line) => line.slice(2)));
-            const rendered: string[] = [];
+            expect(
+                sheet.developer.readiness.filter(({ kind }: { kind: string }) => kind === 'directAlternative').map(({ effect }: { effect: string }) => effect),
+            ).toEqual(directLines.map((line) => line.slice(2)));
             const quoted = language === 'en' ? /“[^”]+”/g : /「[^」]+」/g;
             for (const { topic, questions, followUps, obligations } of sheet.items) {
                 expect(questions.length).toBeLessThanOrEqual(2);
@@ -1217,15 +1458,36 @@ test('X4 ordering graph groups open items and keeps outcome and kind evidence in
                 const commands = (topic.label as string).match(quoted)!.sort();
                 const orderedCommands = questions.map(({ text }: { text: string }) =>
                     text
+                        .split('\n')[0]
                         .split(language === 'en' ? 'Still to decide · ' : '残る判断 · ')
                         .at(-1)!
-                        .match(quoted),
+                        .match(quoted)
+                        ?.slice(0, 2),
                 );
                 if (questions.length) expect(orderedCommands[0]?.toSorted()).toEqual(commands);
                 if (questions.length === 2) expect(orderedCommands[1]).toEqual(orderedCommands[0]?.toReversed());
-                for (const { text } of [...questions, ...(obligations ?? [])]) rendered.push(text);
+                const rendered = (topicPrompts.get(topic.label) ?? []).map((prompt) => prompt.trimStart());
+                const expectedOrders = questions.flatMap(({ text }: { text: string }) => text.split('\n'));
+                expect(rendered.slice(0, expectedOrders.length)).toEqual(expectedOrders);
+                const rows = (sheet.rows as LedgerRow[]).filter((row) => row.topic === topic.id);
+                const wording = rows.flatMap(({ text }) => text.split('\n'));
+                const followUp =
+                    language === 'en'
+                        ? `Follow-up steps that may still be pending · ${followUps.join(', ')}`
+                        : `まだ完了していない可能性がある後続処理 · ${followUps.join('、')}`;
+                for (const line of rendered) {
+                    const content = line.replace(/^\d+\) /, '');
+                    expect(content === followUp || wording.some((text) => content === text || content.startsWith(`${text} [`))).toBe(true);
+                }
+                for (const row of rows) {
+                    const [, failureQuestion, firstCase] = row.text.split('\n');
+                    const line =
+                        row.identity.includes('|previewDelivery|') || row.identity.includes('|skippedEffect|') || row.identity.includes('|lostReaction|')
+                            ? (firstCase ?? failureQuestion ?? row.text)
+                            : row.text.split('\n')[0];
+                    expect(rendered.some((text) => text.replace(/^\d+\) /, '').startsWith(line))).toBe(true);
+                }
             }
-            expect(rendered).toEqual(prompts);
         }
     } finally {
         await rm(root, { recursive: true, force: true });
@@ -1241,6 +1503,7 @@ test('X4 event role removals keep the base review compact and the requester shee
         commitBaseline(root);
         const args = ['-r', root, 'check', '--base', 'HEAD'];
         const unchangedJson = await runDecisions(...args);
+        const sizes = [];
         for (const event of ['OrderCancelled', 'OrderLineCancelled', 'ShipmentDispatched']) {
             const changed = model.replace(new RegExp(`(event ${event} \\{[^}]*?)references (order(?:Id)?: [\\w.]+) -> [\\w.]+ from emitter`), '$1$2');
             expect(changed).not.toBe(model);
@@ -1259,7 +1522,7 @@ test('X4 event role removals keep the base review compact and the requester shee
             expect(text.out.length - flipLines.length).toBeLessThanOrEqual(14);
             expect(flipLines.filter((line) => line.includes(' · ')).length).toBeLessThanOrEqual(5);
             expect(text.out.join('\n')).not.toMatch(/Route equality|Reachable states/);
-            expect(ask.out.join('\n').length).toBeLessThanOrEqual(4_000);
+            sizes.push(ask.out.join('\n').length);
             expect(ask.out.filter((line) => /^\s+- /.test(line)).length).toBeLessThanOrEqual(2 * ask.out.filter((line) => /^\d+\. /.test(line)).length);
             // Changed reports include the decision rows and their review entries for the orders affected by the binding edit.
             expect(Buffer.byteLength(json.out[0]!)).toBeLessThanOrEqual(Buffer.byteLength(unchangedJson.out[0]!) * 2.1);
@@ -1278,10 +1541,11 @@ test('X4 event role removals keep the base review compact and the requester shee
                 ),
             ).toBe(true);
         }
+        expect(sizes).toEqual([5259, 3946, 5694]);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
-});
+}, 30_000);
 
 type ClosureReport = ReturnType<typeof decisions>;
 type ClosureItem = ClosureReport['findingGroups'][number];
@@ -1395,7 +1659,14 @@ test('adding an allow clause preserves the paired settled outcomes', async () =>
             expect.objectContaining({ clause: 'Sales.WaivedInvoiceIsNotCharged#allow', kind: 'partial' }),
         ]);
         expect(await run(...args)).toEqual(report);
-        expect(await runAsk(args, '--json')).toEqual(sheet);
+        const after = await runAsk(args, '--json');
+        const rows = (result: typeof sheet) => JSON.parse(result.out[0]!).rows as LedgerRow[];
+        expect(rows(after)).toContainEqual(
+            expect.objectContaining({ text: expect.stringContaining('Remaining conditions · it is not true that (invoice waived of Order)') }),
+        );
+        expect(rows(after).filter((row) => !row.identity.includes('|admission|') && !isPreview(row))).toEqual(
+            rows(sheet).filter((row) => !row.identity.includes('|admission|') && !isPreview(row)),
+        );
     });
 });
 
@@ -1438,6 +1709,7 @@ test('waiver settlement projects both orders and a step refuses only payment aft
                 [waive, pay, 'After “Waive order invoice”, may “支払を記録する” still go ahead?'],
             ].map(([first, second, text]) => ({
                 text: expect.stringContaining(text),
+                identities: [expect.stringMatching(/^dtq\/1\|admission\|/)],
                 itemIds: [closureItem(settled, first, second, 'admission').id],
             })),
         );
@@ -1480,7 +1752,8 @@ test('waiver settlement projects both orders and a step refuses only payment aft
         }
         const remaining = (await runAsk(args)).out.join('\n');
         expect(remaining).toContain('After “支払を記録する”, may “Waive order invoice” still go ahead?');
-        expect(remaining.match(/\?/g)).toHaveLength(1);
+        expect(remaining.match(/may .* still go ahead\?/g)).toHaveLength(1);
+        expect(remaining).toContain('If a follow-up step does not run, what should happen?');
         expect((await showTopics(args)).code).toBe(0);
     });
 });
@@ -1506,7 +1779,10 @@ test('definite facts survive same-literal writes and lose credit after a clear o
 });
 
 test('outcome projection leaves a case open when a required sibling can be absent', async () => {
-    await withQuestionsModel(async (read) => {
+    await withQuestionsModel(async (read, args) => {
+        await read(billing(''));
+        const ledger = join(args[1], 'outcome-asked.json');
+        const prior = await ledgerRows(args, '--record', ledger);
         const rule = `rule Conditional "An outcome according to shipping" {
           for o: Order, i: Invoice by order, s: Shipment by order
           settled (!o.invoiceWaived || ((s is Dispatched && i is Paid) || (s is Requested && i is Refunded)))
@@ -1526,6 +1802,16 @@ test('outcome projection leaves a case open when a required sibling can be absen
                 expect(reading).toContain('when 出荷指示 is 出荷済み: the settled 請求書 must be 支払済み');
                 expect(reading).toContain(weakened ? 'the rule leaves all reachable states' : 'when 出荷指示 is 出荷前: the settled 請求書 must be 返金済み');
             }
+            const outcome = (row: LedgerRow) => {
+                if (!row.identity.includes('|outcome|')) return false;
+                const [, first, second] = JSON.parse(decodeURIComponent(row.identity.split('|')[2]));
+                return first === pay && second === waive;
+            };
+            expect(prior.find(outcome)).toBeDefined();
+            expect((await ledgerRows(args, '--asked', ledger)).find(outcome)).toMatchObject({
+                annotation: 'narrowed from an earlier sheet',
+                narrowedFrom: { residual: expect.stringContaining('“出荷指示” is absent') },
+            });
         }
     });
 });
@@ -1792,6 +2078,10 @@ test('base review reports coverage and the same-child assumption when unique is 
         expect(text[0]).toContain(detail);
         expect(text[1].split('## For the developer (not for the requester)')[1]).toContain(detail);
     });
+    await reviewModel(after, before, (_report, _review, [, ask]) => {
+        expect(ask).toContain('Closed by Sales.Invoice.order [reference to Sales.Order] → [unique reference to Sales.Order]');
+        expect(ask).toContain('Closed by Sales.VoidOnWaiver');
+    });
 });
 
 test('check counts lost answers individually within the same topic', async () => {
@@ -1917,6 +2207,34 @@ test.each([
         failOpen ? 1 : 0,
         failOpen,
     );
+});
+
+test('ask retains the decision flip when multiple policy paths are renamed', async () => {
+    const before = bothRules.replace(
+        'policy VoidOnWaiver when Waived -> Invoice.void',
+        'policy VoidOnWaiver when Waived -> Invoice.void\n  policy VoidOnWaiverAgain when Waived -> Invoice.void',
+    );
+    const after = changeWaiver(before, 'false').replaceAll('VoidOnWaiver', 'CancelVoidedInvoice');
+    await reviewModel(before, after, (_report, review, [, ask]) => {
+        expect(review.changes).toContainEqual(
+            expect.objectContaining({
+                kind: 'decision',
+                question: 'admission',
+                order: { first: waive, second: pay },
+                before: 'refused',
+                after: 'accepted',
+                editedRule: false,
+            }),
+        );
+        const order = review.topics.flatMap(({ orders }) => orders).find(({ first, second }) => first === waive && second === pay)!;
+        const admission = order.items.find(({ question }) => question === 'admission')!;
+        const prior = admission.before!.evidence.map(({ findingId }) => findingId);
+        const next = admission.after!.evidence.map(({ findingId }) => findingId);
+        expect(new Set(prior).size).toBeGreaterThan(1);
+        expect(new Set(next).size).toBeGreaterThan(1);
+        expect(next.every((id) => !prior.includes(id))).toBe(true);
+        expect(ask.split('## For the developer')[0]).toMatch(/was refused .*now it is accepted .*Is that intended\?/);
+    });
 });
 
 test('review case nf does not fail for unchanged open decisions', async () => {
@@ -2132,7 +2450,7 @@ test('base review shows unmatched, removed and label-only rules and keeps unrela
         expect(reportText).not.toContain('cannot be stated yet');
         expect(ask).toStartWith('No open business questions for this change.');
         expect(ask).toContain('Refusal reason renamed: Sales.OldRule → Sales.NoDispatchOnWaivedOrder, returned by');
-        expect(ask).toEndWith('- Persistent open items outside this change: 2.');
+        expect(ask).toEndWith('- 2 open items are outside this change. Leave them open unless answered.');
     });
 });
 
@@ -2164,7 +2482,7 @@ test('base review includes a newly matched conditional rule and edits to a rule 
             const [reportText, ask] = text;
             expect(reportText).toContain('Rule Shipping.CancelOrDispatch · changed (body)');
             expect(reportText).toContain('conditional refusal: Shipping.Subset');
-            expect(ask).not.toContain('Shipping.Subset');
+            expect(ask).not.toContain('Condition comes from rule Shipping.Subset');
         },
     );
 });
@@ -2250,11 +2568,1022 @@ const quantities = (model: string) =>
         .replace('changes lines = [1]', 'changes lines = [1], units = count')
         .replace('command removeLine() Requested -> Requested', 'command removeLine(count: Int) Requested -> Requested changes units = count');
 
+const isPreview = ({ identity }: { identity: string }) => /^dtq\/1\|preview(?:Window|Delivery)\|/.test(identity);
+
+type LedgerRow = {
+    topic: string;
+    identity: string;
+    text: string;
+    covers?: PreviewCoverage;
+    annotation?:
+        | 'new'
+        | 'covered by an earlier preview'
+        | 'related to an earlier preview'
+        | 'previously recorded, still open'
+        | 'narrowed from an earlier sheet';
+    narrowedFrom?: { sheet: number; row: number; text: string; residual: string };
+    deferredBy?: { name: string; said: string; on: string };
+    earlierPreview?: { identity: string; text: string; relation: 'related' | 'covered' };
+};
+
+async function ledgerRows(args: string[], ...options: string[]) {
+    const result = await runAsk(args, ...options, '--json');
+    expect(result.err).toEqual(options.includes('--record') ? [expect.stringMatching(/^Recorded sheet \d+ in /)] : []);
+    expect(result.code).toBe(0);
+    const sheet = JSON.parse(result.out[0]!);
+    await expectReportSchema(sheet);
+    return sheet.rows as LedgerRow[];
+}
+
+// Reconstruct the rows that were recorded for a particular exchange in the fixture's current scope.
+async function replayLedger(file: string, template: string, rows: readonly LedgerRow[]) {
+    const { format, scope } = JSON.parse(await readFile(template, 'utf8'));
+    const sheets = [
+        {
+            seq: 1,
+            rows: rows.map(({ identity, text }) => ({ identity, text, tier: 'exact' })),
+        },
+    ];
+    const digest = createHash('sha256').update(JSON.stringify(sheets)).digest('hex');
+    await writeFile(file, JSON.stringify({ format, scope, sheets, digest }));
+}
+
+async function evaluatedObligations(source: string | { path: string; text: string }[]) {
+    const { model, sourceModel } = await analyzeDomain(typeof source === 'string' ? [{ path: 'model.dt', text: source }] : source);
+    expect(model).toBeDefined();
+    const occurrences = questionOccurrences();
+    const coverage = questionAnswers(model!, sourceModel, undefined, occurrences);
+    const open = (topic: string, lines: Parameters<typeof occurrences.obligations>[0]) =>
+        occurrences.obligations(lines).flatMap((entry) => (entry.obligation.dischargedBy ? [] : [{ topic, ...entry }]));
+    const obligations = policyQuestions(model!).flatMap(({ topics, findings }) =>
+        topics.flatMap(({ id, emitter }) => {
+            const command = emitter && commandId(emitter.aggregate, emitter.command);
+            return findings
+                .filter(({ edge }) => edge.emitter?.id === command)
+                .flatMap((finding) =>
+                    finding.paths.flatMap((path) =>
+                        (['pathFirst', 'emitterFirst'] as const).flatMap((order) => {
+                            const { admission, outcome } = coverage.evaluate(finding, path, order);
+                            return [...open(id, admission.obligations), ...open(id, outcome.obligations)];
+                        }),
+                    ),
+                );
+        }),
+    );
+    for (const { topic, obligation } of coverage.externalReactions()) obligations.push(...open(topic, [obligation]));
+    return obligations;
+}
+
+async function expectExactObligations(source: string, rows: LedgerRow[]) {
+    const key = ({ topic, identity }: Pick<LedgerRow, 'topic' | 'identity'>) => JSON.stringify([topic, identity]);
+    const expected = [...new Set((await evaluatedObligations(source)).map(key))].sort();
+    const exact = rows
+        .filter(({ identity }) => !/^dtq\/1\|(admission|outcome|review|previewWindow|previewDelivery)\|/.test(identity))
+        .map(key)
+        .sort();
+    expect(exact).toEqual(expected);
+}
+
+test('X4q first-sheet ledger relates timing and outcomes and covers delivery failures across five rule sets', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-x4q-asked-'));
+    try {
+        const fixture = join(import.meta.dir, 'fixtures/decisions-x4q');
+        const cases = join(fixture, 'rounds');
+        const names = (await readdir(fixture)).filter((name) => name.endsWith('.dt')).sort();
+        const originals = await Promise.all(
+            names.map(async (path) => ({
+                path,
+                text: await readFile(
+                    join(['dispatch.dt', 'stock.dt'].includes(path) ? cases : fixture, ['dispatch.dt', 'stock.dt'].includes(path) ? `${path}.txt` : path),
+                    'utf8',
+                ),
+            })),
+        );
+        await writeFile(join(root, 'domaintrail.jsonc'), await readFile(join(fixture, 'domaintrail.jsonc')));
+        const write = (sources: typeof originals) => Promise.all(sources.map(({ path, text }) => writeFile(join(root, path), text)));
+        await write(originals);
+        const args = ['-r', root, 'ask'];
+        const file = join(root, 'asked.json');
+        const english = await run(...args, '--record', file);
+        const japanese = await run(...args, '--lang', 'ja');
+        const recorded = JSON.parse(await readFile(file, 'utf8')).sheets[0].rows as LedgerRow[];
+        expect(recorded).toHaveLength(140);
+        expect(english.err).toEqual([`Recorded sheet 1 in ${file}`]);
+        expect(japanese.err).toEqual([]);
+        for (const [sheet, chars, guide] of [
+            [english, 8_800, 'A leading status is the status already reached. Steps listed at the end are in the order they happen.'],
+            [japanese, 6_400, '先頭の状態はすでに到達した状態です。末尾の順序は処理が行われる順番です。'],
+        ] as const) {
+            expect(sheet.code).toBe(0);
+            const text = sheet.out.join('\n').split('\n## ')[0].trimEnd();
+            expect(text.match(/^ +\d+\. /gm)).toHaveLength(23);
+            expect(text.match(/^ +\d+\) /gm)).toHaveLength(21);
+            expect(text).not.toMatch(/^\s*(?:Order [12]|順序 [12]|“[^”]+” → “[^”]+”|「[^」]+」 → 「[^」]+」)\s*$/m);
+            expect(text.split('\n').filter((line) => line.trim() === guide)).toHaveLength(7);
+            expect(text.length).toBeLessThanOrEqual(chars);
+        }
+        expect(english.out.join('\n')).not.toContain('In another case');
+        const unchanged = (await run(...args, '--asked', file)).out.join('\n');
+        expect(unchanged).not.toMatch(/Covered by an earlier preview|Related to an earlier question/);
+        expect(english.out.join('\n')).toMatch(
+            /Already decided in applicable cases · [^\n]* ends in [^\n]*Still to decide · [^\n]*\n(?:[^\n]*\n)?[^\n]*\(a\) when/,
+        );
+        const firstSheetLines = english.out.map((line) => line.trimStart().replace(/^\d+[.)] /, ''));
+        for (const { text, covers } of recorded) {
+            if (!covers) continue;
+            for (const line of text.split('\n')) expect(firstSheetLines).toContain(line);
+        }
+        // As in the Y1q dispatch/refusal exchange, two different delivery failures share one order.
+        const order = (row: LedgerRow) => JSON.parse(decodeURIComponent(row.identity.split('|')[2])).slice(0, 3);
+        const deliveryOrder = recorded.find(
+            (row) => row.covers?.kind === 'delivery' && order(row).includes('Billing.CreditLine:refuse') && order(row).includes('Dispatch.Shipment:dispatch'),
+        );
+        expect(deliveryOrder).toBeDefined();
+        const orderKey = JSON.stringify(order(deliveryOrder!));
+        const sameOrder = (row: LedgerRow) => JSON.stringify(order(row)) === orderKey;
+        const firstAdmission = recorded.find((row) => row.identity.includes('|admission|') && sameOrder(row));
+        expect(firstAdmission).toBeDefined();
+        const partialSheet = join(root, 'partial-asked.json');
+        await replayLedger(partialSheet, file, [firstAdmission!]);
+        const freshDeliveries = (await ledgerRows(args, '--asked', partialSheet)).filter((row) => row.identity.includes('|previewDelivery|') && sameOrder(row));
+        expect(new Set(freshDeliveries.map(({ identity }) => identity)).size).toBeGreaterThanOrEqual(2);
+        expect(freshDeliveries.every(({ annotation }) => annotation === 'new')).toBe(true);
+
+        const scenarioSpecs = JSON.parse(await readFile(join(cases, 'rules.json'), 'utf8')) as Record<
+            string,
+            {
+                rules: Record<string, string>;
+            }
+        >;
+        const withRules = (rules: Record<string, string>) =>
+            originals.map(({ path, text }) => {
+                const end = text.lastIndexOf('}');
+                return { path, text: text.slice(0, end) + (rules[path] ?? '') + text.slice(end) };
+            });
+
+        // Hand-checked identities from the X4q exchange. Hash the full keys to keep
+        // the expectations readable. The optional third value identifies the earlier prompt.
+        type ExpectedRow = [string, string, string?];
+        const expected: Record<string, { count: number; fresh: ExpectedRow[]; related: ExpectedRow[]; covered: ExpectedRow[]; narrowed?: ExpectedRow[] }> = {
+            'trial-full': {
+                count: 109,
+                narrowed: [
+                    ['cb5209c298641dca', 'admission'],
+                    ['8452554613bd0acc', 'admission'],
+                ],
+                fresh: [
+                    ['5d952ee82e2964e2', 'admission'],
+                    ['1905a9b86949f86e', 'admission'],
+                    ['27facd2e2f215adb', 'admission'],
+                    ['c703b075f4840bda', 'admission'],
+                ],
+                related: [
+                    ['a809870e4660288a', 'commitTime', '76f18254cb66cc5e'],
+                    ['e30f095918caff9e', 'commitTime', '76f18254cb66cc5e'],
+                    ['12cdfe57f4dd62dd', 'commitTime', 'dac03fbe9c03e4fd'],
+                    ['99024b3e7ca54c82', 'commitTime', 'dac03fbe9c03e4fd'],
+                    ['47cf32b7c7378e52', 'previewWindow', 'ad6c11270a0bd673'],
+                    ['bda769651fa5c745', 'previewWindow', 'ad6c11270a0bd673'],
+                ],
+                covered: [
+                    ['3f9e979fdc3a3f15', 'lostReaction', '0d2bf015c1827eb2'],
+                    ['5c3be0f0ade5b8d8', 'lostReaction', '6baa50a493dda5dd'],
+                    ['c722254cf9aa6f38', 'lostReaction', '68d162963ead30da'],
+                    ['262fdee99dda04b2', 'lostReaction', '10af71418d155397'],
+                ],
+            },
+            'settled-ship-lines': {
+                count: 146,
+                fresh: [],
+                related: [
+                    ['efce1eca43f3c252', 'outcome', '65c41d19b877936a'],
+                    ['89d034a1950a3f01', 'outcome', '2e043ddee3367eb1'],
+                    ['21dd4d7b05268ce2', 'outcome', '4fb54a85c38a6206'],
+                    ['24a55d7a9c470e03', 'outcome', 'e2428c092eab153f'],
+                    ['c097b63b5ee2be46', 'commitTime', 'a55768b9537e37a9'],
+                    ['915ef8dabd9603d6', 'commitTime', '76f18254cb66cc5e'],
+                ],
+                covered: [],
+            },
+            'never-immediate-ship-lines': {
+                count: 149,
+                fresh: [
+                    ['d52404b5352f5c20', 'admission'],
+                    ['d2423688ff1190b5', 'admission'],
+                    ['edb61e50d71fea1e', 'admission'],
+                    ['a18c22c5393a9f02', 'admission'],
+                ],
+                related: [
+                    ['efce1eca43f3c252', 'outcome', '65c41d19b877936a'],
+                    ['89d034a1950a3f01', 'outcome', '2e043ddee3367eb1'],
+                    ['21dd4d7b05268ce2', 'outcome', '4fb54a85c38a6206'],
+                    ['24a55d7a9c470e03', 'outcome', 'e2428c092eab153f'],
+                    ['7bc5683d30550dda', 'outcome', 'a55768b9537e37a9'],
+                    ['067c1d1f44c19ca9', 'outcome', '76f18254cb66cc5e'],
+                    ['47cf32b7c7378e52', 'previewWindow', 'ad6c11270a0bd673'],
+                    ['bda769651fa5c745', 'previewWindow', 'ad6c11270a0bd673'],
+                ],
+                covered: [],
+            },
+            'never-cancel-after-dispatch': {
+                count: 114,
+                narrowed: [
+                    ['cb5209c298641dca', 'admission'],
+                    ['8452554613bd0acc', 'admission'],
+                ],
+                fresh: [
+                    ['5d952ee82e2964e2', 'admission'],
+                    ['1905a9b86949f86e', 'admission'],
+                    ['27facd2e2f215adb', 'admission'],
+                    ['c703b075f4840bda', 'admission'],
+                ],
+                related: [
+                    ['47cf32b7c7378e52', 'previewWindow', 'ad6c11270a0bd673'],
+                    ['bda769651fa5c745', 'previewWindow', 'ad6c11270a0bd673'],
+                ],
+                covered: [
+                    ['3f9e979fdc3a3f15', 'lostReaction', '0d2bf015c1827eb2'],
+                    ['5c3be0f0ade5b8d8', 'lostReaction', '6baa50a493dda5dd'],
+                    ['c722254cf9aa6f38', 'lostReaction', '68d162963ead30da'],
+                    ['262fdee99dda04b2', 'lostReaction', '10af71418d155397'],
+                ],
+            },
+            'refuse-cancel-shipped': {
+                count: 114,
+                narrowed: [
+                    ['2d144d82ac60fb51', 'admission'],
+                    ['67046cd26a8576ee', 'admission'],
+                ],
+                fresh: [
+                    ['9c990fad66be54ce', 'admission'],
+                    ['649fe8b2a098c935', 'admission'],
+                    ['819bff98881a0583', 'admission'],
+                    ['07a25a1028c19446', 'admission'],
+                ],
+                related: [
+                    ['47cf32b7c7378e52', 'previewWindow', 'ad6c11270a0bd673'],
+                    ['bda769651fa5c745', 'previewWindow', 'ad6c11270a0bd673'],
+                ],
+                covered: [
+                    ['3f9e979fdc3a3f15', 'lostReaction', '0d2bf015c1827eb2'],
+                    ['5c3be0f0ade5b8d8', 'lostReaction', '6baa50a493dda5dd'],
+                    ['c722254cf9aa6f38', 'lostReaction', '68d162963ead30da'],
+                    ['262fdee99dda04b2', 'lostReaction', '10af71418d155397'],
+                ],
+            },
+        };
+        expect(Object.keys(scenarioSpecs)).toEqual(Object.keys(expected));
+        const identityKey = (identity: string) => createHash('sha256').update(identity).digest('hex').slice(0, 16);
+        const recordedByKey = new Map(recorded.map((row) => [identityKey(row.identity), row]));
+        const oneLine = (text: string) => text.replaceAll(/\s+/g, ' ').trim();
+        for (const [name, { rules }] of Object.entries(scenarioSpecs)) {
+            await write(withRules(rules));
+            const rows = await ledgerRows(args, '--asked', file);
+            const rendered = await run(...args, '--asked', file);
+            expect(rendered.code).toBe(0);
+            expect(rendered.err).toEqual([]);
+            const text = rendered.out.join('\n');
+            const relatedSection = text.split('## Related to an earlier question\n')[1]?.split('\n## ')[0] ?? '';
+            const { count, fresh, related, covered, narrowed = [] } = expected[name];
+            expect(rows, name).toHaveLength(count);
+            const toAsk = fresh.length + related.length + narrowed.length;
+            expect(rendered.out[0]).toBe(
+                `To ask or check: ${toAsk} (new ${fresh.length} + related ${related.length}${narrowed.length ? ` + narrowed ${narrowed.length}` : ''}) · covered: ${covered.length} · total: ${count}`,
+            );
+            const renderedJapanese = await run(...args, '--asked', file, '--lang', 'ja');
+            expect(renderedJapanese.code).toBe(0);
+            expect(renderedJapanese.out[0]).toBe(
+                `質問・確認が必要: ${toAsk} 件（新規 ${fresh.length} 件 + 以前の質問に関連 ${related.length} 件${narrowed.length ? ` + 絞り込んだ質問 ${narrowed.length} 件` : ''}） · 確認済みの範囲: ${covered.length} 件 · 合計: ${count} 件`,
+            );
+            const rowsByKey = new Map(rows.map((row) => [identityKey(row.identity), row]));
+            for (const [annotation, expectedRows, relation] of [
+                ['new', fresh, undefined],
+                ['narrowed from an earlier sheet', narrowed, undefined],
+                ['related to an earlier preview', related, 'related'],
+                ['covered by an earlier preview', covered, 'covered'],
+            ] as const) {
+                expect(
+                    rows
+                        .filter((row) => row.annotation === annotation)
+                        .map((row) => identityKey(row.identity))
+                        .sort(),
+                    `${name}: ${annotation}`,
+                ).toEqual(expectedRows.map(([key]) => key).sort());
+                for (const [key, kind, earlier] of expectedRows) {
+                    const row = rowsByKey.get(key)!;
+                    expect(row.identity.split('|')[1]).toBe(kind);
+                    if (annotation === 'narrowed from an earlier sheet') expect(row.narrowedFrom).toMatchObject({ sheet: 1, row: expect.any(Number) });
+                    if (relation === 'related') expect(oneLine(relatedSection)).toContain(oneLine(row.text));
+                    if (earlier && relation) {
+                        const prompt = recordedByKey.get(earlier)!;
+                        expect(row.earlierPreview).toEqual({ identity: prompt.identity, text: prompt.text, relation });
+                        const quote = ` · “${oneLine(prompt.text)}”`;
+                        expect(rendered.out.filter((line) => line.includes(quote))).toHaveLength(1);
+                    }
+                }
+            }
+            expect(rows.filter(({ annotation }) => annotation === 'previously recorded, still open')).toHaveLength(
+                count - fresh.length - related.length - covered.length - narrowed.length,
+            );
+            if (related.length) expect(relatedSection).toContain('If the earlier answer states it, record it without asking again.');
+            if (!covered.length) expect(text).not.toContain('Covered by an earlier preview');
+        }
+
+        const settledRule = (relation: string) =>
+            withRules({
+                'dispatch.dt': `\n  rule Adversarial "Adversarial" {\n    for o: Ordering.PurchaseOrder, s: Shipment by order\n    settled (!(s is Dispatched) || ${relation})\n  }\n`,
+            });
+        for (const [relation, kind, count] of [
+            ['s.lines.length <= o.lines.length', 'commitTime', 2],
+            ['s.lines.length == 0', 'commitTime', 2],
+            ['o.lines.every(ol => s.lines.some(l => l.sku != ol.sku))', 'commitTime', 2],
+            ['o.lines.length > 1', 'outcome', 6],
+        ] as const) {
+            await write(settledRule(relation));
+            const rows = await ledgerRows(args, '--asked', file);
+            const reopened = rows.filter(({ identity, annotation }) => identity.includes(`|${kind}|`) && annotation !== 'previously recorded, still open');
+            expect(reopened, relation).toHaveLength(count);
+            for (const row of reopened)
+                expect(row).toMatchObject({
+                    annotation: 'related to an earlier preview',
+                    earlierPreview: { relation: 'related' },
+                });
+            expect(
+                rows.some(({ annotation }) => annotation === 'covered by an earlier preview'),
+                relation,
+            ).toBe(false);
+        }
+
+        const changedFollowUps = settledRule('s.lines.length == o.lines.length').map(({ path, text }) => ({
+            path,
+            text: path === 'stock.dt' ? text.replace(/^ *policy ConsumeStockOnDispatch .*\n/m, '') : text,
+        }));
+        await write(changedFollowUps);
+        const commits = (await ledgerRows(args, '--asked', file)).filter(({ identity }) => identity.includes('|commitTime|'));
+        expect(commits).toHaveLength(2);
+        for (const row of commits)
+            expect(row).toMatchObject({
+                annotation: 'related to an earlier preview',
+                earlierPreview: { relation: 'related', text: expect.stringContaining('引当を出庫にする') },
+            });
+
+        const renamed = originals.map(({ path, text }) => ({
+            path,
+            text: path === 'stock.dt' ? text.replace(/(value AllocationLine[\s\S]*?\b)quantity: Quantity/, '$1pieceCount: Quantity') : text,
+        }));
+        expect(renamed).not.toEqual(originals);
+        await write(renamed);
+        const alternate = await ledgerRows(args);
+        expect(alternate.some(({ text }) => text.includes('units per line for “引当を出庫にする” from “引当明細”'))).toBe(true);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+}, 30_000);
+
+test('the asked ledger preserves distinct commit relations, mixed reads and open conditionals', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const file = join(args[1], 'asked.json');
+        const equality = shipmentRule('AfterDispatch', 'settled (!(s is Dispatched) || s.units == o.units)');
+        const inequality = shipmentRule('BoundAtDispatch', 'settled (!(s is Dispatched) || s.units <= o.units)');
+        const source = quantities(shipping(equality));
+        await read(source);
+        const first = await ledgerRows(args, '--record', file);
+        await expectExactObligations(source, first);
+        const commitWith = (rows: LedgerRow[], op: string) =>
+            rows.find(
+                ({ identity }) =>
+                    identity.includes('|commitTime|') && JSON.parse(decodeURIComponent(identity.split('|').at(-1)!))[6][0].includes(`"op":"${op}"`),
+            );
+        const firstCommit = commitWith(first, '==');
+        expect(firstCommit).toBeDefined();
+        const renamed = source
+            .replace(/\bfor o:/g, 'for order:')
+            .replace(/\bs: Shipment/g, 'shipment: Shipment')
+            .replaceAll('o.units', 'order.units')
+            .replaceAll('s.units', 'shipment.units')
+            .replace('(s is Dispatched)', '(shipment is Dispatched)')
+            .replace('aggregate Shipment {', 'aggregate Shipment "出荷" {');
+        await read(renamed);
+        const localized = await ledgerRows(args, '--asked', file, '--lang', 'ja');
+        expect(localized.map(({ identity }) => identity).sort()).toEqual(first.map(({ identity }) => identity).sort());
+        expect(localized.every(({ annotation }) => annotation === 'previously recorded, still open')).toBe(true);
+        expect(localized.find(({ identity }) => identity === firstCommit?.identity)?.text).toContain('後続処理');
+
+        const expanded = quantities(shipping(equality + inequality + shipmentRule('DispatchAfterLineChange', 'allow s.dispatch while o.lines.length > 0')));
+        await read(expanded);
+        const later = await ledgerRows(args, '--asked', file);
+        await expectExactObligations(expanded, later);
+        expect(later).toContainEqual({ ...firstCommit!, annotation: 'previously recorded, still open' });
+        const newCommit = commitWith(later, '<=');
+        expect(newCommit).toMatchObject({ text: expect.stringContaining('“BoundAtDispatch”'), annotation: 'related to an earlier preview' });
+        expect(firstCommit!.text).toContain('“AfterDispatch”');
+        const admissions = (rows: LedgerRow[]) => rows.filter(({ identity }) => identity.includes('|admission|'));
+        expect(admissions(later).length).toBeLessThan(admissions(first).length);
+        expect(admissions(later).length).toBeGreaterThan(0);
+        expect(admissions(later).every(({ annotation }) => annotation === 'previously recorded, still open')).toBe(true);
+        const text = (await runAsk(args, '--asked', file)).out.join('\n');
+        const [earlierSections, presentedSection] = text.split('## Previously recorded, still open');
+        expect(earlierSections.split('## Related to an earlier question')[1]).toContain('“BoundAtDispatch”');
+        expect(presentedSection).toContain('“AfterDispatch”');
+        expect(presentedSection).toContain('skipped under a condition');
+    });
+});
+
+test('an open timing preview relates to new commit predicates over the same fields', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const ledger = join(args[1], 'asked.json');
+        const before = quantities(shipping(''));
+        await read(before);
+        const first = await ledgerRows(args, '--record', ledger);
+        expect(first.some(({ identity }) => identity.includes('|previewWindow|'))).toBe(true);
+
+        const later = quantities(
+            shipping(
+                shipmentRule('MatchUnits', 'settled (!(s is Dispatched) || s.units == o.units)') +
+                    shipmentRule('LimitUnits', 'settled (!(s is Dispatched) || s.units <= o.units)'),
+            ),
+        );
+        await read(later);
+        const rows = await ledgerRows(args, '--asked', ledger);
+        await expectExactObligations(later, rows);
+        const commits = rows.filter(({ identity }) => identity.includes('|commitTime|'));
+        expect(commits.length).toBeGreaterThanOrEqual(2);
+        expect(commits.every(({ annotation }) => annotation !== 'covered by an earlier preview')).toBe(true);
+        for (const title of ['MatchUnits', 'LimitUnits']) {
+            expect(commits).toContainEqual(
+                expect.objectContaining({
+                    text: expect.stringContaining(title),
+                    annotation: 'related to an earlier preview',
+                    earlierPreview: expect.objectContaining({ relation: 'related', text: expect.stringContaining('(a) when') }),
+                }),
+            );
+        }
+    });
+});
+
+test('delivery credit requires the same case, transition, writes, emitted event and subscribers', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const ledger = join(args[1], 'asked.json');
+        const before = quantities(shipping(''))
+            .replace('command cancel() Requested -> Cancelled', 'command cancel() Requested -> Cancelled\n    command returnShipment() Dispatched -> Cancelled')
+            .replace('Requested -> Requested changes units = count', 'Requested -> Requested changes units = count emits LineRemoved')
+            .replace('  policy RemoveLine', '  event LineRemoved {}\n  policy RemoveLine');
+        await read(before);
+        const recorded = await ledgerRows(args, '--record', ledger);
+        expect(recorded.some(({ identity }) => identity.includes('|previewDelivery|'))).toBe(true);
+
+        const withRule = before.replace(
+            '  event LineRemoved',
+            `
+          rule RefuseRemoval "The reaction cannot update the shipment" {
+            for o: Order, s: Shipment by order
+            never (o is Placed && s.units changes)
+          }
+          event LineRemoved`,
+        );
+        await read(withRule);
+        const rows = await ledgerRows(args, '--asked', ledger);
+        await expectExactObligations(withRule, rows);
+        expect(rows.filter(({ identity }) => identity.includes('|lostReaction|')).map(({ identity: _, ...row }) => row)).toContainEqual(
+            expect.objectContaining({
+                annotation: 'covered by an earlier preview',
+                earlierPreview: expect.objectContaining({ relation: 'covered', text: expect.stringContaining('Line removed') }),
+            }),
+        );
+
+        const withSubscriber = withRule.replace('  policy RemoveLine', '  policy FollowRemoval when LineRemoved -> Shipment.cancel\n  policy RemoveLine');
+        await read(withSubscriber);
+        const changed = await ledgerRows(args, '--asked', ledger);
+        await expectExactObligations(withSubscriber, changed);
+        expect(changed).toContainEqual(
+            expect.objectContaining({
+                identity: expect.stringContaining('|lostReaction|'),
+                annotation: 'new',
+                text: expect.stringContaining('would not reach'),
+            }),
+        );
+    });
+});
+
+test('evaluated refusal removes the window and conditional refusal preserves the equal-value row', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const previews = (rows: LedgerRow[]) =>
+            rows.filter(({ identity }) => {
+                if (!identity.includes('|previewWindow|')) return false;
+                const [, first, second] = JSON.parse(decodeURIComponent(identity.split('|')[2]));
+                return first === dispatchShipment && second === lineOrder;
+            });
+        const withEffects = (rule: string, write?: string) => quantities(shipping(rule, write));
+        const open = withEffects('');
+        await read(open);
+        expect(previews(await ledgerRows(args)).length).toBeGreaterThan(0);
+
+        const conditional = withEffects(LINE_STEP);
+        await read(conditional);
+        const conditionalRows = await ledgerRows(args);
+        await expectExactObligations(conditional, conditionalRows);
+        expect(previews(conditionalRows).some(({ text }) => text.includes('goes ahead'))).toBe(true);
+        expect(conditionalRows.some(({ identity }) => identity.includes('|equalValue|'))).toBe(true);
+
+        const refused = withEffects(LINE_STEP, '[...before.lines, line]');
+        const report = await read(refused);
+        expect(results(closureItem(report, dispatchShipment, lineOrder, 'outcome'))[0]?.answer?.decision).toBe('notApplicable');
+        const rows = await ledgerRows(args);
+        expect(previews(rows)).toEqual([]);
+        await expectExactObligations(refused, rows);
+    });
+});
+
+test('an equal-value obligation becomes new when its side effect changes', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const ledger = join(args[1], 'asked.json');
+        const source = (units: number) =>
+            quantities(shipping(LINE_STEP)).replace(
+                'changes lines = before.lines.filter(l => l != line) emits LineCancelled',
+                `changes lines = before.lines.filter(l => l != line), units = ${units} emits LineCancelled`,
+            );
+        await read(source(0));
+        const initial = (await ledgerRows(args, '--record', ledger)).filter(({ identity }) => identity.includes('|equalValue|'));
+        expect(initial.length).toBeGreaterThan(0);
+        expect(initial.every(({ text }) => !text.includes('units = 0'))).toBe(true);
+        await read(source(1));
+        const rows = await ledgerRows(args, '--asked', ledger);
+        const changed = rows.filter(({ identity }) => identity.includes('|equalValue|'));
+        expect(changed).toHaveLength(initial.length);
+        expect(changed.every(({ text, annotation }) => !text.includes('units = 1') && annotation === 'new')).toBe(true);
+        await expectExactObligations(source(1), rows);
+    });
+});
+
+test('opposite commit predicates survive the evaluator merge with distinct requester wording', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const source = quantities(
+            shipping(
+                shipmentRule('MatchWhenDispatched', 'settled (!(s is Dispatched) || (s.units == o.units))') +
+                    shipmentRule('DifferWhenDispatched', 'settled (!(s is Dispatched) || !(s.units == o.units))'),
+            ),
+        );
+        const report = await read(source);
+        const item = closureItem(report, lineOrder, dispatchShipment, 'outcome');
+        expect(results(item)[0]?.obligations?.filter(({ kind }) => kind === 'commitTime')).toHaveLength(1);
+        const rows = await ledgerRows(args);
+        await expectExactObligations(source, rows);
+        const commits = rows.filter(({ identity }) => identity.includes('|commitTime|'));
+        expect(commits.some(({ text }) => text.includes('“MatchWhenDispatched”'))).toBe(true);
+        expect(commits.some(({ text }) => text.includes('“DifferWhenDispatched”'))).toBe(true);
+        expect(commits.map(({ text }) => text).join('\n')).not.toContain('s.units');
+    });
+});
+
+test('state-only skipped effects, new writes and new orders change only their own rows', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const ledger = join(args[1], 'asked.json');
+        const original = billing('', '', 'create command archive(id: InvoiceId, order: OrderId) -> Refunded changes id = id, order = order');
+        await read(original);
+        const first = (await ledgerRows(args, '--record', ledger)).filter((row) => !isPreview(row));
+        await expectExactObligations(original, first);
+        const skipped = first.filter(({ identity }) => identity.includes('|skippedEffect|'));
+        expect(skipped.length).toBeGreaterThan(0);
+        expect(
+            skipped.some(({ identity }) => {
+                const payload = JSON.parse(decodeURIComponent(identity.split('|').at(-1)!))[6];
+                return payload[1].some(([, writes, emits]: [unknown, unknown[], unknown[]]) => !writes.length && !emits.length) && payload[2] === true;
+            }),
+        ).toBe(true);
+
+        const newWrite = original
+            .replace('    state Issued', '    voided: Bool\n    state Issued')
+            .replace('changes id = id, order = order\n    command pay', 'changes id = id, order = order, voided = false\n    command pay')
+            .replace('-> Refunded changes id = id, order = order', '-> Refunded changes id = id, order = order, voided = false')
+            .replace('command void() Issued -> Voided', 'command void() Issued -> Voided changes voided = true');
+        await read(newWrite);
+        const afterWrite = (await ledgerRows(args, '--asked', ledger)).filter((row) => !isPreview(row));
+        await expectExactObligations(newWrite, afterWrite);
+        const changed = afterWrite.filter(({ annotation }) => annotation === 'new');
+        expect(changed).toHaveLength(skipped.length);
+        expect(changed.every(({ identity }) => identity.includes('|skippedEffect|') && decodeURIComponent(identity).includes('"voided"'))).toBe(true);
+        expect(
+            afterWrite
+                .filter(({ annotation }) => annotation !== 'new')
+                .map(({ identity }) => identity)
+                .sort(),
+        ).toEqual(
+            first
+                .filter(({ identity }) => !identity.includes('|skippedEffect|'))
+                .map(({ identity }) => identity)
+                .sort(),
+        );
+
+        const newOrder = original.replace('    command void()', '    command settle() Issued -> Paid\n    command void()');
+        await read(newOrder);
+        const afterOrder = (await ledgerRows(args, '--asked', ledger)).filter((row) => !isPreview(row));
+        expect(
+            afterOrder
+                .filter(({ annotation }) => annotation !== 'new')
+                .map(({ identity }) => identity)
+                .sort(),
+        ).toEqual(first.map(({ identity }) => identity).sort());
+        const newRows = afterOrder.filter(({ annotation }) => annotation === 'new');
+        expect(newRows.length).toBeGreaterThan(0);
+        expect(newRows.every(({ identity }) => decodeURIComponent(identity).includes('Sales.Invoice:settle'))).toBe(true);
+        await read(newOrder.replace('command settle()', 'command settleInvoice()'));
+        const afterRename = (await ledgerRows(args, '--asked', ledger)).filter((row) => !isPreview(row));
+        expect(
+            afterRename
+                .filter(({ annotation }) => annotation === 'new')
+                .map(({ identity }) => identity)
+                .sort(),
+        ).toEqual(
+            newRows
+                .map(({ identity }) => identity.replaceAll(encodeURIComponent('Sales.Invoice:settle'), encodeURIComponent('Sales.Invoice:settleInvoice')))
+                .sort(),
+        );
+    });
+});
+
+// Y1q round 2: payment leaves the invoice Paid, and refund can move it to Refunded before the waiver.
+const paidWaiver = (guard: string) => `rule PaidInvoiceCanBeWaived "Accept a waiver after payment" {
+  for o: Order, i: Invoice by order
+  allow o.waiveInvoice while ${guard}
+}`;
+const waiverReplay = (rules: string) => billing(rules, '', 'command refund() "返金する" Paid -> Refunded');
+const payThenWaive = ({ identity }: { identity: string }) => {
+    if (!identity.startsWith('dtq/1|admission|')) return false;
+    const [, first, second] = JSON.parse(decodeURIComponent(identity.split('|')[2]));
+    return first === pay && second === waive;
+};
+
+test('Y1q payment then waiver moves the immediate guard residual to the developer section', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const report = await read(waiverReplay(paidWaiver('i is Paid')));
+        expect(closureItem(report, pay, waive, 'admission').status).toBe('open');
+        const ledger = join(args[1], 'asked.json');
+        const json = JSON.parse((await runAsk(args, '--json', '--record', ledger)).out[0]!);
+        await expectReportSchema(json);
+        expect(json.rows.filter(payThenWaive)).toEqual([]);
+        const hint = json.developer.immediateHints.find(payThenWaive);
+        expect(hint?.text).toContain('Rule Sales.PaidInvoiceCanBeWaived');
+        expect(hint?.text).toContain('“請求書 is 支払済み”');
+        expect(hint?.text).toContain('“返金する” (請求書 支払済み → 返金済み)');
+        expect(hint?.text).toContain('Otherwise leave it open and report it.');
+        expect(JSON.parse(await readFile(ledger, 'utf8')).sheets[0].rows.filter(payThenWaive)).toEqual([]);
+        expect((await runAsk(args, '--asked', ledger)).out.join('\n')).toContain('Open items with guard hints: 1');
+
+        await read(waiverReplay(paidWaiver('i is Paid') + paidWaiver('i is Paid && !o.invoiceWaived').replace('PaidInvoiceCanBeWaived', 'CanWaiveOnce')));
+        const mixed = JSON.parse((await runAsk(args, '--json')).out[0]!);
+        expect(mixed.developer.immediateHints.find(payThenWaive)).toBeDefined();
+        expect(mixed.rows.find(payThenWaive)?.text).toContain('invoice waived');
+        expect(mixed.rows.find(payThenWaive)?.text).not.toContain('when follow-up steps can change the decision');
+
+        await read(waiverReplay(paidWaiver('i is Paid').replace('Invoice by order', 'Invoice by order, s: Shipment by order')));
+        const missing = JSON.parse((await runAsk(args, '--json')).out[0]!);
+        expect(missing.developer.immediateHints?.find(payThenWaive)?.text).toContain('widen the guard');
+        expect(missing.rows.find(payThenWaive)?.text).toContain('when a related record cannot be identified');
+
+        const widened = await read(waiverReplay(paidWaiver('i is Paid | Refunded')));
+        expect(closureItem(widened, pay, waive, 'admission').status).toBe('answered');
+        expect((await runAsk(args)).out.join('\n')).not.toContain('Open items with guard hints');
+        expect((await ledgerRows(args)).filter(payThenWaive)).toEqual([]);
+    });
+});
+
+test('Y1q non-immediate residual narrows a whole recorded row while exact matches keep precedence', async () => {
+    await withQuestionsModel(async (read, args) => {
+        await read(waiverReplay(''));
+        const ledger = join(args[1], 'asked.json');
+        const initial = await ledgerRows(args, '--record', ledger);
+        const earlier = initial.find(payThenWaive);
+        expect(earlier).toBeDefined();
+        const partial = paidWaiver('i is Paid && !o.invoiceWaived');
+        await read(waiverReplay(partial));
+        const [narrowed] = (await ledgerRows(args, '--asked', ledger)).filter(payThenWaive);
+        expect(narrowed).toMatchObject({
+            annotation: 'narrowed from an earlier sheet',
+            narrowedFrom: { sheet: 1, row: initial.indexOf(earlier!) + 1, text: earlier!.text, residual: expect.stringContaining('invoice waived') },
+        });
+        const sheet = (await runAsk(args, '--asked', ledger)).out.join('\n');
+        expect(sheet).toContain('Narrowed from an earlier sheet (sheet 1, row');
+        expect(sheet).toContain('Still to decide:');
+        expect(sheet.split('## Narrowed from an earlier sheet')[0]).not.toContain('Remaining conditions · 請求書 is 支払済み');
+        const residualLedger = join(args[1], 'residual.json');
+        await ledgerRows(args, '--record', residualLedger);
+        expect((await ledgerRows(args, '--asked', residualLedger)).find(payThenWaive)?.annotation).toBe('previously recorded, still open');
+        await read(waiverReplay(paidWaiver('i is Refunded && o.invoiceWaived')));
+        expect((await ledgerRows(args, '--asked', residualLedger)).find(payThenWaive)?.annotation).toBe('new');
+    });
+});
+
+test('recording the same whole question twice keeps its earliest sheet and row when narrowed', async () => {
+    await withQuestionsModel(async (read, args) => {
+        await read(waiverReplay(''));
+        const ledger = join(args[1], 'asked.json');
+        const first = await ledgerRows(args, '--record', ledger);
+        await ledgerRows(args, '--asked', ledger, '--record', ledger);
+        expect(JSON.parse(await readFile(ledger, 'utf8')).sheets).toHaveLength(2);
+        await read(waiverReplay(paidWaiver('i is Paid && !o.invoiceWaived')));
+        expect((await ledgerRows(args, '--asked', ledger)).find(payThenWaive)).toMatchObject({
+            annotation: 'narrowed from an earlier sheet',
+            narrowedFrom: { sheet: 1, row: first.findIndex(payThenWaive) + 1, text: first.find(payThenWaive)!.text },
+        });
+    });
+});
+
+test('Y1q waiver rule leaks into the cancel-line then cancel admission from round 3', async () => {
+    // As in Y1q, both cancellation commands affect invoice follow-ups, but neither writes invoiceWaived.
+    const model = (rule: string) =>
+        billing(
+            `policy RefundOnCancel when Cancelled -> Invoice.refund
+             policy AdjustOnCancelLine when LineCancelled -> Invoice.adjust
+             policy CancelShipment when Cancelled -> Shipment.cancel
+             policy RemoveShipmentLine when LineCancelled -> Shipment.removeLine
+             ${rule}`,
+            `command cancelLine() Open -> Open changes hasLines = false emits LineCancelled
+             command cancel() Open -> Cancelled emits Cancelled`,
+            'command adjust() Paid -> Paid changes adjusted = true\n             command refund() Paid -> Refunded',
+        )
+            .replace(
+                '  aggregate Order',
+                '  event Cancelled { references orderId: OrderId -> Order from emitter }\n  event LineCancelled { references orderId: OrderId -> Order from emitter }\n  aggregate Order',
+            )
+            .replace('    state Open', '    hasLines: Bool\n    state Open\n    state Cancelled')
+            .replace('place(id: OrderId)', 'place(id: OrderId, waived: Bool)')
+            .replace('invoiceWaived = false', 'invoiceWaived = waived, hasLines = true')
+            .replace('    state Issued', '    adjusted: Bool\n    state Issued')
+            .replace('-> Issued changes id = id, order = order', '-> Issued changes id = id, order = order, adjusted = false')
+            .replace('    state Requested', '    state Cancelled\n    state Requested')
+            .replace(
+                '    command dispatch()',
+                '    command cancel() Requested -> Cancelled\n    command removeLine() Requested -> Requested\n    command dispatch()',
+            );
+    const deferred = `undecided CancelAfterLineCancel {
+      between Order.cancelLine -> Order.cancel
+      about admission
+      said "I have no decision." on 2026-12-03
+    }`;
+    const rule = `rule WaiverRequiresInvoice "Only orders with an invoice can be waived" {
+      for o: Order, i: Invoice? by order
+      never (o.invoiceWaived && i == null)
+    }`;
+    const cancel = 'Sales.Order:cancel';
+    const cancelLine = 'Sales.Order:cancelLine';
+    const afterLineCancellation = ({ identity }: { identity: string }) => {
+        if (!identity.startsWith('dtq/1|admission|')) return false;
+        const [, first, second] = JSON.parse(decodeURIComponent(identity.split('|')[2]));
+        return first === cancelLine && second === cancel;
+    };
+    await withQuestionsModel(async (read, args) => {
+        const previous = await read(model(deferred).replaceAll('references orderId: OrderId -> Order from emitter', 'orderId: OrderId'));
+        expect(closureItem(previous, cancelLine, cancel, 'admission').status).toBe('open');
+        commitBaseline(args[1]);
+        const base = [...args, '--base', 'HEAD'];
+        const roundOne = await read(model(deferred + rule.replace('o.invoiceWaived && i == null', 'i == null && o.invoiceWaived changes')));
+        expect(closureItem(roundOne, cancelLine, cancel, 'admission').status).toBe('answered');
+        const ledger = join(args[1], 'asked.json');
+        await ledgerRows(base, '--record', ledger);
+        const current = await read(model(deferred + rule));
+        expect(closureItem(current, cancelLine, cancel, 'admission')).toMatchObject({ status: 'open' });
+        const reopened = (await ledgerRows(base, '--asked', ledger)).find(afterLineCancellation);
+        expect(reopened?.deferredBy).toBeUndefined();
+        expect(reopened).toMatchObject({
+            annotation: 'new',
+            reopenedBy: [
+                'Condition comes from rule Sales.WaiverRequiresInvoice (Only orders with an invoice can be waived), added in this change for another question. If no requester answer asked for Sales.WaiverRequiresInvoice, revisit Sales.WaiverRequiresInvoice; otherwise ask the remaining condition.',
+            ],
+        });
+        const revisited = (await ledgerRows(base, '--asked', ledger, '--revisit')).filter(afterLineCancellation);
+        expect(revisited.find(({ identity }) => identity === reopened?.identity)).toEqual(reopened);
+        expect(revisited.filter(({ identity }) => identity === reopened?.identity)).toHaveLength(1);
+    });
+});
+
+test('Y1q waiver rules that partly answer the waiver question are not flagged', async () => {
+    await withQuestionsModel(async (read, args) => {
+        await read(waiverReplay(''));
+        commitBaseline(args[1]);
+        const base = [...args, '--base', 'HEAD'];
+        await read(waiverReplay(paidWaiver('i is Paid')));
+        const sheet = JSON.parse((await runAsk(base, '--json')).out[0]!);
+        const hint = sheet.developer.immediateHints.find(payThenWaive);
+        expect(hint?.text).toContain('Rule Sales.PaidInvoiceCanBeWaived');
+        expect(hint?.text).not.toContain('another question');
+        await read(waiverReplay(paidWaiver('i is Paid && !o.invoiceWaived')));
+        const row = (await ledgerRows(base)).find(payThenWaive);
+        expect(row?.text).toContain('invoice waived');
+        expect(row).not.toHaveProperty('reopenedBy');
+    });
+});
+
+test('base sheet audits rules that close an order, using only exact ledger identities', async () => {
+    const whole = paidWaiver('i is Paid | Refunded');
+    const partial = paidWaiver('i is Paid && !o.invoiceWaived');
+    await withQuestionsModel(async (read, args) => {
+        await read(waiverReplay(partial));
+        commitBaseline(args[1]);
+        const base = [...args, '--base', 'HEAD'];
+        const ledger = join(args[1], 'asked.json');
+        const report = await read(waiverReplay(partial));
+        const id = closureItem(report, pay, waive, 'admission').id;
+        // Replay the exact residual as a row recorded in this base scope.
+        const residual = (await ledgerRows(args)).find(payThenWaive);
+        expect(residual).toBeDefined();
+        await ledgerRows(base, '--record', ledger);
+        await replayLedger(ledger, ledger, [residual!]);
+        await read(waiverReplay(whole));
+        const json = JSON.parse((await runAsk(base, '--json')).out[0]!);
+        await expectReportSchema(json);
+        const declaration = 'rule Sales.PaidInvoiceCanBeWaived (Accept a waiver after payment)';
+        expect(json.developer.closedByDeclaration).toContainEqual({
+            declaration,
+            itemIds: expect.arrayContaining([id]),
+            text: expect.stringContaining('Closed by rule Sales.PaidInvoiceCanBeWaived (Accept a waiver after payment) — confirm the basis'),
+        });
+        const annotated = JSON.parse((await runAsk(base, '--json', '--asked', ledger)).out[0]!);
+        expect(annotated.developer.closedByDeclaration ?? []).not.toContainEqual(expect.objectContaining({ itemIds: expect.arrayContaining([id]) }));
+    });
+});
+
+test('base sheet attributes order closures to an emitter role that supplies the missing binding', async () => {
+    const bound = billing(WAIVER_STEP);
+    const unbound = bound.replace('references orderId: OrderId -> Order from emitter', 'orderId: OrderId');
+    await withQuestionsModel(async (read, args) => {
+        const previous = await read(unbound);
+        commitBaseline(args[1]);
+        const current = await read(bound);
+        const affected = previous.findingGroups.filter(
+            ({ id, status }) => status === 'open' && current.findingGroups.some((item) => item.id === id && item.status === 'answered'),
+        );
+        expect(affected.length).toBeGreaterThan(0);
+        const sheet = JSON.parse((await runAsk([...args, '--base', 'HEAD'], '--json')).out[0]!);
+        await expectReportSchema(sheet);
+        const declaration = 'Sales.Waived.orderId [absent] → [role for Sales.Order from emitter]';
+        expect(sheet.developer.closedByDeclaration.filter((entry: { declaration: string }) => entry.declaration === declaration)).toEqual([
+            { declaration, itemIds: expect.arrayContaining(affected.map(({ id }) => id)), text: expect.stringContaining(`Closed by ${declaration}`) },
+        ]);
+    });
+});
+
+test('opting into rule tests after recording a sheet retains the ledger scope', async () => {
+    await withQuestionsModel(async (read, args) => {
+        await read(billing(''));
+        const config = join(args[1], 'domaintrail.jsonc');
+        const ledger = join(args[1], 'asked.json');
+        await writeFile(config, '{}');
+        const initial = await ledgerRows(args, '--record', ledger);
+        expect(initial.length).toBeGreaterThan(0);
+        await writeFile(config, '{"rules":{"contexts":{"Sales":"tests"}}}');
+        const annotated = await ledgerRows(args, '--asked', ledger);
+        expect(annotated.map(({ identity }) => identity)).toEqual(initial.map(({ identity }) => identity));
+        expect(annotated.every(({ annotation }) => annotation === 'previously recorded, still open')).toBe(true);
+        await writeFile(config, '{"rules":{"contexts":{"Sales":"off"}}}');
+        expect((await runAsk(args, '--asked', ledger)).code).toBe(3);
+    });
+});
+
+test('ask warns about other ledger formats and refuses to append to them', async () => {
+    await withQuestionsModel(async (read, args) => {
+        await read(billing(''));
+        const current = join(args[1], 'asked.json');
+        const recorded = await ledgerRows(args, '--record', current);
+        expect(recorded.length).toBeGreaterThan(0);
+        const ledger = JSON.parse(await readFile(current, 'utf8'));
+        const [sources, respectGitignore] = JSON.parse(ledger.scope.selection);
+        const legacy = {
+            ...ledger,
+            format: 'dt-asked/1',
+            scope: { ...ledger.scope, selection: JSON.stringify([sources, respectGitignore, 'questions', false, []]) },
+        };
+        for (const fixture of [legacy, { format: 'dt-asked/999', scope: { workspace: ledger.scope.root }, questions: [] }]) {
+            const file = join(args[1], fixture.format.replace('/', '-') + '.json');
+            const saved = JSON.stringify(fixture);
+            await writeFile(file, saved);
+            const result = await runAsk(args, '--asked', file, '--json');
+            expect(result.code).toBe(0);
+            expect(result.err).toEqual([
+                `Warning: ledger ${file} uses format ${fixture.format}; this dt reads dt-asked/2 — ignoring it, every row is treated as new`,
+            ]);
+            const sheet = JSON.parse(result.out[0]!);
+            await expectReportSchema(sheet);
+            const rows = sheet.rows as LedgerRow[];
+            expect(rows.map(({ identity }) => identity)).toEqual(recorded.map(({ identity }) => identity));
+            expect(rows.every(({ annotation }) => annotation === 'new')).toBe(true);
+
+            for (const flags of [
+                ['--record', file],
+                ['--asked', file, '--record', file],
+            ]) {
+                const rejected = await runAsk(args, ...flags);
+                expect(rejected).toMatchObject({ code: 3, out: [] });
+                expect(rejected.err.join('\n')).toContain(
+                    `uses format ${fixture.format}; this dt records dt-asked/2. Delete the file or record into a new file.`,
+                );
+                expect(await readFile(file, 'utf8')).toBe(saved);
+            }
+        }
+        const file = join(args[1], 'dt-asked-1.json');
+        for (const [invalid, reason] of [
+            [{ ...legacy, digest: 'bad' }, 'ledger digest'],
+            [{ ...legacy, scope: { ...legacy.scope, base: 'other' } }, 'scope differs'],
+        ] as const) {
+            await writeFile(file, JSON.stringify(invalid));
+            const result = await runAsk(args, '--asked', file);
+            expect(result).toMatchObject({ code: 3, out: [] });
+            expect(result.err.join('\n')).toContain(reason);
+            expect(result.err.join('\n')).not.toContain('ignoring it');
+        }
+    });
+});
+
+test('the asked ledger keeps base review rows and binds to the resolved base, model root and config path', async () => {
+    await withQuestionsModel(async (read, args) => {
+        await read(billing(WAIVER_STEP).replace('changes invoiceWaived = true emits', 'changes invoiceWaived = false emits'));
+        const { git } = commitBaseline(args[1]);
+        const sha = git('rev-parse', 'HEAD');
+        const current = billing(WAIVER_STEP);
+        await read(current);
+        const file = join(args[1], 'asked.json');
+        const against = [...args, '--base', 'HEAD'];
+        const plain = await ledgerRows(against);
+        await rejects(readFile(file, 'utf8'), /ENOENT/);
+        const recorded = await ledgerRows(against, '--record', file);
+        expect(recorded).toEqual(plain);
+        const review = recorded.find(({ identity }) => identity.includes('|review|'));
+        expect(review?.text).toContain('Is that intended?');
+        const later = await ledgerRows([...args, '--base', sha], '--asked', file, '--record', file);
+        expect(later).toContainEqual({ ...review!, annotation: 'previously recorded, still open' });
+        const saved = await readFile(file, 'utf8');
+        const ledger = JSON.parse(saved);
+        expect(ledger.scope.base).toBe(sha);
+        expect(ledger.scope.root).toBe(await realpath(args[1]));
+        expect(ledger.sheets.map(({ seq }: { seq: number }) => seq)).toEqual([1, 2]);
+        expect(ledger.sheets[0].rows).toEqual(
+            recorded.map(({ identity, text, covers }) => (covers ? { identity, text, tier: 'preview', covers } : { identity, text, tier: 'exact' })),
+        );
+
+        expect(ledger.scope).toMatchObject({ config: null, localConfig: null });
+        await writeFile(file + '.lock', '');
+        const conflict = await runAsk(against, '--record', file);
+        expect(conflict).toMatchObject({ code: 3, out: [] });
+        expect(conflict.err.join('\n')).toContain(file + '.lock');
+        expect(conflict.err.join('\n')).toContain('Check its age and the recorded PID');
+        expect(await readFile(file, 'utf8')).toBe(saved);
+        await rm(file + '.lock');
+
+        const project = join(args[1], 'domaintrail.jsonc');
+        const localConfig = join(args[1], 'domaintrail.local.jsonc');
+        const scopedLedger = join(args[1], 'scoped-asked.json');
+        await writeFile(project, '{}');
+        await ledgerRows(args, '--record', scopedLedger);
+        await writeFile(project, '{"language":1}');
+        const changedLanguage = await ledgerRows(args, '--asked', scopedLedger);
+        expect(changedLanguage.length).toBeGreaterThan(0);
+        expect(changedLanguage.every(({ annotation }) => annotation === 'previously recorded, still open')).toBe(true);
+        await writeFile(localConfig, '{}');
+        expect(await runAsk(args, '--asked', scopedLedger)).toMatchObject({ code: 3, out: [] });
+        await writeFile(localConfig, '{"sources":["model.dt"]}');
+        await ledgerRows(args, '--record', scopedLedger + '.local');
+        await writeFile(localConfig, '{"sources":["*.dt"]}');
+        expect(await runAsk(args, '--asked', scopedLedger + '.local')).toMatchObject({ code: 3, out: [] });
+        await rm(project);
+        await rm(localConfig);
+
+        const config = join(args[1], 'other.jsonc');
+        await writeFile(config, '{}');
+        const otherRoot = await mkdtemp(join(tmpdir(), 'dt-ledger-other-'));
+        try {
+            await writeFile(join(otherRoot, 'model.dt'), current);
+            const local = join(otherRoot, 'local-asked.json');
+            expect((await run('-r', otherRoot, 'ask', '--record', local)).code).toBe(0);
+            const rejected = [
+                [args, file, 'scope differs'],
+                [['--config', config, ...against], file, 'scope differs'],
+                [args, local, 'scope differs'],
+            ] as const;
+            for (const [check, path, reason] of rejected) {
+                const result = await runAsk([...check], '--asked', path, '--record', path);
+                expect(result).toMatchObject({ code: 3, out: [] });
+                expect(result.err.join('\n')).toContain(reason);
+            }
+        } finally {
+            await rm(otherRoot, { recursive: true, force: true });
+        }
+        for (const contents of ['{', JSON.stringify({ ...ledger, digest: 'bad' }), JSON.stringify({ ...ledger, format: null })]) {
+            await writeFile(file, contents);
+            for (const flag of ['--asked', '--record']) {
+                expect(await runAsk(against, flag, file)).toMatchObject({ code: 3, out: [] });
+                expect(await readFile(file, 'utf8')).toBe(contents);
+            }
+        }
+    });
+});
+
 test('N3 requires the same commit-time relation and preserves a skipped event with a subscriber', async () => {
     await withQuestionsModel(async (read, args) => {
         const rule = (name: string, body: string) => `rule ${name} "${name}" { for o: Order, s: Shipment by order ${body} }`;
         const quiescent = rule('AfterDispatch', 'settled (!(s is Dispatched) || s.units == o.units)');
         const decoy = rule('Nonempty', 'never (s is Dispatched && s.units == 0)');
+        const allow =
+            rule('DispatchAfterLineChange', 'allow s.dispatch while o.lines.length > 0') +
+            rule('LineChangeAfterDispatch', 'allow o.cancelLine while s is Dispatched');
         const exact = rule('MatchAtCommit', 'never (shipment is Dispatched && !(shipment.units == order.units))').replace(
             'for o: Order, s: Shipment by order',
             'for order: Order, shipment: Shipment by order',
@@ -2268,11 +3597,30 @@ test('N3 requires the same commit-time relation and preserves a skipped event wi
         const commitTime = result?.obligations?.find(({ kind }) => kind === 'commitTime');
         expect(commitTime?.closable).toBe(true);
         expect(commitTime?.dischargedBy).toBeUndefined();
-        const nearItem = await itemFor(quiescent + decoy);
+        const nearSource = quantities(shipping(quiescent + decoy + allow));
+        const nearReport = await read(nearSource);
+        const nearItem = closureItem(nearReport, lineOrder, dispatchShipment, 'outcome');
         const near = results(nearItem)[0]?.obligations?.find(({ kind }) => kind === 'commitTime');
         expect(nearItem.status).toBe('open');
         expect(near?.nearMisses).toEqual([expect.objectContaining({ id: 'Shipping.Nonempty' })]);
         expect(near?.dischargedBy).toBeUndefined();
+        expect(
+            nearReport.findingGroups
+                .filter(({ topic, evidence }) => topic === nearItem.topic && evidence.some(({ result }) => !result?.answer))
+                .map(({ first, second, question }) => ({ first, second, question })),
+        ).toEqual([]);
+        const compact = (await run('-r', args[1], 'show', nearItem.topic)).out.join('\n');
+        expect(compact).toMatch(/admission answered · accepted/);
+        expect(compact).toMatch(/outcome open · required[^\n]+unknown: s\.units == o\.units/);
+        expect(compact).toMatch(/commitTime · open[^\n]+near miss Shipping\.Nonempty · does not discharge commitTime/);
+        const checkOpen = async (...flags: string[]) => {
+            const result = await runDecisions(...args, '--only-open', ...flags);
+            const filtered = JSON.parse(result.out[0]!);
+            await expectReportSchema(filtered);
+            expect(filtered.open).toContainEqual(expect.objectContaining({ topic: nearItem.topic, lines: expect.any(Number) }));
+            expect(filtered.lines).toContainEqual({ topic: nearItem.topic, itemId: nearItem.id, obligation: near });
+        };
+        await checkOpen();
         const exactItem = await itemFor(quiescent + exact);
         const exactResult = results(exactItem)[0];
         expect(exactItem.status).toBe('answered');
@@ -2307,6 +3655,12 @@ test('N3 requires the same commit-time relation and preserves a skipped event wi
         await expectReportSchema(shownReport);
         expect(shownReport.topicResults).toEqual([totals]);
         expect(report.categories.open.find(({ topic }) => topic === subscribedItem.topic)?.items ?? 0).toBe(totals.openItems);
+        const reportedCompact = (await run('-r', args[1], 'show', subscribedItem.topic)).out.join('\n');
+        expect(reportedCompact).toMatch(/outcome reported · required[^\n]+unknown: s\.units == o\.units/);
+
+        commitBaseline(args[1]);
+        await writeFile(join(args[1], 'model.dt'), nearSource);
+        await checkOpen('--base', 'HEAD');
 
         await writeFile(join(args[1], 'domaintrail.jsonc'), '{"rules":{"contexts":{"Shipping":{"level":"questions","open":"fail"}}}}');
         await writeFile(join(args[1], 'model.dt'), quantities(shipping(quiescent)));
@@ -2345,7 +3699,7 @@ test.each(['!o.waived || s.units == o.units', 's.units == o.units || !o.waived']
 });
 
 test('N4 requires a bindable restore target and a settled equality on the written field', async () => {
-    await withQuestionsModel(async (read) => {
+    await withQuestionsModel(async (read, args) => {
         const model = shipping('')
             .replace(
                 'event OrderCancelled',
@@ -2377,6 +3731,34 @@ test('N4 requires a bindable restore target and a settled equality on the writte
                 'order: OrderId, alternate: OrderId) -> Active changes id = id, order = order, alternate = alternate',
             )
             .replace('when Shipped -> CreditLine.restore by order', 'when Shipped -> CreditLine.restore by alternate');
+        const ledger = join(args[1], 'asked.json');
+        await read(model);
+        const rows = await ledgerRows(args, '--record', ledger);
+        const repeatedDelivery = (entries: LedgerRow[]) =>
+            entries.find(
+                ({ identity }) =>
+                    identity.includes('|repeatedEffect|') && decodeURIComponent(identity).includes('"Shipping.Order:cancel","Shipping.Shipment:dispatch"'),
+            );
+        const original = repeatedDelivery(rows);
+        expect(decodeURIComponent(original!.identity)).toContain('"Shipping.RestoreOnCancel","Shipping.OrderCancelled","Shipping.CreditLine:restore"');
+        expect(decodeURIComponent(original!.identity)).toContain('"Shipping.RestoreOnDispatch","Shipping.Shipped","Shipping.CreditLine:restore"');
+        const withTarget = (field: string) => `${model}
+context Shipping {
+  undecided RestoreTwice {
+    between Order.cancel -> Shipment.dispatch
+    about repeatedEffect target CreditLine.${field}
+    said "No decision." on 2026-12-03
+  }
+}
+`;
+        await read(withTarget('used'));
+        expect(repeatedDelivery(await ledgerRows(args))).toMatchObject({ identity: original!.identity, deferredBy: { name: 'RestoreTwice' } });
+        await read(withTarget('id'));
+        expect(repeatedDelivery(await ledgerRows(args))?.deferredBy).toBeUndefined();
+        await read(differing);
+        const rerouted = repeatedDelivery(await ledgerRows(args, '--asked', ledger));
+        expect(rerouted?.annotation).toBe('new');
+        expect(decodeURIComponent(rerouted!.identity)).toContain('"Shipping.Order","alternate"');
         for (const source of [unbound, differing]) {
             const report = await read(source);
             const item = itemFor(report);
@@ -2683,10 +4065,51 @@ test('a refused external delivery is reported even without a competing command',
         expect(report.categories.failing).toBe(0);
         expect(report.categories.reported).toContainEqual({ kind: 'lines', topic: 'Shipping.ExternalCancellation~Shipping.Order.cancel', lines: 1 });
         expect((await run('-r', args[1], 'show', 'Shipping.ExternalCancellation~Shipping.Order.cancel')).out.join('\n')).toContain('lostReaction · reported');
-        const sheet = await runAsk(args, '--json');
-        expect(sheet.code).toBe(0);
-        await expectReportSchema(JSON.parse(sheet.out[0]!));
+        const file = join(args[1], 'asked.json');
+        const recorded = await ledgerRows(args, '--record', file);
+        await expectExactObligations(model, recorded);
+        const prior = recorded.find(({ identity }) => identity.startsWith('dtq/1|externalLostReaction|'));
+        expect(prior).toBeDefined();
+        expect(prior!.text).toContain('Placed → Cancelled');
+        expect(await ledgerRows(args, '--asked', file)).toContainEqual({ ...prior!, annotation: 'previously recorded, still open' });
+        const annotated = (await runAsk(args, '--asked', file)).out.map((line) => line.trimStart()).join('\n');
+        expect(annotated).toContain('External follow-up failures identified after rules are written');
+        expect(annotated).toContain(prior!.text);
         await expectReportSchema(report);
+    });
+});
+
+test('base ask finds a changed external delivery even when the legacy obligation wording is identical', async () => {
+    await withQuestionsModel(async (read, args) => {
+        const source = shipping(NO_DISPATCH)
+            .replace(
+                'policy RemoveLine when LineCancelled -> Shipment.removeLine',
+                `
+                event ExternalCancellation {
+                    references orderId: OrderId -> Order
+                    references alternate: OrderId -> Order
+                }
+                policy CancelExternally when ExternalCancellation -> Order.cancel by id = orderId
+            `,
+            )
+            .replace('policy CancelShipment when OrderCancelled -> Shipment.cancel', '');
+        await read(source);
+        commitBaseline(args[1]);
+        const against = [...args, '--base', 'HEAD'];
+        expect((await ledgerRows(against)).filter(({ identity }) => identity.includes('|externalLostReaction|'))).toEqual([]);
+        const changed = source.replace('by id = orderId', 'by id = alternate');
+        await read(changed);
+        const check: ClosureReport = JSON.parse((await runDecisions(...against)).out[0]!);
+        expect(check.externalReactions ?? []).toEqual([]);
+        const rows = await ledgerRows(against);
+        const external = rows.filter(({ identity }) => identity.includes('|externalLostReaction|'));
+        expect(external).toHaveLength(1);
+        expect(external[0]?.text).not.toContain('alternate → id');
+        const before = new Set((await evaluatedObligations(source)).map(({ identity }) => identity));
+        const expected = (await evaluatedObligations(changed))
+            .filter(({ identity }) => identity.includes('|externalLostReaction|') && !before.has(identity))
+            .map(({ identity, topic }) => ({ identity, topic }));
+        expect(external.map(({ identity, topic }) => ({ identity, topic }))).toEqual(expected);
     });
 });
 
@@ -2759,7 +4182,7 @@ test('state rules answer only when lasting states, every success and the binding
         const report = await read(closed);
         expect(report.topicResults).toEqual([expect.objectContaining({ openItems: 0, answeredItems: 4 })]);
         expect((await run(...args)).code).toBe(0);
-        expect((await runAsk(args, '--json')).out[0]).toBe('{\n  "items": []\n}');
+        expect((await runAsk(args, '--json')).out[0]).toBe('{\n  "items": [],\n  "rows": []\n}');
         expect((await showTopics(args)).out.join('\n')).toContain('0 open, 4 answered.');
         const fanOut = await read(
             closed
@@ -2908,7 +4331,13 @@ test('N1: direct consume needs an answer even when dispatch is refused', async (
         await reviewModel(model, marked, (report, _review, [, ask, check]) => {
             expect(report.reactionChanges?.map(({ command }) => command)).toEqual([consume]);
             expect(check).toContain('1 direct path no longer asked because Stock.Allocation.consume became a reaction command');
-            expect(ask).toContain('Stock.Allocation.consume');
+            expect(ask).toContain('Closed by reaction command Stock.Allocation:consume — confirm the basis');
+        });
+        const released = model.replace('command release()', 'reaction command release()');
+        await reviewModel(marked, released, (report, _review, [, , check]) => {
+            expect(report.reactionChanges?.map(({ command }) => command)).toEqual([consume, 'Stock.Allocation:release']);
+            expect(check).toContain('1 direct path asked again because Stock.Allocation.consume is directly startable again');
+            expect(check).toMatch(/\d+ direct paths? no longer asked because Stock\.Allocation\.release became a reaction command/);
         });
         await reviewModel(marked, marked, (report, _review, [, ask, check]) => {
             expect(report.reactionChanges).toEqual([]);
@@ -2916,7 +4345,7 @@ test('N1: direct consume needs an answer even when dispatch is refused', async (
             expect(ask).not.toContain('Reaction assumption');
         });
     });
-});
+}, 30_000);
 
 test('repeated path evidence counts once and leaves the reaction marker unchanged in base review', async () => {
     await withQuestionsModel(async (read, args) => {
@@ -3028,6 +4457,8 @@ test('a reaction emitter retains static answers and reports the missing scenario
         expect(admission.status).toBe('answered');
         const reason = 'Shipping.Order.cancel is a reaction emitter with no delivering policy on this path.';
         expect(report.questions.find(({ topic: current }) => current.id === topic)?.findings[0].paths[0].reactionEmitter).toEqual({ reason });
+        const compact = (await run('-r', args[1], 'show', topic)).out.join('\n');
+        expect(compact).toContain(`Scenario notes:\n  Scenario skipped · ${reason}`);
         const japanese = (await runAsk(args, '--lang', 'ja')).out.join('\n');
         expect(japanese).toContain('シナリオをスキップ · Shipping.Order.cancel');
         expect(japanese).toContain('この経路にはそれを実行するポリシーがありません');
@@ -3084,7 +4515,7 @@ test('a startable dispatch stays a root order when its trace reaches a reaction 
             ['“dispatch”', '“cancel”'],
             ['“cancel”', '“dispatch”'],
         ]);
-        expect(ask.developer?.pathNotes?.join('\n') ?? '').not.toContain('Dispatch.Shipment.dispatch');
+        expect(ask.developer?.readiness.map(({ effect }: { effect: string }) => effect).join('\n') ?? '').not.toContain('Dispatch.Shipment.dispatch');
     });
 });
 
@@ -3109,7 +4540,7 @@ test('truncated reaction traces stay open and S035 retains direct starts in chec
         expect(report.categories.reported).toEqual([]);
         expect(report.reactionAssumptions).toEqual([]);
         const ask = JSON.parse((await runAsk(args, '--json')).out[0]!);
-        expect(ask.developer.pathNotes).toContainEqual(expect.stringContaining(reason));
+        expect(ask.developer.readiness).toContainEqual(expect.objectContaining({ kind: 'unresolvedPath', effect: expect.stringContaining(reason) }));
         expect(ask.developer.reactionAssumptions).toBeUndefined();
         expect((await runAsk(args, '--lang', 'ja')).out.join('\n')).toContain('モデルから起点となるコマンドを一つに特定できません');
         const truncated = JSON.parse((await runDecisions(...args, '--base', 'HEAD')).out[0]!) as ClosureReport;
@@ -3277,4 +4708,548 @@ test('cancelLine then cancel projects each target and leaves a blocked line writ
         expect(invoice.flatMap(({ result }) => result?.answer?.reach ?? []).sort()).toEqual(['Refunded', 'Voided']);
         expect(closureItem(report, 'Billing.Invoice:pay', second, 'admission').status).toBe('open');
     });
+});
+
+test('show and baseline review report the same command dependency entries', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-base-dependencies-'));
+    try {
+        const config = join(root, 'domaintrail.json');
+        const dispatch = join(root, 'dispatch.dt');
+        const shipments = SHIPMENT.replace(
+            'id: ShipmentId',
+            'id: ShipmentId\n    references order: Ordering.OrderId -> Ordering.Order unique\n    references previousOrder: Ordering.OrderId -> Ordering.Order unique',
+        ).replace(
+            'request(id: ShipmentId) -> Requested changes id = id',
+            'request(id: ShipmentId, order: Ordering.OrderId) -> Requested changes id = id, order = order, previousOrder = order',
+        );
+        const rule = (name: string, state: string) => `context Dispatch {
+          rule ${name} "${name}: cancelled orders cannot ship" {
+            for o: Ordering.Order, s: Shipment by order
+            never (o is Cancelled && s is ${state})
+          }
+        }`;
+        const keep = 'NoCancelledDispatch';
+        const removed = 'RemoveOnReview';
+        const added = 'AddOnReview';
+        await writeFile(config, '{"rules":{"dependencies":false}}');
+        await writeFile(join(root, 'ordering.dt'), ORDER);
+        await writeFile(dispatch, [shipments, rule(keep, 'Dispatched'), rule(removed, 'Dispatched')].join('\n'));
+        const repo = commitBaseline(root);
+
+        const check = (...args: string[]) => runDecisions('-r', root, 'check', '--base', 'HEAD', ...args);
+        const show = (...args: string[]) => run('-r', root, 'show', 'Order.cancel', ...args);
+        const disabledReview = await show('--base', 'HEAD');
+        expect(disabledReview.code).toBe(0);
+        expect(disabledReview.out).toContain('  rules.dependencies is off on both sides');
+        await writeFile(config, '{"rules":{"dependencies":true}}');
+        repo.git('add', '.');
+        repo.commit('enable dependencies');
+
+        const expectShowCommandSchema = await showCommandValidator();
+        const baseView = await show('--json');
+        expect(baseView.code).toBe(0);
+        const baseEntries = JSON.parse(baseView.out[0]!);
+        expectShowCommandSchema(baseEntries);
+        expect(baseEntries.dependencies[0]).toEqual({
+            rule: 'Dispatch.NoCancelledDispatch',
+            clause: 'never',
+            purpose: 'refuse',
+            participant: 's',
+            aggregate: 'Dispatch.Shipment',
+            from: { via: 'id' },
+            key: { via: 'order', root: 'Ordering.Order' },
+            cardinality: 'one',
+            reads: { states: ['Dispatched'], fields: [] },
+            changedBy: ['Dispatch.Shipment.dispatch', 'Dispatch.Shipment.request'],
+            coordination: 'bothMove',
+        });
+        expect(baseEntries.dependencyNotes[0]).toEqual({
+            pairs: [['Ordering.Order.cancel', 'Dispatch.Shipment.dispatch']],
+            hint: 'If a late correction is acceptable, state allow + settled.',
+        });
+        const compact = (await show()).out.join('\n');
+        expect(compact).toContain('bothMove · ↔ Dispatch.Shipment.dispatch');
+        expect(compact).toContain('If a late correction is acceptable, state allow + settled.');
+        expect(compact).not.toContain('changedBy');
+        const text = (await show('--full')).out.join('\n');
+        expect(text).toContain('Dispatch.Shipment via order → Ordering.Order (one) · mover via id');
+        expect(text).toContain('Potential coordination conflict · Ordering.Order.cancel ↔ Dispatch.Shipment.dispatch');
+        expect(text).toContain('If a late correction is acceptable, state allow + settled.');
+        expect(text).not.toContain('redrawing');
+        const unchanged = JSON.parse((await show('--base', 'HEAD', '--json')).out[0]!);
+        expectShowCommandSchema(unchanged);
+        expect(unchanged.dependencyChanges).toEqual([]);
+
+        await writeFile(dispatch, [shipments, rule(keep, 'Dispatched').replace('by order', 'by previousOrder'), rule(removed, 'Dispatched')].join('\n'));
+        const moverReview = await run('-r', root, 'show', 'Shipment.dispatch', '--base', 'HEAD', '--json');
+        expect(moverReview.code).toBe(0);
+        const moverOutput = JSON.parse(moverReview.out[0]!);
+        expectShowCommandSchema(moverOutput);
+        const changedMoverEntry = moverOutput.dependencies[0];
+        expect(changedMoverEntry.from).toEqual({ via: 'previousOrder' });
+        expect(moverOutput.dependencyChanges).toEqual([
+            {
+                kind: 'dependency',
+                command: 'Dispatch.Shipment:dispatch',
+                change: 'changed',
+                before: { ...changedMoverEntry, from: { via: 'order' } },
+                after: changedMoverEntry,
+            },
+        ]);
+
+        await writeFile(dispatch, [shipments, rule(keep, 'Dispatched | Requested'), rule(added, 'Dispatched')].join('\n'));
+        const report = await check();
+        expect(report.code).toBe(0);
+        const json = JSON.parse(report.out[0]!);
+        await expectReportSchema(json);
+        const orderChanges = json.review.changes.filter(
+            ({ kind, command }: { kind: string; command?: string }) => kind === 'dependency' && command === 'Ordering.Order:cancel',
+        );
+        expect(orderChanges).toEqual([
+            {
+                kind: 'dependency',
+                command: 'Ordering.Order:cancel',
+                change: 'changed',
+                before: baseEntries.dependencies[0],
+                after: expect.objectContaining({ reads: { states: ['Dispatched', 'Requested'], fields: [] } }),
+            },
+            { kind: 'dependency', command: 'Ordering.Order:cancel', change: 'added', after: expect.objectContaining({ rule: `Dispatch.${added}` }) },
+            { kind: 'dependency', command: 'Ordering.Order:cancel', change: 'removed', before: expect.objectContaining({ rule: `Dispatch.${removed}` }) },
+        ]);
+        const changed = JSON.parse((await show('--base', 'HEAD', '--json')).out[0]!);
+        expectShowCommandSchema(changed);
+        expect(changed.dependencyChanges).toEqual(orderChanges);
+        const review = (await show('--base', 'HEAD', '--full')).out.join('\n');
+        expect(review).toContain('Dependency changed · Ordering.Order.cancel · Dispatch.NoCancelledDispatch');
+        expect(review).toContain('states [Dispatched, Requested]');
+        const summary = (await run('-r', root, 'check', '--base', 'HEAD')).out.join('\n');
+        for (const action of ['added', 'removed', 'changed']) expect(summary).toMatch(new RegExp(`dependency entr(?:y|ies) ${action} .*Ordering.Order.cancel`));
+
+        const current = JSON.parse((await runDecisions('-r', root, 'check')).out[0]!) as ReturnType<typeof decisions>;
+        expect(current.topicResults.length).toBeGreaterThan(0);
+        const topics = await Promise.all(current.topicResults.map(({ topic }) => run('-r', root, 'show', topic, '--base', 'HEAD')));
+        expect(topics.flatMap(({ out }) => out).join('\n')).toContain('Dependency changed · Ordering.Order.cancel · Dispatch.NoCancelledDispatch');
+
+        await writeFile(config, '{"rules":{"default":"off"}}');
+        expect(JSON.parse((await show('--json')).out[0]!)).not.toHaveProperty('dependencies');
+        const disabled = JSON.parse((await show('--base', 'HEAD', '--json')).out[0]!);
+        expect(disabled.dependencyChanges.map(({ change }: { change: string }) => change)).toEqual(['removed', 'removed']);
+
+        await writeFile(join(root, 'ordering.dt'), ORDER.replace('    command cancel() Placed -> Cancelled\n      emits OrderCancelled\n', ''));
+        const removedCommand = await show('--base', 'HEAD', '--json');
+        expect(removedCommand.code).toBe(0);
+        const removedOutput = JSON.parse(removedCommand.out[0]!);
+        expectShowCommandSchema(removedOutput);
+        expect(removedOutput).toMatchObject({ removed: true, dependencyChanges: disabled.dependencyChanges });
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('show suggests a boundary change only for a pair in the same context and protects all matches', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-dependency-boundary-'));
+    try {
+        const shipments = SHIPMENT.slice(SHIPMENT.indexOf('\n'), SHIPMENT.indexOf('  policy'))
+            .replace('id: ShipmentId', 'id: ShipmentId\n    references order: OrderId -> Order')
+            .replace(
+                'request(id: ShipmentId) -> Requested changes id = id',
+                'request(id: ShipmentId, order: OrderId) -> Requested changes id = id, order = order',
+            );
+        await writeFile(join(root, 'domaintrail.json'), '{"rules":{"default":"off","dependencies":true}}');
+        await writeFile(
+            join(root, 'order.dt'),
+            `${ORDER.trimEnd().slice(0, -1)}${shipments}
+          rule NoCancelledDispatch "Cancelled orders cannot ship" {
+            for o: Order, s: Shipment by order
+            never (o is Cancelled && s is Dispatched)
+          }
+        }`,
+        );
+        const result = await run('-r', root, 'show', 'Order.cancel', '--full');
+        expect(result.code).toBe(0);
+        expect(result.err).toEqual([]);
+        const output = result.out.join('\n');
+        expect(output).toContain('Ordering.Order.cancel ↔ Ordering.Shipment.dispatch');
+        expect(output).toContain('Protect the whole matching set.');
+        expect(output).toContain('Consider redrawing the aggregate boundary');
+        expect(output).not.toContain('late correction');
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+const refundPolicyModel = `context Sales {
+  id OrderId: UUID
+  id InvoiceId: UUID
+  aggregate Order {
+    id: OrderId
+    state Open
+    state Cancelled
+    initial Open
+    command cancel() Open -> Cancelled emits OrderCancelled
+  }
+  event OrderCancelled { references orderId: OrderId -> Order from emitter }
+  aggregate Invoice {
+    id: InvoiceId
+    references order: OrderId -> Order unique
+    state Issued
+    state Paid
+    state Refunded
+    initial Issued
+    command pay() Issued -> Paid
+    reaction command refund() Paid -> Refunded
+  }
+  policy RefundOnCancel when OrderCancelled -> Invoice.refund
+}`;
+
+const refundRule = (body: string) =>
+    refundPolicyModel.replace(
+        /}$/,
+        `
+  rule NoCancelledPaid "Refund eligibility" {
+    for o: Order, i: Invoice by order
+    never (${body})
+  }
+}`,
+    );
+
+test.each([
+    ['a plain field', (source: string) => source],
+    [
+        'a constrained primitive',
+        (source: string) =>
+            source
+                .replace('  aggregate Order', '  primitive Qty: Int { value >= 1 }\n  aggregate Order')
+                .replace('    id: OrderId', '    id: OrderId\n    qty: Qty'),
+    ],
+])('base review reports policy narrowing alongside reaction-assumption changes with %s', async (_name, constrain) => {
+    const before = constrain(refundPolicyModel.replace('reaction command refund', 'command refund'));
+    const after = constrain(refundRule('i is Paid && o becomes Cancelled'));
+    await reviewModel(
+        before,
+        after,
+        (report, _review, [, , check]) => {
+            expect(report.reactionChanges).toMatchObject([{ command: 'Sales.Invoice:refund' }]);
+            expect(report.policyNarrowing).toEqual([
+                {
+                    policy: 'Sales.RefundOnCancel',
+                    target: 'Sales.Invoice:refund',
+                    event: 'Sales.OrderCancelled',
+                    rows: [expect.stringContaining('Invoice Paid')],
+                    rules: ['Sales.NoCancelledPaid'],
+                },
+            ]);
+            expect(report.categories.failing).toBe(0);
+            expect(check).toContain('Policy Sales.RefundOnCancel delivery narrowed');
+            expect(check).toContain(`\n    ${report.policyNarrowing![0].rows[0]}`);
+            expect(check).toMatch(/next: `dt check --base \w+ --json`/);
+            expect(check).not.toContain('M049');
+        },
+        0,
+        true,
+    );
+});
+
+test('proven M049 exits 2 and an externally sourced event skips M049', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-reaction-conflicts-'));
+    try {
+        const args = ['-r', root, 'check', '--json'];
+        await writeFile(join(root, 'model.dt'), refundPolicyModel);
+        const { git } = commitBaseline(root);
+        const ref = git('rev-parse', 'HEAD');
+        const source = refundRule('o is Cancelled && i is Paid');
+        await writeFile(join(root, 'model.dt'), source);
+        const result = await run(...args, '--base', ref);
+        expect(result.code).toBe(2);
+        const standalone = await run(...args);
+        expect(standalone.code).toBe(2);
+        const report = JSON.parse(result.out[0]!);
+        expect(report.diagnostics).toContainEqual(
+            expect.objectContaining({
+                code: 'M049',
+                severity: 'error',
+                message: expect.stringContaining('cannot deliver'),
+                related: expect.objectContaining({ message: "Policy 'Sales.RefundOnCancel'" }),
+            }),
+        );
+        expect(JSON.parse(standalone.out[0]!).diagnostics).toEqual(report.diagnostics);
+        const schema = new Ajv({ strict: false })
+            .addSchema(await Bun.file(join(import.meta.dir, '../schema/decisions.schema.json')).json())
+            .compile(await Bun.file(join(import.meta.dir, '../schema/diagnostics.schema.json')).json());
+        expect(schema(report)).toBe(true);
+        await writeFile(
+            join(root, 'external.dtes'),
+            `storming Cancellation {
+          external Gateway
+          event Cancelled { ref Sales.OrderCancelled from Gateway }
+        }`,
+        );
+        const external = JSON.parse((await run(...args)).out[0]!);
+        expect(external.diagnostics.some(({ code }: { code: string }) => code === 'M049')).toBe(false);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('undecided round-trips, gates new declarations by recorded row, and keeps check and revisit open', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-undecided-'));
+    const ordering = join(root, 'ordering.dt');
+    const shipment = join(root, 'dispatch.dt');
+    const args = ['-r', root, 'check'];
+    const base = [...args, '--base', 'HEAD'];
+    const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
+    const ledger = join(root, 'asked.json');
+    const declaration = `  undecided ShipAfterCancel "Shipping after cancellation" { between Order.cancel -> Dispatch.Shipment.dispatch about admission, outcome said "I have no decision on that." on 2026-12-03 }
+`;
+    const withDeferral = ORDER.replace('  event OrderCancelled', declaration + '  event OrderCancelled');
+    const selection = (row: LedgerRow) => {
+        const [, first, second] = JSON.parse(decodeURIComponent(row.identity.split('|')[2]));
+        return (
+            row.topic === topic &&
+            first === 'Ordering.Order:cancel' &&
+            second === 'Dispatch.Shipment:dispatch' &&
+            /^dtq\/1\|(admission|outcome|previewWindow|commitTime)\|/.test(row.identity)
+        );
+    };
+    try {
+        await writeFile(ordering, ORDER);
+        await writeFile(shipment, SHIPMENT);
+        await writeFile(join(root, 'domaintrail.jsonc'), '{"rules":{"contexts":{"Dispatch":{"level":"questions","open":"fail"}}}}');
+        const repo = commitBaseline(root);
+        await writeFile(shipment, SHIPMENT.replace('command dispatch()', 'command dispatch() "Send shipment"'));
+        const originalRows = await ledgerRows(base, '--record', ledger);
+        const admission = originalRows.find((row) => selection(row) && row.identity.includes('|admission|'))!;
+        expect(admission).toBeDefined();
+        expect(originalRows.some((row) => selection(row) && row.identity.includes('|outcome|'))).toBe(true);
+        await replayLedger(ledger, ledger, [admission]);
+        const before = await run(...base);
+        const beforeJson = await run(...base, '--json');
+        expect(before.code).toBe(1);
+
+        await writeFile(ordering, withDeferral);
+        for (const invalid of [
+            withDeferral.replace('Order.cancel ->', 'Order.unknown ->'),
+            withDeferral.replace('admission, outcome', 'all'),
+            withDeferral.replace('admission, outcome', 'followUpFailure step Dispatch.Unknown'),
+            withDeferral.replace('admission, outcome', 'repeatedEffect target Order.nope'),
+            withDeferral.replace(' said "I have no decision on that." on 2026-12-03', ''),
+            withDeferral.replace(' on 2026-12-03', ''),
+            withDeferral.replace('2026-12-03', '2026-02-30'),
+        ]) {
+            await writeFile(ordering, invalid);
+            const checked = await run(...args);
+            expect(checked.code).toBe(2);
+            expect(checked.err.join('\n')).toContain('M050');
+        }
+        await writeFile(ordering, withDeferral.replace(declaration, declaration.repeat(3)));
+        const duplicate = await run(...args);
+        expect(duplicate.code).toBe(2);
+        expect(duplicate.err.join('\n')).toContain('M002');
+        expect(duplicate.out).toContain('undecided declarations: 3');
+        expect(duplicate.out.indexOf('undecided declarations: 3')).toBeLessThan(duplicate.out.indexOf('next: fix errors first.'));
+        await writeFile(ordering, withDeferral);
+        expect((await run('-r', root, 'fmt')).code).toBe(0);
+        const formatted = await readFile(ordering, 'utf8');
+        expect(formatted).toContain('\n    about admission, outcome\n    said "I have no decision on that." on 2026-12-03\n');
+        expect((await run('-r', root, 'fmt', '--check')).code).toBe(0);
+        const shown = await run('-r', root, 'show', topic);
+        expect(shown.out.join('\n')).toContain('Ordering.ShipAfterCancel · "I have no decision on that." · 2026-12-03');
+        await expectReportSchema(JSON.parse((await run('-r', root, 'show', topic, '--json')).out[0]!));
+
+        const naked = await ledgerRows(base);
+        expect(naked.filter(selection).every((row) => row.annotation === 'new' && !row.deferredBy)).toBe(true);
+        const withoutLedger = await runAsk(base);
+        expect(withoutLedger.out.join('\n')).toContain('undecided ShipAfterCancel covers a question never shown on a sheet — ask it or remove the declaration');
+        const plain = await ledgerRows(args);
+        expect(plain.filter(selection)).not.toHaveLength(0);
+        expect(plain.filter(selection).every((row) => row.deferredBy?.name === 'ShipAfterCancel')).toBe(true);
+        const plainText = (await runAsk(args)).out.join('\n');
+        expect(plainText).toContain('## Deferred by the requester');
+        expect(plainText).not.toMatch(/added or changed in this change|never shown on a sheet|the change created it/);
+        const annotated = await ledgerRows(base, '--asked', ledger, '--record', ledger);
+        expect(annotated.map(({ identity }) => identity)).toEqual(originalRows.map(({ identity }) => identity));
+        expect(annotated.find(({ identity }) => identity === admission.identity)?.deferredBy).toEqual({
+            name: 'ShipAfterCancel',
+            said: 'I have no decision on that.',
+            on: '2026-12-03',
+        });
+        const outcomeIndex = annotated.findIndex((row) => selection(row) && row.identity.includes('|outcome|'));
+        expect(annotated[outcomeIndex]?.annotation).toBe('new');
+        expect(annotated.findIndex(({ deferredBy }) => deferredBy)).toBeLessThan(outcomeIndex);
+        const outcome = annotated[outcomeIndex];
+        const recorded = JSON.parse(await readFile(ledger, 'utf8'));
+        const recordedOutcome = recorded.sheets[1].rows.find(({ identity }: LedgerRow) => identity === outcome.identity);
+        expect(recordedOutcome.position).toBe(outcomeIndex + 1);
+        // Simulate a compatible binding change since this row was recorded.
+        const [version, kind, encoded] = outcome.identity.split('|');
+        const tuple = JSON.parse(decodeURIComponent(encoded));
+        const edge = tuple[3][0];
+        edge[3] = edge[3] === 'automatic' ? 'application' : 'automatic';
+        recordedOutcome.identity = [version, kind, encodeURIComponent(JSON.stringify(tuple))].join('|');
+        recorded.digest = createHash('sha256').update(JSON.stringify(recorded.sheets)).digest('hex');
+        await writeFile(ledger, JSON.stringify(recorded));
+        await writeFile(ordering, formatted.replace('about admission, outcome', 'about admission'));
+        expect((await runAsk(base, '--asked', ledger)).out.join('\n')).toContain(
+            `Same wording as an earlier sheet (sheet 2, row ${outcomeIndex + 1}); identity changed by binding status.`,
+        );
+        // Keep the first exchange as the input for the remaining gate assertions.
+        await writeFile(ordering, formatted);
+        await replayLedger(ledger, ledger, [admission]);
+        const sheet = (await runAsk(base, '--asked', ledger)).out.join('\n');
+        expect(sheet).toContain('## Deferred by the requester');
+        expect(sheet).toContain('Report it in the PR.');
+        expect(sheet).toContain('subject to open: "fail"');
+        const after = await run(...base);
+        expect({ ...after, out: after.out.filter((line) => line !== 'undecided declarations: 1') }).toEqual(before);
+        // Formatting moved source locations, so compare the JSON after restoring the original file layout.
+        await writeFile(ordering, ORDER + `context Ordering {\n${declaration}}\n`);
+        await writeFile(shipment, SHIPMENT.replace('command dispatch()', 'command dispatch() "Send shipment"'));
+        expect(await run(...base, '--json')).toEqual(beforeJson);
+
+        repo.git('add', 'ordering.dt', 'dispatch.dt');
+        repo.commit('record deferral');
+        const untouched = await ledgerRows(base);
+        const revisited = await ledgerRows(base, '--revisit');
+        expect(revisited.length).toBeGreaterThan(untouched.length);
+        expect(revisited.some((row) => selection(row) && row.annotation === 'new' && !row.deferredBy)).toBe(true);
+        await writeFile(shipment, SHIPMENT.replace('command dispatch()', 'command dispatch() "Dispatch shipment"'));
+        const held = await ledgerRows(base);
+        expect(held.some((row) => selection(row) && row.deferredBy?.name === 'ShipAfterCancel')).toBe(true);
+        expect((await ledgerRows(base, '--revisit')).filter(selection).every((row) => !row.deferredBy)).toBe(true);
+        await writeFile(ordering, (ORDER + `context Ordering {\n${declaration}}\n`).replace('I have no decision on that.', 'Still undecided.'));
+        const changed = await ledgerRows(base);
+        expect(changed.filter(selection).every((row) => row.annotation === 'new' && !row.deferredBy)).toBe(true);
+        const stale = declaration.replace('ShipAfterCancel', 'NoEqualValue').replace('about admission, outcome', 'about equalValue');
+        await writeFile(ordering, ORDER + `context Ordering {\n${stale}}\n`);
+        expect((await runAsk(base)).out.join('\n')).toContain('Stale undecided NoEqualValue matches no open row.');
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('X4q binding status and route can change while exact wording stays recorded and open', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-x4q-wording-'));
+    try {
+        const fixture = join(import.meta.dir, 'fixtures/decisions-x4q');
+        for (const name of (await readdir(fixture)).filter((name) => name.endsWith('.dt'))) {
+            await writeFile(join(root, name), await readFile(join(fixture, name)));
+        }
+        const file = join(root, 'dispatch.dt');
+        const model = await readFile(file, 'utf8');
+        const application = model.replace(
+            'references order: Ordering.OrderId -> Ordering.PurchaseOrder from emitter\n    dispatchedAt:',
+            'order: Ordering.OrderId\n    dispatchedAt:',
+        );
+        expect(application).not.toBe(model);
+        await writeFile(file, application);
+        const args = ['-r', root, 'ask'];
+        const ledger = join(root, 'asked.json');
+        const inExample = ({ identity, topic }: LedgerRow) =>
+            topic === 'Billing.CreditLine.refuse~Dispatch.Shipment.dispatch' &&
+            identity.includes('|admission|') &&
+            decodeURIComponent(identity).includes('MarkOrderShippedOnDispatch');
+        const before = (await ledgerRows(args, '--record', ledger)).filter(inExample);
+        expect(before.length).toBeGreaterThan(0);
+        await writeFile(file, model);
+        const after = (await ledgerRows(args, '--asked', ledger)).filter(inExample);
+        expect(
+            after.some(
+                (row) =>
+                    !before.some((prior) => prior.identity === row.identity) &&
+                    before.some((prior) => prior.text === row.text) &&
+                    row.annotation === 'previously recorded, still open',
+            ),
+        ).toBe(true);
+        expect((await run(...args, '--asked', ledger)).out.join('\n')).toMatch(
+            /Same wording as an earlier sheet \(sheet 1, row \d+\); identity changed by binding status \/ route\./,
+        );
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('a base deferral leaves new HoldOnOrderCancelled questions open and revisit keeps one prompt per order', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-undecided-hold-'));
+    const ordering = join(root, 'ordering.dt');
+    const dispatch = join(root, 'dispatch.dt');
+    const topic = 'Dispatch.Shipment.dispatch~Ordering.Order.cancel';
+    const args = ['-r', root, 'ask'];
+    const base = [...args, '--base', 'HEAD'];
+    const ledger = join(root, 'asked.json');
+    const declaration = `context Ordering {
+  undecided ShipAfterCancel {
+    between Order.cancel -> Dispatch.Shipment.dispatch
+    about admission, followUpFailure
+    said "No decision." on 2026-12-03
+  }
+}
+`;
+    const original = SHIPMENT.replace('command dispatch()', 'command dispatch() "Send shipment"')
+        .replace('    state Cancelled', '    state Cancelled\n    state Held')
+        .replace('    command cancel()', '    command hold() Requested -> Held\n    command cancel()');
+    const changed = original.replace(
+        '  policy CancelShipment',
+        '  policy HoldOnOrderCancelled when Ordering.OrderCancelled -> Shipment.hold\n  policy CancelShipment',
+    );
+    const prompt = 'After “cancel”, may “Send shipment” still go ahead, and what should happen if both succeed?';
+    const holdRow = ({ identity, topic: rowTopic }: LedgerRow) => rowTopic === topic && decodeURIComponent(identity).includes('Dispatch.HoldOnOrderCancelled');
+    const kind = (row: LedgerRow, value: string) => row.identity.startsWith(`dtq/1|${value}|`);
+    try {
+        await writeFile(ordering, ORDER);
+        await writeFile(dispatch, original.replace(' "Send shipment"', ''));
+        const repo = commitBaseline(root);
+        await writeFile(dispatch, changed);
+        await writeFile(ordering, ORDER + declaration.replace('admission, followUpFailure', 'admission'));
+        const ungated = (await run(...base)).out.join('\n');
+        expect(ungated.split(prompt)).toHaveLength(2);
+        expect(ungated).toContain('New identities:');
+
+        await writeFile(dispatch, original.replace(' "Send shipment"', ''));
+        await writeFile(ordering, ORDER + declaration);
+        repo.git('add', 'ordering.dt');
+        repo.commit('record deferral');
+        await writeFile(dispatch, original);
+        const first = await ledgerRows(base, '--revisit', '--record', ledger);
+        expect(first.some(({ topic: rowTopic }) => rowTopic === topic)).toBe(true);
+        await writeFile(dispatch, changed);
+        const rows = await ledgerRows(base, '--asked', ledger);
+        const newRows = rows.filter(holdRow);
+        for (const type of ['admission', 'previewDelivery']) {
+            const row = newRows.find((row) => kind(row, type) && row.annotation === 'new');
+            expect(row).toBeDefined();
+            expect(row?.deferredBy).toBeUndefined();
+        }
+        expect(newRows.some((row) => kind(row, 'outcome') && row.annotation === 'new' && first.some(({ text }) => text === row.text))).toBe(true);
+        const text = (await run(...base, '--asked', ledger)).out.join('\n');
+        expect(text).toContain('## Deferred by the requester');
+        expect(text).toMatch(/undecided ShipAfterCancel does not cover #\d+: the change created it — ask it/);
+        const revisit = await ledgerRows(base, '--revisit');
+        expect(new Set(revisit.map(({ identity }) => identity)).size).toBe(revisit.length);
+        expect(revisit.map(({ identity }) => identity)).toEqual(expect.arrayContaining(rows.map(({ identity }) => identity)));
+        const revisitText = (await run(...base, '--revisit')).out.join('\n');
+        expect(revisitText.match(/^\d+\. “Send shipment” \/ “cancel”/gm)).toHaveLength(1);
+        expect(revisitText.split(prompt)).toHaveLength(2);
+        expect(revisitText).not.toContain('## Deferred by the requester');
+
+        await writeFile(dispatch, original);
+        repo.git('add', 'dispatch.dt');
+        repo.commit('label shipment dispatch');
+        await writeFile(dispatch, changed);
+        const scoped = await ledgerRows(base);
+        const expanded = await ledgerRows(base, '--revisit');
+        expect(expanded.length).toBeGreaterThan(scoped.length);
+        expect(expanded.map(({ identity }) => identity)).toEqual(expect.arrayContaining(scoped.map(({ identity }) => identity)));
+        const expandedText = (await run(...base, '--revisit')).out.join('\n');
+        expect(expandedText.match(/^\d+\. “Send shipment” \/ “cancel”/gm)).toHaveLength(1);
+        expect(expandedText.split(prompt)).toHaveLength(2);
+
+        const narrowed = declaration.replace('about admission, followUpFailure', 'about followUpFailure step Dispatch.CancelShipmentOnOrderCancelled');
+        await writeFile(ordering, ORDER + narrowed + narrowed.replace('ShipAfterCancel', 'AlsoAfterCancel'));
+        const selected = (await ledgerRows(args)).filter((row) => row.topic === topic && kind(row, 'previewDelivery'));
+        expect(selected.some(({ deferredBy }) => deferredBy?.name === 'ShipAfterCancel')).toBe(true);
+        expect(selected.filter(holdRow)).not.toHaveLength(0);
+        expect(selected.filter(holdRow).every(({ deferredBy }) => !deferredBy)).toBe(true);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
 });

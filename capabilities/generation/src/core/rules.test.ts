@@ -598,3 +598,189 @@ test('generates a predicate and descriptor for each allow and settled clause', a
         '[Billing.SettleWaiverAllowRuleDescriptor, Billing.SettleWaiverRuleDescriptor]',
     );
 });
+
+test('command dependency descriptors reuse refusal eligibility and show guard reads and binding cardinality', async () => {
+    const analysis = await check({
+        'core.dt': core
+            .replace('references order: Ordering.OrderId -> Ordering.PurchaseOrder unique', 'references order: Ordering.OrderId -> Ordering.PurchaseOrder')
+            .replace(/^  policy (?:RemoveShipmentLine|CancelShipment).*\n/gm, ''),
+        'x4.dt': x4,
+        'y1.dt': y1,
+        'helper.dt': helperRead,
+        'allow.dt': `context Dispatch {
+          rule CancelWhilePlaced "Accept shipment cancellation while the order is placed" {
+            for o: Ordering.PurchaseOrder, s: Shipment by order
+            allow s.cancel while o is Placed
+          }
+        }`,
+    });
+    expect(analysis.diagnostics).toEqual([]);
+    const model = analysis.model!;
+    const ir = semanticIROf(analysis);
+    const { refusals, dependencies } = ruleCommandCatalogs(model, ir, true);
+    expect(refusals).toEqual(ruleCommandCatalogs(model, ir).refusals);
+
+    const forRule = (aggregate: string, command: string, rule: string) =>
+        dependencies.get(commandId(aggregate, command))?.find(({ entry }) => entry.rule === rule);
+    const order = 'Ordering.PurchaseOrder';
+    const shipment = 'Dispatch.Shipment';
+    expect(forRule(order, 'cancel', 'Dispatch.CancelOrDispatch')).toEqual({
+        entry: {
+            rule: 'Dispatch.CancelOrDispatch',
+            clause: 'never',
+            purpose: 'refuse',
+            participant: 's',
+            aggregate: shipment,
+            from: { via: 'id' },
+            key: { via: 'order', root: order },
+            cardinality: 'many',
+            reads: { states: ['Dispatched'], fields: [] },
+            changedBy: ['Dispatch.Shipment.dispatch', 'Dispatch.Shipment.request'],
+            coordination: 'bothMove',
+        },
+        mover: 'o',
+        peers: ['Dispatch.Shipment.dispatch'],
+    });
+    expect(forRule(order, 'cancelLine', 'Dispatch.NoLineChangeAfterDispatch')).toMatchObject({
+        entry: { coordination: 'staleRead', reads: { states: ['Dispatched'], fields: [] } },
+        peers: [],
+    });
+    expect(forRule(order, 'waiveInvoice', 'Billing.WaiverNeedsInvoice')).toMatchObject({
+        entry: { cardinality: 'optional', coordination: 'none', reads: { states: [], fields: [] } },
+    });
+    expect(forRule(shipment, 'dispatch', 'Ordering.NoWaivedDispatch')).toMatchObject({
+        entry: { reads: { states: [], fields: ['invoiceWaived'] }, coordination: 'bothMove' },
+    });
+    expect(forRule(shipment, 'cancel', 'Dispatch.CancelWhilePlaced')).toMatchObject({
+        entry: {
+            clause: 'allow',
+            purpose: 'accept',
+            from: { via: 'order' },
+            key: { via: 'id', root: order },
+            cardinality: 'one',
+            changedBy: ['Ordering.PurchaseOrder.cancel', 'Ordering.PurchaseOrder.reopen'],
+            coordination: 'staleRead',
+        },
+        peers: [],
+    });
+
+    expect(generateFromAnalysis(analysis).some(({ path }) => path.endsWith('.dependencies.ts'))).toBe(false);
+    const files = generateFromAnalysis(analysis, {}, undefined, {}, {}, { dependencies: true });
+    expect(files.find(({ path }) => path === 'Ordering.dependencies.ts')?.content).toMatchSnapshot();
+});
+
+test('a peer that can only leave a step guard does not require coordination', async () => {
+    const analysis = await check({
+        'core.dt': core,
+        'rule.dt': `context Billing {
+          rule NoPaymentBeforeWaiver "Payment requires a waiver" {
+            for o: Ordering.PurchaseOrder, i: Invoice? by order
+            never (i == null && o becomes Cancelled)
+          }
+        }`,
+    });
+    expect(analysis.diagnostics).toEqual([]);
+    const { dependencies } = ruleCommandCatalogs(analysis.model!, semanticIROf(analysis), true);
+    expect(dependencies.get(commandId('Ordering.PurchaseOrder', 'cancel'))).toMatchObject([
+        {
+            entry: {
+                cardinality: 'optional',
+                changedBy: ['Billing.Invoice.issue', 'Billing.Invoice.issuePaid'],
+                coordination: 'none',
+            },
+            peers: [],
+        },
+    ]);
+});
+
+test('creating an optional participant can violate a presence test but not an absence test', async () => {
+    const analysis = await check({
+        'core.dt': core.replace('  policy VoidInvoice when Ordering.OrderCancelled -> Invoice.void\n', ''),
+        'presence.dt': `context Billing {
+          rule CancelledWithInvoice "Cancelled orders cannot have invoices" {
+            for o: Ordering.PurchaseOrder, i: Invoice? by order
+            never (o is Cancelled && i != null)
+          }
+          rule CancelledWithoutInvoice "Cancelled orders require an invoice" {
+            for o: Ordering.PurchaseOrder, i: Invoice? by order
+            never (o is Cancelled && i == null)
+          }
+        }`,
+    });
+    expect(analysis.diagnostics).toEqual([]);
+    const { content } = generateFromAnalysis(analysis).find(({ path }) => path === 'Billing.ts')!;
+    expect(content).toContain("    'Invoice.issue': ['Billing.CancelledWithInvoice'],");
+});
+
+test('unread participants have no coordination and root creation does not change membership', async () => {
+    const analysis = await check({
+        'core.dt': core
+            .replace('    invoiceWaived: Bool', '    locked: Bool\n    invoiceWaived: Bool')
+            .replace(
+                '    initial Placed',
+                '    initial Placed\n    create command place(id: OrderId) -> Placed changes id = id, lines = [], invoiceWaived = false, locked = false',
+            ),
+        'three.dt': `context Billing {
+          rule NoPaymentOnFailedAllocation "A failed allocation prevents payment" {
+            for o: Ordering.PurchaseOrder, a: Stock.Allocation by order, i: Invoice by order
+            never (a is Failed && i is Paid)
+          }
+          rule PayWhileHeld "Accept payment while the allocation is held" {
+            for o: Ordering.PurchaseOrder, a: Stock.Allocation by order, i: Invoice by order
+            allow i.pay while a is Held
+          }
+          rule VoidWhileLocked "Accept voiding while the order is locked" {
+            for o: Ordering.PurchaseOrder, i: Invoice by order
+            allow i.void while o.locked
+          }
+        }`,
+    });
+    expect(analysis.diagnostics).toEqual([]);
+    const { dependencies } = ruleCommandCatalogs(analysis.model!, semanticIROf(analysis), true);
+    const pay = dependencies.get(commandId('Billing.Invoice', 'pay'))!;
+    const fail = dependencies.get(commandId('Stock.Allocation', 'fail'))!;
+    const unreadRoot = { participant: 'o', reads: { states: [], fields: [] }, changedBy: [], coordination: 'none' };
+    for (const entries of [pay, fail]) {
+        expect(entries.find(({ entry }) => entry.rule === 'Billing.NoPaymentOnFailedAllocation' && entry.participant === 'o')?.entry).toMatchObject(unreadRoot);
+    }
+    expect(pay.find(({ entry }) => entry.rule === 'Billing.PayWhileHeld' && entry.participant === 'o')?.entry).toMatchObject(unreadRoot);
+    expect(dependencies.get(commandId('Billing.Invoice', 'void'))?.find(({ entry }) => entry.rule === 'Billing.VoidWhileLocked')?.entry).toMatchObject({
+        reads: { states: [], fields: ['locked'] },
+        coordination: 'none',
+    });
+});
+
+test('a command used by more than one alias has entries for each mover path to its counterpart', async () => {
+    const analysis = await check({
+        'related.dt': `context Work {
+          id ItemId: UUID
+          id ReviewId: UUID
+          aggregate Item {
+            id: ItemId
+            references parent: ItemId? -> Item
+            state Open
+            state Finished
+            command finish() Open -> Finished
+          }
+          aggregate Review {
+            id: ReviewId
+            references item: ItemId -> Item
+            state Ready
+            state Held
+            command hold() Ready -> Held
+          }
+          rule HoldPreventsCompletion "A held review prevents simultaneous completion" {
+            for a: Item, b: Item by parent, r: Review by item
+            never (a is Finished && b is Finished && r is Held)
+          }
+        }`,
+    });
+    expect(analysis.diagnostics).toEqual([]);
+    const { dependencies } = ruleCommandCatalogs(analysis.model!, semanticIROf(analysis), true);
+    expect(dependencies.get(commandId('Work.Item', 'finish'))?.map(({ entry }) => [entry.participant, entry.from.via])).toEqual([
+        ['a', 'parent'],
+        ['b', 'id'],
+        ['r', 'id'],
+        ['r', 'parent'],
+    ]);
+});

@@ -262,6 +262,7 @@ export function generatedNames(model: SourceModel, ctx: string, hasCorrelations:
         // Duplicate declarations are reported by M002 and generated once.
         if (seen.has(el.name)) continue;
         seen.add(el.name);
+        if (el.kind === 'undecided') continue;
         const at = el.nameAt;
         if (el.kind === 'policy') {
             out.push({ name: policyTypeName(el), origin: `the handler of policy '${el.name}'`, at });

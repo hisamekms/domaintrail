@@ -69,12 +69,12 @@ describe('domain primitive declarations', () => {
         expect(d.message).toContain('([a-z');
     });
 
-    test('M049: an escaped backslash before an escape letter is a warning (a pattern written with JSON escaping)', async () => {
+    test('M051: an escaped backslash before an escape letter is a warning (a pattern written with JSON escaping)', async () => {
         const a = await checkSales(String.raw`
   primitive Email: String { value.matches("^[^@\\s]+@[^@\\s]+\\.\\w+$") }
   primitive Path: String { value.matches("^C:\\\\[a-z]+$") }
   primitive Fine: String { value.matches("^[^@\s]+\\.\d+[\\]s\\\\$") }`);
-        const ds = only(a, 'M049');
+        const ds = only(a, 'M051');
         expect(ds.map((d) => [d.severity, d.message])).toEqual([
             [
                 'warning',
@@ -82,7 +82,7 @@ describe('domain primitive declarations', () => {
             ],
         ]);
         expect(ds[0]!.hint).toBe(String.raw`write '\s', '\w' with one backslash; to match a backslash and then the letter, write '[\\]' before it`);
-        expect(codes(a).filter((c) => c !== 'M049')).toEqual([]);
+        expect(codes(a).filter((c) => c !== 'M051')).toEqual([]);
     });
 
     test("M002: an Int primitive cannot declare the generated 'integer' invariant", async () => {

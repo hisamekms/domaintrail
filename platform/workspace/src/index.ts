@@ -26,7 +26,10 @@ export { createGitRefWatcher, createWorkspaceWatcher } from './infrastructure/wa
 export { createGuardedTextFile, watchFile, type GuardedTextFile } from './infrastructure/guarded-file.js';
 // the workspace's state and cache directories, outside it (ADR 0026, State outside the workspace)
 export {
+    checkPlain,
     currentEnvironment,
+    plainDirectory,
+    PRIVATE_FILE,
     shownPath,
     STATE_DIR_ENV,
     StateDirError,

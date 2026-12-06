@@ -23,6 +23,7 @@ export interface Analysis {
     /** The diagnostics of the `.dt` and the `.dtes` sources, sorted. */
     diagnostics: Diagnostic[];
     policyBindingHints: DomainAnalysis['policyBindingHints'];
+    policyDeliveries: DomainAnalysis['policyDeliveries'];
     /** True when every `.dt` file parsed without lexer/parser errors (a `.dtes` syntax error does not count). */
     syntaxOk: boolean;
     /** True when there are no error-level diagnostics at all, in `.dt` or `.dtes` files. */
@@ -42,10 +43,20 @@ export interface Analysis {
  * analyzed after the `.dt` ones, against their Typed Model; the generation's checks (M011) run when the `.dt` sources
  * parse.
  */
-export async function analyze(allSources: readonly SourceFile[], generation?: Pick<ResolvedGenerationConfig, 'tsPolicies' | 'tsTests'>): Promise<Analysis> {
+export async function analyze(
+    allSources: readonly SourceFile[],
+    generation?: Pick<ResolvedGenerationConfig, 'tsPolicies' | 'tsTests'>,
+    { reviewPolicyDeliveries = false } = {},
+): Promise<Analysis> {
     const sources = byLanguage(allSources);
-    const domain = await analyzeDomain(sources.domain);
-    const stormings = await analyzeStormings(sources.storming, domain.model);
+    let stormings!: StormingAnalysis;
+    const domain = await analyzeDomain(sources.domain, {
+        reviewPolicyDeliveries,
+        externalEventOrigins: async (model) => {
+            stormings = await analyzeStormings(sources.storming, model);
+            return stormings.externalEvents;
+        },
+    });
     const diagnostics = [...domain.diagnostics, ...checkGeneratedNames(domain, generation), ...stormings.diagnostics];
     diagnostics.sort(compareDiagnostics);
     return {
@@ -55,6 +66,7 @@ export async function analyze(allSources: readonly SourceFile[], generation?: Pi
         index: domain.index,
         diagnostics: dedupeDiagnostics(diagnostics),
         policyBindingHints: domain.policyBindingHints,
+        policyDeliveries: domain.policyDeliveries,
         syntaxOk: domain.syntaxOk,
         ok: domain.syntaxOk && !hasErrors(diagnostics),
         model: domain.model,

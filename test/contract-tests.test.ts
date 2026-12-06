@@ -76,6 +76,7 @@ context Shop {
       total: Int
 
       invariant positive { total > 0 }
+      invariant totalOfLines { total == lines.sum(line => line.qty) }
     }
 
     create command start(id: CartId)
@@ -465,12 +466,29 @@ describe('generated contract tests', () => {
         expect(Object.values(r2).join()).toContain("Example 1 of Shop.OpenCart violates 'distinctCodes'");
     });
 
-    test('an override that rarely holds the invariants names the type to override', async () => {
+    test('an override that rarely holds the invariants names the violated invariant and override hook', async () => {
         const fc = await import('fast-check');
         const r = await run(contract({ Cart: cart() }, { arbitraries: { Shop: { Qty: fc.integer({ min: 100, max: 1_000_000 }) } } }));
-        expect(Object.values(r).join()).toContain(
-            'Generating values of Shop.Qty that hold its invariants failed 1000 times in a row. Pass an arbitrary for it: options.arbitraries = { Shop: { Qty: … } }.',
-        );
+        const messages = Object.values(r).join();
+        expect(messages).toContain("Generating inputs for Shop.Qty failed 1000 times in a row. Rejected by 'valid' (1000/1000).");
+        expect(messages).toContain('contract(impl, { arbitraries: { Shop: { Qty: … } } })');
+    });
+
+    test('a state override can construct a total from the drawn lines and is still checked', async () => {
+        const fc = await import('fast-check');
+        const open = tests.Shop.arbitraries().OpenCart as import('fast-check').Arbitrary<{
+            id: string;
+            lines: readonly { code: string; qty: number }[];
+        }>;
+        const withLines = open.filter((value) => value.lines.length > 0);
+        const sample = (ClosedCart: import('fast-check').Arbitrary<unknown>) =>
+            fc.sample(tests.Shop.arbitraries({ arbitraries: { Shop: { ClosedCart } } }).ClosedCart, { seed: 42, numRuns: 20 });
+        const invalid = withLines.map((value) => ({ ...value, state: 'Closed', total: 0 }));
+        expect(() => sample(invalid)).toThrow(/Shop\.ClosedCart.*'positive' \(1000\/1000\), 'totalOfLines' \(1000\/1000\).*Shop: \{ ClosedCart:/);
+        const balanced = withLines.map((value) => ({ ...value, state: 'Closed', total: value.lines.reduce((total, line) => total + line.qty, 0) }));
+        const values = sample(balanced);
+        expect(values).toHaveLength(20);
+        expect(values.every((value) => Shop.checkClosedCart(value).length === 0)).toBe(true);
     });
 });
 

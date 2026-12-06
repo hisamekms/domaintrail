@@ -2,16 +2,19 @@
 
 exports[`dt generate ts writes the same files with the same contents for the example 1`] = `
 {
+  "Billing.dependencies.ts": "b3c40d149bb4f9e75b1f933e11784d44625b7dc12474b2efe3e8863f45821927",
   "Billing.rules.ts": "4ce070c00625d77c02a104645c0686dd1c20bc9c5b2e0faf05e69dc3e061a341",
   "Billing.ts": "d9c26eb07b78ab10d63cfac28cc4f28a28c0380c7501edbb57e6742bd8408ed1",
+  "Common.dependencies.ts": "bc267eed2902a42ba41e077d54fb66fb3f95b7f24b80762fa2169a878750e7a4",
   "Common.ts": "26466b4ef46ac4843d3b7c639acb150f236c440ca59ae5682a7188ffe2d07cdf",
+  "Sales.dependencies.ts": "bd2cbea219e25c013693921f79353ebac9dd3ec2e22e5bebaaa65b973712d365",
   "Sales.ts": "f7b020a376ec2ad7f4341239c9508c84a2ca1c9112e734221b37c50f13a4d9ae",
   "_runtime.ts": "38b4dc9181788d771e8330f5a5ca5e5008dc3fee51889dacbe12b9db97e3221f",
   "index.ts": "33a0464ca5422390b4c389d0ceb69a7fcb199cf7bcb1f6221dfbbd42d4eaecf4",
-  "tests/Billing.ts": "809a2e7e264ae946744353a338553ec95e034b4d02a2e1813cb01cbbecf92551",
-  "tests/Common.ts": "8691d4b52229a36b0f6d91290425c77257a9f4b0b42dc87b4d3ba4e67638bfe1",
-  "tests/Sales.ts": "f7dc87a278e74ee3a2e4cabcbac2cb7d8a58a252f52e0434e666f276919ad234",
-  "tests/_register.ts": "12148d883dee844f2917aa8a2ca78b5241d8bc43980de987b1fe3c0a3f9216d6",
+  "tests/Billing.ts": "56a9566f06d0a4dc0fe35b7b2f96fe1be12db1b666e142b1acf0fb3353cbd3ee",
+  "tests/Common.ts": "9ebd090c5afe158d7a8bbe51427cfd21ed559ba3475b367b616288f9e0f5ee9a",
+  "tests/Sales.ts": "ed469e9232f815510a720418d4eead1cd72ed7bc9de99091025b41195af564c4",
+  "tests/_register.ts": "9a29f40611a97b1a4d82d3391c33f269190752b8b478450609a0b62cc0670551",
   "tests/index.ts": "1613702e388ac1b39f57bc7fa3163ac494d673b2ae4418274d1a1ca25303e005",
 }
 `;

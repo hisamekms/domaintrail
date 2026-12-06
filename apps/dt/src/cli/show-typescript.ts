@@ -62,11 +62,14 @@ async function moduleMatches(file: string, expected: string): Promise<boolean> {
 const exportName = (entry: ShowTypeScript['exports'][number]): string => `${entry.kind} ${entry.name} :${entry.line}`;
 const COMMAND_TS_BUDGET = 1200;
 
-export function showTypeScriptText(ts: ShowTypeScript, target: ShowTarget, root: string): string[] {
+export function showTypeScriptText(ts: ShowTypeScript, target: ShowTarget, root: string, full = false): string[] {
     const lines = ['', 'ts'];
     if (!ts.upToDate) lines.push(`  generated code is out of date: run dt -r ${root} generate ts`);
+    const compactCommand = target.kind === 'command' && !full;
     for (const module of ts.modules) {
-        const exports = ts.exports.filter((entry) => entry.path === module.path);
+        const exports = ts.exports.filter(
+            (entry) => entry.path === module.path && !(compactCommand && entry.kind === 'type' && /(?:Unavailable|FromAnyState|NotForKind)$/.test(entry.name)),
+        );
         if (target.kind === 'context') {
             const other = module.exportCount - exports.length;
             lines.push(
@@ -108,7 +111,7 @@ export function showTypeScriptText(ts: ShowTypeScript, target: ShowTarget, root:
             }
         }
     }
-    if (ts.declarations?.length) {
+    if (!compactCommand && ts.declarations?.length) {
         const declarations = ts.declarations.map(({ text }) =>
             text
                 .split('\n')

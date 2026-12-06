@@ -1,6 +1,6 @@
 import type { RuleSink } from '../diagnostics.js';
 import { commandsOf, type AggregateDecl, type CommandDecl, type Expr, type RuleClause, type RuleDecl, type SourceModel } from '../source-model.js';
-import { GRID_LIMIT, gridSuccesses, gridTruth, positionsOf, type Position, type Truth } from './rule-grid.js';
+import { bindingKey, GRID_LIMIT, gridRows, gridSize, gridSuccesses, gridTruth, positionsOf, type Position, type Truth } from './rule-grid.js';
 import { clauseReading } from './rule-reading.js';
 
 type Participant = RuleDecl['participants'][number];
@@ -11,21 +11,6 @@ export interface CheckedClause {
     clause: RuleClause;
     reads: ReadonlyMap<Expr, string>;
     step?: Step;
-}
-
-const bindingKey = (p: Participant) => JSON.stringify([p.aggregate.target?.id, p.join?.text]);
-const gridSize = (dimensions: readonly Position[][]) => dimensions.reduce((size, positions) => size * positions.length, 1);
-
-function* rows(dimensions: readonly Position[][]): Generator<Position[]> {
-    const size = gridSize(dimensions);
-    for (let index = 0; index < size; index++) {
-        let offset = index;
-        yield dimensions.map((positions) => {
-            const value = positions[offset % positions.length]!;
-            offset = Math.floor(offset / positions.length);
-            return value;
-        });
-    }
 }
 
 function evaluate(checked: CheckedClause, positions: ReadonlyMap<string, Position>, writtenField?: string) {
@@ -77,7 +62,7 @@ function compareAllowNever(
     const moverInNever = right[rightIndices.indexOf(moverIndex)];
     const change = step?.k === 'ruleChange' && stepParticipant === moverInNever ? step : undefined;
     let possible: string | undefined;
-    for (const row of rows(dimensions)) {
+    for (const row of gridRows(dimensions)) {
         const outcomes = successes.get(row[moverIndex]!)!;
         if (!outcomes.length) continue;
         const guard = evaluate(allowed, new Map(left.map((p, i) => [p.name, row[i]!])));
@@ -149,7 +134,7 @@ function checkSettledAfterAllow(
         seen.add(key);
         pending.push(row);
     };
-    for (const row of rows(dimensions)) {
+    for (const row of gridRows(dimensions)) {
         const outcomes = successes.get(row[mover]!)!;
         if (!outcomes.length || evaluate(allowed, binding(row)).value === false) continue;
         for (const { after } of outcomes) add(row.with(mover, after));
@@ -200,7 +185,7 @@ export function checkAllowConflicts(clauses: readonly CheckedClause[], policyTar
         const unchecked = [];
         if (size && size <= GRID_LIMIT) {
             const successes = gridSuccesses(aggregate, command, dimensions[moverIndex]!);
-            const possible = [...rows(dimensions)].some(
+            const possible = [...gridRows(dimensions)].some(
                 (row) =>
                     successes.get(row[moverIndex]!)!.length > 0 &&
                     evaluate(allowed, new Map(rule.participants.map((p, i) => [p.name, row[i]!]))).value !== false,

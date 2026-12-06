@@ -11,6 +11,110 @@
     }
   ],
   "definitions": {
+    "deferralBasis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "said", "on"],
+      "properties": {
+        "name": { "type": "string" },
+        "said": { "type": "string", "minLength": 1 },
+        "on": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+      }
+    },
+    "undecidedDeclaration": {
+      "type": "object",
+      "required": ["kind", "id", "context", "name", "location", "undecided"],
+      "properties": {
+        "kind": { "const": "undecided" },
+        "id": { "type": "string" },
+        "context": { "type": "string" },
+        "name": { "type": "string" },
+        "label": { "type": "string" },
+        "doc": { "type": "string" },
+        "location": { "type": "object" },
+        "undecided": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["first", "second", "about", "said", "on"],
+          "properties": {
+            "first": { "type": "string" },
+            "second": { "type": "string" },
+            "about": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["aspect"],
+                "properties": {
+                  "aspect": { "enum": ["admission", "outcome", "followUpFailure", "repeatedEffect", "equalValue"] },
+                  "step": { "type": "string" },
+                  "target": { "type": "string" }
+                }
+              }
+            },
+            "said": { "type": "string", "minLength": 1 },
+            "on": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+          }
+        }
+      }
+    },
+    "dependencyEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "clause", "purpose", "participant", "aggregate", "from", "key", "cardinality", "reads", "changedBy", "coordination"],
+      "properties": {
+        "rule": { "type": "string" },
+        "clause": { "enum": ["never", "allow"] },
+        "purpose": { "enum": ["refuse", "accept"] },
+        "participant": { "type": "string" },
+        "aggregate": { "type": "string" },
+        "from": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["via"],
+          "properties": { "via": { "type": "string" } }
+        },
+        "key": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["via", "root"],
+          "properties": {
+            "via": { "type": "string" },
+            "root": { "type": "string" }
+          }
+        },
+        "cardinality": { "enum": ["one", "optional", "many"] },
+        "reads": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["states", "fields"],
+          "properties": {
+            "states": { "type": "array", "items": { "type": "string" } },
+            "fields": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "changedBy": { "type": "array", "items": { "type": "string" } },
+        "coordination": { "enum": ["bothMove", "staleRead", "none"] }
+      }
+    },
+    "dependencyChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "command", "change"],
+      "properties": {
+        "kind": { "const": "dependency" },
+        "command": { "type": "string" },
+        "change": { "enum": ["added", "removed", "changed"] },
+        "before": { "$ref": "#/definitions/dependencyEntry" },
+        "after": { "$ref": "#/definitions/dependencyEntry" }
+      },
+      "oneOf": [
+        { "properties": { "change": { "const": "added" } }, "required": ["after"], "not": { "required": ["before"] } },
+        { "properties": { "change": { "const": "removed" } }, "required": ["before"], "not": { "required": ["after"] } },
+        { "properties": { "change": { "const": "changed" } }, "required": ["before", "after"] }
+      ]
+    },
     "ruleClause": {
       "type": "object",
       "additionalProperties": false,
@@ -100,6 +204,7 @@
     },
     "orderedReviewChange": {
       "oneOf": [
+        { "$ref": "#/definitions/dependencyChange" },
         {
           "type": "object",
           "additionalProperties": false,
@@ -330,6 +435,66 @@
         }
       }
     },
+    "openTopics": {
+      "description": "Open items and their unresolved closable obligation lines by topic within the requested scope.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["topic", "items", "lines", "fail"],
+        "additionalProperties": false,
+        "properties": {
+          "topic": { "type": "string" },
+          "items": { "type": "integer", "minimum": 0 },
+          "lines": { "type": "integer", "minimum": 0 },
+          "fail": { "type": "boolean" }
+        }
+      }
+    },
+    "openReport": {
+      "description": "Decision report for dt check --only-open.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["onlyOpen", "open", "failing", "items", "lines", "persistent"],
+      "properties": {
+        "onlyOpen": { "const": true },
+        "base": { "type": "string" },
+        "open": { "$ref": "#/definitions/openTopics" },
+        "failing": { "type": "integer", "minimum": 0 },
+        "items": { "type": "array", "items": { "$ref": "#/definitions/openItem" } },
+        "lines": {
+          "description": "Unresolved closable obligation lines within the requested scope, including lines on orders with an answer.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["topic", "itemId", "obligation"],
+            "additionalProperties": false,
+            "properties": {
+              "topic": { "type": "string" },
+              "itemId": { "$ref": "#/definitions/findingGroup/properties/id" },
+              "obligation": { "$ref": "#/definitions/obligation" }
+            }
+          }
+        },
+        "persistent": {
+          "description": "Open items outside the change.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/openItem" }
+        }
+      }
+    },
+    "openItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "topic", "first", "second", "question"],
+      "properties": {
+        "id": { "$ref": "#/definitions/findingGroup/properties/id" },
+        "topic": { "$ref": "#/definitions/findingGroup/properties/topic" },
+        "first": { "$ref": "#/definitions/findingGroup/properties/first" },
+        "second": { "$ref": "#/definitions/findingGroup/properties/second" },
+        "question": { "$ref": "#/definitions/findingGroup/properties/question" },
+        "alternative": { "$ref": "#/definitions/findingGroup/properties/alternative" }
+      }
+    },
     "report": {
       "type": "object",
       "additionalProperties": false,
@@ -340,21 +505,7 @@
           "additionalProperties": false,
           "required": ["open", "reported", "answered", "stated", "failing"],
           "properties": {
-            "open": {
-              "description": "Open items and their unresolved closable obligation lines by topic within the requested scope.",
-              "type": "array",
-              "items": {
-                "type": "object",
-                "required": ["topic", "items", "lines", "fail"],
-                "additionalProperties": false,
-                "properties": {
-                  "topic": { "type": "string" },
-                  "items": { "type": "integer", "minimum": 0 },
-                  "lines": { "type": "integer", "minimum": 0 },
-                  "fail": { "type": "boolean" }
-                }
-              }
-            },
+            "open": { "$ref": "#/definitions/openTopics" },
             "reported": {
               "type": "array",
               "items": {
@@ -410,6 +561,22 @@
               "command": { "type": "string" },
               "before": { "$ref": "#/definitions/reactionAssumption" },
               "after": { "$ref": "#/definitions/reactionAssumption" }
+            }
+          }
+        },
+        "policyNarrowing": {
+          "description": "Review-only delivery losses for live policies compared with --base. Rows identify emitting outcomes and their starting bindings. The listed never rules collectively exclude those rows.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["policy", "event", "target", "rows", "rules"],
+            "properties": {
+              "policy": { "type": "string" },
+              "event": { "type": "string" },
+              "target": { "type": "string" },
+              "rows": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+              "rules": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
             }
           }
         },
@@ -522,6 +689,7 @@
           },
           "description": "Current evidence for persistent groups outside the selected topics."
         },
+        "undecided": { "type": "array", "items": { "$ref": "#/definitions/undecidedDeclaration" } },
         "topicResults": {
           "description": "Per-topic sizes. A topic is closed when openItems is zero.",
           "type": "array",
@@ -604,10 +772,90 @@
         }
       }
     },
+    "sheetIdentity": {
+      "type": "string",
+      "pattern": "^dtq/1[|](admission|outcome|equalValue|commitTime|skippedEffect|repeatedEffect|lostReaction|externalLostReaction|review|previewWindow|previewDelivery)[|]"
+    },
+    "previewCoverage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "scope", "timing", "roles", "fields", "events"],
+          "properties": {
+            "kind": { "const": "window" },
+            "scope": { "$ref": "#/definitions/sheetIdentity" },
+            "timing": { "type": "string" },
+            "roles": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+            "events": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+            "fields": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "scope", "cases", "causes", "enteredStates"],
+          "properties": {
+            "kind": { "const": "delivery" },
+            "scope": { "$ref": "#/definitions/sheetIdentity" },
+            "cases": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true },
+            "causes": { "type": "array", "items": { "enum": ["local", "rule"] }, "minItems": 1, "uniqueItems": true },
+            "enteredStates": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+          }
+        }
+      ]
+    },
+    "sheetRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic", "identity", "text"],
+      "properties": {
+        "topic": { "type": "string" },
+        "identity": { "$ref": "#/definitions/sheetIdentity" },
+        "text": { "type": "string" },
+        "covers": { "$ref": "#/definitions/previewCoverage" },
+        "annotation": {
+          "enum": ["new", "narrowed from an earlier sheet", "covered by an earlier preview", "related to an earlier preview", "previously recorded, still open"]
+        },
+        "deferredBy": { "$ref": "#/definitions/deferralBasis" },
+        "sameWording": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sheet", "row", "changes"],
+          "properties": {
+            "sheet": { "type": "integer", "minimum": 1 },
+            "row": { "type": "integer", "minimum": 1 },
+            "changes": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+          }
+        },
+        "narrowedFrom": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sheet", "row", "text", "residual"],
+          "properties": {
+            "sheet": { "type": "integer", "minimum": 1 },
+            "row": { "type": "integer", "minimum": 1 },
+            "text": { "type": "string" },
+            "residual": { "type": "string" }
+          }
+        },
+        "reopenedBy": { "type": "array", "items": { "type": "string" } },
+        "earlierPreview": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["identity", "text", "relation"],
+          "properties": {
+            "identity": { "$ref": "#/definitions/sheetIdentity" },
+            "text": { "type": "string" },
+            "relation": { "enum": ["related", "covered"] }
+          }
+        }
+      }
+    },
     "sheet": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["items"],
+      "required": ["items", "rows"],
       "properties": {
         "omittedTopics": { "$ref": "#/definitions/omittedTopics" },
         "items": {
@@ -616,31 +864,97 @@
             "$ref": "#/definitions/sheetTopic"
           }
         },
+        "rows": {
+          "type": "array",
+          "description": "Every requester-visible identity and its full wording. An order prompt can represent multiple identities.",
+          "items": { "$ref": "#/definitions/sheetRow" }
+        },
+        "totals": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["new", "previouslyRecorded"],
+          "properties": {
+            "new": { "type": "integer", "minimum": 0 },
+            "covered": { "type": "integer", "minimum": 1 },
+            "related": { "type": "integer", "minimum": 1 },
+            "narrowed": { "type": "integer", "minimum": 1 },
+            "deferred": { "type": "integer", "minimum": 1 },
+            "previouslyRecorded": { "type": "integer", "minimum": 0 }
+          }
+        },
         "decisionQuestions": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": { "$ref": "#/definitions/sheetRow" }
         },
         "externalReactions": {
           "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["topic", "text"],
-            "properties": { "topic": { "type": "string" }, "text": { "type": "string" } }
-          }
+          "items": { "$ref": "#/definitions/sheetRow" }
         },
         "developer": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["missingFacts"],
+          "required": ["missingFacts", "readiness"],
           "properties": {
+            "changedDeferrals": { "type": "array", "items": { "$ref": "#/definitions/deferralBasis" } },
+            "staleDeferrals": { "type": "array", "items": { "type": "string" } },
+            "createdDeferralRows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name", "row"],
+                "properties": { "name": { "type": "string" }, "row": { "type": "integer", "minimum": 1 } },
+                "additionalProperties": false
+              }
+            },
+            "neverShownDeferrals": { "type": "array", "items": { "type": "string" } },
+            "deferredWithOpenFail": { "type": "array", "items": { "type": "string" } },
             "missingFacts": {
               "type": "array",
               "items": { "type": "string" },
               "uniqueItems": true,
               "description": "Distinct missing facts across the sheet, including persistent open items."
             },
-            "pathNotes": { "type": "array", "items": { "type": "string" } },
+            "readinessNote": { "type": "string" },
+            "readiness": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "subject", "effect"],
+                "properties": {
+                  "kind": { "enum": ["binding", "directAlternative", "unresolvedPath", "emitter", "storming"] },
+                  "subject": { "type": "string" },
+                  "effect": { "type": "string" }
+                }
+              }
+            },
+            "closedByDeclaration": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["declaration", "itemIds", "text"],
+                "properties": {
+                  "declaration": { "type": "string" },
+                  "itemIds": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+                  "text": { "type": "string" }
+                }
+              }
+            },
+            "immediateHints": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["identity", "itemId", "topic", "text"],
+                "properties": {
+                  "identity": { "$ref": "#/definitions/sheetIdentity" },
+                  "itemId": { "type": "string" },
+                  "topic": { "type": "string" },
+                  "text": { "type": "string" }
+                }
+              }
+            },
             "reactionAssumptions": { "type": "array", "items": { "type": "string" } },
             "persistentOpenItems": {
               "type": "integer",
@@ -1163,14 +1477,32 @@
         "topic": {
           "$ref": "#/definitions/topic"
         },
+        "topicOrders": { "type": "array", "items": { "type": "string" }, "maxItems": 2 },
+        "deliveryPreviews": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["identity", "delivery", "covers", "preview", "text"],
+            "properties": {
+              "identity": { "$ref": "#/definitions/sheetIdentity" },
+              "delivery": { "type": "string" },
+              "covers": { "$ref": "#/definitions/previewCoverage" },
+              "preview": { "type": "object" },
+              "text": { "type": "string" }
+            }
+          }
+        },
         "obligations": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["text", "itemIds"],
+            "required": ["text", "itemIds", "identity"],
             "properties": {
+              "identity": { "$ref": "#/definitions/sheetIdentity" },
               "text": { "type": "string" },
+              "delivery": { "type": "string" },
               "itemIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true }
             }
           }
@@ -1180,9 +1512,28 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["text", "itemIds"],
+            "required": ["text", "itemIds", "identities"],
             "properties": {
+              "identities": {
+                "type": "array",
+                "items": { "$ref": "#/definitions/sheetIdentity" },
+                "minItems": 1,
+                "uniqueItems": true
+              },
               "text": { "type": "string" },
+              "previews": { "type": "array", "items": { "type": "object" } },
+              "relationQuestions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["identity", "text"],
+                  "properties": {
+                    "identity": { "$ref": "#/definitions/sheetIdentity" },
+                    "text": { "type": "string" }
+                  }
+                }
+              },
               "itemIds": {
                 "type": "array",
                 "items": { "type": "string" },

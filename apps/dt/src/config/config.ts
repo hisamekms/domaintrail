@@ -59,6 +59,7 @@ type OpenPolicy = 'report' | 'fail';
 type RuleContext = RuleLevel | { level: RuleLevel; open?: OpenPolicy };
 
 interface RulesConfig {
+    dependencies?: boolean;
     default?: RuleLevel;
     contexts?: Record<string, RuleContext>;
 }
@@ -83,7 +84,7 @@ export function localConfigFiles(file: string): string[] {
 
 /** The keys of domaintrail.jsonc, by where they sit (`''`: the top level; `*`: any key), from every section's owner. */
 export const CONFIG_KEYS: Readonly<Record<string, readonly string[]>> = mergeKeys([
-    { '': ['$schema', 'language', 'rules'], rules: ['default', 'contexts'] },
+    { '': ['$schema', 'language', 'rules'], rules: ['default', 'contexts', 'dependencies'] },
     SOURCES_CONFIG_KEYS,
     GENERATION_CONFIG_KEYS,
     SERVER_CONFIG_KEYS,
@@ -253,7 +254,7 @@ function resolved(config: DomainTrailConfigFile, dir?: string, root: string | un
 }
 
 function resolveRules(rules?: RulesConfig): ResolvedConfig['rules'] {
-    return { default: rules?.default ?? 'questions', contexts: rules?.contexts ?? {} };
+    return { default: rules?.default ?? 'questions', contexts: rules?.contexts ?? {}, dependencies: rules?.dependencies ?? false };
 }
 
 /** Reads only the rules section of historical configuration, with the same local merge as the CLI. */
@@ -428,6 +429,7 @@ function validateRulesConfig(rules: unknown, fail: (msg: string) => never): asse
         if (!(RULE_LEVELS as readonly unknown[]).includes(level)) fail(`'${at}' must be one of ${RULE_LEVELS.join(', ')}`);
     };
     if (rules.default !== undefined) check(rules.default, 'rules.default');
+    if (rules.dependencies !== undefined && typeof rules.dependencies !== 'boolean') fail("'rules.dependencies' must be a boolean");
     if (rules.contexts === undefined) return;
     if (!isObject(rules.contexts)) return fail("'rules.contexts' must be an object keyed by context name");
     for (const [context, setting] of Object.entries(rules.contexts)) {

@@ -1,9 +1,7 @@
 # DomainTrail guide
 
-DomainTrail describes domain structure and contracts in `.dt` files. The `dt` CLI checks the model and generates
-TypeScript types and command contracts. The DSL never holds business logic, which you write against the generated types.
-In a terminal, `dt guide` prints the change loop and topic names. Read a section with `dt guide <topic>`, such as
-`dt guide requires`.
+DomainTrail checks domain models in `.dt` files and generates TypeScript contracts. Write business logic in code.
+Use `dt guide <topic>` to read a section.
 
 <!-- topic: quick -->
 ## Quick reference
@@ -98,6 +96,8 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   or `by application` to leave target selection to the handler.
   Use `dt check` to find open decisions and `dt ask` to review them with the requester (`dt guide decisions`).
 
+- `undecided U { between A.c -> B.d about admission said "No decision." on 2026-12-03 }` — record a requester deferral (`dt guide undecided`).
+
 **The commands:**
 
 - `dt init` — propose source, knowledge and TypeScript output locations (`--format json` for AI; `--apply` writes them).
@@ -110,14 +110,15 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   TS-like syntax, `changes` completion, and once per workspace the steps newer than its `"language"` version (1:
   entity comparisons → `id` forms), then records that version.
 - `dt check` — check the model, stormings, journey and file knowledge and summarize decisions. Use `--base <ref>`
-  to review a change and `--json` for structured output. `--no-knowledge` skips knowledge.
+  to review a change, `--only-open` to recheck open decisions, and `--json` for structured output.
+  `--no-knowledge` skips knowledge.
   `--scope dtes` reports only storming diagnostics, uses `.dt` for refs and skips journey and knowledge checks.
 - `dt verify` — static prerequisite only; TLA+ rule verification not yet available.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
 - `dt ask` — a Markdown sheet for the requester. Use `--base <ref>` for questions about a change, `--lang ja` for
   Japanese or `--json` for structured output.
-- `dt show <name>` — one resolved model element, command or state with its usages. For a decision topic ID from
-  `dt check`, it shows the findings, rule evidence and, with `--base <ref>`, the topic's review.
+- `dt show <name>` — look up a resolved model element, command, state or decision topic. Commands and topics
+  start with a summary. Use `--full` for the detailed text or `--json` for the full structured output.
 - `dt lsp` — language server over stdio: the diagnostics of `dt check`, definitions, references, hover, rename.
 - `dt knowledge` — list, show and manage items (`dt guide knowledge`); `dt mcp` — read-only knowledge over stdio (`dt guide mcp`).
 - `dt publish` — the stormings to the knowledge store's Worker, for its read-only page; run by CI (`dt guide publish`).
@@ -137,7 +138,7 @@ change the DSL, not the implementation: never emit an event or set a field only 
 | Step | Command and action |
 |---|---|
 | Written | Edit the model first, run `dt fmt`, then `dt check` and fix static errors. Use `--base <ref>` against the starting commit when changing an existing model. |
-| Answered | Use `dt ask` with the same base to put every numbered question to the requester. Use `dt show <topic>` for the evidence behind an order. Record the answers you receive and quote reported lines in the requester's words. |
+| Answered | Send the sheet with `dt ask --base <base> --record`. Use `dt show <topic> --full` for the evidence behind an order. Record the answers you receive and quote reported lines in the requester's words. |
 | Holds in the model | Rerun `dt check` to review stated answers and obligations. `dt verify` currently runs the static prerequisite and reports that TLA+ rule verification is unavailable. |
 | Holds in the implementation | Run `dt generate ts`, implement the contracts and type-check the code. `dt` does not run the TypeScript compiler. Contract tests need `generate.ts.tests` configured unless you generate rule scenarios with the `tests` rule level. Run the generated tests with your test runner. A passing scenario covers the binding and schedule it exercised. |
 
@@ -160,6 +161,7 @@ in one example, `dt guide dtes-quick` the `.dtes` syntax.
 dt fmt                          # format every *.dt and *.dtes file below the current directory in place
 dt check                        # diagnostics and decision counts
 dt check --base HEAD            # review a change against its starting commit
+dt check --base HEAD --only-open # recheck the remaining open decisions
 dt ask --base HEAD --lang ja    # requester sheet for the change
 dt -r domain check              # below domain/ (or as configured by a domaintrail.jsonc found there or above)
 dt generate ts                  # into <root>/generated/domain
@@ -461,7 +463,7 @@ context Sales {
 - Regular expressions are written as in a JavaScript regex literal: the string is raw, its backslashes are not string
   escapes (`"\d"` means `\d`; only `\"` stands for a quote). Write one backslash where JSON or a JavaScript string
   would need two: `"^[^@\s]+$"`, not `"^[^@\\s]+$"`, which matches a backslash or `s`. `dt check` warns when an escaped
-  backslash comes before an escape letter such as `s`, `d` or `w` (M049); to mean a backslash and then the letter,
+  backslash comes before an escape letter such as `s`, `d` or `w` (M051); to mean a backslash and then the letter,
   write `[\\]s`.
 - Elsewhere a domain primitive compares with literals, with the same domain primitive and, over `Int` or `Decimal`,
   with the numbers `.length` computes (`approvedBy.length >= policy.requiredApprovals`); not with
@@ -1704,6 +1706,11 @@ up an existing instance. `by id` and `all` are invalid for creation (M040).
 `replacementFor` can identify a different order from the one that emitted the event. The generated handler's
 JSDoc gives the resolved binding and the contract it follows.
 
+M049 checks whether a policy with a provable route through a `never` rule's family can deliver. The event can stay
+queued while other commands commit. For example, an invoice might become eligible for a refund after the order
+emits its cancellation event. The check uses the outcomes that emit the event and skips events with a known external
+or unmodeled origin.
+
 For each policy, `dt generate ts` writes the type of its **handler**, from the event to what the application needs to
 run the command, the command's **input**: its parameters by name, after the ID of the aggregate to run it on (named
 like the aggregate) unless it is a `create command`. A `by ref all` handler returns `Promise<readonly Input[]>`
@@ -1862,6 +1869,13 @@ M045 checks the clause combination, target and guard. M046 reports a provably un
 that forbids every success under an `allow`. M047 warns when the overlap is uncertain, the state grid is too large,
 or the paired `settled` has no reachable satisfying state.
 
+M049 reports a policy that cannot deliver when a path would exist without the `never` rules and those rules
+eliminate every path from emission to a successful routed command. The diagnostic shows a witness without the
+rules and the steps each rule refuses. A warning can identify a rule conflict whose proof depends on unresolved
+data or routing, or an analysis that exceeds the search limits. A path that the rules let through keeps M049
+silent even when its data feasibility is unresolved. Ask the requester what outcome they require and record
+their answer. M049 gives no closure credit.
+
 Compare the label with the generated reading in `dt show NoPaymentAfterCancellation` or `dt check --explain`.
 For `never` and `settled` clauses, `dt generate ts` exports a pure predicate such as `holdsNoPaymentAfterCancellation` and a companion
 `NoPaymentAfterCancellationRuleDescriptor`. Pass the records of one binding in declaration order. Pass
@@ -1886,12 +1900,38 @@ against your application. The generated predicate checks the records observed by
 Use `dt check --base <ref> --json` to review changes to the label, participants and individual clause readings
 alongside changes in which decisions the rule answers. Added and edited rules appear even when no finding matches.
 
+Enable `"rules": { "dependencies": true }` to generate a standalone `<Context>.dependencies.ts` module
+with one exported array per command. `dt show <command>` summarizes dependencies, coordination pairs and adapter notes.
+Add `--full` for the full entries. Each entry describes a
+counterpart participant for a `never` refusal or an `allow` guard. Follow `from.via` on the command's own
+participant to get the root ID, then use `key.via` to look up the counterpart by that ID. Both paths use the
+declared reference name or `id` for the root itself. A command that can act in multiple participant roles can
+have multiple entries for the same counterpart. `reads.states` lists state and kind selectors, and `changedBy`
+lists commands that can change what the clause reads. Use the entries to review the split between reading and committing in the
+adapter and identify what to re-read under the lock. For `many`, protect the whole matching set, including new
+matches. For `optional`, protect absence as well as an existing match. The adapter is responsible for enforcement.
+
+- `bothMove` flags a potential coordination conflict. Each side has a command that can make the forbidden
+  condition true. `dt show <command>` names those pairs. Proving non-I-confluence would require two individually
+  valid executions from a common reachable state whose merge violates the rule.
+- `staleRead` means a peer can make the guard true after the read. In a step `never`, only the named side performs
+  the step that can violate the rule.
+- `none` means there is no modeled move toward the guard on the peer side. Changes that move away from it can
+  still appear in `changedBy`.
+
+For a pair in one context, consider whether the aggregate boundary should move. Across contexts, if a late
+correction is acceptable, state `allow` + `settled`. Use `dt check --base <ref>` for a summary of dependency changes
+and `dt show <command> --base <ref> --full` for the entries before and after. Try
+`dt -r examples/shop show Order.cancel` to see the payment coordination pair. The command's JSON includes the plain
+`dependencies` array, with `dependencyNotes` in the same order for pairs and hints. See `schema/show-command.schema.json`.
+
 <!-- topic: decisions -->
 ### Open decisions
 
 For a policy `P when E -> Y.T`, `dt check` detects when a competing command `K` can move an instance
-of `Y` out of a state where `T` can run. The compact block groups open items by topic ID, and `dt show <topic>`
-prints the findings, orders and their evidence. `dt ask` gives the requester up to one numbered business question
+of `Y` out of a state where `T` can run. The compact block groups open items by topic ID. `dt show <topic>` lists
+admission and outcome by order, questions for the requester, and remaining obligations. Use `--full` for findings
+and rule evidence. `dt ask` gives the requester up to one numbered business question
 per order in each topic. Each question uses the topic's initiating and emitting commands. When no command emits the event, the sheet uses
 the event. A separate line lists any alternative steps covered when run directly, and follow-up steps
 appear once per topic. The sheet skips answered decisions and briefly states what is already decided
@@ -1899,7 +1939,7 @@ when an order still has an open decision.
 
 Fix static errors first. Open decisions include unanswered orders and obligations the model can express.
 Reported lines include obligations no clause can discharge, unknown terms in stated answers, and reaction assumptions.
-Use `dt show <topic>` to read the reasons. Reported lines never affect the check's exit code.
+Use `dt show <topic> --full` to read the reasons. Reported lines never affect the check's exit code.
 
 [Rule levels](#configuration) control which topics appear. A topic is hidden when both its target and emitter
 contexts are `off`. When the event has no modeled emitter, its context takes the emitter's place. The `questions`
@@ -1913,29 +1953,68 @@ Tracing stops when a command has zero or multiple triggering policies, when a tr
 modeled emitting commands, or before revisiting a command. Related topics link conflicts across these boundaries.
 For `B -> P1 -> M -> P2 -> K`, the paths are from `B`, directly via `M` with `P2 -> K`, and directly via `K`.
 
-Run `npx dt check --base <base>` and fix errors first. Use `npx dt ask --base <base>` to put every numbered
-question to the requester, including existing affected topics. If nobody is reachable, paste the sheet into the PR
-description and wait for answers before recording them. Use `--lang ja` for Japanese or `--lang en` for English,
-the default.
+Before the first model edit, establish a basis in code, task text or a requester answer for each
+declaration (`reaction command`, binding, `unique`, `from emitter`). A reaction command starts only through policies.
+Write a rule only for what the requester answered.
+Run `npx dt check --base <base>` and fix errors first. Send the sheet with
+`npx dt ask --base <base> --record`, including existing affected topics. If nobody is reachable, paste the
+sheet into the PR description and wait for the answers before recording them. Use `--lang ja` for Japanese or `--lang en` for English, the default.
+
+After recording the answers, run `npx dt ask --base <base> --asked`. When a condition comes from a rule
+added or changed for another question, revisit the rule if no requester answer asked for it. Otherwise ask the
+remaining condition. For Closed by declaration lines, state the basis or revert. Ask the remaining New rows and
+unresolved parts. For Narrowed rows, quote the
+requester's earlier answer if it decides the remaining condition. Otherwise ask only about that condition. For
+Related rows, use the earlier answer if it states the specific relation. Otherwise ask. For previously recorded or
+preview-covered rows, use the answers you have and ask about any remaining parts. An identically worded row counts as
+previously recorded when its identity changed only in binding status, binding route or emissions. When the requester
+said a question was undecided, record their words with `undecided` and skip re-asking it during this change.
+Report every row that stays open, including deferrals.
+
+The ledger stores wording by identity. Row numbers are 1-based positions in JSON `rows`, including positions occupied by
+deferred rows. The root, config paths, model selection and resolved base must match. By default, `--record` and
+`--asked` use `$XDG_STATE_HOME/domaintrail/<workspace>/asked/<base>.json` outside the repository. If
+`XDG_STATE_HOME` is unset, the path is `~/.local/state/domaintrail/<workspace>/asked/<base>.json`, including on
+macOS. On Windows it is `%LOCALAPPDATA%\domaintrail\state\<workspace>\asked\<base>.json`. Each workspace has
+one file per base, named with the first 12 hex digits of the resolved commit, or `no-base.json` without `--base`.
+`dt session prune --yes` removes the ledger with the rest of the state for a gone workspace. Set
+`DOMAINTRAIL_STATE_DIR` to replace the state root, or pass a file to either flag. Relative paths are resolved from
+the working directory. A successful `--record` prints `Recorded sheet N in <path>` to stderr for both default
+and explicit files. A sandboxed agent that cannot write to the default location can set `DOMAINTRAIL_STATE_DIR`
+to a writable directory or pass a writable file path. Never commit the ledger.
+
+The question ledger uses the `dt-asked/2` format. `dt ask --record` exits with code 3 if the destination ledger
+uses a different format. To start a fresh ledger, delete the file at the reported path.
 
 **Admission** asks whether the second action may succeed after the first. **Outcome** asks what should hold if both
 succeed. Record each answer as behaviour when one aggregate can express it, or as a [cross-aggregate rule](#cross-aggregate-rules).
 Use a state or step `never` for refusal (with `becomes` or `changes` for a step). Use `allow p.command while …`
 with the condition left by the first action for acceptance. Use `settled` for the final outcome, in the same rule
 as the `allow` it compensates. For what must hold at commit, use a state `never` stating the same relation.
-Write a rule only for what the requester answered. Mark a reaction command only with requester or storming evidence.
+The timing question asks what must hold when the second action completes and what should hold once its follow-ups
+finish. Quote permission to catch up later in the report and leave the corresponding question open. For a missed
+follow-up, ask for a common response and any exceptions, distinguishing local eligibility from refusal by a rule.
+Use `settled` for expressible state and data repairs. Quote the answer in the report when a subscribed event is lost.
+The developer section names guard gaps and assumptions to verify. Record a binding when code or the
+task states the target. Otherwise ask. Leave items outside this change open unless answered.
 
-Implement and test the rule, returning `RuleRefused` when the application refuses because of a rule. Before finishing,
-rerun `npx dt check --base <base>`. Report the remaining open decisions, quote reported lines in the requester's
-words, and list changed rules, reaction markers and bindings. Preserve open or reported lines when the model cannot
-capture an answer. An open or reported line is not a failure; hiding one is. Never weaken or add a rule to make a line disappear.
+Implement and test the rule, returning `RuleRefused` when the application refuses because of a rule. Use `--only-open`
+to recheck unresolved items between edits. Run `npx dt check --base <base>` for the final report. Report the remaining
+open decisions and list changed rules, reaction markers and bindings. Use `dt show <topic> --base <base> --full`
+to quote reported lines in the requester's words. Preserve lines the model cannot express. An open or reported line
+is not a failure; hiding one is. Never weaken or add a rule to make a line disappear.
 
 `--base <ref>` resolves the working model and the model at the Git revision on each run. Each uses the `rules`
 settings from its own revision, and the command prints a note on stderr when those settings differ. Newly enabled
-topics appear as introduced and newly hidden topics as removed. The compact `changed:` block lists up to five IDs per line. The JSON
+topics appear as introduced and newly hidden topics as removed. Most grouped rows in the compact `changed:` block list up to five IDs. The JSON
 shows rule additions, removals and edits with their labels and readings. It shows changes to reference cardinality,
 event roles, policy bindings, available routes and the equalities each path establishes.
 Adding a role can make a policy bind automatically even when its declaration is untouched.
+
+When a policy still has a viable delivery, `dt check --base <ref>` can report emitting outcomes and starting
+bindings that previously delivered and are now blocked by `never` rules. JSON carries these rows and rules
+under `decisions.policyNarrowing`. These review lines exit 0 on their own, including under `open: "fail"`.
+A proven M049 error exits 2.
 
 The review leads with acceptance and refusal flips, lost answers, and renamed or removed refusal reasons. It
 identifies the commands affected by refusal catalog changes. A rule ID change can affect an application's error
@@ -1955,25 +2034,29 @@ topics as new or existing and affected. When the change touches an open decision
 the open decisions on its initiating paths. A command with one actor named through a storming `ref` and `by`
 uses that actor's label in the question. The developer section lists missing correlations and roles, open direct
 alternatives, unresolved traces, and the count of persistent open items outside the change.
-Use `dt show <topic> --base <ref>` for details on one topic. `dt check` counts persistent open items outside the change.
+Use `dt show <topic> --base <ref> --full` for details on one topic. `dt check` counts persistent open items outside
+the change. `--only-open` lists these by topic and omits answered and reported decisions and change summaries.
+Static diagnostics and exit codes still apply. With `--only-open --json`, `decisions` contains the open topic
+counts in `open`, the in-scope open decision IDs and orders in `items`, unresolved closable obligations in `lines`,
+and out-of-scope items in `persistent`.
 A visible open item fails `dt check` when a target or emitter context has `open: "fail"`. With `--base`, only open
 items introduced or affected by the change count toward failure. The summary marks failing rows with `[fail]`
 and lists unmatched rules with a `dt show <Rule>` command.
 
 ```text
 decisions: 20 open (14 fail this check), 7 reported, 10 answered (0 stated).
-  open      Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  4 items
+  open      Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  4 items, 2 reported
   open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel  8 items, 4 lines [fail]
-  open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  6 items, 5 lines [fail]
-  reported  Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  2 lines
-  reported  Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  5 lines
+  open      Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine  6 items, 5 lines, 5 reported [fail]
   open      2 items outside this change
 changed:
   1 rule  Dispatch.DispatchedOrderLinesCannotChange
-next: `dt ask --base HEAD` for the open decisions. Quote the reported lines in your final report (`dt show <topic>`).
+next: `dt ask --base HEAD` for the open decisions. Quote the reported lines in your final report (`dt show <topic> --full`).
 ```
 
-Items count admission and outcome decisions for each ordered command pair. Lines count open obligations in `open` rows and reported details in `reported` rows.
+Items count admission and outcome decisions for each ordered command pair. Lines in an `open` row count open
+obligations, and its `reported` count covers reported details for that same topic. A topic with reported details
+only has a `reported` row.
 
 See [Output and exit codes](#output-and-exit-codes).
 
@@ -1984,7 +2067,7 @@ commits and is the one the question sheet asks about. A field fact established b
 only while every possible intervening outcome preserves it.
 
 Declaring a `reaction command` excludes its direct starts from decision analysis unless a storming contradicts it
-with S035. `dt check` counts the reaction assumptions, and `dt show <topic>` and JSON identify the commands, policies and affected paths. Base summaries
+with S035. `dt check` counts the reaction assumptions, and `dt show <topic> --full` and JSON identify the commands, policies and affected paths. Base summaries
 highlight changes to the marker or its targeting policies. If the trace has no directly startable path, the
 decision stays open. If a directly startable suffix remains, its first command supplies the root order. The marker
 tells the detector how the application is expected to start the command. The application is responsible for
@@ -2039,12 +2122,43 @@ assumptions for the topic. `prunedPaths` records each excluded direct path. `unm
 a matching finding. With `--base`, `findingGroups` contains affected items with their evidence IDs, and
 `review.topics` links item evidence to `review.evaluations`. Route changes link finding and path IDs to the
 before and after entries in `review.routes`, whose edge IDs resolve in `review.edges`. Rule IDs resolve in
-`review.rules` or `review.ruleChanges`. The report also includes `affectedItemIds`, `removedItems`,
+`review.rules` or `review.ruleChanges`. Dependency changes appear last in `review.changes`,
+with the command ID and before or after entries as applicable. The report also includes `affectedItemIds`, `removedItems`,
 `bindingChanges`, `persistent`, `gone`, and `topicChanges`. `dt ask --json` gives each requester question
-as an object with its rendered `text` and covered `itemIds`. The topic's `followUps` supplies the shared context.
+as an object with its rendered `text` and covered `itemIds`. The top-level `rows` array gives each exact `identity` its
+own wording, including identities that share a displayed prompt. With `--asked`, each row carries its `annotation`
+and the sheet includes annotation totals. The topic's `followUps` supplies the shared context.
 `developer` includes open direct alternatives, unresolved traces, reaction assumptions, missing facts and the
 persistent count. The `paths`, `details` and `persistent` fields provide further
 detail. See `schema/decisions.schema.json` in the package.
+
+<!-- topic: undecided -->
+### Requester deferrals
+
+Use `undecided` only when the requester explicitly leaves a question undecided. Quote the answer and record its date.
+Keep the question open, and report new or changed deferrals in the PR.
+
+```dt
+// rental/decisions.dt
+context Rental {
+  undecided UpgradeAfterClosing "Upgrade after closing the lease" {
+    between Lease.start -> Lease.close
+    about followUpFailure step UpgradeAfterLease, repeatedEffect target Member.plan
+    said "I have no decision on an upgrade that fails or runs twice." on 2026-12-03
+  }
+}
+```
+
+The command order matters. List one or more aspects separated by commas. Use `admission`, `outcome` (including
+timing), `followUpFailure` (optionally `step PolicyName` or `step EventName`), `repeatedEffect` (optionally
+`target Aggregate.field`), or `equalValue`. Review questions, external-event failures and reopened rows still
+go through the usual review. M050 reports invalid declarations.
+
+`dt ask --base <base>` lists held rows under **Deferred by the requester**. For a new or changed declaration,
+use `--asked` so the tool can check that each row's kind, order, path and applicable step or effect appeared
+on an earlier sheet. A declaration already at base can hold rows from the base model. Ask about rows introduced by
+new paths or steps. Without `--base`, declarations hold matching rows on the current sheet. Use `dt ask --revisit` to put
+deferred rows on the sheet for a review. `dt show <topic>` lists the declarations. Open items still count towards `open: "fail"`.
 
 <!-- topic: modeling-practice -->
 ### Modeling with DomainTrail
@@ -2543,7 +2657,8 @@ error. The bound constructor supplies availability and checks the kind and sourc
 <!-- topic: your-code -->
 ### Generated code and your code
 
-Use `dt show Order.confirm` to see the generated export names, locations and the Decision and Params declarations.
+Use `dt show Order.confirm` to see the generated export names and locations. Add `--full` for the Decision and
+Params declarations.
 `dt show Order` groups the aggregate's exports and includes its model-based test spec when configured. For a
 command's `Unavailable` and `FromAnyState` types, use the command lookup or `--format json`.
 Each module's path is relative to the working directory. Its exports appear as `kind Name :line`, with line numbers
@@ -2780,28 +2895,6 @@ are values of their types; what a command does with invalid input is outside its
 drawn often from a small pool, so that duplicates, `contains` and `!=` are decided both ways. Runs are deterministic
 (fixed seed, configurable), and a failure shows the shrunk counterexample and the seed.
 
-<!-- topic: validate-transition -->
-### Validate one transition
-
-Each aggregate with commands exports `validate<Aggregate>Transition(t, checks?)`. Its input is a discriminated union: the
-command name, the aggregate before the command when it is not a create, the command params, and the observed command
-result (`ok` with its success value or `err` with its error). The validator is a relational oracle for model-based
-tests: it checks one transition against generated model checks and never receives or runs the implementation's decision.
-
-Availability is checked for every result. For an error result, it then checks requirements and the declared error type.
-For a success result it checks applicable choices, generated postconditions (`changes`, unchanged fields and `ensures`),
-the resulting aggregate's invariants, and the exact event contract including event counts. It collects violations across
-these checks; a postcondition check reports its first violated postcondition. When external checks exist, `checks` is
-required and contains only the applicable groups: `requires: { command: CommandDeclaredRequires }`,
-`choices: { command: CommandChoiceChecks }`, and/or `invariants: AggregateDeclaredChecks`. A command entry is required
-when that command has external checks of that kind.
-
-The result is `{ ok: true }` when every applicable check holds, otherwise `{ ok: false, violations }`. Each violation
-has an `id`, `kind`, source text and `.dt` `site` (`file` and 1-based `line`); where inexpensive it also includes the
-expected contract and observed `actual` value. Kinds are `availability`, `requires`, `error`, `choice`, `changes`,
-`unchanged`, `ensures`, `invariant` and `events`. The function validates the supplied result only; it does not call the
-command or decide what result should be produced.
-
 The generic helpers of the tests are **`domaintrail/testing`**, a subpath of the domaintrail package, which your
 project already has as a dev dependency to run `dt`. Install fast-check as a dev dependency too (an optional peer
 dependency of domaintrail); generated product code uses neither. Each test module states the version of domaintrail
@@ -2871,8 +2964,7 @@ Options, all optional:
 
 - `seed`, `runs`: fast-check's seed (default 42) and the number of generated inputs per case (default 100).
 - `arbitraries: { Sales: { Sku: fc.stringMatching(/^ABC-\d{4}$/) } }`: replaces the arbitrary of a type, by context
-  and type name (aggregates per state, e.g. `DraftOrder`). Its values are still filtered by the invariants. When
-  filtering rejects 1000 values in a row, the case fails with a message naming the type to override.
+  and type name (aggregates per state, e.g. `DraftOrder`). See [When a generator runs out of valid inputs](#when-a-generator-runs-out-of-valid-inputs).
 - `declared: { Sales: { Sku: { reserved: … }, Order: { … }, AcceptReviewCommand: { signedOff: … } } }`: the checks of the
   constraints without an expression, by context and type or command type; the same functions your code passes to the
   `…With` checks. A constraint whose check is not passed is listed as a **todo** case ("not expressed in the DSL and
@@ -2915,6 +3007,60 @@ register(M.contract(impl, { arbitraries: { M: { Tree: tree } } }));
 services) and the constraints without an expression where you pass no check. The model-based and rule scenario suites
 can exercise application code through adapters.
 
+#### When a generator runs out of valid inputs
+
+Generated arbitraries use direct bounds such as `lines.length > 0`.
+An invariant that relates fields, such as a total that must equal the sum of its lines, can reject almost every draw.
+After 1,000 consecutive rejections the error names the invariants that rejected inputs and gives the exact
+`arbitraries` key. Rejections are counted for each invariant, so the counts can add up to more than the number of draws.
+Check that the model admits valid values, then build related fields from the same draw. In this example, `impl` is the
+implementation you pass to the generated contract tests, and each `PlacedOrder` line carries an amount.
+
+```ts
+import fc from 'fast-check';
+import { Sales, register } from './generated/domain/tests/index.js';
+
+const { OrderId, OrderLine } = Sales.arbitraries();
+const lines = fc.tuple(OrderLine, fc.array(OrderLine)).map(([first, rest]) => [first, ...rest] as const);
+const placedOrder = fc
+    .record({
+        state: fc.constant('Placed' as const),
+        id: OrderId,
+        lines,
+    })
+    .map((order) => ({ ...order, total: order.lines.reduce((sum, line) => sum + line.amount, 0) }));
+const options = { arbitraries: { Sales: { PlacedOrder: placedOrder } } };
+register(Sales.contract(impl, options));
+
+// Use the same options if you sample the state directly.
+fc.sample(Sales.arbitraries(options).PlacedOrder, 5);
+```
+
+Include the state's other required fields and use the domain constructor if the total is a domain primitive.
+The state arbitrary still checks its invariants, including on overrides. Command results are checked separately.
+
+<!-- topic: validate-transition -->
+### Validate one transition
+
+Each aggregate with commands exports `validate<Aggregate>Transition(t, checks?)`. Its input is a discriminated union: the
+command name, the aggregate before the command when it is not a create, the command params, and the observed command
+result (`ok` with its success value or `err` with its error). The validator is a relational oracle for model-based
+tests: it checks one transition against generated model checks and never receives or runs the implementation's decision.
+
+Availability is checked for every result. For an error result, it then checks requirements and the declared error type.
+For a success result it checks applicable choices, generated postconditions (`changes`, unchanged fields and `ensures`),
+the resulting aggregate's invariants, and the exact event contract including event counts. It collects violations across
+these checks; a postcondition check reports its first violated postcondition. When external checks exist, `checks` is
+required and contains only the applicable groups: `requires: { command: CommandDeclaredRequires }`,
+`choices: { command: CommandChoiceChecks }`, and/or `invariants: AggregateDeclaredChecks`. A command entry is required
+when that command has external checks of that kind.
+
+The result is `{ ok: true }` when every applicable check holds, otherwise `{ ok: false, violations }`. Each violation
+has an `id`, `kind`, source text and `.dt` `site` (`file` and 1-based `line`); where inexpensive it also includes the
+expected contract and observed `actual` value. Kinds are `availability`, `requires`, `error`, `choice`, `changes`,
+`unchanged`, `ensures`, `invariant` and `events`. The function validates the supplied result only; it does not call the
+command or decide what result should be produced.
+
 <!-- topic: rule-scenarios -->
 ### Rule scenario tests
 
@@ -2926,21 +3072,25 @@ runner as `contract(impl)`. The `policies` setting continues to govern whether t
 handlers. A scenario expects delivery of applicable required policies. A missing optional policy is reported
 as unsupported scope when the scenario needs its delivery.
 
-```ts
-import { Billing, register } from '../generated/domain/tests/index.js';
+Implement the context's generated `ScenarioAdapter` and pass it to `scenarios(adapter)`.
+The generated `ScenarioItem`, `ScenarioCommand` and `ScenarioAggregate` types describe the items and qualified
+names your adapter handles. A command name uses `Context.Aggregate:command`. A `RuleRefused` error uses
+`Context.Aggregate.command`.
 
-export function registerBillingScenarios(adapter: Billing.ScenarioAdapter) {
-    register(Billing.scenarios(adapter));
-}
-```
-
-The adapter opens a fresh fixture for each case. The request gives the rule ID, the descriptor item (including the
-ordered commands, expected outcomes and policy path) and the schedule. Seed two unrelated families with valid inputs
-for the commands being exercised. The harness picks the primary from the pair and reports the choice and seed
-in each test name. Set `adapter.seed` to reproduce or vary the choice. `target` names the instance for the given attempt (or
-reserves the new ID for a factory), and `run` calls the real application. Use stable string keys for family and instance IDs. `read` reads
-the stored record by ID. `matches` enumerates every record joined by the given reference, including every match
-on a `unique` reference.
+| Hook or option | Contract |
+|---|---|
+| `ScenarioAdapter.open(request, observe)` | Create a fresh session for `request.rule`, `request.item` and `request.schedule`. Seed two isolated families with valid starting states and inputs for the scheduled commands and controls. |
+| `seed`, session `family` and `unrelated` | Supply distinct root keys. The harness chooses which is primary using the seed and reports that choice in the case name. |
+| `target(command, family, attempt)` | Return the target record ID or reserve a new ID for a factory. Use the attempt to distinguish overlapping invocations. |
+| `run(call)` | Invoke the application with the selected ID and any explicit `call.input`. Return `{ ok: true, outcome }` or `{ ok: false, error }`. |
+| `read(aggregate, id)`, `matches(aggregate, reference, family)` | Read the persisted record by ID and enumerate every match on the reference, including a `unique` reference. |
+| `snapshot(family)` | Return stable, structured-cloneable records and application effects. |
+| `hold(family)`, `work(family)`, `deliver(family, reaction)` | Pause automatic delivery, expose pending and in-flight work, and run one occurrence explicitly. |
+| `waitForInFlight(family)` | Optional. Await active work while queued work stays held. |
+| `split(call)`, `overlapping.unsupported` | Supply a read/commit split or document why overlapping reads are unavailable. |
+| `netEffect(family, item)`, `equalValueInput(command, family)` | Optional comparison and input hooks. The session hook takes precedence over the adapter hook. |
+| `report(result)`, `dispose()` | Optionally receive an executed case's unsupported evidence or failure status on the adapter and release resources on the session. |
+| `unmatched[clauseId].unsupported` | Document the missing scenario path. The exercise check still runs. |
 
 Call and await the observer at the commit or refusal boundary, before later work changes the evidence. A commit
 reports the command, outcome, instance and its prior record. A refusal reports the command, instance and
@@ -2961,7 +3111,8 @@ its commit or refusal. A refusal or an explicit `{ kind: 'noop', reason, id }` c
 is absent, its state or kind is outside the command's source states, or the descriptor identifies a data requirement
 that can fail there. An explicit no-op always needs the intended target ID. Otherwise the delivery must commit the
 target command. When an application-selected policy takes work outside the tracked family, return
-`{ unsupportedScope: reason }` from `work` so the case reports the missing scope. You can supply
+`{ unsupportedScope: reason }` from `work` so the case reports the missing scope. If another adapter hook
+cannot witness the requested scope, it can throw `UnsupportedRuleScope` with a reason. Supply
 `waitForInFlight` when in-flight work can finish with queued deliveries held.
 
 | Reported reason | Oracle check |
@@ -2981,10 +3132,11 @@ target command. When an application-selected policy takes work outside the track
 | `bothSucceed` | Observe both commits and check the outcome rule. A stated outcome leaves an unwitnessed pair unsupported. |
 | `none` | Check applicable predicates and controls. The case supplies no admission assertion. |
 
-- **Serial schedules** hold reactions until after the second command or drain the first command's family before
-  the second attempt. Pre-drain checks the family's applicable `never` clauses before delivery can repair a
-  violation. `settled` checks run at quiescence. A rule-refused delivery is recorded in the summary and cannot
-  by itself satisfy a settled check or discharge a missing effect. A reaction command runs through policy delivery.
+- **Pre-drain and post-drain** model two ways the second command can meet outstanding policy work. Pre-drain
+  serializes the command attempts while the first command's reactions remain queued. It checks applicable `never`
+  clauses before delivery can repair a violation. Post-drain runs the first family's work before the second attempt.
+  `settled` checks run at quiescence. The summary records rule-refused deliveries separately. Settlement and
+  effect checks still need their own evidence. A reaction command runs through policy delivery.
   If its modeled prefix cannot prepare that delivery, the case reports the missing path.
 - **Success controls** run commands alone and on an unrelated family. Adapters must retry or absorb technical
   conflicts in success controls so the invocation reports a successful commit. The duplicate-delivery case
@@ -3000,12 +3152,89 @@ target command. When an application-selected policy takes work outside the track
   The harness passes it in the invocation. A commit without a violation earns no refusal credit. A missing
   hook is reported as unsupported.
 
+- **Unsupported** means an individual case or comparison could not establish the evidence it needs. The
+  reason explains whether to change a hook or model, fix the application, or accept an expected post-drain refusal.
+  An unsupported comparison can coexist with admission or commit credit.
+- **Never exercised** is a failing clause-level check. A clause with a credit-bearing item needs at least one case
+  that earns credit. Other clauses need a complete guarded binding check at a paired commit.
+- **Failing** means the oracle found a violation or inconsistent evidence, such as a successful command missing
+  its commit observation. For a rule violation, fix the application decision and retain the boundary observation.
+
 `ruleScenarioSummary(suite)` reports exercised cases, complete guarded commit checks, failures, unsupported
 cases and comparisons, technical refusals, model gaps, net-effect comparisons and rule-refused deliveries.
-A credited clause is **never exercised** when none of its cases earns credit. A clause without credit needs a
-complete guarded binding check at a paired commit. The generated suite fails its exercise check when neither
-applicable evidence requirement is met. An `unmatched` reason documents the missing scenarios and leaves the
-exercise check in place.
+
+#### Minimal in-memory adapter
+
+This example uses the generated Shop fixture and a small in-memory command handler. In an application,
+connect the same hooks to the real command handler, storage and policy queue. The queue in this example
+only runs through explicit delivery.
+
+```ts
+import { Billing, register } from './generated/domain/tests/index.js';
+import type { RuleInvocation, RuleReaction } from 'domaintrail/testing';
+
+const adapter: Billing.ScenarioAdapter = {
+    overlapping: { unsupported: 'this fixture has no separate read and commit stages' },
+    open(_request, observe) {
+        const family = 'order-1';
+        const unrelated = 'order-2';
+        const invoiceId = (key: string) => `invoice-${key}`;
+        const orders = new Map([family, unrelated].map((id) => [id, { id, state: 'Draft' }]));
+        const invoices = new Map([family, unrelated].map((order) => {
+            const id = invoiceId(order);
+            return [id, { id, order, state: 'Open' }];
+        }));
+        const pending = new Map<string, RuleReaction[]>();
+
+        async function execute(call: RuleInvocation<Billing.ScenarioCommand | 'Billing.Invoice:void'>) {
+            const { command, id, attempt, family } = call;
+            const cancelling = command === 'Sales.Order:cancel';
+            const paying = command === 'Billing.Invoice:pay';
+            const aggregate = cancelling ? 'Sales.Order' : 'Billing.Invoice';
+            const records = cancelling ? orders : invoices;
+            const before = records.get(id)!;
+            const input = call.input ?? (cancelling ? { reason: 'Requested' } : paying ? { paidAt: '2026-01-01T00:00:00Z' } : undefined);
+            const fields = { command, id, attempt, family, aggregate, input };
+            const allowedSource = cancelling ? before.state === 'Draft' : before.state === 'Open';
+            const blocked = cancelling ? invoices.get(invoiceId(family))?.state === 'Paid' : paying && orders.get(family)?.state === 'Cancelled';
+            if (!allowedSource || blocked) {
+                const error = allowedSource
+                    ? { type: 'RuleRefused', rule: 'Billing.CancelOrPay', root: family, clause: 'never', command: command.replace(':', '.') }
+                    : { type: 'CommandUnavailable' };
+                await observe({ ...fields, at: 'refusedAttempt', reason: { kind: 'domain', error } });
+                return { ok: false, error } as const;
+            }
+
+            const outcome = cancelling ? 'Cancelled' : paying ? 'Paid' : 'Voided';
+            records.set(id, { ...before, state: outcome });
+            await observe({ ...fields, at: 'commit', before, outcome });
+            if (cancelling) {
+                const reaction = { id: `${attempt}-void`, policy: 'Billing.VoidCancelledInvoice', origin: attempt };
+                pending.set(family, [...(pending.get(family) ?? []), reaction]);
+            }
+            return { ok: true, outcome } as const;
+        }
+
+        return {
+            family,
+            unrelated,
+            target: (command, key) => command === 'Sales.Order:cancel' ? key : invoiceId(key),
+            run: execute,
+            hold() {},
+            work: (key) => ({ pending: pending.get(key) ?? [], inFlight: 0 }),
+            async deliver(key, reaction) {
+                pending.set(key, (pending.get(key) ?? []).filter(({ id }) => id !== reaction.id));
+                await execute({ command: 'Billing.Invoice:void', family: key, id: invoiceId(key), attempt: reaction.id });
+            },
+            read: (aggregate, id) => (aggregate === 'Sales.Order' ? orders : invoices).get(id),
+            matches: (_aggregate, _reference, key) => [...invoices.values()].filter(({ order }) => order === key).map(({ id }) => id),
+            snapshot: (key) => ({ order: orders.get(key), invoice: invoices.get(invoiceId(key)) }),
+        };
+    },
+};
+
+register(Billing.scenarios(adapter));
+```
 
 #### Adapters for database applications
 
@@ -4669,7 +4898,9 @@ storming](#diagnostics-of-a-storming).
 | M046 | (error) an `allow` guard cannot hold in a source state or kind, or a matching `never` forbids every success in an allowed binding |
 | M047 | (warning) a possible `allow` and `never` overlap, a grid too large to check, or a paired `settled` condition with no reachable satisfying state after an allowed success |
 | M048 | reaction command without a targeting policy |
-| M049 | (warning) a `matches` pattern has an escaped backslash before an escape letter (`\\s`, `\\d`, `\\w`, …), usually a doubled `\s`, `\d`, `\w` |
+| M049 | `never` rules make a policy reaction undeliverable (error), or delivery could not be established (warning) |
+| M050 | Invalid `undecided` command, aspect, selector, requester quote or date (error) |
+| M051 | (warning) a `matches` pattern has an escaped backslash before an escape letter (`\\s`, `\\d`, `\\w`, …), usually a doubled `\s`, `\d`, `\w` |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |
@@ -4754,7 +4985,8 @@ resolved), the full error union, a verified type's `of`, `for` and `errors`, a `
 dt show                         # the contexts and their elements
 dt show Sales                   # a context: terms, functions and one line per element
 dt show Sales.Order             # an element (Order alone is enough when no other context has one)
-dt show Sales.Order.confirm     # a command: its contract, the fields each outcome sets / carries / drops, payloads
+dt show Sales.Order.confirm     # a command: requirements, outcomes, events, error names and exports
+dt show Sales.Order.confirm --full # includes carried and dropped fields, payloads and declarations
 dt show Sales.Order.Confirmed   # a state: its fields, invariants, the commands that enter and leave it
 dt show Sales.isBulk            # a function: its signature and location (isBulk also works when unique)
 ```
@@ -4764,15 +4996,15 @@ are listed (exit 1); an unknown name gets `did you mean …?` (exit 1). It works
 as it resolves (unresolved types are marked `(unresolved)`, and a note on stderr gives the number of errors): the exit
 code is 0 whenever the name was found, whatever the diagnostics. A model with syntax errors cannot be shown (exit 1).
 
-For a decision topic ID containing `~`, `dt show <topic>` prints the findings, admission and outcome decisions,
-related rules and evidence. Use `--base <ref>` to include changes for that topic, `--lang ja` for Japanese wording,
-or `--json` for structured output. An unknown topic or element exits 1. A topic hidden by rule level `off` also
+For a decision topic ID containing `~`, `dt show <topic>` prints admission and outcome by order, the remaining
+requester questions and obligations. Use `--full` for findings, paths and rule evidence, `--base <ref>` to include
+changes for that topic, and `--lang ja` for Japanese wording. `--json` includes the full structured detail. An unknown topic or element exits 1. A topic hidden by rule level `off` also
 exits 1 with an explanation. Invalid model syntax exits 2 for a topic lookup.
 
 A named lookup also prints a `ts` section for a generatable model. It lists exports as `kind Name :line` under the
 generated domain and test module paths, relative to the working directory. A context lists its own exports and counts
 the other exports per module. An aggregate summary leaves out per-command helper types (`Unavailable`,
-`FromAnyState` and `NotForKind`). `dt show <Aggregate>.<command>` lists those types and compact implementation
+`FromAnyState` and `NotForKind`). `dt show <Aggregate>.<command> --full` lists those types and implementation
 declarations. Line numbers start at 1 and refer to the output from the current model.
 
 The up-to-date check compares the generated modules with the configured output paths (or the defaults). If a file is
@@ -5046,6 +5278,10 @@ without your seeing it.
   // collab, agent and classifier: see dt guide session-config
 }
 ```
+
+**Dependency descriptors.** `rules.dependencies` defaults to `false`. When set to `true`, it enables
+command dependency generation, display and baseline review independently of rule levels. Each side of
+a baseline comparison uses its own setting.
 
 **Rule levels.** `rules.contexts` overrides `rules.default` by context name. The default is `questions`.
 

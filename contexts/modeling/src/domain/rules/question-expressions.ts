@@ -1,4 +1,5 @@
-import { lookup, statesOf, type Expr, type RuleDecl, type SourceModel } from '../source-model.js';
+import { commandsOf, lookup, statesOf, type Expr, type RuleDecl, type SourceModel } from '../source-model.js';
+import { commandEffects } from './correlation.js';
 import { childExprs, predicateShape, reflexiveComparison } from './expressions.js';
 import { equalLiteral, literal, requirementsOf, type Literal, type QuestionScenario, type RecordState, type Success } from './question-scenario.js';
 import { gridTruth, type Position, type Truth } from './rule-grid.js';
@@ -56,6 +57,44 @@ export function reads(expr: Expr, alias: string, field?: string): boolean {
             (node.k === 'ruleState' && node.participant === alias && field === 'state'),
         alias,
     );
+}
+
+/** A rule can refer to a command by naming it, testing a field it writes, or testing a state it enters. */
+export function ruleMentionsTopic(source: SourceModel, ruleId: string, topic: string): boolean {
+    const rule = lookup(source, ruleId);
+    if (rule?.kind !== 'rule') return false;
+    const commands = topic.split('~').flatMap((name) => {
+        if (lookup(source, name)?.kind === 'event') return [];
+        const split = name.lastIndexOf('.');
+        const owner = lookup(source, name.slice(0, split));
+        if (owner?.kind !== 'aggregate') return [];
+        const command = commandsOf(owner).find((command) => command.name === name.slice(split + 1));
+        return command ? [{ owner, command }] : [];
+    });
+    const owners = rule.participants.map(({ aggregate }) => aggregate.target);
+    const [first, second] = commands;
+    // A pair on the same aggregate needs two participants or a command-specific reference.
+    const firstIndex = first ? owners.indexOf(first.owner) : -1;
+    if (second && firstIndex >= 0 && owners.some((owner, index) => index !== firstIndex && owner === second.owner)) return true;
+    return commands.some(({ owner, command }) => {
+        if (!owners.includes(owner)) return false;
+        const effects = commandEffects(owner, command);
+        return rule.clauses.some((clause) => {
+            if (clause.form === 'allow' && clause.command.target?.id === command.id) return true;
+            const body = clause.form === 'allow' ? clause.guard : clause.body;
+            return rule.participants.some(
+                ({ name, aggregate }) =>
+                    aggregate.target === owner &&
+                    effects.some(
+                        ({ changes, from, to }) =>
+                            changes.some(({ name: field }) => reads(body, name, field)) ||
+                            (to !== undefined &&
+                                from.some((state) => state !== to) &&
+                                someExpr(body, (expr) => expr.k === 'ruleState' && expr.participant === name && expr.selectors.includes(to), name)),
+                    ),
+            );
+        });
+    });
 }
 
 export function fieldOf(expr: Expr, frame: string) {

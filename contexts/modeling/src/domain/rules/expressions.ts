@@ -141,7 +141,7 @@ interface Hidden {
 const ESCAPE_LETTERS = new Set('dDsSwWbBnrtfv');
 
 /**
- * M049: the escape letters a pattern puts after an escaped backslash (`\\s`), once each in order. Pattern text is not
+ * M051: the escape letters a pattern puts after an escaped backslash (`\\s`), once each in order. Pattern text is not
  * string-escaped, so `"\\s"` is a backslash then `s`: almost always `\s` written with JSON or JavaScript escaping.
  */
 function doubleEscapes(pattern: string): string[] {
@@ -1299,7 +1299,7 @@ class ExprChecker {
                     const list = doubled.map((c) => `'\\\\${c}'`).join(', ');
                     const single = doubled.map((c) => `'\\${c}'`).join(', ');
                     this.rules.warning(
-                        'M049',
+                        'M051',
                         `Pattern "${pattern}" matches a backslash followed by a letter at ${list}: backslashes in a pattern are not string escapes, so '\\\\' is a backslash.`,
                         e.patternAt,
                         `write ${single} with one backslash; to match a backslash and then the letter, write '[\\\\]' before it`,

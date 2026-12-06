@@ -1,0 +1,72 @@
+{
+  "remove DispatchShipsRemainingLines": {
+    "topics": {
+      "Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine": {
+        "questions": [
+          "Already decided in applicable cases · “出荷指示” ends in “出荷済み”. Still to decide · After “確定した明細を取り消す”, may “出荷する” still go ahead?"
+        ],
+        "obligations": ["If “出荷明細を外す” cannot run, what should happen to “出荷明細”?"]
+      },
+      "Dispatch.Shipment.dispatch~Stock.Allocation.refuse": {
+        "questions": [],
+        "obligations": [
+          "If “注文を取り消す” cannot run, what should happen to “reason”, “cancelledAt”, or “注文取消”? (cannot be recorded in the model — quote the answer in your report)",
+          "If a rule refuses the follow-up step “注文を取り消す”, what should happen to “reason”, “cancelledAt”, or “注文取消”? (cannot be recorded in the model — quote the answer in your report)"
+        ]
+      },
+      "Ordering.PurchaseOrder.cancel~Ordering.PurchaseOrder.cancelLine": {
+        "questions": [
+          "Already decided in applicable cases · “出荷指示” ends in “取消済み”. Still to decide · After “確定した明細を取り消す”, may “注文を取り消す” still go ahead?"
+        ],
+        "obligations": [
+          "If “出荷明細を外す” cannot run, what should happen to “出荷明細”?",
+          "If two follow-up steps both run “与信枠を戻す”, what should the combined effect on “使用額” be? (cannot be recorded in the model — quote the answer in your report)"
+        ]
+      }
+    },
+    "persistent": 44
+  },
+  "add the X4q rules": {
+    "topics": {
+      "Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancel": {
+        "questions": [],
+        "obligations": [
+          "If “引当を解除する” cannot run, what should happen to “releasedAt” or “引当解除”?",
+          "If “引当を出庫にする” cannot run, what should happen to “consumedAt” or “引当消費”?"
+        ]
+      },
+      "Dispatch.Shipment.dispatch~Ordering.PurchaseOrder.cancelLine": {
+        "questions": [
+          "Already decided in applicable cases · if both succeed, “出荷済みの明細は残った注文明細と一致する”. if both succeed, “出荷した注文は残った明細だけを出庫する”. Still to decide · After “確定した明細を取り消す”, may “出荷する” still go ahead?"
+        ],
+        "obligations": [
+          "When “出荷する” commits before the follow-up steps run, what must hold for “出荷明細”?",
+          "If “出荷明細を外す” cannot run, what should happen to “出荷明細”?",
+          "When “出荷する” commits before the follow-up steps run, what must hold for “注文明細”?",
+          "If “明細の引当を解除する” cannot run, what should happen to “引当明細” or “引当明細解除”? (cannot be recorded in the model — quote the answer in your report)"
+        ]
+      },
+      "Dispatch.Shipment.dispatch~Stock.Allocation.refuse": {
+        "questions": [
+          "Already decided in applicable cases · “注文” ends in “出荷済み”. Still to decide · After “出荷する”, may “引当を断る” still go ahead?",
+          "Already decided in applicable cases · “注文” ends in “出荷済み”. Still to decide · After “引当を断る”, may “出荷する” still go ahead?"
+        ],
+        "obligations": [
+          "If “注文を取り消す” cannot run, what should happen to “reason”, “cancelledAt”, or “注文取消”? (cannot be recorded in the model — quote the answer in your report)",
+          "If a rule refuses the follow-up step “注文を取り消す”, what should happen to “reason”, “cancelledAt”, or “注文取消”? (cannot be recorded in the model — quote the answer in your report)"
+        ]
+      },
+      "Ordering.PurchaseOrder.cancel~Ordering.PurchaseOrder.cancelLine": {
+        "questions": [
+          "Already decided in applicable cases · “出荷指示” ends in “取消済み”. “引当” ends in “解除済み”. Still to decide · After “確定した明細を取り消す”, may “注文を取り消す” still go ahead?"
+        ],
+        "obligations": [
+          "If “出荷明細を外す” cannot run, what should happen to “出荷明細”?",
+          "If two follow-up steps both run “与信枠を戻す”, what should the combined effect on “使用額” be? (cannot be recorded in the model — quote the answer in your report)",
+          "If “明細の引当を解除する” cannot run, what should happen to “引当明細” or “引当明細解除”? (cannot be recorded in the model — quote the answer in your report)"
+        ]
+      }
+    },
+    "persistent": 24
+  }
+}

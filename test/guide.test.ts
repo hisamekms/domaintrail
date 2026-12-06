@@ -5,14 +5,20 @@ import * as path from 'node:path';
 import { DEFAULT_AGENT_TOOLS } from '@domaintrail/agent';
 import { formatDomain, LEGACY_SPELLINGS } from '@domaintrail/modeling';
 import { formatStorming } from '@domaintrail/storming';
+import fc from 'fast-check';
+import { valid } from 'domaintrail/testing';
 import { analyze, sourceSelection } from '@domaintrail/analysis';
-import { resolveConfig } from '@domaintrail/dt';
+import { cliDeps, resolveConfig, runCli } from '@domaintrail/dt';
 import { loadWorkspace } from '@domaintrail/workspace';
-import { EXAMPLES, check, generateFromAnalysis } from './helpers.js';
+import { EXAMPLES, check, checkSales, generateFromAnalysis, linkNodeModules } from './helpers.js';
 
 const ROOT = path.join(import.meta.dir, '..');
 const guide = await readFile(path.join(ROOT, 'docs', 'guide.md'), 'utf8');
 const readme = await readFile(path.join(ROOT, 'README.md'), 'utf8');
+const generatorHelp = '#### When a generator runs out of valid inputs';
+const scenarioExample = '#### Minimal in-memory adapter';
+const tsc = path.join(ROOT, 'node_modules', '.bin', 'tsc');
+const tscFlags = ['--noEmit', '--strict', '--target', 'ES2023', '--module', 'preserve', '--moduleResolution', 'bundler', '--lib', 'ES2023,DOM'];
 
 /** Contents of the code blocks in a language of a Markdown text (the guide by default). */
 const blocks = (lang: string, markdown = guide): string[] => [...markdown.matchAll(new RegExp('^```' + lang + '\\n([\\s\\S]*?)^```', 'gm'))].map((m) => m[1]);
@@ -40,6 +46,119 @@ function workspace(): Record<string, string> {
 }
 
 describe('dt guide', () => {
+    test('decisions explains recording and using a requester ledger', async () => {
+        const lines: string[] = [];
+        expect(await runCli(['guide', 'decisions'], { out: (line) => lines.push(line), err: (line) => lines.push(line) }, cliDeps())).toBe(0);
+        const topic = lines.join('\n');
+        expect(topic).toContain('`npx dt ask --base <base> --record`');
+        expect(topic).toContain('`npx dt ask --base <base> --asked`');
+        expect(topic).toContain('Report every row that stays');
+    });
+
+    test('rule-scenarios opens the adapter contract and its example', async () => {
+        const lines: string[] = [];
+        expect(await runCli(['guide', 'rule-scenarios'], { out: (line) => lines.push(line), err: (line) => lines.push(line) }, cliDeps())).toBe(0);
+        const topic = lines.join('\n');
+        expect(topic).toStartWith('### Rule scenario tests');
+        for (const term of ['ScenarioAdapter.open', 'refusedAttempt', 'Pre-drain', 'Overlapping reads', 'netEffect', 'equalValueInput', 'Never exercised']) {
+            expect(topic).toContain(term);
+        }
+        expect(blocks('ts', topic.split(scenarioExample)[1])[0]).toContain('register(Billing.scenarios(adapter))');
+    });
+
+    test('the minimal scenario adapter type-checks and runs against generated Shop tests', async () => {
+        const [example] = blocks('ts', guide.split(scenarioExample)[1]);
+        const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-guide-scenarios-'));
+        try {
+            await linkNodeModules(dir);
+            const analysis = await analyze(await loadWorkspace(EXAMPLES, sourceSelection()));
+            const files = generateFromAnalysis(analysis, {}, { dir: 'tests', runner: 'bun', ruleContexts: ['Billing'] }, { Billing: 'required' });
+            for (const { path: file, content } of files) {
+                const dest = path.join(dir, 'generated', 'domain', file);
+                await mkdir(path.dirname(dest), { recursive: true });
+                await writeFile(dest, content);
+            }
+            await writeFile(path.join(dir, 'adapter.test.ts'), example);
+            const types = Bun.spawnSync([process.execPath, tsc, ...tscFlags, '--types', 'bun', 'adapter.test.ts'], { cwd: dir });
+            expect(types.stdout.toString() + types.stderr.toString()).toBe('');
+            expect(types.exitCode).toBe(0);
+            const run = Bun.spawnSync([process.execPath, 'test', 'adapter.test.ts'], { cwd: dir });
+            expect({ output: run.stderr.toString(), code: run.exitCode }).toEqual({
+                output: expect.stringContaining('0 fail'),
+                code: 0,
+            });
+            const warnings = run.stderr.toString();
+            expect(warnings).toMatch(/^\[unsupported\] .*overlapping reads .*: this fixture has no separate read and commit stages$/m);
+            expect(warnings).not.toContain('ScenarioAdapter.overlapping.unsupported');
+            expect(warnings).toContain('refused for CommandUnavailable\nThis refusal is expected after modeled policy delivery.');
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('contract input generation messages link to the guide topic with the override instructions', async () => {
+        async function runGuide(...args: string[]): Promise<string> {
+            const lines: string[] = [];
+            const write = (line: string) => lines.push(line);
+            expect(await runCli(['guide', ...args], { out: write, err: write }, cliDeps())).toBe(0);
+            return lines.join('\n');
+        }
+
+        let message = '';
+        try {
+            fc.sample(
+                valid(fc.constant(0), () => ['positive'], 'Sales.Qty'),
+                1,
+            );
+        } catch (error) {
+            message = String(error);
+        }
+        const overview = await runGuide();
+        const changeLoopHint = overview.match(/Test help: .+/)?.[0] ?? '';
+        for (const hint of [message, changeLoopHint]) {
+            const topic = /`npx dt guide ([a-z0-9-]+)`/.exec(hint)?.[1];
+            expect(topic).toBeString();
+            expect(await runGuide(topic!)).toContain(generatorHelp);
+        }
+    });
+
+    test('the arbitrary override example type-checks against a generated contract fixture', async () => {
+        const analysis = await checkSales(`
+            id OrderId: UUID
+            value OrderLine { amount: Int }
+            aggregate Order {
+                id: OrderId
+                lines: OrderLine[1..*]
+                state Placed {
+                    total: Int
+                    invariant totalOfLines { total == lines.sum(line => line.amount) }
+                }
+                initial Placed
+                create command place(id: OrderId, lines: OrderLine[1..*], total: Int) {
+                    outcome placed: -> Placed changes id, lines, total
+                }
+            }
+        `);
+        expect(analysis.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        const [example] = blocks('ts', guide.split(generatorHelp)[1]);
+        expect(example).toBeDefined();
+        const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-guide-override-'));
+        try {
+            await linkNodeModules(dir);
+            for (const file of generateFromAnalysis(analysis, {}, { dir: 'tests', runner: 'bun' })) {
+                const dest = path.join(dir, 'generated', 'domain', file.path);
+                await mkdir(path.dirname(dest), { recursive: true });
+                await writeFile(dest, file.content);
+            }
+            await writeFile(path.join(dir, 'override.ts'), `${example}\ndeclare const impl: Parameters<typeof Sales.contract>[0];\n`);
+            const r = Bun.spawnSync([process.execPath, tsc, ...tscFlags, '--types', 'bun', 'override.ts'], { cwd: dir });
+            expect(r.stdout.toString() + r.stderr.toString()).toBe('');
+            expect(r.exitCode).toBe(0);
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+
     test('the app-layer topic is listed and its shop examples stay in sync with the implementation', async () => {
         expect(guide).toContain('<!-- topic: app-layer -->');
         expect(guide).toContain('Arithmetic in expressions is supported');
@@ -140,9 +259,7 @@ describe('dt guide', () => {
             for (const f of generateFromAnalysis(a)) await writeFile(path.join(dir, 'generated', 'domain', f.path), f.content);
             await mkdir(path.join(dir, 'src'));
             for (const [name, text] of files) await writeFile(path.join(dir, name), text);
-            const tsc = path.join(ROOT, 'node_modules', '.bin', 'tsc');
-            const flags = ['--noEmit', '--strict', '--target', 'ES2023', '--module', 'preserve', '--moduleResolution', 'bundler', '--lib', 'ES2023,DOM'];
-            const r = Bun.spawnSync([process.execPath, tsc, ...flags, ...files.map(([n]) => n)], { cwd: dir });
+            const r = Bun.spawnSync([process.execPath, tsc, ...tscFlags, ...files.map(([n]) => n)], { cwd: dir });
             expect(r.stdout.toString() + r.stderr.toString()).toBe('');
             expect(r.exitCode).toBe(0);
         } finally {
