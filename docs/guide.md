@@ -460,7 +460,11 @@ context Sales {
 - The base is always a primitive type; a domain primitive cannot refine another one or an enum.
 - Inside the constraint only `value` (of the base type) is visible; `value.length`, `value.matches("regex")` and
   ranges `value in 1..999` (negative literals allowed) are available there.
-- Regular expressions are written as in JavaScript: backslashes are not string escapes (`"\d"` means `\d`).
+- Regular expressions are written as in a JavaScript regex literal: the string is raw, its backslashes are not string
+  escapes (`"\d"` means `\d`; only `\"` stands for a quote). Write one backslash where JSON or a JavaScript string
+  would need two: `"^[^@\s]+$"`, not `"^[^@\\s]+$"`, which matches a backslash or `s`. `dt check` warns when an escaped
+  backslash comes before an escape letter such as `s`, `d` or `w` (M051); to mean a backslash and then the letter,
+  write `[\\]s`.
 - Elsewhere a domain primitive compares with literals, with the same domain primitive and, over `Int` or `Decimal`,
   with the numbers `.length` computes (`approvedBy.length >= policy.requiredApprovals`); not with
   another domain primitive or a plain field or parameter of its base type (M009).
@@ -4896,6 +4900,7 @@ storming](#diagnostics-of-a-storming).
 | M048 | reaction command without a targeting policy |
 | M049 | `never` rules make a policy reaction undeliverable (error), or delivery could not be established (warning) |
 | M050 | Invalid `undecided` command, aspect, selector, requester quote or date (error) |
+| M051 | (warning) a `matches` pattern has an escaped backslash before an escape letter (`\\s`, `\\d`, `\\w`, …), usually a doubled `\s`, `\d`, `\w` |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |

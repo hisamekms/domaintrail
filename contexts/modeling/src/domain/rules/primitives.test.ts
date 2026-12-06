@@ -69,6 +69,22 @@ describe('domain primitive declarations', () => {
         expect(d.message).toContain('([a-z');
     });
 
+    test('M051: an escaped backslash before an escape letter is a warning (a pattern written with JSON escaping)', async () => {
+        const a = await checkSales(String.raw`
+  primitive Email: String { value.matches("^[^@\\s]+@[^@\\s]+\\.\\w+$") }
+  primitive Path: String { value.matches("^C:\\\\[a-z]+$") }
+  primitive Fine: String { value.matches("^[^@\s]+\\.\d+[\\]s\\\\$") }`);
+        const ds = only(a, 'M051');
+        expect(ds.map((d) => [d.severity, d.message])).toEqual([
+            [
+                'warning',
+                String.raw`Pattern "^[^@\\s]+@[^@\\s]+\\.\\w+$" matches a backslash followed by a letter at '\\s', '\\w': backslashes in a pattern are not string escapes, so '\\' is a backslash.`,
+            ],
+        ]);
+        expect(ds[0]!.hint).toBe(String.raw`write '\s', '\w' with one backslash; to match a backslash and then the letter, write '[\\]' before it`);
+        expect(codes(a).filter((c) => c !== 'M051')).toEqual([]);
+    });
+
     test("M002: an Int primitive cannot declare the generated 'integer' invariant", async () => {
         const a = await checkSales('primitive Quantity: Int { invariant integer { value > 0 } }');
         expect(only(a, 'M002').map((d) => d.message)).toEqual(["Invariant 'integer' of 'Quantity' clashes with the invariant generated for its base 'Int'."]);

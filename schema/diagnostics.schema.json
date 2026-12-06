@@ -90,7 +90,7 @@
         "endColumn": { "description": "1-based, exclusive.", "type": "integer", "minimum": 1 },
         "severity": { "enum": ["error", "warning", "info"] },
         "code": {
-          "description": "Rule ID (see the Rules section of `dt guide`; S for .dtes files, J for domaintrail.journey.json), or SYNTAX for lexer / parser errors. Correlation uses M038 (reference uniqueness), M039 (event roles), and M040 (policy bindings, including info hints). M049 reports policy delivery conflicts (error) or an unchecked or uncertain delivery (warning). M050 reports invalid undecided declarations.",
+          "description": "Rule ID (see the Rules section of `dt guide`; S for .dtes files, J for domaintrail.journey.json), or SYNTAX for lexer / parser errors. Correlation uses M038 (reference uniqueness), M039 (event roles), and M040 (policy bindings, including info hints). M049 reports policy delivery conflicts (error) or an unchecked or uncertain delivery (warning). M050 reports invalid undecided declarations. M051 warns about a doubled backslash before an escape letter in a `matches` pattern.",
           "type": "string",
           "pattern": "^(SYNTAX|[MLSJK]\\d{3})$"
         },
