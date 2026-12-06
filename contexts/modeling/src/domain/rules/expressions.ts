@@ -137,6 +137,25 @@ interface Hidden {
 }
 
 /** The fields every one of `list` has, with one type (none for an empty list). */
+/** The letters of the regular expression escapes (`\d`, `\s`, `\w`, `\b`, `\n`, …) a doubled backslash usually meant. */
+const ESCAPE_LETTERS = new Set('dDsSwWbBnrtfv');
+
+/**
+ * M049: the escape letters a pattern puts after an escaped backslash (`\\s`), once each in order. Pattern text is not
+ * string-escaped, so `"\\s"` is a backslash then `s`: almost always `\s` written with JSON or JavaScript escaping.
+ */
+function doubleEscapes(pattern: string): string[] {
+    const found: string[] = [];
+    for (let i = 0; i < pattern.length; i++) {
+        if (pattern[i] !== '\\') continue;
+        const escaped = pattern[i + 1];
+        const next = pattern[i + 2];
+        if (escaped === '\\' && next !== undefined && ESCAPE_LETTERS.has(next) && !found.includes(next)) found.push(next);
+        i++; // skip the escaped character
+    }
+    return found;
+}
+
 function fieldsInEvery(list: readonly ReadonlyMap<string, FieldDecl | ParamDecl>[]): Map<string, FieldDecl | ParamDecl> {
     if (!list.length) return new Map();
     const [first, ...rest] = list;
@@ -1273,6 +1292,18 @@ class ExprChecker {
                 } catch (err) {
                     const reason = String(err instanceof Error ? err.message : err).replace(/^Invalid regular expression:\s*/, '');
                     this.rules.error('M009', `Invalid regular expression "${pattern}": ${reason}`, e.patternAt);
+                    return BOOL;
+                }
+                const doubled = doubleEscapes(pattern);
+                if (doubled.length > 0) {
+                    const list = doubled.map((c) => `'\\\\${c}'`).join(', ');
+                    const single = doubled.map((c) => `'\\${c}'`).join(', ');
+                    this.rules.warning(
+                        'M049',
+                        `Pattern "${pattern}" matches a backslash followed by a letter at ${list}: backslashes in a pattern are not string escapes, so '\\\\' is a backslash.`,
+                        e.patternAt,
+                        `write ${single} with one backslash; to match a backslash and then the letter, write '[\\\\]' before it`,
+                    );
                 }
                 return BOOL;
             }
