@@ -102,7 +102,7 @@ export type MakeAvailableEmail =`);
 
     test('the contract tests take values of the base as verified, and the arbitraries can be overridden', async () => {
         // (examples/shop runs such tests: Customer.register and changeEmail take an AvailableEmail)
-        const tests = generateFromAnalysis(await run(), {}, { dir: 'tests' }).find((f) => f.path === 'tests/Sales.ts')!.content;
+        const tests = generateFromAnalysis(await run(), {}, { dir: 'tests' }).find((f) => f.path === 'tests/_inputs.ts')!.content;
         expect(tests).toContain('readonly AvailableEmail: fc.Arbitrary<Sales.AvailableEmail>;');
         expect(tests).toContain('AvailableEmail: () => given.AvailableEmail ?? testing.cast<Sales.AvailableEmail>(a.EmailAddress),');
         expect(tests).toContain('Reachable: () => given.Reachable ?? testing.cast<Sales.Reachable>(a.AvailableEmail),');

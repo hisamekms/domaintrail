@@ -97,6 +97,11 @@ export interface TestsOptions {
 /** The generic helpers of the tests, the same for every model: shipped with domaintrail (ADR 0028, decision 5). */
 const TESTING = 'domaintrail/testing';
 
+const hasReference = (text: string, name: string): boolean => new RegExp(`\\b${name}\\.`).test(text);
+const runtimeOf = (module: string): string => module.replace(/[^/]+\.js$/, '_runtime.js');
+const runtimeTypesIn = (text: string): string[] =>
+    ['Decimal', 'Timestamp', 'PlainDate', 'PlainTime', 'PlainYearMonth', 'PlainDateTime', 'ZonedDateTime', 'TimeZone'].filter((t) => text.includes(`<${t}>`));
+
 /** `register(suite)` per runner: one `describe` per suite, one test per case. */
 const ADAPTERS: Record<Runner, string> = {
     bun: `import { describe, test } from 'bun:test';`,
@@ -208,33 +213,67 @@ export function generateTests(
     const irIndex = exprModelIndex(ir, model);
     const cycles = recursiveCycles(model, ir, opts.maxRecursionDepth, opts.types);
     const dirOf = (ctx: string): string => posix.normalize(opts.dirs?.[ctx] ?? opts.dir);
-    // the tests of another context: next to these, from its package (`<module>/tests`), or by relative path
+    // the tests of a context in another directory, by its package (`<module>/tests`) when configured
     const testsOf = (from: string, ctx: string): string => {
-        if (dirOf(ctx) === from) return `./${ctx}.js`;
         if (opts.modules?.[ctx]) return `${opts.modules[ctx]}/tests`;
         const rel = posix.relative(from, dirOf(ctx));
-        return `${rel.startsWith('../') ? '' : './'}${rel}/${ctx}.js`;
+        return `${rel === '..' || rel.startsWith('../') ? '' : './'}${rel}/${ctx}.js`;
     };
     const files: GeneratedFile[] = [];
-    for (const dir of new Set(contextNames(model).map(dirOf))) {
-        const contexts: string[] = contextNames(model).filter((c) => dirOf(c) === dir);
-        for (const ctx of contexts) {
-            files.push({
-                path: posix.join(dir, `${ctx}.ts`),
-                ...new TestsEmitter(
-                    model,
-                    irIndex,
-                    ctx,
-                    header,
-                    (c) => moduleOf(dir, c),
-                    opts.policies?.[ctx] === 'required',
-                    cycles,
-                    (c) => testsOf(dir, c),
-                    (c) => contexts.includes(c),
-                    opts.ruleContexts?.includes(ctx) ? ruleScenarios(model, ctx, rules.items, opts.policies) : [],
-                ).emit(),
-            });
+    const names = contextNames(model);
+    for (const dir of new Set(names.map(dirOf))) {
+        const contexts: string[] = names.filter((c) => dirOf(c) === dir);
+        const emitted = contexts.map((ctx) =>
+            new TestsEmitter(
+                model,
+                irIndex,
+                ctx,
+                header,
+                (c) => moduleOf(dir, c),
+                opts.policies?.[ctx] === 'required',
+                cycles,
+                (c) => contexts.includes(c),
+                opts.ruleContexts?.includes(ctx) ? ruleScenarios(model, ctx, rules.items, opts.policies) : [],
+            ).emit(),
+        );
+        for (const { helper } of emitted) {
+            files.push({ path: posix.join(dir, `${helper.context}.ts`), ...helper });
         }
+        // Keep the option types and the lazy factories together. Factories in the same directory can call one
+        // another (including for recursive types) without either context's public helper importing the other.
+        const inputs = emitted.map(({ inputs }) => inputs).join('\n');
+        const runtimeTypes = [...new Set(emitted.flatMap((entry) => entry.runtimeTypes))];
+        const domainImports = names.flatMap((ctx) => {
+            const own = emitted.find(({ helper }) => helper.context === ctx);
+            const checked = emitted.some((entry) => entry.checked.includes(ctx));
+            if (!own?.inputDomain && !checked) return [];
+            return [
+                `import ${own?.inputDomain === 'value' || checked ? '' : 'type '}* as ${ctx} from '${moduleOf(dir, ctx)}';`,
+                ...(checked ? [`export { ${ctx} };`] : []),
+            ];
+        });
+        const shared = [
+            header,
+            ...(inputs.includes('fc.') ? [`import * as fc from 'fast-check';`] : []),
+            `import * as testing from '${TESTING}';`,
+            ...(runtimeTypes.length ? [`import type { ${runtimeTypes.join(', ')} } from '${runtimeOf(moduleOf(dir, contexts[0]))}';`] : []),
+            ...domainImports,
+            ...names
+                .filter((ctx) => emitted.some(({ external }) => external.includes(ctx)))
+                .map((ctx) => `import * as $${ctx}Tests from '${testsOf(dir, ctx)}';`),
+            ...names.filter((ctx) => emitted.some(({ contractExternal }) => contractExternal.includes(ctx))).map((ctx) => `export { $${ctx}Tests };`),
+            '',
+            `/** Overrides shared by the contexts in this directory. */`,
+            `interface $LocalGeneration extends testing.RunOptions {`,
+            `    /** Arbitraries replacing the generated ones, by context and type (still filtered by the invariants). */`,
+            `    readonly arbitraries?: { ${contexts.map((ctx) => `readonly ${ctx}?: Partial<$${ctx}Arbitraries>`).join('; ')} };`,
+            `    /** Checks of the constraints without an expression, by context; those not given are not tested. */`,
+            `    readonly declared?: { ${contexts.map((ctx) => `readonly ${ctx}?: $${ctx}DeclaredChecks`).join('; ')} };`,
+            `}`,
+            '',
+            inputs,
+        ];
+        files.push({ path: posix.join(dir, '_inputs.ts'), content: shared.join('\n') });
         if (opts.runner) files.push({ path: posix.join(dir, '_register.ts'), content: adapter(header, opts.runner) });
         const index = [
             header,
@@ -454,8 +493,6 @@ class TestsEmitter {
         private readonly policiesRequired: boolean,
         /** The cycles of recursive types (`recursiveCycles`), by each of their types. */
         private readonly cycles: ReadonlyMap<string, Cycle> = new Map(),
-        /** Import specifier of another context's tests. */
-        private readonly testsOf: (ctx: string) => string = (c) => `./${c}.js`,
         /** Whether another context's tests are in the same directory as these. */
         private readonly nextTo: (ctx: string) => boolean = () => true,
         private readonly scenarios: readonly string[] = [],
@@ -1104,7 +1141,7 @@ class TestsEmitter {
         ].join('\n');
     }
 
-    emit(): ReturnType<typeof emittedModule> {
+    emit() {
         const ctx = this.ctx;
         const { members, defs, cycles } = this.arbitraries();
         const primitives = this.els.filter((e) => e.kind === 'id' || e.kind === 'primitive');
@@ -1130,30 +1167,72 @@ class TestsEmitter {
         ];
         // the contexts of the options: those whose tests are next to these, and those of another package that are used
         // (a package's tests import only the packages it depends on)
-        const all: string[] = contextNames(this.model).filter((c) => c === ctx || this.nextTo(c) || this.others.has(c));
+        const others = contextNames(this.model).filter((c) => this.others.has(c));
+        const external = others.filter((c) => !this.nextTo(c));
         const defsText = [...cycles, ...defs].join('\n');
         const groupsText = groups.join('\n');
         // the helpers a function body uses (for `noUnusedLocals`)
-        const locals = (text: string, declaredToo: boolean): string[] => {
-            const others = all.filter((c) => c !== ctx && text.includes(`${c}Arbs()`));
+        const usesArbs = (text: string, c: string): boolean => new RegExp(`\\b${c}Arbs\\(\\)`).test(text);
+        const locals = (text: string, inHelper: boolean): string[] => {
+            const used = others.filter((c) => usesArbs(text, c));
             return [
                 ...(/\bseed\b/.test(text) ? [`    const seed = options.seed ?? testing.DEFAULT_SEED;`] : []),
-                ...(text.includes('given.') ? [`    const given: Partial<Arbitraries> = options.arbitraries?.${ctx} ?? {};`] : []),
-                ...(declaredToo && text.includes('declared.') ? [`    const declared: DeclaredChecks = options.declared?.${ctx} ?? {};`] : []),
+                ...(text.includes('given.') ? [`    const given: Partial<$${ctx}Arbitraries> = options.arbitraries?.${ctx} ?? {};`] : []),
+                ...(text.includes('declared.')
+                    ? [`    const declared: ${inHelper ? 'DeclaredChecks' : `$${ctx}DeclaredChecks`} = options.declared?.${ctx} ?? {};`]
+                    : []),
                 ...(text.includes('scalar.') ? [`    const scalar = testing.scalars(options.seed ?? testing.DEFAULT_SEED);`] : []),
-                ...(others.length
+                ...(used.length
                     ? [
-                          `    const generation: Generation = { ...(options.seed !== undefined && { seed: options.seed }), ...(options.arbitraries && { arbitraries: options.arbitraries }), ...(options.declared && { declared: options.declared }) };`,
+                          `    const generation: ${inHelper ? 'Generation' : `$${ctx}Generation`} = { ...(options.seed !== undefined && { seed: options.seed }), ...(options.arbitraries && { arbitraries: options.arbitraries }), ...(options.declared && { declared: options.declared }) };`,
                       ]
                     : []),
-                ...others.map(
-                    (c) =>
-                        `    let ${c}Of: ${c}Tests.Arbitraries | undefined;\n    const ${c}Arbs = (): ${c}Tests.Arbitraries => (${c}Of ??= ${c}Tests.arbitraries(generation));`,
-                ),
+                ...used.flatMap((c) => {
+                    const factory = `${inHelper ? '$inputs.' : ''}$${c}${this.nextTo(c) ? 'Arbitraries' : 'Tests.arbitraries'}`;
+                    const type = `ReturnType<typeof ${factory}>`;
+                    return [`    let ${c}Of: ${type} | undefined;`, `    const ${c}Arbs = (): ${type} => (${c}Of ??= ${factory}(generation));`];
+                }),
             ];
         };
         const declared = this.declaredMembers();
         const examples = this.examplesMembers();
+        const arbitraryLocals = locals(defsText, false);
+        const parameter = arbitraryLocals.length || defsText.includes('options.') ? 'options' : '_options';
+        const inputTypes = [
+            `export interface $${ctx}Arbitraries {`,
+            ...members.map((m) => `    ${m}`),
+            `}`,
+            '',
+            `export interface $${ctx}DeclaredChecks {`,
+            ...declared.map((m) => `    ${m}`),
+            `}`,
+            '',
+            `export interface $${ctx}Examples {`,
+            ...examples.map((m) => `    ${m}`),
+            `}`,
+            '',
+            `export interface $${ctx}Generation extends $LocalGeneration {`,
+            ...(external.length
+                ? [
+                      `    readonly arbitraries?: NonNullable<$LocalGeneration['arbitraries']> & { ${external.map((c) => `readonly ${c}?: Partial<$${c}Tests.Arbitraries>`).join('; ')} };`,
+                      `    readonly declared?: NonNullable<$LocalGeneration['declared']> & { ${external.map((c) => `readonly ${c}?: $${c}Tests.DeclaredChecks`).join('; ')} };`,
+                  ]
+                : []),
+            `}`,
+            '',
+        ];
+        const inputs = [
+            ...inputTypes,
+            `export function $${ctx}Arbitraries(${parameter}: $${ctx}Generation & { readonly examples?: $${ctx}Examples }): $${ctx}Arbitraries {`,
+            ...arbitraryLocals,
+            ...cycles.map((c) => indent(c, '    ')),
+            `    const a: $${ctx}Arbitraries = testing.lazy<$${ctx}Arbitraries>({`,
+            ...defs.map((d) => `        ${d}`),
+            `    });`,
+            `    return a;`,
+            `}`,
+            '',
+        ].join('\n');
         const externalChoices = aggregates.flatMap((agg) =>
             agg.commands
                 .filter(
@@ -1182,32 +1261,21 @@ class TestsEmitter {
             return entries;
         });
         const needsExternal = externalChoices.length > 0 || externalDeclared.length > 0;
-        // the runtime types the casts of base values name (`testing.cast<Decimal>(…)`)
-        const runtimeTypes = ['Decimal', 'Timestamp', 'PlainDate', 'PlainTime', 'PlainYearMonth', 'PlainDateTime', 'ZonedDateTime', 'TimeZone'].filter((t) =>
-            new RegExp(`<${t}>`).test(defsText + groupsText),
-        );
         const body: (string | ModuleChunk)[] = [
             `// generated by domaintrail ${VERSION}: loading these tests with an incompatible domaintrail/testing fails`,
             `testing.checkVersion('${VERSION}');`,
             '',
             `/** fast-check arbitraries of the value types and aggregates of ${ctx}: only values that hold their invariants. */`,
-            `export interface Arbitraries {`,
-            ...members.map((m) => `    ${m}`),
-            `}`,
+            `export interface Arbitraries extends $inputs.$${ctx}Arbitraries {}`,
             '',
             `/** Checks of the invariants and requirements of ${ctx} that the DSL does not express, as your code implements them. */`,
-            declared.length ? `export interface DeclaredChecks {\n${declared.map((m) => `    ${m}`).join('\n')}\n}` : `export interface DeclaredChecks {}`,
+            `export interface DeclaredChecks extends $inputs.$${ctx}DeclaredChecks {}`,
             '',
             `/** Examples run before the generated inputs: aggregates per state (mixed into the generated ones) and arguments per command. */`,
-            examples.length ? `export interface Examples {\n${examples.map((m) => `    ${m}`).join('\n')}\n}` : `export interface Examples {}`,
+            `export interface Examples extends $inputs.$${ctx}Examples {}`,
             '',
             `/** How inputs are generated; the same for every context, so that one value serves them all. */`,
-            `export interface Generation extends testing.RunOptions {`,
-            `    /** Arbitraries replacing the generated ones, by context and type (still filtered by the invariants). */`,
-            `    readonly arbitraries?: { ${all.map((c) => `readonly ${c}?: Partial<${c === ctx ? '' : `${c}Tests.`}Arbitraries>`).join('; ')} };`,
-            `    /** Checks of the constraints without an expression, by context; those not given are not tested. */`,
-            `    readonly declared?: { ${all.map((c) => `readonly ${c}?: ${c === ctx ? '' : `${c}Tests.`}DeclaredChecks`).join('; ')} };`,
-            `}`,
+            `export interface Generation extends $inputs.$${ctx}Generation {}`,
             '',
             `export interface Options extends Generation {`,
             `    readonly examples?: Examples;`,
@@ -1243,12 +1311,7 @@ class TestsEmitter {
             '',
             `/** The arbitraries of ${ctx}, with the overrides, declared checks and examples of the options. */`,
             `export function arbitraries(options: Omit<Partial<Options>, 'declared'> & Pick<Generation, 'declared'> = {}): Arbitraries {`,
-            ...locals(defsText, true),
-            ...cycles.map((c) => indent(c, '    ')),
-            `    const a: Arbitraries = testing.lazy<Arbitraries>({`,
-            ...defs.map((d) => `        ${d}`),
-            `    });`,
-            `    return a;`,
+            `    return $inputs.$${ctx}Arbitraries(options);`,
             `}`,
             '',
             ...aggregates.flatMap((agg) => [{ text: this.modelSpec(agg), element: agg.id }, '']),
@@ -1288,23 +1351,34 @@ class TestsEmitter {
         // modules used only for types are imported as types
         const used = (prefix: string): boolean => text.includes(prefix);
         // other contexts whose checks the policy cases call
-        const scenarioUses = (c: string) => this.scenarios.some((line) => line.includes(`${c}.`));
+        const scenarioUses = (c: string) => this.scenarios.some((line) => hasReference(line, c));
         const checked = contextNames(this.model).filter((c) => c !== ctx && (this.checked.has(c) || scenarioUses(c)));
         const runtimeValues = [
             ...(text.includes('eventCheck: eventContractViolations') ? ['eventContractViolations'] : []),
             ...(text.includes('valueKey: decimalKey') ? ['decimalKey'] : []),
         ];
+        const runtimeTypes = runtimeTypesIn(groupsText);
         const imports = [
             this.header,
-            `import * as fc from 'fast-check';`,
-            ...(runtimeTypes.length ? [`import type { ${runtimeTypes.join(', ')} } from '${this.moduleOf(ctx).replace(/[^/]+\.js$/, '_runtime.js')}';`] : []),
-            ...(runtimeValues.length ? [`import { ${runtimeValues.join(', ')} } from '${this.moduleOf(ctx).replace(/[^/]+\.js$/, '_runtime.js')}';`] : []),
+            ...(text.includes('fc.') ? [`import * as fc from 'fast-check';`] : []),
+            ...(runtimeTypes.length ? [`import type { ${runtimeTypes.join(', ')} } from '${runtimeOf(this.moduleOf(ctx))}';`] : []),
+            ...(runtimeValues.length ? [`import { ${runtimeValues.join(', ')} } from '${runtimeOf(this.moduleOf(ctx))}';`] : []),
             `import * as testing from '${TESTING}';`,
-            `import ${this.scenarios.length || used(`${ctx}.check`) ? '' : 'type '}* as ${ctx} from '${this.moduleOf(ctx)}';`,
-            ...checked.map((c) => `import ${used(`${c}.check`) || scenarioUses(c) ? '' : 'type '}* as ${c} from '${this.moduleOf(c)}';`),
-            ...all.filter((c) => c !== ctx).map((c) => `import ${used(`${c}Tests.arbitraries(`) ? '' : 'type '}* as ${c}Tests from '${this.testsOf(c)}';`),
+            ...(hasReference(text, ctx)
+                ? [`import ${this.scenarios.length || used(`${ctx}.check`) ? '' : 'type '}* as ${ctx} from '${this.moduleOf(ctx)}';`]
+                : []),
+            ...(checked.length ? [`import { ${checked.join(', ')} } from './_inputs.js';`] : []),
+            `import * as $inputs from './_inputs.js';`,
             '',
         ];
-        return emittedModule(ctx, 'tests', imports, body);
+        return {
+            helper: emittedModule(ctx, 'tests', imports, body),
+            inputs,
+            inputDomain: defsText.includes(`${ctx}.check`) ? 'value' : hasReference(inputs, ctx) ? 'type' : undefined,
+            checked,
+            runtimeTypes: runtimeTypesIn(defsText),
+            external,
+            contractExternal: external.filter((c) => usesArbs(groupsText, c)),
+        };
     }
 }

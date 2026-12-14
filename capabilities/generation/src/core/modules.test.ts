@@ -51,6 +51,34 @@ afterAll(async () => {
 
 const contentOf = (files: { path: string; content: string }[], p: string): string => files.find((f) => f.path === p)?.content ?? '';
 
+test('contract test modules are acyclic even with unrelated contexts in the same directory', async () => {
+    const a = await check({
+        'kernel.dt': KERNEL,
+        'sales.dt': SALES,
+        'support.dt': 'context Support { value Ticket { subject: String } }',
+    });
+    expect(a.diagnostics).toEqual([]);
+    const files = generateFromAnalysis(a, {}, { dir: 'tests', runner: 'bun' });
+    const graph = new Map(
+        files
+            .filter(({ path: file }) => file.startsWith('tests/'))
+            .map(({ path: file, content }) => [
+                file,
+                Array.from(content.matchAll(/^(?:import|export) .* from '(\.[^']+\.js)';$/gm), ([, specifier]) =>
+                    path.posix.join(path.posix.dirname(file), specifier.replace(/\.js$/, '.ts')),
+                ).filter((target) => target.startsWith('tests/')),
+            ]),
+    );
+    for (const context of ['Kernel', 'Sales', 'Support']) {
+        expect(graph.get(`tests/${context}.ts`)).toEqual(['tests/_inputs.ts']);
+    }
+    const visit = (file: string, path: readonly string[]): void => {
+        expect(path).not.toContain(file);
+        for (const dependency of graph.get(file) ?? []) visit(dependency, [...path, file]);
+    };
+    for (const file of graph.keys()) visit(file, []);
+});
+
 describe('a context written into another package', () => {
     test('is imported by its module from other directories', async () => {
         const a = await check({ 'kernel.dt': KERNEL, 'sales.dt': SALES });
@@ -81,16 +109,16 @@ describe('a context written into another package', () => {
         const a = await check({ 'kernel.dt': KERNEL, 'sales.dt': SALES });
         const files = generateFromAnalysis(a, DIRS, { dir: 'tests', runner: 'bun' }, {}, MODULES);
         const paths = files.map((f) => f.path);
-        expect(paths.filter((p) => p.startsWith('tests/')).sort()).toEqual(['tests/Sales.ts', 'tests/_register.ts', 'tests/index.ts']);
+        expect(paths.filter((p) => p.startsWith('tests/')).sort()).toEqual(['tests/Sales.ts', 'tests/_inputs.ts', 'tests/_register.ts', 'tests/index.ts']);
         expect(paths.filter((p) => p.startsWith(`${KERNEL_OUT}/tests/`)).sort()).toEqual(
-            ['Kernel.ts', '_register.ts', 'index.ts'].map((f) => `${KERNEL_OUT}/tests/${f}`),
+            ['Kernel.ts', '_inputs.ts', '_register.ts', 'index.ts'].map((f) => `${KERNEL_OUT}/tests/${f}`),
         );
-        const sales = contentOf(files, 'tests/Sales.ts');
-        expect(sales).toContain("import * as KernelTests from '@acme/kernel/tests';");
-        expect(sales).toContain('readonly Kernel?: Partial<KernelTests.Arbitraries>');
+        const sales = contentOf(files, 'tests/_inputs.ts');
+        expect(sales).toContain("import * as $KernelTests from '@acme/kernel/tests';");
+        expect(sales).toContain('readonly Kernel?: Partial<$KernelTests.Arbitraries>');
         expect(contentOf(files, 'tests/index.ts')).not.toContain('Kernel');
         // the kernel's own tests: its context by relative path, and nothing of a package it does not depend on
-        const kernel = contentOf(files, `${KERNEL_OUT}/tests/Kernel.ts`);
+        const kernel = contentOf(files, `${KERNEL_OUT}/tests/_inputs.ts`);
         expect(kernel).toContain("from '../Kernel.js';");
         expect(kernel).not.toContain('Sales');
     });
