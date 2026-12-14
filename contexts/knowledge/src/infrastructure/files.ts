@@ -38,7 +38,7 @@ import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'nod
 import * as path from 'node:path';
 import { err, Knowledge, ok, parseTimestamp, type Result, type Timestamp, timestampOf } from '../generated/index.js';
 import { applyExtraction as applyOperations, idempotencyKey, proposalsTouched, type DropReason } from '../domain/extraction.js';
-import { knowledgeItemCommands, withLiveConflicts } from '../domain/items.js';
+import { knowledgeItemCommands, withLiveConflicts, type StoredKnowledgeItem } from '../domain/items.js';
 import { auditOf, auditOfProposal, imagesIn, redactionOf, sourceMessages, withoutReason } from '../domain/records.js';
 import { admitProposal, decideApproval, decideDismissal, isRetired, openProposals, proposalsToForget } from '../domain/retirement.js';
 import { retirementProposal as proposalOfJson, WireError } from '../protocol.js';
@@ -340,8 +340,8 @@ export function createFilesKnowledgeStore(options: FilesKnowledgeStoreOptions): 
     // ---- reading items
 
     /** The items of a directory that read, and the IDs of the files that do not (skipped; `dt check` reports them). */
-    async function itemsIn(from: string): Promise<{ items: Map<Knowledge.KnowledgeItemId, Knowledge.KnowledgeItem>; unreadable: Set<string> }> {
-        const items = new Map<Knowledge.KnowledgeItemId, Knowledge.KnowledgeItem>();
+    async function itemsIn(from: string): Promise<{ items: Map<Knowledge.KnowledgeItemId, StoredKnowledgeItem>; unreadable: Set<string> }> {
+        const items = new Map<Knowledge.KnowledgeItemId, StoredKnowledgeItem>();
         const unreadable = new Set<string>();
         for (const name of await listDir(from)) {
             const id = idOfFileName(name);
@@ -367,7 +367,7 @@ export function createFilesKnowledgeStore(options: FilesKnowledgeStoreOptions): 
         return live.map((i) => withLiveConflicts(i, (id) => ids.has(id)));
     }
 
-    async function readOne(from: string, id: Knowledge.KnowledgeItemId): Promise<Knowledge.KnowledgeItem | undefined> {
+    async function readOne(from: string, id: Knowledge.KnowledgeItemId): Promise<StoredKnowledgeItem | undefined> {
         const name = itemFileName(id);
         const text = await readText(path.join(from, name));
         if (text === undefined) return undefined;
@@ -409,7 +409,7 @@ export function createFilesKnowledgeStore(options: FilesKnowledgeStoreOptions): 
     }
 
     /** The items of the workspace and the deleted ones, by ID: what proposals are decided against. */
-    async function everyItem(): Promise<Map<Knowledge.KnowledgeItemId, Knowledge.KnowledgeItem>> {
+    async function everyItem(): Promise<Map<Knowledge.KnowledgeItemId, StoredKnowledgeItem>> {
         const live = await itemsIn(dir);
         const deleted = await itemsIn(deletedDir);
         return new Map([...deleted.items, ...live.items]);
@@ -422,7 +422,7 @@ export function createFilesKnowledgeStore(options: FilesKnowledgeStoreOptions): 
 
     // ---- writing
 
-    async function writeItems(items: readonly Knowledge.KnowledgeItem[], into: string): Promise<void> {
+    async function writeItems(items: readonly StoredKnowledgeItem[], into: string): Promise<void> {
         if (items.length === 0) return;
         await mkdir(into, { recursive: true, mode: into === deletedDir ? 0o700 : undefined });
         await writeAll(items.map((item) => ({ file: path.join(into, itemFileName(item.id)), data: printItemFile(item) })));
@@ -461,11 +461,9 @@ export function createFilesKnowledgeStore(options: FilesKnowledgeStoreOptions): 
 
     async function sweepNow(): Promise<void> {
         const { items } = await itemsIn(deletedDir);
-        const due = [...items.values()].filter(
-            (i): i is Knowledge.DeletedKnowledgeItem => i.state === 'Deleted' && millis(i.deletedAt) + undoWindow <= millis(now()),
-        );
+        const due = [...items.values()].filter(Knowledge.canPurgeKnowledgeItem).filter((i) => millis(i.deletedAt) + undoWindow <= millis(now()));
         if (due.length === 0) return;
-        const dueIds = new Set<string>(due.map((i) => i.id));
+        const dueIds = new Set(due.map((i) => known(knowledgeItemCommands.purge(i)).Purged.aggregate.id));
         // the redactions first: a sweep cut short is run again, and redacting a message twice is harmless
         await appendLines(
             path.join(dir, REDACTIONS_FILE),
@@ -490,7 +488,7 @@ export function createFilesKnowledgeStore(options: FilesKnowledgeStoreOptions): 
             if (!stillUsed.has(id)) for (const name of images.filter((n) => n.startsWith(`${id}.`))) await rm(path.join(imagesDir, name), { force: true });
         // the proposals about them, or quoting their messages
         for (const p of proposalsToForget(await allProposals(), due)) await rm(path.join(proposalsDir, proposalFileName(p.id)), { force: true });
-        for (const item of due) await rm(path.join(deletedDir, itemFileName(item.id)), { force: true });
+        for (const id of dueIds) await rm(path.join(deletedDir, itemFileName(id)), { force: true });
     }
 
     // ---- deleting

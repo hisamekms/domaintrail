@@ -2,7 +2,8 @@
 // from a file: apps/dt/src/config/config.test.ts).
 import { describe, expect, test } from 'bun:test';
 import * as path from 'node:path';
-import { DEFAULT_SOURCES, resolveSourcesConfig, sourceMatcher, sourceSelection, validateSourcesConfig } from './sources.js';
+import { DEFAULT_SOURCES, resolveSourcesConfig, validateSourcesConfig } from './sources.js';
+import { sourceMatcher, sourceSelection } from './source-selection.js';
 
 const refusal = (config: Record<string, unknown>): string | undefined => {
     try {

@@ -72,6 +72,7 @@ as `domaintrail`, its full name, for when `dt` clashes with another command.
 - **[The Live View](docs/live-view.md)**: every pane and view of `dt open`.
 - **[Changelog](CHANGELOG.md)** ([日本語](CHANGELOG.ja.md)): what changed in each version, and how to upgrade.
 - **[Design decisions](docs/adr)**: the ADRs behind the language.
+- **[The beta library API](docs/unstable-library-api.md)** for checking and inspecting in-memory models.
 
 ## Features
 

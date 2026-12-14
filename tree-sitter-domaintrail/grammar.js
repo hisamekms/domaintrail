@@ -49,6 +49,8 @@ module.exports = grammar({
   extras: ($) => [/\s/, $.doc_comment, $.line_comment, $.block_comment],
 
   conflicts: ($) => [
+    // After a bodyless state, renamed/moved starts a clause before "from" or a sibling field before ":".
+    [$.state],
     [$.command],
     [$.emit],
     [$.outcome_pattern],

@@ -2,6 +2,7 @@
 // hand-written commands of contexts/knowledge/src/domain, registered with bun:test like Collaboration's. The examples
 // reach the outcomes the random inputs rarely meet: an operation on the version the extraction saw, an update in place
 // and as a new version, a conflict linked to an item with a source.
+import { expect, test } from 'bun:test';
 import { Knowledge as K } from './generated/index.js';
 import { Knowledge as Contract, register } from './generated/tests/index.js';
 import { knowledgeItemCommands } from './domain/items.js';
@@ -30,6 +31,18 @@ const open: K.OpenRetirementProposal = {
     proposedBy: { kind: 'Extraction', extraction: by },
     proposedAt: at,
 };
+
+test('purges a deleted item and leaves no command available', () => {
+    const { aggregate, events } = known(knowledgeItemCommands.purge(deleted)).Purged;
+    expect(aggregate).toMatchObject({ id: deleted.id, state: 'Purged' });
+    expect(aggregate).not.toHaveProperty('deletedBy');
+    expect(aggregate).not.toHaveProperty('deletedAt');
+    expect(events).toEqual({});
+    const available = Object.entries(Contract.KnowledgeItemModelSpec.commands)
+        .filter(([, command]) => command.available(aggregate))
+        .map(([name]) => name);
+    expect(available).toEqual([]);
+});
 
 register(
     Contract.contract(
@@ -77,6 +90,7 @@ register(
                         correct: [[ofThisSession, { corrected: content('as it is'), by: userName('a@example.com'), at }]],
                         delete: [[ofThisSession, { by: userName('a@example.com'), at }]],
                         restore: [[deleted, { by: userName('a@example.com'), at }]],
+                        purge: [[deleted]],
                         retire: [
                             [ofThisSession, { reason: 'replaced', replacedBy: ofEarlier.id, by: userName('a@example.com'), at }],
                             [ofEarlier, { by: userName('a@example.com'), at }],

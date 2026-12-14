@@ -6055,6 +6055,9 @@
   ],
   "conflicts": [
     [
+      "state"
+    ],
+    [
       "command"
     ],
     [

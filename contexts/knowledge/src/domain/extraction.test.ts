@@ -93,6 +93,14 @@ describe('applying an extraction', () => {
         expect(outcome.dropped.map((d) => d.reason)).toEqual([{ type: 'Knowledge.StaleOperation' }]);
     });
 
+    test('treats a purged item as absent', () => {
+        const purged: Knowledge.PurgedKnowledgeItem = { ...liveItem('kn_00000001'), state: 'Purged' };
+        const operation = update(purged.id);
+        const outcome = applyExtraction({ by, operations: [operation] }, store(purged), at);
+        expect(outcome.dropped).toEqual([{ operation, reason: { type: 'Knowledge.KnowledgeItemNotFound', itemId: purged.id } }]);
+        expect(outcome.items).toEqual([]);
+    });
+
     test('a conflict adds the new item and links the older one, both with sources; otherwise neither', () => {
         const conflict = (item: string): Knowledge.Operation => ({
             kind: 'Conflict',

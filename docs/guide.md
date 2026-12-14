@@ -1,7 +1,6 @@
 # DomainTrail guide
 
 DomainTrail checks domain models in `.dt` files and generates TypeScript contracts. Write business logic in code.
-Use `dt guide <topic>` to read a section.
 
 <!-- topic: quick -->
 ## Quick reference
@@ -2081,42 +2080,6 @@ A visible open item fails `dt check` when a target or emitter context has `open:
 items introduced or affected by the change count toward failure. The summary marks failing rows with `[fail]`
 and lists unmatched rules with a `dt show <Rule>` command.
 
-#### Rename and move tracking
-
-Put `renamed from OldName` immediately after the declaration name to record a rename within the same
-parent. Use `moved from OldContext.OldName` when the parent changed. Include the old aggregate and, for
-a command inside a kind, the old kind in a nested move path. A context takes only `renamed from`, on one
-fragment when split across files. These clauses apply to contexts, named context members, and named states,
-kinds and commands. A claim can pair declarations whose contracts also changed.
-
-```dt
-// ordering/rename-tracking.dt
-context Ordering {
-  id PurchaseId renamed from OrderId: UUID
-  persistent event PurchasePlaced moved from Sales.OrderPlaced {
-    id: PurchaseId
-  }
-}
-```
-
-`dt check --base HEAD` validates claims against the chosen Git snapshot and reports declared and inferred
-pairs. Inference uses declaration content, parents, names and resolved references. It accepts a unique
-match on each side with identical normalized content and confidence of at least 0.85. Candidates with
-insufficient evidence remain separate declarations in the comparison. Comparison diagnostics M054–M060
-require `--base`.
-
-`dt check --base HEAD --json` includes `renameTracking` after a completed comparison, even under
-`--only-open`. Both arrays are sorted by source address and declaration kind. Candidates are sorted by
-descending confidence and then by destination address. See the [JSON output](#output-and-exit-codes).
-
-The language server inserts a clause when renaming a supported declaration. When the base already
-contains the same clause at the destination and the old address is absent from both snapshots, M059
-marks the clause as stale and `dt fmt --base HEAD --remove-stale-renames` removes it. Run `dt lsp --base HEAD` to
-publish comparison diagnostics and enable the stale-clause quick fix in an editor. Both cleanup paths
-retain persistent-event clauses for consumers of stored records. M060 identifies a disappearing persistent
-event whose prior address has no valid declared successor.
-
-
 ```text
 decisions: 20 open (14 fail this check), 7 reported, 10 answered (0 stated).
   open      Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  4 items, 2 reported
@@ -2205,6 +2168,42 @@ and the sheet includes annotation totals. The topic's `followUps` supplies the s
 `developer` includes open direct alternatives, unresolved traces, reaction assumptions, missing facts and the
 persistent count. The `paths`, `details` and `persistent` fields provide further
 detail. See `schema/decisions.schema.json` in the package.
+
+<!-- topic: rename-tracking -->
+### Rename and move tracking
+
+Put `renamed from OldName` immediately after the declaration name to record a rename within the same
+parent. Use `moved from OldContext.OldName` when the parent changed. Include the old aggregate and, for
+a command inside a kind, the old kind in a nested move path. A context takes only `renamed from`, on one
+fragment when split across files. These clauses apply to contexts, named context members, and named states,
+kinds and commands. A claim can pair declarations whose contracts also changed.
+
+```dt
+// ordering/rename-tracking.dt
+context Ordering {
+  id PurchaseId renamed from OrderId: UUID
+  persistent event PurchasePlaced moved from Sales.OrderPlaced {
+    id: PurchaseId
+  }
+}
+```
+
+`dt check --base HEAD` validates claims against the chosen Git snapshot and reports declared and inferred
+pairs. Inference uses declaration content, parents, names and resolved references. It accepts a unique
+match on each side with identical normalized content and confidence of at least 0.85. Candidates with
+insufficient evidence remain separate declarations in the comparison. Comparison diagnostics M054–M060
+require `--base`.
+
+`dt check --base HEAD --json` includes `renameTracking` after a completed comparison, even under
+`--only-open`. Both arrays are sorted by source address and declaration kind. Candidates are sorted by
+descending confidence and then by destination address. See the [JSON output](#output-and-exit-codes).
+
+The language server inserts a clause when renaming a supported declaration. When the base already
+contains the same clause at the destination and the old address is absent from both snapshots, M059
+marks the clause as stale and `dt fmt --base HEAD --remove-stale-renames` removes it. Run `dt lsp --base HEAD` to
+publish comparison diagnostics and enable the stale-clause quick fix in an editor. Both cleanup paths
+retain persistent-event clauses for consumers of stored records. M060 identifies a disappearing persistent
+event whose prior address has no valid declared successor.
 
 <!-- topic: undecided -->
 ### Requester deferrals
@@ -5544,14 +5543,19 @@ runs until the client shuts it down. It offers:
 - **Diagnostics equal to `dt check`**: the same rules, severities, codes (the rule ID, e.g. `M009`) and messages,
   computed over the whole workspace (the config's `sources`) with the unsaved text of open files, after every change.
   An optional hint starts on the next line (`hint: did you mean 'Confirmed'?`) and may span several lines. The
-  diagnostic's `data.hint` contains the hint text, including any line breaks.
+  diagnostic's `data.hint` contains the hint text, including any line breaks. Start the server with
+  `dt lsp --base <ref>` to publish comparison diagnostics against that Git revision. When the comparison
+  reports a stale clause (M059), the editor can offer a quick fix to remove it.
 - **Go to definition** and **find references** for types, states, events, errors, field sets and the commands of
   policies, across files and contexts (`Sales.Order` included).
 - **Hover**: kind, name, Japanese name, `///` description, the expression of an invariant or requirement, the
   `emits` entries of a command and the policies that run it, the reaction of a policy, and the policies that react to
   an event.
-- **Outline** (document symbols), **completion** of names, and **rename** of context elements, states and commands
-  (a command is referenced by policies), which updates every reference (a qualified `Sales.Order` keeps its context).
+- **Outline** (document symbols), **completion** of names, and **rename** of contexts, context elements, states,
+  kinds and commands. Rename updates references and inserts `renamed from OldName` when the declaration has no
+  comparison clause. If an enclosing declaration changes name, the edit keeps the recorded source of each
+  descendant clause and switches between `renamed from` and `moved from` as needed. See
+  [Rename and move tracking](#rename-and-move-tracking).
   Rename also supports common aggregate reference fields and event role fields. It updates policy bindings,
   explicit emitter references, and uses in expressions. If any possible use is unresolved, the editor refuses the
   rename.

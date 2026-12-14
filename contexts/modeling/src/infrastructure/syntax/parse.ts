@@ -5,7 +5,6 @@
 import { LEGACY_SPELLINGS, legacyTokens } from './migrate.js';
 import { methodForm, nullComparison } from './methods.js';
 import { MATCH_USAGE, matchSpellingOf, trialArm, type MatchSpelling } from './trial-arm.js';
-import * as path from 'node:path';
 import { AstUtils, URI, isCompositeCstNode, type AstNode, type LangiumDocument } from 'langium';
 import { didYouMean, suggestFrom, type Candidate, type Diagnostic, type SourceFile } from '@domaintrail/kernel';
 import type { ModelingRuleId } from '../../domain/rule-ids.js';
@@ -80,8 +79,9 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
     const factory = shared.workspace.LangiumDocumentFactory;
     const fileOf = new Map<string, string>();
 
-    const documents = sources.map((s) => {
-        const uri = URI.file(path.resolve('/__domaintrail__', s.path));
+    const documents = sources.map((s, i) => {
+        // The index gives each document a distinct URI. Reports use the caller's path from fileOf.
+        const uri = URI.from({ scheme: 'memory', path: `/${i}/${s.path}` });
         fileOf.set(uri.toString(), s.path);
         const doc = factory.fromString<Model>(s.text, uri);
         shared.workspace.LangiumDocuments.addDocument(doc);

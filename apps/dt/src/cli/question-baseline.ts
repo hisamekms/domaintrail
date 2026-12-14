@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { SourceFile } from '@domaintrail/kernel';
-import { analyze } from '@domaintrail/analysis';
+import { analyze, isModelSource } from '@domaintrail/analysis';
 import { ast, commandId, written, type DomainAnalysis, type DomainModel, type PolicyQuestion, type Site } from '@domaintrail/modeling';
 import { createGitRevisions, filesAt, gitRoot, UnknownRevisionError } from '@domaintrail/visualization';
 import { findConfigFiles } from '@domaintrail/workspace';
@@ -18,8 +18,6 @@ export class QuestionBaselineError extends Error {
         super(message);
     }
 }
-
-export const isModelSource = ({ path }: SourceFile): boolean => path.endsWith('.dt');
 
 async function rulesAt(root: string, commit: string, start: string, explicit?: string) {
     const repo = await gitRoot(root);

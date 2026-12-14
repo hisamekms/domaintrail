@@ -1,14 +1,15 @@
 // Builds the npm package into dist/: the Live View page (dist/web), the CLI bundled for Node (dist/dt.js),
-// `domaintrail/testing`, the support of the generated contract tests (dist/testing.js, with dist/testing.d.ts), and the
+// `domaintrail/testing` for generated contract tests, `domaintrail/unstable` for filesystem-free model checks, and the
 // knowledge store's Worker template that users deploy (dist/knowledge-worker: worker.js, wrangler.jsonc, migrations/,
 // README.md, and page/, the Worker's read-only page built from apps/web/published; ADR 0031).
 // The CLI's dependencies (the root package.json's `dependencies`) stay external and are installed with the package;
 // the workspace packages (@domaintrail/*, private) and the page's own dependencies are bundled. fast-check, which
 // `domaintrail/testing` imports, is the user's project's (an optional peer dependency).
-import { chmod, cp, mkdtemp, rename, rm } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import pkg from '../package.json' with { type: 'json' };
+import { bundleUnstable, UNSTABLE_ENTRY } from './unstable-bundle.js';
 
 const ROOT = path.join(import.meta.dir, '..');
 const DIST = path.resolve(process.env.DOMAINTRAIL_BUILD_OUT ?? path.join(ROOT, 'dist'));
@@ -51,8 +52,13 @@ await build({
     format: 'esm',
     external: ['fast-check'],
 });
-// its declarations, emitted by tsc into a temporary directory (under testing/, since it imports ../package.json)
+await Bun.write(path.join(DIST, 'unstable.js'), await bundleUnstable());
+
+// Emit declarations together, then ship the testing entry and the model types that unstable exposes.
 const types = await mkdtemp(path.join(tmpdir(), 'domaintrail-types-'));
+const modelTypes = 'contexts/modeling/src/domain/model';
+const modelRuntimeTypes = 'contexts/modeling/src/generated/_runtime';
+const kernelTypes = 'shared/kernel/src/generated/Kernel';
 const tsc = Bun.spawnSync(
     [
         process.execPath,
@@ -70,12 +76,16 @@ const tsc = Bun.spawnSync(
         '--moduleResolution',
         'bundler',
         '--types',
-        '',
+        'bun',
         '--rootDir',
         ROOT,
         '--outDir',
         types,
         path.join(ROOT, 'testing', 'index.ts'),
+        path.join(ROOT, `${UNSTABLE_ENTRY}.ts`),
+        path.join(ROOT, `${modelTypes}.ts`),
+        path.join(ROOT, `${modelRuntimeTypes}.ts`),
+        path.join(ROOT, `${kernelTypes}.ts`),
     ],
     { cwd: ROOT },
 );
@@ -84,6 +94,34 @@ if (tsc.exitCode !== 0) {
     process.exit(1);
 }
 await rename(path.join(types, 'testing', 'index.d.ts'), path.join(DIST, 'testing.d.ts'));
+
+// Keep the declaration tree's relative imports. The private workspace packages it refers to are represented by
+// their emitted model declarations in the published package.
+const typeAliases = {
+    '@domaintrail/modeling': modelTypes,
+    '@domaintrail/kernel': kernelTypes,
+};
+const unstableTypes = path.join(DIST, 'unstable-types');
+for (const source of [
+    UNSTABLE_ENTRY,
+    'apps/dt/src/cli/show',
+    modelTypes,
+    'contexts/modeling/src/generated/Modeling',
+    modelRuntimeTypes,
+    kernelTypes,
+    'shared/kernel/src/generated/_runtime',
+]) {
+    let declaration = await readFile(path.join(types, `${source}.d.ts`), 'utf8');
+    for (const [specifier, target] of Object.entries(typeAliases)) {
+        const relative = path.posix.relative(path.posix.dirname(source), target);
+        const module = relative.startsWith('.') ? relative : `./${relative}`;
+        declaration = declaration.replaceAll(`"${specifier}"`, `"${module}.js"`).replaceAll(`'${specifier}'`, `'${module}.js'`);
+    }
+    const output = path.join(unstableTypes, `${source}.d.ts`);
+    await mkdir(path.dirname(output), { recursive: true });
+    await writeFile(output, declaration);
+}
+await writeFile(path.join(DIST, 'unstable.d.ts'), `export { checkModel, type CheckModelResult } from './unstable-types/${UNSTABLE_ENTRY}.js';\n`);
 await rm(types, { recursive: true, force: true });
 
 // the knowledge store's Worker: bundled whole (with the knowledge context's decisions) for workerd, beside the files of

@@ -31,7 +31,7 @@ import {
     targetCapabilityDiagnostics,
     testsWarnings,
 } from '@domaintrail/generation';
-import { type Analysis, analyze, sourceMatcher } from '@domaintrail/analysis';
+import { type Analysis, analyze, isModelSource, sourceMatcher } from '@domaintrail/analysis';
 import { compareDiagnostics, formatDiagnostic, jsonDiagnostic, type JsonDiagnostic, type SourceFile } from '@domaintrail/kernel';
 import { JOURNEY_FILE, journeyDiagnostics, journeyNames } from '@domaintrail/collaboration';
 import { KNOWLEDGE_DIR, knowledgeDiagnostics, readKnowledgeFiles } from '@domaintrail/knowledge';
@@ -65,7 +65,7 @@ import {
     type DecisionOptions,
 } from './decisions.js';
 import { defaultQuestionLedger, ledgerScope, readQuestionLedger, recordQuestionLedger, useDefaultQuestionLedger } from './question-ledger.js';
-import { isModelSource, questionBaseline, QuestionBaselineError, readRevisionSources, resolveModelRevision } from './question-baseline.js';
+import { questionBaseline, QuestionBaselineError, readRevisionSources, resolveModelRevision } from './question-baseline.js';
 import { compareDependencies, dependenciesText, dependencyCatalog, dependencyChangeText, dependencyNotes } from './dependencies.js';
 import { lookup, showAllJson, showJson, showText } from './show.js';
 import { showTypeScript, showTypeScriptText } from './show-typescript.js';
@@ -1505,8 +1505,12 @@ outline, rename of declarations, completion and formatting (as \`dt fmt\`). The 
 --root or --config, else from the client's workspace folder, else from the current directory; when none is found
 there, the nearest config of the first .dt file opened below it. Started by an LSP client, not by hand.
 
+Supported renames record a comparison clause. With --base <ref>, the server also publishes comparison diagnostics
+against that Git revision and offers a quick fix for stale clauses. See \`dt guide rename-tracking\`.
+
 Examples:
   dt lsp
+  dt lsp --base HEAD
   dt -r domain lsp`,
         )
         .action(async (opts: { base?: string }) => {

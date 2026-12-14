@@ -1,11 +1,11 @@
 import { GENERATED_MARKER } from '@domaintrail/generation';
-import { sourceSelection } from '@domaintrail/analysis';
+import { isModelSource, sourceSelection } from '@domaintrail/analysis';
 import { type CliDeps } from './cli/ports.js';
 import { type CliIO, consoleIO, runCli } from './cli/main.js';
 import { checkLocalReadPaths, CONFIG_FILE_FORMAT, ConfigError, readsOutside, type ResolvedConfig } from './config/config.js';
 import { type LanguageServerFiles } from './lsp/server.js';
 import { fileTrustStore } from './cli/trust.js';
-import { isModelSource, readRevisionSources, resolveModelRevision } from './cli/question-baseline.js';
+import { readRevisionSources, resolveModelRevision } from './cli/question-baseline.js';
 import { startLanguageServer } from './lsp/start.js';
 import {
     createGeneratedOutput,

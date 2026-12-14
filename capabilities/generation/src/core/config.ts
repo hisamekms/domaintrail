@@ -1,9 +1,20 @@
 // The generation's sections of domaintrail.jsonc (ADR 0027, Project analysis and configuration: `generation` owns its
 // output and options): `generate.ts` and `lintHint`, their defaults and their validation. The app composes them with
 // the other sections.
-import * as path from 'node:path';
-import { RUNNERS, type Runner, type TypeTestsOptions } from './tests.js';
-import { POLICY_MODES, type PolicyMode } from './typescript.js';
+import type { TypeTestsOptions } from './tests.js';
+
+const RUNNERS = ['bun', 'vitest', 'jest', 'node'] as const;
+const POLICY_MODES = ['optional', 'required'] as const;
+
+/** The test runners `dt` writes an adapter for (`generate.ts.tests.runner`). */
+export type Runner = (typeof RUNNERS)[number];
+
+/**
+ * How the policies of a context are generated (`generate.ts.policies`, ADR 0022). `optional` generates a handler
+ * type per policy and leaves implementation optional. `required` also generates `<Context>PolicyHandlers`, which
+ * the contract tests require.
+ */
+export type PolicyMode = (typeof POLICY_MODES)[number];
 
 export const DEFAULT_TS_OUT = 'generated/domain';
 export const DEFAULT_POLICIES: PolicyMode = 'optional';
@@ -186,7 +197,7 @@ function checkPolicies(mode: unknown, key: string, fail: (msg: string) => never)
  * directories from the config and `--out`.
  */
 export function staysInside(rel: string): boolean {
-    return !path.isAbsolute(rel) && !path.win32.isAbsolute(rel) && !rel.split(/[\\/]/).includes('..');
+    return !/^(?:[\\/]|[a-z]:[\\/])/i.test(rel) && !rel.split(/[\\/]/).includes('..');
 }
 
 /** How the policies of each context are generated: the context's own setting, else the project's, else `optional`. */
