@@ -1473,6 +1473,44 @@ by base type, optionality aside; a collection only a collection of the same elem
 parameters and the aggregate **before** the command (its source states; none for a `create command`). A declarative
 mapping (`emits X { a = b }`) is deferred (see ADR 0021).
 
+<!-- topic: lifecycle-paths -->
+### Lifecycle paths
+
+`dt check` looks for paths from creation separately for each kind. It starts at the targets of create
+commands, or at the declared `initial` states when creation is outside the model. A state with no outgoing
+transition or outcome to a different state is terminal. M052 warns at each reachable state from which
+the graph offers no path to a terminal state.
+
+Declare an aggregate-level `rule` to require commands on every path to a state. The list names one or
+more commands, all of which must occur by the time the path enters that state.
+
+```dt
+// checkout/order.dt
+context Checkout {
+  id OrderId: UUID
+  aggregate Order {
+    id: OrderId
+    state Draft
+    state Authorized
+    state Committed
+    create command open(id: OrderId)
+      -> Draft
+      changes id = id
+    command authorize() Draft -> Authorized
+    command commit() Authorized -> Committed
+    rule AuthorizedCommit "Authorize before committing" {
+      requires Committed: authorize
+    }
+  }
+}
+```
+
+Adding a command that goes directly from `Draft` to `Committed` produces an M053 error with the bypass
+sequence, including `open`. The check ignores `requires` guards and outcome selection conditions. If the
+graph has no bypass, every modeled path to the target includes the required command. A reported bypass
+may be blocked by a guard. A graph path to a terminal state may also be blocked, so a clean M052 check
+only establishes that the graph offers an exit.
+
 <!-- topic: pure -->
 ### Pure commands
 
@@ -4847,6 +4885,7 @@ storming Fulfillment "注文の履行" {
 
 For business properties over related instances, see [Cross-aggregate rules](#cross-aggregate-rules)
 (`dt guide cross-aggregate-rules`). That topic covers `never`, `allow`, `settled`, and their generated TypeScript contracts.
+For paths within one aggregate, see [Lifecycle paths](#lifecycle-paths) (`dt guide lifecycle-paths`).
 
 Each diagnostic names its rule. A `hint` says what to change when the message does not; unresolved names get
 `did you mean …?` instead. The S rules check `.dtes` files, with an example and a fix each in [Diagnostics of a
@@ -4901,6 +4940,8 @@ storming](#diagnostics-of-a-storming).
 | M049 | `never` rules make a policy reaction undeliverable (error), or delivery could not be established (warning) |
 | M050 | Invalid `undecided` command, aspect, selector, requester quote or date (error) |
 | M051 | (warning) a `matches` pattern has an escaped backslash before an escape letter (`\\s`, `\\d`, `\\w`, …), usually a doubled `\s`, `\d`, `\w` |
+| M052 | (warning) a creation-reachable state has no graph path to a terminal state in its lifecycle |
+| M053 | (error) a graph path reaches the declared state while skipping a required command. The message gives the command sequence with guards ignored |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |

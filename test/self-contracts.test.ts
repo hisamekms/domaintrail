@@ -1,7 +1,7 @@
 // DomainTrail's own model (ADR 0027, Modeling is described in its own `.dt`; ADR 0028, decision 9): the root
 // domaintrail.jsonc covers the kernel (shared/kernel/model), Modeling (contexts/modeling/model), Collaboration
 // (contexts/collaboration/model) and Knowledge (contexts/knowledge/model), and writes each into its package's src/generated (committed), with its contract
-// tests in src/generated/tests. The model checks clean and is formatted, and generating it again gives exactly the
+// tests in src/generated/tests. The model is formatted, and generating it again gives exactly the
 // committed files, but for the version of domaintrail their contract tests state: after changing the model or the
 // generator, run `bun run dt generate ts` at the root
 // (CONTRIBUTING.md, Bootstrap).
@@ -37,9 +37,11 @@ async function files(dir: string): Promise<Record<string, string>> {
 }
 
 describe("DomainTrail's own model", () => {
-    test('checks without errors or warnings, every context of it', async () => {
+    test('checks with only the warnings for reversible knowledge item deletion', async () => {
         const { code, out } = await dt(['-r', ROOT, 'check']);
-        expect(out).toContain(`0 error(s), 0 warning(s)`);
+        expect(out).toContain('0 error(s), 2 warning(s)');
+        for (const state of ['Live', 'Deleted'])
+            expect(out).toContain(`warning M052: State '${state}' of aggregate 'Knowledge.KnowledgeItem' has no graph path to a terminal state.`);
         expect(code).toBe(0);
     });
 

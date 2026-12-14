@@ -202,9 +202,18 @@ module.exports = grammar({
       field('body', $.aggregate_body),
     ),
 
-    aggregate_body: ($) => seq('{', repeat(choice($._data_member, $.state, $.command, $.initial, $.kind)), '}'),
+    aggregate_body: ($) => seq('{', repeat(choice($._data_member, $.state, $.command, $.initial, $.kind, $.lifecycle_rule)), '}'),
 
     initial: ($) => seq('initial', field('state', $._name)),
+
+    lifecycle_rule: ($) => seq(
+      'rule', field('name', $._name), optional(field('label', $.string)),
+      '{', $.lifecycle_requirement, '}',
+    ),
+
+    lifecycle_requirement: ($) => seq(
+      'requires', field('state', $._name), ':', commaSep1(field('command', $._feature_name)),
+    ),
 
     // `kind Name { … }` (ADR 0037): one of the kinds of an aggregate, fixed when it is made
     kind: ($) => seq(

@@ -30,6 +30,7 @@ import {
     isIntLiteral,
     isInvariant,
     isLengthExpr,
+    isLifecycleRule,
     isMatchesExpr,
     isMemberAccess,
     isNameRef,
@@ -63,6 +64,7 @@ import {
     type Field,
     type EventRoleField,
     type Invariant,
+    type LifecycleRule,
     type Initial,
     type Multiplicity,
     type OutcomePattern,
@@ -388,6 +390,11 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
         state: ref<src.StateDecl>(i, 'state', i.state),
         at: site(i),
     });
+    const lifecycleRule = (rule: LifecycleRule): src.LifecycleRuleDecl => ({
+        ...declared(rule),
+        state: ref<src.StateDecl>(rule.requirement, 'state', rule.requirement.state),
+        commands: refs<src.CommandDecl>(rule.requirement, 'commands', rule.requirement.commands),
+    });
     const kind = (aggId: string, k: Kind): src.KindDecl => ({
         ...declared(k),
         kind: 'kind',
@@ -492,17 +499,20 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
                 ...base,
                 kind: 'aggregate',
                 ...fieldSets(),
-                members: el.members.map((m) =>
-                    isState(m)
-                        ? state(id, m)
-                        : isCommand(m)
-                          ? command(id, m)
-                          : isInitial(m)
-                            ? { ...initial(m), kind: 'initial', name: m.state.$refText }
-                            : isKind(m)
-                              ? kind(id, m)
-                              : dataMember(m),
-                ),
+                members: el.members
+                    .filter((m) => !isLifecycleRule(m))
+                    .map((m) =>
+                        isState(m)
+                            ? state(id, m)
+                            : isCommand(m)
+                              ? command(id, m)
+                              : isInitial(m)
+                                ? { ...initial(m), kind: 'initial', name: m.state.$refText }
+                                : isKind(m)
+                                  ? kind(id, m)
+                                  : dataMember(m),
+                    ),
+                lifecycleRules: el.members.filter(isLifecycleRule).map(lifecycleRule),
             };
         if (isUndecidedDecl(el)) return { ...base, kind: 'undecided', undecided: undecidedModel(el) };
         if (isRuleDecl(el))
