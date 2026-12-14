@@ -101,6 +101,7 @@ function checkAggregate(agg: AggregateDecl, rules: RuleSink): void {
 
     const commands = commandsOf(agg);
     unique(commands, (c) => `Command '${c.name}' is declared more than once in '${agg.name}'.`, rules);
+    unique(agg.lifecycleRules, (r) => `Lifecycle rule '${r.name}' is declared more than once in '${agg.name}'.`, rules);
     for (const c of commands) {
         unique(c.params, (p) => `Parameter '${p.name}' is declared more than once in command '${c.name}'.`, rules);
         unique(c.requirements, (r) => `Requirement '${r.name}' is declared more than once in command '${c.name}'.`, rules);

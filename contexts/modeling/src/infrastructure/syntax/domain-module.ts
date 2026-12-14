@@ -30,6 +30,7 @@ import {
     isEmit,
     isEventRoleField,
     isField,
+    isLifecycleRequirement,
     isPolicy,
     isOwnsField,
     isPolicyBinding,
@@ -113,6 +114,9 @@ export class DomainScopeProvider extends DefaultScopeProvider {
             if (context.property === 'participant') return this.createScopeForNodes(node.$container.participants);
             const aggregate = node.participant?.ref?.aggregate?.ref;
             return this.createScopeForNodes(aggregate ? commandsOf(aggregate) : []);
+        }
+        if (isLifecycleRequirement(node) && context.property === 'commands') {
+            return this.createScopeForNodes(commandsOf(node.$container.$container));
         }
         if (isRuleStateAtom(node) || isRuleChangeAtom(node)) {
             if (context.property === 'subject') return this.createScopeForNodes(AstUtils.getContainerOfType(node, isRuleDecl)?.participants ?? []);

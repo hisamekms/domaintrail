@@ -281,6 +281,7 @@ class Layout {
         else if (ast.isInvariant(node) || ast.isFunctionDecl(node)) this.expressionBody(node, indent);
         else if (ast.isCommand(node)) this.command(node, indent);
         else if (ast.isPolicy(node)) this.policy(node, indent);
+        else if (ast.isLifecycleRule(node)) this.block(node, [node.requirement], indent);
         else if (ast.isUndecidedDecl(node)) {
             this.block(node, [], indent);
             for (const keyword of ['between', 'about', 'said']) this.set(this.keywords(node, keyword)[0], 'line', inner);

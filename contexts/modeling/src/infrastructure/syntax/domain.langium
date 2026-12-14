@@ -79,7 +79,13 @@ Aggregate:
     'aggregate' name=Identifier label=STRING? WithFieldSets? '{' members+=AggregateMember* '}';
 
 AggregateMember:
-    DataMember | State | Command | Initial | Kind;
+    DataMember | State | Command | Initial | Kind | LifecycleRule;
+
+LifecycleRule:
+    'rule' name=Identifier label=STRING? '{' requirement=LifecycleRequirement '}';
+
+LifecycleRequirement:
+    'requires' state=[State:Identifier] ':' commands+=[Command:FeatureName] (',' commands+=[Command:FeatureName])*;
 
 Initial:
     'initial' state=[State:Identifier];
