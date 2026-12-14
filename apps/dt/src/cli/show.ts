@@ -40,6 +40,7 @@ import {
 } from '@domaintrail/modeling';
 import { aggregateParamName } from '@domaintrail/generation';
 import { type Candidate, closest, didYouMean, type Location } from '@domaintrail/kernel';
+import { version } from '../../../../package.json' with { type: 'json' };
 
 /**
  * `dt show`: the resolved model of one element (or a context, a state, a command, a function), from the Typed Model.
@@ -236,6 +237,17 @@ export type CommandJson = Omit<CommandModel, 'outcomes'> & { outcomes: Outcome[]
 /** An element; an aggregate with its commands as `CommandJson`. */
 export type ElementJson = Exclude<ElementModel, AggregateModel> | (Omit<AggregateModel, 'commands'> & { commands: CommandJson[] });
 
+type ElementDetail = Extract<ShowJson, { show: 'element' }>;
+type StateDetail = Extract<ShowJson, { show: 'state' }>;
+
+interface WholeModelJson {
+    show: 'all';
+    schemaVersion: number;
+    domaintrailVersion: string;
+    contexts: (Omit<ContextSummary, 'elements'> & { elements: (ElementDetail & { states?: StateDetail[] })[] })[];
+    modelErrors?: number;
+}
+
 /** A command's outcome that enters or leaves a state. */
 export interface Move {
     command: string;
@@ -245,7 +257,7 @@ export interface Move {
     to?: string;
 }
 
-function contextSummary(model: DomainModel, name: string): ContextSummary {
+function contextDetails(model: DomainModel, name: string): Omit<ContextSummary, 'elements'> {
     const context = contextOf(model, name);
     return {
         name,
@@ -254,6 +266,12 @@ function contextSummary(model: DomainModel, name: string): ContextSummary {
         shared: context?.shared ?? false,
         terms: context?.terms ?? [],
         functions: context?.functions ?? [],
+    };
+}
+
+function contextSummary(model: DomainModel, name: string): ContextSummary {
+    return {
+        ...contextDetails(model, name),
         elements: elementsIn(model, name).map((e) => ({ id: e.id, kind: e.kind, name: e.name, ...(e.label && { label: e.label }), location: e.location })),
     };
 }
@@ -278,12 +296,45 @@ function moves(agg: AggregateModel, state: string): { enteredBy: Move[]; leftBy:
     return { enteredBy: all.filter((m) => m.to === state), leftBy: all.filter((m) => m.from === state) };
 }
 
+function elementDetail(model: DomainModel, el: ElementModel): ElementDetail {
+    let element: ElementJson;
+    if (el.kind === 'aggregate') {
+        const { commands, ...rest } = el;
+        element = { ...rest, commands: commands.map((c) => commandJson(model, el, c)) };
+    } else element = el;
+    return { show: 'element', element, usedBy: usedBy(model, el) };
+}
+
+function stateDetail(agg: AggregateModel, state: StateModel): StateDetail {
+    return { show: 'state', aggregate: agg.id, state, ...moves(agg, state.name) };
+}
+
+const omitExpressions = (key: string, value: unknown): unknown => (key === 'expr' ? undefined : value);
+
+/** The beta whole-model format. Increment schemaVersion for incompatible changes. */
+export function showAllJson(model: DomainModel, errors: number): string {
+    const document: WholeModelJson = {
+        show: 'all',
+        schemaVersion: 1,
+        domaintrailVersion: version,
+        contexts: contextNames(model).map((name) => ({
+            ...contextDetails(model, name),
+            elements: elementsIn(model, name).map((el) => ({
+                ...elementDetail(model, el),
+                ...(el.kind === 'aggregate' && { states: el.states.map((state) => stateDetail(el, state)) }),
+            })),
+        })),
+        ...(errors && { modelErrors: errors }),
+    };
+    return JSON.stringify(document, omitExpressions, 2);
+}
+
 /**
  * The JSON of `dt show`. Invariants and requirements keep their `source`; the expression trees of the Typed Model
  * (`expr`, read by the generator) are left out.
  */
 export function showJson(model: DomainModel, target: ShowTarget | undefined): ShowJson {
-    return JSON.parse(JSON.stringify(showJsonOf(model, target), (key, value) => (key === 'expr' ? undefined : value)));
+    return JSON.parse(JSON.stringify(showJsonOf(model, target), omitExpressions));
 }
 
 function showJsonOf(model: DomainModel, target: ShowTarget | undefined): ShowJson {
@@ -293,17 +344,10 @@ function showJsonOf(model: DomainModel, target: ShowTarget | undefined): ShowJso
             return { show: 'context', context: contextSummary(model, target.name) };
         case 'function':
             return { show: 'function', context: target.context, function: target.fn };
-        case 'element': {
-            const el = target.el;
-            let element: ElementJson;
-            if (el.kind === 'aggregate') {
-                const { commands, ...rest } = el;
-                element = { ...rest, commands: commands.map((c) => commandJson(model, el, c)) };
-            } else element = el;
-            return { show: 'element', element, usedBy: usedBy(model, target.el) };
-        }
+        case 'element':
+            return elementDetail(model, target.el);
         case 'state':
-            return { show: 'state', aggregate: target.agg.id, state: target.state, ...moves(target.agg, target.state.name) };
+            return stateDetail(target.agg, target.state);
         case 'command':
             return { show: 'command', aggregate: target.agg.id, command: commandJson(model, target.agg, target.command) };
     }

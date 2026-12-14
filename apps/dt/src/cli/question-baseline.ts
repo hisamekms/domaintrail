@@ -50,9 +50,9 @@ async function rulesAt(root: string, commit: string, start: string, explicit?: s
     return resolveRuleFiles(file ? configs.get(file) : undefined, local ? configs.get(local) : undefined);
 }
 
-export async function resolveQuestionBase(cfg: ResolvedConfig, ref: string) {
+export async function resolveModelRevision(cfg: ResolvedConfig, ref: string, option: '--base' | '--rev' = '--base') {
     const git = createGitRevisions(cfg.root);
-    if (!(await git.gitDirs())) throw new QuestionBaselineError(`--base requires a Git repository (workspace: ${cfg.root}).`);
+    if (!(await git.gitDirs())) throw new QuestionBaselineError(`${option} requires a Git repository (workspace: ${cfg.root}).`);
     const { hash } = await git.resolveCommit(ref).catch((error: unknown) => {
         if (error instanceof UnknownRevisionError) throw new QuestionBaselineError(`Unknown Git revision '${ref}'.`);
         const message = error instanceof Error ? error.message : String(error);
@@ -61,16 +61,23 @@ export async function resolveQuestionBase(cfg: ResolvedConfig, ref: string) {
     return { git, hash, ref };
 }
 
-export async function questionBaseline(
-    cfg: ResolvedConfig,
-    { git, hash, ref }: Awaited<ReturnType<typeof resolveQuestionBase>>,
-    start: string,
-    explicit?: string,
-) {
-    const [sources, rules] = await Promise.all([git.sourcesAt(hash, cfg.sources), rulesAt(cfg.root, hash, start, explicit)]).catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new QuestionBaselineError(`Could not read the model at '${ref}': ${message}`);
-    });
+type ModelRevision = Awaited<ReturnType<typeof resolveModelRevision>>;
+
+function revisionReadError(ref: string, error: unknown): never {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new QuestionBaselineError(`Could not read the model at '${ref}': ${message}`);
+}
+
+export function readRevisionSources(cfg: ResolvedConfig, { git, hash, ref }: ModelRevision): Promise<SourceFile[]> {
+    return git.sourcesAt(hash, cfg.sources).catch((error: unknown) => revisionReadError(ref, error));
+}
+
+export async function questionBaseline(cfg: ResolvedConfig, revision: ModelRevision, start: string, explicit?: string) {
+    const { hash, ref } = revision;
+    const [sources, rules] = await Promise.all([
+        readRevisionSources(cfg, revision),
+        rulesAt(cfg.root, hash, start, explicit).catch((error: unknown) => revisionReadError(ref, error)),
+    ]);
     const analysis = await analyze(
         sources.filter((source) => isModelSource(source) || isStormingFile(source.path)),
         undefined,
