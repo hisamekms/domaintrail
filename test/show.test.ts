@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { cliDeps, runCli } from '@domaintrail/dt';
+import { version } from '../package.json' with { type: 'json' };
 import { EXAMPLES } from './helpers.js';
 
 const dirs: string[] = [];
@@ -348,6 +350,90 @@ describe('dt show --format json', () => {
         const overview = await json();
         expect(overview.show).toBe('overview');
         expect(overview.contexts.map((c: { name: string }) => c.name)).toEqual(['Billing', 'Common', 'Sales']);
+    });
+
+    test('all contexts include the resolved elements, state transitions and command contracts', async () => {
+        const r = await shop('--all', '--format', 'json');
+        expect(r.code).toBe(0);
+        expect(r.err).toEqual([]);
+        expect(r.out).toHaveLength(1);
+        const doc = JSON.parse(r.out[0]);
+        expect(doc).toMatchObject({ show: 'all', schemaVersion: 1, domaintrailVersion: version });
+        const overview = await json('--full');
+        expect(doc.contexts.map((c: (typeof overview.contexts)[number]) => c.name)).toEqual(['Billing', 'Common', 'Sales']);
+        for (const [index, { elements, ...context }] of doc.contexts.entries()) {
+            const { elements: summaries, ...summary } = overview.contexts[index];
+            expect(context).toEqual(summary);
+            expect(elements.map(({ element }: { element: { id: string } }) => element.id)).toEqual(summaries.map(({ id }: { id: string }) => id));
+        }
+        const order = doc.contexts[2].elements.find(({ element }: { element: { id: string } }) => element.id === 'Sales.Order');
+        const { element, usedBy } = await json('Sales.Order');
+        expect(order).toMatchObject({ show: 'element' });
+        expect(order.element).toEqual(element);
+        expect(order.usedBy).toEqual(usedBy);
+        expect(order.element.invariants).toContainEqual(expect.objectContaining({ name: 'distinctSkus', source: 'items.unique(item => item.sku)' }));
+        const { command } = await json('Order.confirm');
+        expect(command.outcomes).toContainEqual(expect.objectContaining({ from: 'Draft', to: 'Confirmed' }));
+        expect(order.element.commands).toContainEqual(command);
+        const { show, aggregate, state, enteredBy, leftBy } = await json('Order.Confirmed');
+        expect(state.invariants).toContainEqual(expect.objectContaining({ name: 'hasItems' }));
+        expect(order.states).toContainEqual({ show, aggregate, state, enteredBy, leftBy });
+    });
+
+    test('--all requires JSON and takes no name', async () => {
+        expect(await shop('--all', '--format', 'text')).toEqual({ code: 3, out: [], err: ['--all requires --format json (or --json).'] });
+        expect(await shop('Order', '--all', '--json')).toEqual({ code: 3, out: [], err: ['--all cannot be combined with a name.'] });
+    });
+
+    test('--rev reads committed sources for both the whole model and a named lookup', async () => {
+        const dir = await workspace({ 'shop.dt': 'context Shop { value Label { text: String } }' });
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+        git('init', '-q');
+        git('add', 'shop.dt');
+        const tree = git('write-tree');
+        const commit = git(
+            '-c',
+            'user.name=DomainTrail Test',
+            '-c',
+            'user.email=dt@example.test',
+            '-c',
+            'commit.gpgsign=false',
+            'commit-tree',
+            tree,
+            '-m',
+            'baseline',
+        );
+        git('update-ref', 'HEAD', commit);
+        expect(git('status', '--porcelain')).toBe('');
+
+        const show = (...args: string[]) => run('-r', dir, 'show', ...args, '--json');
+        const all = await show('--all');
+        const label = await show('Label');
+        expect(all.code).toBe(0);
+        expect(label.code).toBe(0);
+        const { ts, ...labelModel } = JSON.parse(label.out[0]);
+        expect(ts.exports).toContainEqual(expect.objectContaining({ name: 'Label' }));
+        const tsOmittedReason = 'not shown with --rev (working-tree generated files may differ from the revision)';
+        const expectRevisionLabel = async () => {
+            const fromRevision = await show('Label', '--rev', 'HEAD');
+            expect(fromRevision.code).toBe(0);
+            expect(JSON.parse(fromRevision.out[0])).toEqual({ ...labelModel, tsOmittedReason });
+        };
+        expect(await show('--all', '--rev', 'HEAD')).toEqual(all);
+        await expectRevisionLabel();
+
+        await writeFile(path.join(dir, 'shop.dt'), 'context Shop { value Renamed { text: String } }');
+        expect((await run('-r', dir, 'generate', 'ts')).code).toBe(0);
+        expect(JSON.parse((await show('Renamed')).out[0]).ts.upToDate).toBe(true);
+        expect((await show('--all')).out).not.toEqual(all.out);
+        expect((await show('Label')).code).toBe(1);
+        expect(await show('--all', '--rev', 'HEAD')).toEqual(all);
+        await expectRevisionLabel();
+        const text = await run('-r', dir, 'show', 'Label', '--rev', 'HEAD');
+        expect(text.code).toBe(0);
+        expect(text.out.filter((line) => line.includes('ts:') || line.includes('out of date'))).toEqual([`ts: ${tsOmittedReason}`]);
+        expect(await show('--all', '--rev', 'missing-ref')).toEqual({ code: 3, out: [], err: ["Unknown Git revision 'missing-ref'."] });
+        expect(await show('Label', '--rev', 'HEAD', '--base', 'HEAD')).toEqual({ code: 3, out: [], err: ['--rev cannot be combined with --base.'] });
     });
 
     test('an unknown name: the error and the suggestions', async () => {

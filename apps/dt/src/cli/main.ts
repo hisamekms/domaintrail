@@ -63,9 +63,9 @@ import {
     type DecisionOptions,
 } from './decisions.js';
 import { defaultQuestionLedger, ledgerScope, readQuestionLedger, recordQuestionLedger, useDefaultQuestionLedger } from './question-ledger.js';
-import { isModelSource, questionBaseline, QuestionBaselineError, resolveQuestionBase } from './question-baseline.js';
+import { isModelSource, questionBaseline, QuestionBaselineError, readRevisionSources, resolveModelRevision } from './question-baseline.js';
 import { compareDependencies, dependenciesText, dependencyCatalog, dependencyChangeText, dependencyNotes } from './dependencies.js';
-import { lookup, showJson, showText } from './show.js';
+import { lookup, showAllJson, showJson, showText } from './show.js';
 import { showTypeScript, showTypeScriptText } from './show-typescript.js';
 import {
     approveSettings,
@@ -458,7 +458,7 @@ Examples:
                     return;
                 }
                 // Resolve the ref first, but report current static errors even when the ref is unusable.
-                const [base] = opts.base === undefined ? [] : await Promise.allSettled([resolveQuestionBase(cfg, opts.base)]);
+                const [base] = opts.base === undefined ? [] : await Promise.allSettled([resolveModelRevision(cfg, opts.base)]);
                 const a = await runCheck(cfg, io, deps, report, {
                     sources,
                     forGeneration: opts.forGeneration,
@@ -1561,7 +1561,7 @@ Examples:
             const analysis = await analyze(sources, cfg);
             const { model } = analysis;
             if (!analysis.ok || !model) throw new CliError('The model or storming has errors; run `dt check` and fix them first.', 2);
-            const base = opts.base === undefined ? undefined : await resolveQuestionBase(cfg, opts.base);
+            const base = opts.base === undefined ? undefined : await resolveModelRevision(cfg, opts.base);
             const ledger = <T>(operation: Promise<T>) =>
                 operation.catch((error: unknown) => {
                     throw new CliError(error instanceof Error ? error.message : String(error), 3);
@@ -1591,13 +1591,15 @@ Examples:
 
     program
         .command('show')
-        .description('Print the resolved model of one element, state, command, function or context (all contexts without a name).')
+        .description('Print a resolved model lookup, a context overview, or the whole model as JSON.')
         .argument('[name]', 'element, command, state, function, context or decision topic ID')
         .exitOverride(usageErrorWithExitThree)
         .addOption(baseOption())
         .addOption(langOption())
         .option('--json', 'alias for --format json')
         .option('--full', 'show the full command contract or decision topic evidence in text')
+        .option('--all', 'show the whole resolved model (beta, requires JSON)')
+        .option('--rev <ref>', 'read model sources at a Git revision without creating a worktree')
         .addOption(formatOption())
         .addHelpText(
             'after',
@@ -1609,6 +1611,13 @@ A name may leave out leading parts (\`Order\`, \`Order.confirm\`) when it names 
 {"error": "...", "candidates": [...]}). Works on models with semantic errors as far as they resolve (a note on stderr
 gives their count; see \`dt check\`). Exits 0 when the name was found, whatever the diagnostics, 1 when it was not found
 or is ambiguous, 2 on an invalid config.
+
+Use --all with --format json and no name for details of all elements in every context. The beta
+JSON shape may change between minor versions. schemaVersion starts at 1 and changes with each
+incompatible shape change. domaintrailVersion records which release produced the document.
+Use --rev <ref> with a model lookup or --all to read committed sources using the current workspace
+configuration. --rev cannot be combined with --base or used for decision topic lookups.
+With --rev, named lookups explain why TypeScript details are omitted (tsOmittedReason in JSON).
 
 For a generatable model, a named lookup lists TypeScript exports as \`kind Name :line\` under each module's
 cwd-relative path. A context lists its functions, its context-owned exports and the counts of other exports.
@@ -1633,11 +1642,17 @@ Examples:
   dt show Sales.isBulk
   dt show Order.confirm --full
   dt show Order.confirm --format json
+  dt show --all --format json
+  dt show --all --rev main --format json
   dt -r domain show Sales`,
         )
-        .action(async (name: string | undefined, opts: DecisionOptions & { format: Format; json?: boolean; full?: boolean }) => {
+        .action(async (name: string | undefined, opts: DecisionOptions & { format: Format; json?: boolean; full?: boolean; all?: boolean; rev?: string }) => {
             const json = opts.json || opts.format === 'json';
+            if (opts.all && !json) throw new CliError('--all requires --format json (or --json).', 3);
+            if (opts.all && name !== undefined) throw new CliError('--all cannot be combined with a name.', 3);
+            if (opts.rev !== undefined && opts.base !== undefined) throw new CliError('--rev cannot be combined with --base.', 3);
             if (name?.includes('~')) {
+                if (opts.rev !== undefined) throw new CliError('--rev is only supported for model lookups.', 3);
                 operationalErrorCode = 3;
                 const cfg = await config();
                 const sources = await loadCheckSources(cfg, deps);
@@ -1647,7 +1662,7 @@ Examples:
                 const { model } = analysis;
                 if (!model) throw new CliError('The model has syntax errors; run `dt check` and fix them first.', 2);
                 const errors = analysis.diagnostics.filter(({ severity }) => severity === 'error').length;
-                const base = opts.base === undefined ? undefined : await resolveQuestionBase(cfg, opts.base);
+                const base = opts.base === undefined ? undefined : await resolveModelRevision(cfg, opts.base);
                 const result = await decisionReport(cfg, analysis, model, { ...opts, topic: name }, base);
                 if (!result.totals.topics && !result.gone?.length) {
                     const hidden = result.omittedTopics?.ids.includes(name);
@@ -1680,13 +1695,17 @@ Examples:
                 return;
             }
             const reviewing = opts.base !== undefined;
-            if (reviewing || opts.lang !== undefined) operationalErrorCode = 3;
+            if (reviewing || opts.rev !== undefined || opts.lang !== undefined) operationalErrorCode = 3;
             if (name === undefined && (reviewing || opts.lang !== undefined))
                 throw new CliError('--base and --lang require a command or decision topic ID.', 3);
             const cfg = await config();
-            const base = opts.base === undefined ? undefined : await resolveQuestionBase(cfg, opts.base);
+            const base = opts.base === undefined ? undefined : await resolveModelRevision(cfg, opts.base);
             const baseline = base && (await questionBaseline(cfg, base, program.opts().root, program.opts().config));
-            const { analysis: a, model, errors } = await analyzeModel(cfg, reviewing);
+            const { analysis: a, model, errors } = await analyzeModel(cfg, reviewing, opts.rev);
+            if (opts.all) {
+                io.out(showAllJson(model, errors));
+                return;
+            }
             const found = name === undefined ? undefined : lookup(model, name);
             const previous = baseline && name !== undefined && found && 'unknown' in found ? lookup(baseline.model, name) : undefined;
             const removed = previous && 'found' in previous && previous.found.kind === 'command' ? previous.found : undefined;
@@ -1716,7 +1735,8 @@ Examples:
             let ts;
             let tsOmittedReason: string | undefined;
             if (target) {
-                if (errors) tsOmittedReason = 'not shown while the model has errors (dt check)';
+                if (opts.rev !== undefined) tsOmittedReason = 'not shown with --rev (working-tree generated files may differ from the revision)';
+                else if (errors) tsOmittedReason = 'not shown while the model has errors (dt check)';
                 else if (targetCapabilityDiagnostics(model, 'ts').some((d) => d.severity === 'error'))
                     tsOmittedReason = 'not shown while the TypeScript target has errors (dt generate ts)';
                 else {
@@ -1921,11 +1941,19 @@ Examples:
         return deps.loadConfig({ start, configPath: program.opts().config });
     };
 
-    const analyzeModel = async (cfg: ResolvedConfig, allowEmpty = false) => {
-        const sources = (await deps.loadWorkspace(cfg.root, cfg.sources, cfg.respectGitignore)).filter(isModelSource);
+    const analyzeModel = async (cfg: ResolvedConfig, allowEmpty: boolean, ref?: string) => {
+        const sources = (
+            ref === undefined
+                ? await deps.loadWorkspace(cfg.root, cfg.sources, cfg.respectGitignore)
+                : await readRevisionSources(cfg, await resolveModelRevision(cfg, ref, '--rev'))
+        ).filter(isModelSource);
         if (!allowEmpty && sources.length === 0)
-            throw new CliError(`No .dt files found under ${cfg.root} (sources: ${cfg.sources.join(', ')}).`, operationalErrorCode);
+            throw new CliError(
+                `No .dt files found under ${cfg.root}${ref === undefined ? '' : ` at '${ref}'`} (sources: ${cfg.sources.join(', ')}).`,
+                operationalErrorCode,
+            );
         const analysis = await analyze(sources, cfg);
+        if (!analysis.model && ref !== undefined) throw new CliError(`The model at '${ref}' has syntax errors and cannot be shown.`, 2);
         if (!analysis.model) throw new CliError('The model has syntax errors; run `dt check` and fix them first.', operationalErrorCode === 3 ? 2 : 1);
         return { analysis, model: analysis.model, errors: analysis.diagnostics.filter((d) => d.severity === 'error').length };
     };
@@ -1935,7 +1963,7 @@ Examples:
         analysis: Analysis,
         model: DomainModel,
         opts: DecisionOptions,
-        base: Awaited<ReturnType<typeof resolveQuestionBase>> | undefined,
+        base: Awaited<ReturnType<typeof resolveModelRevision>> | undefined,
         requester?: ReturnType<typeof requesterEvaluation>,
     ) => {
         if (analysis.syntaxOk) checkRuleContexts(cfg, contextNames(model));

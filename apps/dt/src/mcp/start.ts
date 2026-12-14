@@ -3,7 +3,7 @@
 import type { Readable, Writable } from 'node:stream';
 import type { SourceFile } from '@domaintrail/kernel';
 import { analyzeStormings, isStormingFile } from '@domaintrail/storming';
-import { version } from '../../../../package.json' with { type: 'json' };
+import { version } from '../version.js';
 import type { McpServerStartOptions } from '../cli/ports.js';
 import { openKnowledgeStore, type KnowledgeStoreOptions } from '../wiring/knowledge.js';
 import { knowledgeTools, stickyIndex, type KnowledgeAccess, type StickyIndex } from './knowledge-tools.js';

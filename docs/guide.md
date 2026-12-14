@@ -4989,6 +4989,9 @@ dt show Sales.Order.confirm     # a command: requirements, outcomes, events, err
 dt show Sales.Order.confirm --full # includes carried and dropped fields, payloads and declarations
 dt show Sales.Order.Confirmed   # a state: its fields, invariants, the commands that enter and leave it
 dt show Sales.isBulk            # a function: its signature and location (isBulk also works when unique)
+dt show --all --format json     # one document with the whole resolved model
+dt show --all --rev main --format json
+dt show Sales.Order --rev main --format json
 ```
 
 A name may leave out leading parts (`Order`, `Order.confirm`, `isBulk`) when it names one thing only; when it names several, they
@@ -5032,10 +5035,24 @@ prints `ts: not shown while the model has errors (dt check)`.
   and, for a context lookup, `otherExportCount`), and `exports` (entries with `kind`, `name`, `path`, `line`
   and the dotted owner name in `element`). Aggregate JSON includes its per-command helper types. For a command with
   implementation contracts, `declarations` contains the full declaration text as entries with `name` and `text`.
-- `tsOmittedReason` replaces `ts` when errors prevent the TypeScript lookup, for example
+- `tsOmittedReason` explains why TypeScript details were omitted, for example
   `"not shown while the model has errors (dt check)"`.
 - `"modelErrors": n` when the model has errors; `{"error": "...", "candidates": [...]}` when the name is unknown
   (the suggestions) or ambiguous (the matches).
+
+`dt show --all --format json` (or `dt show --all --json`) exports the whole resolved model as one JSON document.
+`--all` takes no name and requires JSON. The document has `show: "all"`, `schemaVersion: 1`, `domaintrailVersion`,
+and `contexts`. Each context includes its terms and functions, and its `elements` contains the resolved element
+details and `usedBy` lists. Aggregates include command contracts and invariants under `element`, plus a `states`
+list alongside `element` with the same transition details as a state lookup. The export contains model data.
+The JSON shape is beta and may change between minor versions. `schemaVersion` changes whenever the shape changes
+incompatibly. `--full` continues to expand text command and decision topic lookups.
+
+Use `--rev <ref>` to read model sources at a branch, tag, or commit using the current workspace configuration.
+Git reads the committed files directly without creating a worktree. `--rev` works for whole-model exports and
+named model lookups. Named revision lookups omit the TypeScript section because the generated files in the working
+tree may differ from the revision. JSON reports this in `tsOmittedReason`, and text prints the reason on a `ts:` line.
+An unknown revision exits 3 with a Git revision error. `--base` is for comparisons and cannot be combined with `--rev`.
 
 <!-- topic: fmt -->
 ## Formatting
