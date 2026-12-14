@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { check, checkSales, codes } from '../../test-helpers.js';
+import { check, checkSales, codes, only } from '../../test-helpers.js';
 import { generationGateDiagnostics } from './generation-gate.js';
 import { applicableOutcomes, commandKinds, hasExternalObligations, validStatesFor } from '../model.js';
 import { formatDomain } from '../../infrastructure/syntax/format.js';
@@ -39,6 +39,127 @@ const BASE = `
     }
   }
 `;
+
+describe('lifecycle paths', () => {
+    const order = `
+      id OrderId: UUID
+      error Denied
+      aggregate Order {
+        id: OrderId
+        state Draft
+        state Authorized
+        state Committed
+        state Holding
+        state Review
+        state Unreachable
+        initial Unreachable
+        create command open(id: OrderId) -> Draft changes id = id
+        command authorize() Draft -> Authorized
+        command commit() Authorized -> Committed
+        command annotate() Committed -> Committed
+        command hold() Holding -> Review
+        command revisit() Review -> Holding
+        command stayApart() Unreachable -> Holding
+        rule AuthorizedCommit "Authorize before committing" {
+          requires Committed: open, authorize, commit
+        }
+      }
+    `;
+
+    test('M052 accepts an exit to a state with updates and ignores cycles outside creation paths', async () => {
+        const a = await checkSales(order);
+        expect(a.diagnostics).toEqual([]);
+    });
+
+    test('M052 reports each reachable state in a cycle without an exit', async () => {
+        const a = await checkSales(order.replace('command hold()', 'command pause() Draft -> Holding command hold()'));
+        expect(only(a, 'M052').map(({ message, severity }) => [message, severity])).toEqual([
+            ["State 'Holding' of aggregate 'Sales.Order' has no graph path to a terminal state.", 'warning'],
+            ["State 'Review' of aggregate 'Sales.Order' has no graph path to a terminal state.", 'warning'],
+        ]);
+    });
+
+    test('M053 checks each required command and traces the shortest bypass through a guarded shorthand branch', async () => {
+        const a = await checkSales(
+            order.replace('command annotate()', 'command forceCommit() Draft -> Holding | Committed requires blocked { false } else Denied command annotate()'),
+        );
+        expect(only(a, 'M053').map(({ severity, message }) => [severity, message])).toEqual([
+            [
+                'error',
+                expect.stringContaining("requires 'authorize' before reaching 'Committed'. Graph path without it (guards ignored): open -> forceCommit."),
+            ],
+            ['error', expect.stringContaining("requires 'commit' before reaching 'Committed'. Graph path without it (guards ignored): open -> forceCommit.")],
+        ]);
+    });
+
+    test('M053 labels a create outcome with its command even when it ends outside the declared initials', async () => {
+        const shortcut = order
+            .replace('initial Unreachable', 'initial Draft')
+            .replace('create command open', 'create command importOrder(id: OrderId) { outcome imported: -> Committed changes id = id } create command open');
+        const a = await checkSales(shortcut);
+        expect(only(a, 'M028').map(({ message }) => message)).toContain("Create outcome 'imported' must end at an initial state for kind '*'.");
+        const findings = only(a, 'M053');
+        expect(findings).toHaveLength(3);
+        for (const d of findings) expect(d.message).toEndWith('Graph path without it (guards ignored): importOrder.');
+    });
+
+    test('M053 starts from the declared initial when creation is outside the model', async () => {
+        const a = await checkSales(
+            order
+                .replace('create command open(id: OrderId) -> Draft changes id = id', 'initial Draft')
+                .replace('open, authorize', 'authorize')
+                .replace('Authorized -> Committed', 'Draft -> Committed'),
+        );
+        expect(only(a, 'M053').map(({ message }) => message)).toEqual([
+            expect.stringContaining("Graph path without it (guards ignored): initial state 'Draft' -> commit."),
+        ]);
+    });
+
+    test('checks each kind using its own create commands and command cases', async () => {
+        const a = await checkSales(`
+          id OrderId: UUID
+          aggregate Order {
+            id: OrderId
+            state Draft
+            state Authorized
+            state Holding
+            state Committed
+            initial Draft
+            command commit()
+            command authorize() { outcome authorized: Draft -> Authorized }
+            kind Regular {
+              create command open(id: OrderId) { outcome made: -> Draft changes id = id }
+              on commit { outcome committed: Authorized -> Committed }
+            }
+            kind Imported {
+              create command importOrder(id: OrderId) { outcome made: -> Committed changes id = id }
+              on commit { outcome committed: Authorized -> Holding }
+              command reopen() { outcome reopened: Committed -> Holding }
+              command finish() { outcome finished: Holding -> Committed }
+            }
+            rule AuthorizedCommit { requires Committed: authorize }
+          }
+        `);
+        expect(only(a, 'M052').map(({ message }) => message)).toEqual([
+            "State 'Holding' of aggregate 'Sales.Order' (kind 'Imported') has no graph path to a terminal state.",
+            "State 'Committed' of aggregate 'Sales.Order' (kind 'Imported') has no graph path to a terminal state.",
+        ]);
+        expect(only(a, 'M053').map(({ message }) => message)).toEqual([
+            expect.stringContaining("(kind 'Imported') requires 'authorize' before reaching 'Committed'. Graph path without it (guards ignored): importOrder."),
+        ]);
+    });
+
+    test('resolves rule references within the aggregate and round-trips the declaration through dt fmt', async () => {
+        const formatted = formatDomain(`context Sales { ${order.replace(/\s*\n\s*/g, ' ')} }`);
+        expect(formatted).toContain('    rule AuthorizedCommit "Authorize before committing" {\n      requires Committed: open, authorize, commit\n    }');
+        expect(formatDomain(formatted)).toBe(formatted);
+        expect((await check({ 'sales.dt': formatted })).diagnostics).toEqual([]);
+        const unresolved = await check({
+            'sales.dt': formatted.replace('requires Committed: open, authorize, commit', 'requires Missing: misspelled, authorize'),
+        });
+        expect(codes(unresolved)).toEqual(['M001', 'M001']);
+    });
+});
 
 describe('kind-specific lifecycle', () => {
     test('preserves diagnostics for a kind without declared states', async () => {

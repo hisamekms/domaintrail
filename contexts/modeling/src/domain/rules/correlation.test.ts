@@ -276,10 +276,10 @@ describe('event roles', () => {
 
     test('M039 checks every emitter and only the outcomes that emit', async () => {
         const source = EMITTER.replace('from emitter', 'from emitter.order')
-            .replace('    state Ready', '    state Ready\n    state Waiting')
+            .replace('    state Ready', '    state Ready\n    state Waiting\n    state Resumed')
             .replace(
                 'Ready -> Ready\n      emits Replaced',
-                'Ready -> Waiting\n      changes order = order\n    command resume() Waiting -> Ready emits Replaced',
+                'Ready -> Waiting\n      changes order = order\n    command resume() Waiting -> Resumed emits Replaced',
             );
         expect((await inspect(source, '')).diagnostics).toEqual([]);
         const other = source.replace(

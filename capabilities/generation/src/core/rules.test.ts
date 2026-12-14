@@ -84,10 +84,13 @@ let withScenarios: ReturnType<typeof generateFromAnalysis>;
 let generated: ReturnType<typeof generateFromAnalysis>;
 const modules = new Map<string, Record<string, unknown>>();
 const descriptor = (context: string, rule: string) => modules.get(context)![`${rule}RuleDescriptor`] as Descriptor;
+const orderCycleWarnings = ['Placed', 'Cancelled'].map((state) =>
+    expect.objectContaining({ code: 'M052', severity: 'warning', elementId: `Ordering.PurchaseOrder#${state}` }),
+);
 
 beforeAll(async () => {
     const analysis = await check({ 'core.dt': core, 'x4.dt': x4, 'y1.dt': y1, 'subset.dt': subset, 'creation.dt': creation, 'helper.dt': helperRead });
-    expect(analysis.diagnostics).toEqual([]);
+    expect(analysis.diagnostics).toEqual(orderCycleWarnings);
     generated = generateFromAnalysis(analysis);
     withScenarios = generateFromAnalysis(analysis, {}, { dir: 'tests', ruleContexts: ['Billing', 'Dispatch'] }, { Dispatch: 'required' });
     dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-rules-'));
@@ -298,7 +301,7 @@ test('a transition out of a negated state test can violate a never clause', asyn
       }
     }`;
     const analysis = await check({ 'core.dt': core, 'never.dt': never });
-    expect(analysis.diagnostics).toEqual([]);
+    expect(analysis.diagnostics).toEqual(orderCycleWarnings);
     const { content } = generateFromAnalysis(analysis).find(({ path: file }) => file === 'Ordering.ts')!;
     expect(content).toContain("    'PurchaseOrder.reopen': ['Billing.NoRefundOutsideCancellation'],");
     expect(content).toContain("    'PurchaseOrder.cancel': [],");
@@ -383,7 +386,7 @@ test.each([
       }
     }`;
     const analysis = await check({ 'core.dt': source ?? core, 'rule.dt': rule });
-    expect(analysis.diagnostics).toEqual(diagnostic ? [expect.objectContaining(diagnostic)] : []);
+    expect(analysis.diagnostics).toEqual(diagnostic ? [...orderCycleWarnings, expect.objectContaining(diagnostic)] : orderCycleWarnings);
     const { refusals } = ruleCommandCatalogs(analysis.model!, semanticIROf(analysis));
     for (const [command, reasons] of Object.entries(expected)) {
         expect(refusals.get(commandId('Dispatch.Shipment', command)) ?? []).toEqual(reasons);
@@ -402,7 +405,7 @@ test('reaction exports and JSDoc follow the marker and name the delivering polic
   policy CancelShipment`,
         );
     const analysis = await check({ 'core.dt': marked });
-    expect(analysis.diagnostics).toEqual([]);
+    expect(analysis.diagnostics).toEqual(orderCycleWarnings);
     const { content, exports } = generateFromAnalysis(analysis).find(({ path: file }) => file === 'Dispatch.ts')!;
     expect(content).toContain("export const reactionCommands = ['Shipment.request', 'Shipment.removeLine', 'Shipment.cancel'] as const;");
     for (const [stem, policies] of [
@@ -424,7 +427,7 @@ test('reaction exports and JSDoc follow the marker and name the delivering polic
 test('a reaction with no delivering policies has no reaction JSDoc', async () => {
     const source = core.replace('command removeLine()', 'reaction command removeLine()').replace(/^  policy RemoveShipmentLine.*\n/m, '');
     const analysis = await check({ 'core.dt': source });
-    expect(analysis.diagnostics).toEqual([expect.objectContaining({ code: 'M048' })]);
+    expect(analysis.diagnostics).toEqual([...orderCycleWarnings, expect.objectContaining({ code: 'M048' })]);
     const { content } = generateFromAnalysis(analysis).find(({ path: file }) => file === 'Dispatch.ts')!;
     expect(content).toContain("export const reactionCommands = ['Shipment.removeLine'] as const;");
     expect(content).not.toContain('Reaction-only:');
@@ -583,7 +586,7 @@ test('generates a predicate and descriptor for each allow and settled clause', a
     const settled = 'settled (!o.invoiceWaived || i is Voided | Refunded)';
     const generate = async (source: string) => {
         const analysis = await check({ 'core.dt': core, 'allow.dt': source });
-        expect(analysis.diagnostics).toEqual([]);
+        expect(analysis.diagnostics).toEqual(orderCycleWarnings);
         return generateFromAnalysis(analysis, {}, { dir: 'tests', ruleContexts: ['Billing'] });
     };
     const allowOnly = await generate(rule('AllowWaiver', allow));
@@ -614,7 +617,7 @@ test('command dependency descriptors reuse refusal eligibility and show guard re
           }
         }`,
     });
-    expect(analysis.diagnostics).toEqual([]);
+    expect(analysis.diagnostics).toEqual(orderCycleWarnings);
     const model = analysis.model!;
     const ir = semanticIROf(analysis);
     const { refusals, dependencies } = ruleCommandCatalogs(model, ir, true);
@@ -679,7 +682,7 @@ test('a peer that can only leave a step guard does not require coordination', as
           }
         }`,
     });
-    expect(analysis.diagnostics).toEqual([]);
+    expect(analysis.diagnostics).toEqual(orderCycleWarnings);
     const { dependencies } = ruleCommandCatalogs(analysis.model!, semanticIROf(analysis), true);
     expect(dependencies.get(commandId('Ordering.PurchaseOrder', 'cancel'))).toMatchObject([
         {
@@ -707,7 +710,7 @@ test('creating an optional participant can violate a presence test but not an ab
           }
         }`,
     });
-    expect(analysis.diagnostics).toEqual([]);
+    expect(analysis.diagnostics).toEqual(orderCycleWarnings);
     const { content } = generateFromAnalysis(analysis).find(({ path }) => path === 'Billing.ts')!;
     expect(content).toContain("    'Invoice.issue': ['Billing.CancelledWithInvoice'],");
 });
@@ -735,7 +738,7 @@ test('unread participants have no coordination and root creation does not change
           }
         }`,
     });
-    expect(analysis.diagnostics).toEqual([]);
+    expect(analysis.diagnostics).toEqual(orderCycleWarnings);
     const { dependencies } = ruleCommandCatalogs(analysis.model!, semanticIROf(analysis), true);
     const pay = dependencies.get(commandId('Billing.Invoice', 'pay'))!;
     const fail = dependencies.get(commandId('Stock.Allocation', 'fail'))!;

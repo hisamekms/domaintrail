@@ -198,6 +198,11 @@ export interface CommandDecl extends Declared {
     ofKind?: string;
 }
 
+export interface LifecycleRuleDecl extends Declared {
+    state: Ref<StateDecl>;
+    commands: Ref<CommandDecl>[];
+}
+
 export type AggregateMember = DataMember | StateDecl | CommandDecl | InitialMemberDecl | KindDecl;
 
 export type EnumValueDecl = Declared;
@@ -274,6 +279,7 @@ export interface EntityDecl extends WithFieldSetsBase {
 export interface AggregateDecl extends WithFieldSetsBase {
     kind: 'aggregate';
     members: AggregateMember[];
+    lifecycleRules: LifecycleRuleDecl[];
 }
 
 export interface EventDecl extends WithFieldSetsBase {

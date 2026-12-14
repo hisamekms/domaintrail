@@ -132,7 +132,10 @@ describe('validate<Aggregate>Transition', () => {
     beforeAll(async () => {
         dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-transition-'));
         const analysis = await check({ 'orders.dt': MODEL });
-        expect(analysis.diagnostics).toEqual([]);
+        expect(analysis.diagnostics).toEqual([
+            expect.objectContaining({ code: 'M052', severity: 'warning', elementId: 'Shop.Guarded#S1' }),
+            expect.objectContaining({ code: 'M052', severity: 'warning', elementId: 'Shop.Guarded#S2' }),
+        ]);
         await mkdir(path.join(dir, 'generated'));
         for (const file of generateFromAnalysis(analysis)) await writeFile(path.join(dir, 'generated', file.path), file.content);
         Shop = await import(pathToFileURL(path.join(dir, 'generated', 'Shop.ts')).href);

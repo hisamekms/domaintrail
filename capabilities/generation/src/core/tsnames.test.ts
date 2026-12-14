@@ -70,8 +70,8 @@ describe('generated TypeScript names (M011)', () => {
     state Draft
     state Open
     kind Pilot {
-      create command start(id: RotationId) { outcome started: -> Draft changes id = id }
-      command pilot() { outcome piloted: Draft -> Open }
+      create command start(id: RotationId) { outcome started: -> Open changes id = id }
+      command pilot() { outcome piloted: Open -> Draft }
     }
     command draft() { outcome drafted: Open -> Draft }
   }

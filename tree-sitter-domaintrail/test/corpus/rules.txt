@@ -1,4 +1,32 @@
 ==================
+Aggregate lifecycle rule
+==================
+
+context Sales {
+  aggregate Order {
+    rule AuthorizedCommit "Authorize before committing" {
+      requires Committed: authorize, review
+    }
+  }
+}
+
+---
+
+(source_file
+  (context
+    (identifier)
+    (aggregate_declaration
+      (identifier)
+      (aggregate_body
+        (lifecycle_rule
+          (identifier)
+          (string)
+          (lifecycle_requirement
+            (identifier)
+            (identifier)
+            (identifier)))))))
+
+==================
 Cross-aggregate rule forms
 ==================
 

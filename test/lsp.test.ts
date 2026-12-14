@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { URI } from 'langium';
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter, type MessageConnection } from 'vscode-jsonrpc/node';
+import type { Range } from 'vscode-languageserver';
 import { cliDeps, runCli } from '@domaintrail/dt';
 import { formatDomain } from '@domaintrail/modeling';
 
@@ -15,7 +16,7 @@ setDefaultTimeout(30_000);
 
 interface PublishedDiagnostics {
     uri: string;
-    diagnostics: { range: { start: { line: number; character: number } }; severity: number; code: string; message: string; data?: { hint?: string } }[];
+    diagnostics: { range: Range; severity: number; code: string; message: string; data?: { hint?: string } }[];
 }
 
 /** A language server started with `dt lsp` over stdio, and the diagnostics it last published per file. */
@@ -213,6 +214,51 @@ describe('dt lsp', () => {
         expect(asCheckLines(sales)).toEqual(await checkOutput(client.root, 'sales.dt'));
         expect(asCheckLines(billing)).toEqual(await checkOutput(client.root, 'billing.dt'));
         expect(await client.until('common.dt', () => true)).toEqual([]);
+    });
+
+    test('publishes lifecycle paths with the same codes and ranges as dt check --json', async () => {
+        const source = `context Sales {
+  id OrderId: UUID
+  aggregate Order {
+    id: OrderId
+    state Draft
+    state Committed
+    state Holding
+    state Review
+    create command open(id: OrderId) -> Draft changes id = id
+    command authorize() Draft -> Committed
+    command bypass() Draft -> Committed
+    command pause() Draft -> Holding
+    command hold() Holding -> Review
+    command revisit() Review -> Holding
+    rule AuthorizedCommit {
+      requires Committed: authorize
+    }
+  }
+}
+`;
+        const file = 'sales.dt';
+        const client = await start({ [file]: source });
+        const diagnostics = await client.until(file, (d) => d.some(({ code }) => code === 'M053'));
+        expect(diagnostics.map(({ code }) => code)).toEqual(['M052', 'M052', 'M053']);
+        expect(diagnostics[0]?.range).toEqual({ start: at(source, 'Holding'), end: at(source, 'Holding', 'Holding'.length) });
+        expect(diagnostics[2]?.range).toEqual({ start: at(source, 'authorize', 0, 1), end: at(source, 'authorize', 'authorize'.length, 1) });
+
+        const lines: string[] = [];
+        const code = await runCli(['-r', client.root, 'check', '--json'], { out: (line) => lines.push(line), err: (line) => lines.push(line) }, cliDeps());
+        expect(code).toBe(2);
+        expect(JSON.parse(lines.join('\n')).diagnostics).toEqual(
+            diagnostics.map(({ code, message, range, severity }) => ({
+                code,
+                message,
+                severity: severity === 1 ? 'error' : 'warning',
+                file,
+                line: range.start.line + 1,
+                column: range.start.character + 1,
+                endLine: range.end.line + 1,
+                endColumn: range.end.character + 1,
+            })),
+        );
     });
 
     test('appends the hint of a diagnostic to its message, and carries it in data', async () => {

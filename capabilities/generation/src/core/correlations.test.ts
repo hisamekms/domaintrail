@@ -102,11 +102,14 @@ let dir = '';
 let analysis: Awaited<ReturnType<typeof check>>;
 let files: ReturnType<typeof generateFromAnalysis>;
 
+const shipmentCycleWarnings = (aggregate = 'Shipment') =>
+    ['Ready', 'Waiting'].map((state) => expect.objectContaining({ code: 'M052', severity: 'warning', elementId: `Dispatch.${aggregate}#${state}` }));
+
 beforeAll(async () => {
     dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-correlations-'));
     await linkNodeModules(dir);
     analysis = await check(MODEL);
-    expect(analysis.diagnostics).toEqual([]);
+    expect(analysis.diagnostics).toEqual(shipmentCycleWarnings());
     files = generateFromAnalysis(analysis, {}, { dir: 'tests' }, { Dispatch: 'required' });
     for (const file of files) {
         const filename = path.join(dir, file.path);
@@ -174,7 +177,7 @@ describe('generated correlation contracts', () => {
             ...MODEL,
             'dispatch.dt': MODEL['dispatch.dt'].replace('context Dispatch {', 'context Dispatch {\n  id DispatchCorrelations: String'),
         });
-        expect(collision.diagnostics).toEqual([]);
+        expect(collision.diagnostics).toEqual(shipmentCycleWarnings());
         const optional = resolveGenerationConfig({ generate: { ts: { tests: {} } } });
         const required = resolveGenerationConfig({ generate: { ts: { tests: {}, contexts: { Dispatch: { policies: 'required' } } } } });
         expect(checkGeneratedNames(collision, optional)).toEqual([]);
@@ -183,7 +186,7 @@ describe('generated correlation contracts', () => {
 
     test('pluralizes lookup names for sibilants and consonant-y', async () => {
         const renamed = await check({ ...MODEL, 'dispatch.dt': MODEL['dispatch.dt'].replaceAll('Shipment', 'Box').replaceAll('Invoice', 'Category') });
-        expect(renamed.diagnostics).toEqual([]);
+        expect(renamed.diagnostics).toEqual(shipmentCycleWarnings('Box'));
         const domain = generateFromAnalysis(renamed, {}, { dir: 'tests' }, { Dispatch: 'required' }).find((file) => file.path === 'Dispatch.ts')!.content;
         expect(domain).toContain('readonly boxesByOrder:');
         expect(domain).toContain('readonly categoriesByOrder:');

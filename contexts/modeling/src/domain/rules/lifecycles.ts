@@ -1,6 +1,6 @@
 import type { RuleSink } from '../diagnostics.js';
 import { checkChangedPath } from './commands.js';
-import { lifecyclesOf } from '../lifecycle.js';
+import { lifecycleGraphsOf, lifecyclesOf, pathsFromCreation, statesLeadingToTerminal } from '../lifecycle.js';
 import {
     commandsOf,
     commonFields,
@@ -8,6 +8,7 @@ import {
     kindFields,
     kindsOf,
     statesOf,
+    type AggregateDecl,
     type CommandCaseDecl,
     type CommandDecl,
     type KindDecl,
@@ -26,7 +27,7 @@ function declaration(rule: { expr?: unknown; externalReason?: string; at: import
         rules.warning('M029', `Decision rule '${name}' is declared in natural language; express it or add @externalCheck before generation.`, rule.at);
 }
 
-/** Target-independent lifecycle checks (ADR 0035, with the kinds of ADR 0037). */
+/** Target-independent lifecycle checks (ADRs 0035, 0037 and 0051). */
 export function checkLifecycles(model: SourceModel, rules: RuleSink): void {
     for (const agg of model.elements) {
         if ('members' in agg)
@@ -68,6 +69,7 @@ export function checkLifecycles(model: SourceModel, rules: RuleSink): void {
                     if ('readonly' in member && member.readonly)
                         rules.error('M028', `'readonly' is defined only for the fields of an aggregate and of its kinds.`, member.at);
         if (agg.kind !== 'aggregate') continue;
+        checkPaths(agg, rules);
         const kinds = kindsOf(agg);
         const commands = commandsOf(agg);
         const casesOf = (kind: KindDecl | undefined, cmd: CommandDecl): CommandCaseDecl[] => kind?.cases.filter((c) => c.command.text === cmd.name) ?? [];
@@ -189,6 +191,37 @@ export function checkLifecycles(model: SourceModel, rules: RuleSink): void {
         for (const cmd of newCommands) {
             if (cmd.transitions.length || cmd.changes.length || cmd.emits.length)
                 rules.error('M028', `Command '${cmd.name}' mixes named outcomes with legacy transitions, changes or emits.`, cmd.nameAt);
+        }
+    }
+}
+
+function checkPaths(aggregate: AggregateDecl, rules: RuleSink): void {
+    for (const graph of lifecycleGraphsOf(aggregate)) {
+        const lifecycle = `aggregate '${aggregate.context}.${aggregate.name}'${graph.kind ? ` (kind '${graph.kind.name}')` : ''}`;
+        const leadingToTerminal = statesLeadingToTerminal(graph);
+        for (const state of pathsFromCreation(graph).keys())
+            if (!leadingToTerminal.has(state))
+                rules.warning('M052', `State '${state.name}' of ${lifecycle} has no graph path to a terminal state.`, state.nameAt);
+
+        for (const property of aggregate.lifecycleRules) {
+            const target = property.state.target;
+            if (!target) continue; // the linker reports unresolved references
+            const checked = new Set<CommandDecl>();
+            for (const { target: command, at } of property.commands) {
+                if (!command || checked.has(command)) continue;
+                checked.add(command);
+                const paths = pathsFromCreation(graph, command);
+                if (!paths.has(target)) continue;
+                const path: string[] = [];
+                for (let edge = paths.get(target); edge; edge = edge.from && paths.get(edge.from)) {
+                    path.push(edge.command?.name ?? `initial state '${edge.to.name}'`);
+                }
+                rules.error(
+                    'M053',
+                    `Lifecycle rule '${property.name}' of ${lifecycle} requires '${command.name}' before reaching '${target.name}'. Graph path without it (guards ignored): ${path.reverse().join(' -> ')}.`,
+                    at,
+                );
+            }
         }
     }
 }

@@ -18,7 +18,8 @@
 (aggregate_declaration "aggregate" @context name: (_) @name) @item
 (event_declaration "persistent"? @context "event" @context name: (_) @name) @item
 (error_declaration "error" @context name: (_) @name) @item
-(rule_declaration "rule" @context name: (_) @name) @item
+; Match the rule keyword in both context rules and aggregate lifecycle rules.
+(_ "rule" @context name: (_) @name) @item
 (policy_declaration "policy" @context name: (_) @name) @item
 (terms "terms" @name) @item
 
