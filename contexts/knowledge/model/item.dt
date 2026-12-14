@@ -26,11 +26,13 @@ context Knowledge {
     invariant conflictsSourced "食い違いには出典がある" { conflictsWith.length == 0 || sources.length >= 1 }
 
     state Live "見える"
-    /// 消したナレッジは、すぐにだれからも見えなくなる。ストアの掃除が、元に戻せる間を過ぎてから、版と画像をすべて消す。
+    /// 消したナレッジは、すぐにだれからも見えなくなる。ストアの掃除が取り除くまでは元に戻せる。
     state Deleted "消した" {
       deletedBy: UserName "消した人"
       deletedAt: Timestamp "消した日時"
     }
+    /// ストアの掃除が取り除いたナレッジ。ストアにはナレッジのデータが残らず、元に戻せない。
+    state Purged "完全に消した"
 
     /// 抽出が新しい発見を足す。
     create command add(id: KnowledgeItemId, content: ItemContent, sources: Source[1..*], by: ExtractionRef, reason: Reason?, at: Timestamp) "足す"
@@ -139,6 +141,10 @@ context Knowledge {
     command restore(by: UserName, at: Timestamp) "元に戻す"
       Deleted -> Live
       emits KnowledgeItemRestored
+
+    /// 元に戻せる間を過ぎてから、ストアの掃除がナレッジの全版と、それらだけが参照する画像を取り除く。
+    /// 監査ログから理由を外し、出典のメッセージの ID を墨消しのログに残す。
+    command purge() "完全に消す" Deleted -> Purged
   }
 
   // The events are the audit log: who (by), what (the event and the item's version) and why (reason). They hold no text

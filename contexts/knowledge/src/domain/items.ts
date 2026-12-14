@@ -19,7 +19,11 @@
 // - retire / unretire: a person retires an item (廃止する), with a reason or none, or undoes it; the text, the sources
 //   and the versions stay, the item is only hidden by default and kept from the AI (see `domain/retirement.ts`);
 // - delete / restore: a person hides the item at once, and may undo it until the store's sweep removes it.
+// - purge: the lifecycle ends when the sweep removes the item. The stores represent this by its absence.
 import { Knowledge, ok } from '../generated/index.js';
+
+/** The item states the stores can hold. Purging removes the item. */
+export type StoredKnowledgeItem = Knowledge.LiveKnowledgeItem | Knowledge.DeletedKnowledgeItem;
 
 /** The first version of an item. */
 export const FIRST_VERSION = knownVersion(1);
@@ -361,5 +365,9 @@ export const knowledgeItemCommands: Knowledge.KnowledgeItemCommands = {
                     },
                 },
             }),
+    }),
+
+    purge: Knowledge.decidePurgeKnowledgeItem({
+        Deleted: () => ok({ Purged: { set: {}, events: {} } }),
     }),
 };

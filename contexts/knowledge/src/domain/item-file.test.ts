@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { Knowledge } from '../generated/index.js';
 import { idOfFileName, printItemFile, readItemFile } from './item-file.js';
+import type { StoredKnowledgeItem } from './items.js';
 import { at, content, itemId, later, liveItem, sessionRef, source, userName } from '../test-helpers.js';
 
-const read = (text: string, name?: string): Knowledge.KnowledgeItem => {
+const read = (text: string, name?: string): StoredKnowledgeItem => {
     const r = readItemFile(text, name);
     if (!r.ok) throw new Error(`line ${r.error.line}: ${r.error.message}`);
     return r.value.item;

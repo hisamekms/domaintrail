@@ -54,6 +54,7 @@ import {
     type RedactionEntry,
     type Result,
     type StickyCount,
+    type StoredKnowledgeItem,
     withLiveConflicts,
 } from '@domaintrail/knowledge';
 import {
@@ -116,7 +117,7 @@ const storedTime = (text: string, at: string): Timestamp => {
 const proposalOf = (row: ProposalRow): Knowledge.RetirementProposal => retirementProposal(JSON.parse(row.body), `proposals[${row.id}]`);
 
 /** A row as the model's item; a row that is not one is a broken store, never input. */
-export function itemOf(row: ItemRow): Knowledge.KnowledgeItem {
+export function itemOf(row: ItemRow): StoredKnowledgeItem {
     return knowledgeItem(
         {
             state: row.state,
@@ -143,7 +144,7 @@ export function itemOf(row: ItemRow): Knowledge.KnowledgeItem {
 }
 
 /** What full-text search reads of an item: its title, its text and its sources' quotes. */
-const searchBody = (item: Knowledge.KnowledgeItem): string => [item.content.title, item.content.text, ...item.sources.map((s) => s.quote)].join('\n');
+const searchBody = (item: StoredKnowledgeItem): string => [item.content.title, item.content.text, ...item.sources.map((s) => s.quote)].join('\n');
 
 /** A decoder of a single value of the store's own rows (trusted: a failure is a broken store, never input). */
 const one =
@@ -421,7 +422,7 @@ export class D1KnowledgeStore implements KnowledgeStore {
      */
     private writes(
         project: string,
-        items: readonly Knowledge.KnowledgeItem[],
+        items: readonly StoredKnowledgeItem[],
         past: readonly { item: Knowledge.KnowledgeItemId; past: PastVersion }[],
         audit: readonly Knowledge.AuditEntry[],
     ): D1PreparedStatement[] {
@@ -785,7 +786,7 @@ export class D1KnowledgeStore implements KnowledgeStore {
             .all<{ id: string }>();
         const ids = results.map((r) => r.id);
         return this.decideAndWrite(project, ids, async (rows) => {
-            const deleted: Knowledge.KnowledgeItem[] = [];
+            const deleted: Knowledge.DeletedKnowledgeItem[] = [];
             const audit: Knowledge.AuditEntry[] = [];
             const messages: Knowledge.MessageKey[] = [];
             for (const row of rows.values()) {

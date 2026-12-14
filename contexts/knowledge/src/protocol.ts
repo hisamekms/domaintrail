@@ -7,6 +7,7 @@
 // `WireError`, never a cast: the Worker decodes what dt sends, the adapter what the Worker answers.
 import { Knowledge, parseTimestamp, type Result, type Timestamp } from './generated/index.js';
 import type { DroppedOperation, DropReason } from './domain/extraction.js';
+import type { StoredKnowledgeItem } from './domain/items.js';
 import type { PastVersion } from './domain/records.js';
 import type { RetirementCandidate } from './domain/retirement.js';
 import {
@@ -513,7 +514,7 @@ export const retirement: Decoder<Knowledge.Retirement> = (v, at) => {
 };
 
 /** An item as the store holds it, live or deleted. */
-export const knowledgeItem: Decoder<Knowledge.KnowledgeItem> = (v, at) => {
+export const knowledgeItem: Decoder<StoredKnowledgeItem> = (v, at) => {
     const o = obj(v, at);
     const createdIn = opt(sessionRef, o.createdIn, `${at}.createdIn`);
     const retired = opt(retirement, o.retirement, `${at}.retirement`);

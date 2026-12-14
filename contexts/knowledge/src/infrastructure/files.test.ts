@@ -1,9 +1,10 @@
 // The `files` store on a temporary directory: what each call leaves on disk and reads back.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { Knowledge, type Timestamp, timestampOf } from '../generated/index.js';
+import { knowledgeItemCommands } from '../domain/items.js';
 import { createFilesKnowledgeStore, readKnowledgeFiles, type FilesKnowledgeStore } from './files.js';
 import { content, extraction, itemId, reason, sessionRef, source, stickyRef, timestamp, userName, version } from '../test-helpers.js';
 
@@ -301,8 +302,18 @@ describe('the files store', () => {
             add('kn_00000002', { text: `also ![a](image:${kept})` }),
         );
         await store.delete(project, itemId('kn_00000001'), alice);
-        tick(60_000);
-        await store.sweep();
+        const purge = spyOn(knowledgeItemCommands, 'purge');
+        try {
+            tick(59_999);
+            await store.sweep();
+            expect(purge).not.toHaveBeenCalled();
+            tick(1);
+            await store.sweep();
+            expect(purge).toHaveBeenCalledTimes(1);
+            expect(purge).toHaveBeenCalledWith(expect.objectContaining({ id: itemId('kn_00000001'), state: 'Deleted' }));
+        } finally {
+            purge.mockRestore();
+        }
         expect(await store.restore(project, itemId('kn_00000001'), alice)).toEqual({
             ok: false,
             error: { type: 'Knowledge.KnowledgeItemNotFound', itemId: itemId('kn_00000001') },
