@@ -40,6 +40,7 @@
 //
 // Pure: reading and printing text. The store (`infrastructure/files.ts`) does the I/O; `dt check` reads the same.
 import { Knowledge, parseTimestamp, type Result, type Timestamp } from '../generated/index.js';
+import type { StoredKnowledgeItem } from './items.js';
 
 /** The directory of the items in a workspace (`files` store), relative to its root. */
 export const KNOWLEDGE_DIR = 'knowledge';
@@ -63,7 +64,7 @@ export interface FileProblem {
 
 /** An item read from its file, with the line of each of its `about` entries (where `dt check` reports one missing). */
 export interface ItemFile {
-    readonly item: Knowledge.KnowledgeItem;
+    readonly item: StoredKnowledgeItem;
     readonly aboutLines: readonly number[];
 }
 
@@ -435,7 +436,7 @@ function itemOf(front: MapNode, text: string, bodyLine: number, fileId: string |
         ...(retirement !== undefined && { retirement }),
     };
     const state = f.optional('state') ?? 'live';
-    let item: Knowledge.KnowledgeItem;
+    let item: StoredKnowledgeItem;
     if (state === 'live') {
         for (const key of ['deletedBy', 'deletedAt'])
             if (f.optional(key) !== undefined) throw new Unreadable(f.line(key), `'${key}' is only for a deleted item.`);
@@ -504,7 +505,7 @@ function scalar(value: string): string {
 }
 
 /** The file of an item: its front matter, a blank line, its text and one line break. */
-export function printItemFile(item: Knowledge.KnowledgeItem): string {
+export function printItemFile(item: StoredKnowledgeItem): string {
     const out = ['---'];
     const { title, labels, about, text } = item.content;
     out.push(

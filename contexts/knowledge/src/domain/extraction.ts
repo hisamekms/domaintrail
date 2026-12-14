@@ -13,12 +13,12 @@
 // every store decides a candidate (`admitProposal`, `domain/retirement.ts`), over the proposals about the item and those
 // this extraction made before.
 import { Knowledge, type Result, type Timestamp } from '../generated/index.js';
-import { knowledgeItemCommands } from './items.js';
+import { knowledgeItemCommands, type StoredKnowledgeItem } from './items.js';
 import { admitProposal, isRetired, type ProposalRejection, type RetirementCandidate } from './retirement.js';
 
 /** One item changed by an operation: the item after it, and the event, which is the audit log's record. */
 export interface ItemChange {
-    readonly item: Knowledge.KnowledgeItem;
+    readonly item: Knowledge.LiveKnowledgeItem;
     /** The item as it was, when the change made a new version: the store keeps it as a past version. */
     readonly replaced?: Knowledge.LiveKnowledgeItem;
     readonly event: Knowledge.KnowledgeItemEvent;
@@ -61,15 +61,16 @@ export interface ExtractionOutcome {
     readonly applied: readonly AppliedOperation[];
     readonly dropped: readonly DroppedOperation[];
     /** Each item the extraction changed, once, as the last of its operations left it: what the store writes. */
-    readonly items: readonly Knowledge.KnowledgeItem[];
+    readonly items: readonly Knowledge.LiveKnowledgeItem[];
     /** The past versions to keep: each item as it was before an operation made a new version of it. */
     readonly pastVersions: readonly Knowledge.LiveKnowledgeItem[];
     /** The proposals the extraction made. */
     readonly proposals: readonly Knowledge.OpenRetirementProposal[];
 }
 
-/** The items as the store holds them (deleted ones included, until the sweep); `undefined` for an item it has not. */
+/** A lookup by item ID; a purged or missing item is treated as absent. */
 export type ItemLookup = (id: Knowledge.KnowledgeItemId) => Knowledge.KnowledgeItem | undefined;
+type StoredItemLookup = (id: Knowledge.KnowledgeItemId) => StoredKnowledgeItem | undefined;
 
 /** Every proposal the store holds about an item, in any state (more may be given: those of the candidates' IDs). */
 export type ProposalLookup = (item: Knowledge.KnowledgeItemId) => readonly Knowledge.RetirementProposal[];
@@ -124,8 +125,11 @@ export function candidateOf(
 
 /** Applies an extraction's operations at `at`, over the items `lookup` gives and the proposals `proposals` gives. */
 export function applyExtraction(extraction: Knowledge.Extraction, lookup: ItemLookup, at: Timestamp, proposals: ProposalLookup = () => []): ExtractionOutcome {
-    const changed = new Map<Knowledge.KnowledgeItemId, Knowledge.KnowledgeItem>();
-    const current = (id: Knowledge.KnowledgeItemId): Knowledge.KnowledgeItem | undefined => changed.get(id) ?? lookup(id);
+    const changed = new Map<Knowledge.KnowledgeItemId, Knowledge.LiveKnowledgeItem>();
+    const current: StoredItemLookup = (id) => {
+        const item = changed.get(id) ?? lookup(id);
+        return item?.state === 'Purged' ? undefined : item;
+    };
     const made: Knowledge.OpenRetirementProposal[] = [];
     const proposalsAbout = (item: Knowledge.KnowledgeItemId): readonly Knowledge.RetirementProposal[] => [
         ...proposals(item),
@@ -161,7 +165,7 @@ export function applyExtraction(extraction: Knowledge.Extraction, lookup: ItemLo
 
 /** The live item an operation acts on, unless it is retired (the extractor was not given it). */
 function liveAt(
-    current: ItemLookup,
+    current: StoredItemLookup,
     itemId: Knowledge.KnowledgeItemId,
 ): Result<Knowledge.LiveKnowledgeItem, Knowledge.KnowledgeItemNotFound | Knowledge.KnowledgeItemGone | Knowledge.RetiredItem> {
     const item = current(itemId);
@@ -171,13 +175,13 @@ function liveAt(
     return { ok: true, value: item };
 }
 
-const absent = (current: ItemLookup, itemId: Knowledge.KnowledgeItemId): Result<undefined, Knowledge.KnowledgeItemExists> =>
+const absent = (current: StoredItemLookup, itemId: Knowledge.KnowledgeItemId): Result<undefined, Knowledge.KnowledgeItemExists> =>
     current(itemId) === undefined ? { ok: true, value: undefined } : { ok: false, error: { type: 'Knowledge.KnowledgeItemExists', itemId } };
 
 function applyOperation(
     operation: Exclude<Knowledge.Operation, { readonly kind: 'ProposeRetire' | 'ProposeUnretire' }>,
     by: Knowledge.ExtractionRef,
-    current: ItemLookup,
+    current: StoredItemLookup,
     at: Timestamp,
 ): Result<readonly ItemChange[], DropReason> {
     const reason = operation.reason;

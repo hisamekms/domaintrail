@@ -6,7 +6,16 @@
 export { Knowledge, err, ok, parseTimestamp, type Result, type Timestamp, timestampOf } from './generated/index.js';
 
 // ---- published language: the commands of an item, an extraction's operations, what an item leaves behind --------
-export { FIRST_VERSION, knowledgeItemCommands, newSourcesOf, nextVersion, raisedOrigin, rewritesInPlace, withLiveConflicts } from './domain/items.js';
+export {
+    FIRST_VERSION,
+    knowledgeItemCommands,
+    newSourcesOf,
+    nextVersion,
+    raisedOrigin,
+    rewritesInPlace,
+    withLiveConflicts,
+    type StoredKnowledgeItem,
+} from './domain/items.js';
 export {
     applyExtraction,
     candidateOf,

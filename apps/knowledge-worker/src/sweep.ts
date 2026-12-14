@@ -10,7 +10,7 @@
 // One item at a time, in one batch, guarded like any write (store.ts): an item restored meanwhile is left alone. It
 // also removes the images nothing has referred to for a day (uploaded and never attached), and the idempotency records
 // of the extractions older than a week.
-import { proposalsToForget, redactionOf, type Knowledge } from '@domaintrail/knowledge';
+import { Knowledge, knowledgeItemCommands, proposalsToForget, redactionOf } from '@domaintrail/knowledge';
 import { retirementProposal } from '@domaintrail/knowledge/protocol';
 import type { D1Database, R2Bucket } from './env.js';
 import { guard, imageKey, itemOf, type ItemRow } from './store.js';
@@ -60,8 +60,11 @@ export async function sweep(db: D1Database, bucket: R2Bucket, now: Date, setting
 /** Removes one deleted item; the number of images removed with it. */
 async function sweepItem(db: D1Database, bucket: R2Bucket, row: ItemRow, now: Date): Promise<number> {
     const item = itemOf(row);
-    if (item.state !== 'Deleted') return 0;
-    const { project, id } = row;
+    if (!Knowledge.canPurgeKnowledgeItem(item)) return 0;
+    const purged = knowledgeItemCommands.purge(item);
+    if (!purged.ok) throw new Error('purge refused a deleted item');
+    const { id } = purged.value.Purged.aggregate;
+    const { project } = row;
     const { results: refs } = await db
         .prepare(
             `SELECT r.image AS image FROM image_refs r WHERE r.project = ?1 AND r.item = ?2
