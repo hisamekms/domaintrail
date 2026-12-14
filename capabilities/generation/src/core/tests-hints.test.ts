@@ -29,7 +29,7 @@ describe('contract test hints', () => {
             }
         `);
         expect(analysis.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-        const source = generateFromAnalysis(analysis, {}, { dir: 'tests' }).find((f) => f.path === 'tests/Sales.ts')!.content;
+        const source = generateFromAnalysis(analysis, {}, { dir: 'tests' }).find((f) => f.path === 'tests/_inputs.ts')!.content;
         expect(source).toMatch(/DraftOrder: \(\) => .*lines: testing\.many\(testing\.cast<string>\(scalar\.String\), 0, 8\)/);
         expect(source).toMatch(/PlacedOrder: \(\) => .*lines: testing\.many\(testing\.cast<string>\(scalar\.String\), 6, 8\)/);
         expect(source).toMatch(/FixedOrder: \(\) => .*lines: testing\.many\(testing\.cast<string>\(scalar\.String\), 3, 3\)/);
@@ -44,7 +44,7 @@ describe('contract test hints', () => {
             }
         `);
         expect(analysis.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-        const source = generateFromAnalysis(analysis, {}, { dir: 'tests' }).find((f) => f.path === 'tests/Sales.ts')!.content;
+        const source = generateFromAnalysis(analysis, {}, { dir: 'tests' }).find((f) => f.path === 'tests/_inputs.ts')!.content;
         expect(source).toMatch(/fc\.constant\('Parcel' as const\), items: testing\.many\(testing\.cast<string>\(scalar\.String\), 6, 20\)/);
         expect(source).toMatch(/fc\.constant\('Letter' as const\), items: testing\.many\(testing\.cast<string>\(scalar\.String\), 0, 2\)/);
     });
@@ -76,7 +76,7 @@ describe('contract test hints', () => {
             }
         `);
         expect(analysis.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-        const source = generateFromAnalysis(analysis, {}, { dir: 'tests' }).find((f) => f.path === 'tests/Sales.ts')!.content;
+        const source = generateFromAnalysis(analysis, {}, { dir: 'tests' }).find((f) => f.path === 'tests/_inputs.ts')!.content;
         expect(source).toMatch(/StoreSite: \(\) => .*lines: testing\.many\(testing\.cast<string>\(scalar\.String\), 3, 10\)/);
         expect(source).toMatch(/CenterSite: \(\) => .*lines: testing\.many\(testing\.cast<string>\(scalar\.String\), 5, 10\)/);
         expect(source).toMatch(/RetailPlacedOrder: \(\) => .*lines: testing\.many\(testing\.cast<string>\(scalar\.String\), 4, 6\)/);

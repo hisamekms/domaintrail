@@ -11,9 +11,10 @@ exports[`dt generate ts writes the same files with the same contents for the exa
   "Sales.ts": "f7b020a376ec2ad7f4341239c9508c84a2ca1c9112e734221b37c50f13a4d9ae",
   "_runtime.ts": "38b4dc9181788d771e8330f5a5ca5e5008dc3fee51889dacbe12b9db97e3221f",
   "index.ts": "33a0464ca5422390b4c389d0ceb69a7fcb199cf7bcb1f6221dfbbd42d4eaecf4",
-  "tests/Billing.ts": "56a9566f06d0a4dc0fe35b7b2f96fe1be12db1b666e142b1acf0fb3353cbd3ee",
-  "tests/Common.ts": "9ebd090c5afe158d7a8bbe51427cfd21ed559ba3475b367b616288f9e0f5ee9a",
-  "tests/Sales.ts": "ed469e9232f815510a720418d4eead1cd72ed7bc9de99091025b41195af564c4",
+  "tests/Billing.ts": "b9da4480e4770943fc03186b649506be5b94d0068118c1932dfd5044f454db6c",
+  "tests/Common.ts": "b84bc0b54f13d28db8de26ca1c04ded0a133b24a63e843dea2b56e6474567016",
+  "tests/Sales.ts": "89dee7f3e7bd056f8e6fecc47e3b30ec1ee3d92f4568bfdf9b78b6ea1aac83b4",
+  "tests/_inputs.ts": "2ccac4a3140a355998cc3dbfc4f9fb2228d4ea819ba062067b501ca2534321d9",
   "tests/_register.ts": "9a29f40611a97b1a4d82d3391c33f269190752b8b478450609a0b62cc0670551",
   "tests/index.ts": "1613702e388ac1b39f57bc7fa3163ac494d673b2ae4418274d1a1ca25303e005",
 }

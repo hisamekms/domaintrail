@@ -67,7 +67,7 @@ describe('generated TypeScript', () => {
         expect(result.code).toBe(0);
         // `pilot` → `PilotRotation` is also the kind type; `draft` → `DraftRotation` the state type
         const withKinds = await check({
-            'draft-kind.dt': `context Sales { id RotationId: UUID aggregate Rotation { id: RotationId state Draft state Open kind Pilot { create command start(id: RotationId) { outcome started: -> Draft changes id = id } command pilot() { outcome piloted: Draft -> Open } } command draft() { outcome drafted: Open -> Draft } } }`,
+            'draft-kind.dt': `context Sales { id RotationId: UUID aggregate Rotation { id: RotationId state Draft state Open kind Pilot { create command start(id: RotationId) { outcome started: -> Open changes id = id } command pilot() { outcome piloted: Open -> Draft } } command draft() { outcome drafted: Open -> Draft } } }`,
         });
         expect(withKinds.diagnostics).toEqual([]);
         const kinds = path.join(dir, 'kind-collision');
