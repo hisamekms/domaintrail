@@ -37,11 +37,9 @@ async function files(dir: string): Promise<Record<string, string>> {
 }
 
 describe("DomainTrail's own model", () => {
-    test('checks with only the warnings for reversible knowledge item deletion', async () => {
+    test('checks without errors or warnings, every context of it', async () => {
         const { code, out } = await dt(['-r', ROOT, 'check']);
-        expect(out).toContain('0 error(s), 2 warning(s)');
-        for (const state of ['Live', 'Deleted'])
-            expect(out).toContain(`warning M052: State '${state}' of aggregate 'Knowledge.KnowledgeItem' has no graph path to a terminal state.`);
+        expect(out).toContain(`0 error(s), 0 warning(s)`);
         expect(code).toBe(0);
     });
 
