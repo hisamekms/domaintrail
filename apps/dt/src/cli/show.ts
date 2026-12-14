@@ -40,7 +40,7 @@ import {
 } from '@domaintrail/modeling';
 import { aggregateParamName } from '@domaintrail/generation';
 import { type Candidate, closest, didYouMean, type Location } from '@domaintrail/kernel';
-import { version } from '../../../../package.json' with { type: 'json' };
+import { version } from '../version.js';
 
 /**
  * `dt show`: the resolved model of one element (or a context, a state, a command, a function), from the Typed Model.
