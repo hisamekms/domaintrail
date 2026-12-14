@@ -1,0 +1,12 @@
+{
+  "categories": { "correctness": "off" },
+  "rules": {
+    "no-restricted-globals": [
+      "error",
+      {
+        "globals": ["process", "Buffer", "require", "Bun", "global", "setImmediate"],
+        "checkGlobalObject": true
+      }
+    ]
+  }
+}

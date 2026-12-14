@@ -10,11 +10,12 @@ export { analyze, type Analysis } from './application/analyze.js';
 export {
     DEFAULT_SOURCES,
     IGNORED_DIRS,
+    isModelSource,
     resolveSourcesConfig,
-    sourceMatcher,
-    sourceSelection,
+    matchSourcePaths,
     SOURCES_CONFIG_KEYS,
     validateSourcesConfig,
     type ResolvedSourcesConfig,
     type SourcesConfigFile,
 } from './core/sources.js';
+export { sourceMatcher, sourceSelection } from './core/source-selection.js';

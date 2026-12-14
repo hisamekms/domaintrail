@@ -38,7 +38,6 @@ import {
     type ResolvedKnowledgeConfig,
     validateKnowledgeConfig,
 } from '@domaintrail/knowledge';
-import { DOMAIN_LANGUAGE } from '@domaintrail/modeling';
 import { type OpenConfigFile, resolveOpenConfig, SERVER_CONFIG_KEYS, validateOpenConfig } from './server.js';
 import {
     type AgentSectionFile,
@@ -52,6 +51,9 @@ import {
     validateAgent,
     validateCollab,
 } from './collab.js';
+import { ConfigError, isObject, parseJsonc, validateLanguageConfig } from './model.js';
+
+export { ConfigError, parseJsonc } from './model.js';
 
 const RULE_LEVELS = ['off', 'questions', 'tests'] as const;
 type RuleLevel = (typeof RULE_LEVELS)[number];
@@ -136,8 +138,6 @@ export interface ResolvedConfig extends ResolvedSourcesConfig, ResolvedGeneratio
     templates: readonly MessageTemplateConfig[];
     knowledge: ResolvedKnowledgeConfig;
 }
-
-export class ConfigError extends Error {}
 
 /** The configuration without a config file: the defaults, rooted at `root`. */
 export function defaultConfig(root: string): ResolvedConfig {
@@ -366,35 +366,6 @@ export function withLanguage(text: string, version: number): string {
     return `${text.slice(0, open + 1)}\n${indent}"language": ${version}${empty ? '' : ','}${empty ? '\n' : ''}${rest.replace(/^[ \t]*(?=\r?\n)/, '')}`;
 }
 
-/** JSON with comments and trailing commas (JSONC). */
-export function parseJsonc(text: string, file = 'config'): unknown {
-    let out = '';
-    let i = 0;
-    while (i < text.length) {
-        const ch = text[i];
-        if (ch === '"') {
-            const start = i++;
-            while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
-            out += text.slice(start, ++i);
-        } else if (ch === '/' && text[i + 1] === '/') {
-            while (i < text.length && text[i] !== '\n') i++;
-        } else if (ch === '/' && text[i + 1] === '*') {
-            const end = text.indexOf('*/', i + 2);
-            i = end === -1 ? text.length : end + 2;
-        } else {
-            out += ch;
-            i++;
-        }
-    }
-    try {
-        return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
-    } catch (e) {
-        throw new ConfigError(`${file}: invalid JSON: ${e instanceof Error ? e.message : String(e)}`);
-    }
-}
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /** The sections' checks in the order of the file's documentation: the first error is the one reported. */
 function validate(raw: unknown, fail: (msg: string) => never): DomainTrailConfigFile {
     if (!isObject(raw)) return fail('expected an object');
@@ -403,11 +374,8 @@ function validate(raw: unknown, fail: (msg: string) => never): DomainTrailConfig
         if (key === 'view') fail(viewRenamed(raw.view));
         if (!CONFIG_KEYS[''].includes(key)) fail(`unknown key '${key}'`);
     }
-    if (raw.language !== undefined && (typeof raw.language !== 'number' || !Number.isInteger(raw.language) || raw.language < 0))
-        fail(`'language' must be a whole number from 0 (the DomainTrail language version), got ${JSON.stringify(raw.language)}`);
-    if (typeof raw.language === 'number' && raw.language > DOMAIN_LANGUAGE)
-        fail(`'language' is ${raw.language}, newer than this dt's language (${DOMAIN_LANGUAGE}): update dt`);
-    validateSourcesConfig(raw, fail);
+    validateLanguageConfig(raw, fail);
+    validateSourcesConfig(raw, fail, path.isAbsolute);
     validateRulesConfig(raw.rules, fail);
     validateGenerationConfig(raw, fail);
     validateOpenConfig(raw, fail);

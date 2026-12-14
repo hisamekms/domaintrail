@@ -1,8 +1,10 @@
 // The `sources` section of domaintrail.jsonc (ADR 0027, Project analysis and configuration: the analysis owns it):
 // which files below the root are the project's sources, its defaults and its validation. The app composes it with the
 // other sections; the workspace receives what it needs (`sourceSelection`) as a value and knows none of them.
-import * as path from 'node:path';
 import picomatch from 'picomatch';
+import type { SourceFile } from '@domaintrail/kernel';
+
+export const isModelSource = ({ path }: SourceFile): boolean => path.endsWith('.dt');
 
 /** The sources without a `sources` setting: every `.dt` and `.dtes` file. */
 export const DEFAULT_SOURCES = ['**/*.dt', '**/*.dtes'];
@@ -28,7 +30,11 @@ export interface ResolvedSourcesConfig {
 }
 
 /** Checks the section's keys of the config file's top level; `fail` throws. */
-export function validateSourcesConfig(config: Record<string, unknown>, fail: (msg: string) => never): void {
+export function validateSourcesConfig(
+    config: Record<string, unknown>,
+    fail: (msg: string) => never,
+    isAbsolute = (pattern: string): boolean => pattern.startsWith('/'),
+): void {
     const sources = config.sources;
     if (sources !== undefined && (!Array.isArray(sources) || sources.some((s) => typeof s !== 'string'))) {
         fail("'sources' must be an array of glob strings");
@@ -36,7 +42,8 @@ export function validateSourcesConfig(config: Record<string, unknown>, fail: (ms
     if (Array.isArray(sources)) {
         if (!sources.some((s) => !String(s).startsWith('!'))) fail("'sources' needs at least one include pattern");
         for (const s of sources.map(String)) {
-            if (s.replace(/^!/, '').split('/').includes('..') || path.isAbsolute(s.replace(/^!/, ''))) {
+            const pattern = s.replace(/^!/, '');
+            if (pattern.split('/').includes('..') || isAbsolute(pattern)) {
                 fail(`'sources' must stay inside the directory of the config file: '${s}'`);
             }
         }
@@ -50,24 +57,12 @@ export function resolveSourcesConfig(config: SourcesConfigFile = {}): ResolvedSo
 }
 
 /** Matches root-relative paths against `sources` (`!` patterns exclude); nothing under `IGNORED_DIRS` matches. */
-export function sourceMatcher(sources: readonly string[]): (relPath: string) => boolean {
-    const glob = (s: string) => picomatch(s, { dot: true });
+export function matchSourcePaths(sources: readonly string[], windows?: boolean): (relativePath: string) => boolean {
+    const glob = (s: string) => picomatch(s, { dot: true, windows });
     const include = sources.filter((s) => !s.startsWith('!')).map(glob);
     const exclude = sources.filter((s) => s.startsWith('!')).map((s) => glob(s.slice(1)));
-    return (rel) => {
-        const p = rel.split(path.sep).join('/');
+    return (p) => {
         if (p.split('/').some((seg) => IGNORED_DIRS.has(seg))) return false;
         return include.some((m) => m(p)) && !exclude.some((m) => m(p));
     };
-}
-
-/**
- * Which files are sources, as the workspace receives it (its `SourceSelection`): the matcher of `sources`, the
- * directories never walked, and whether `.gitignore` is honored.
- */
-export function sourceSelection(
-    sources: readonly string[] = DEFAULT_SOURCES,
-    respectGitignore = true,
-): { matches(relPath: string): boolean; ignoredDirs: ReadonlySet<string>; respectGitignore: boolean } {
-    return { matches: sourceMatcher(sources), ignoredDirs: IGNORED_DIRS, respectGitignore };
 }

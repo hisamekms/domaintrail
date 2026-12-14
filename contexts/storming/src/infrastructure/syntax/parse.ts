@@ -1,4 +1,3 @@
-import * as nodePath from 'node:path';
 import { GrammarUtils, URI, type AstNode, type CstNode, type LangiumDocument } from 'langium';
 import {
     isEsActor,
@@ -53,8 +52,8 @@ import { createStormingServices } from './module.js';
 export async function parseStormings(sources: readonly SourceFile[]): Promise<{ stormings: Storming[]; diagnostics: Diagnostic[]; syntaxOk: boolean }> {
     const { shared } = createStormingServices();
     const factory = shared.workspace.LangiumDocumentFactory;
-    const documents = sources.map((s) => {
-        const doc = factory.fromString<EsFile>(s.text, URI.file(nodePath.resolve('/__domaintrail__', s.path)));
+    const documents = sources.map((s, i) => {
+        const doc = factory.fromString<EsFile>(s.text, URI.from({ scheme: 'memory', path: `/${i}/${s.path}` }));
         shared.workspace.LangiumDocuments.addDocument(doc);
         return doc;
     });

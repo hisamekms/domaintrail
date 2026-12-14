@@ -1,4 +1,5 @@
 import * as posix from 'node:path/posix';
+import type { PolicyMode } from './config.js';
 import type {
     AggregateModel,
     CommandModel,
@@ -109,13 +110,6 @@ import {
     stateTypeName,
     unavailableTypeName,
 } from './naming.js';
-
-/**
- * How the policies of a context are generated (`generate.ts.policies`, ADR 0022): `optional`, a handler type per policy
- * that nothing requires; `required`, also `<Context>PolicyHandlers`, which the contract tests require.
- */
-export const POLICY_MODES = ['optional', 'required'] as const;
-export type PolicyMode = (typeof POLICY_MODES)[number];
 
 export interface GeneratedFile {
     /** Path relative to the output directory (`/`-separated; below the context's directory when contexts are split). */

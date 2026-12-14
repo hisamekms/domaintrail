@@ -29,7 +29,7 @@ import {
     targetCapabilityDiagnostics,
     testsWarnings,
 } from '@domaintrail/generation';
-import { type Analysis, analyze, sourceMatcher } from '@domaintrail/analysis';
+import { type Analysis, analyze, isModelSource, sourceMatcher } from '@domaintrail/analysis';
 import { compareDiagnostics, formatDiagnostic, jsonDiagnostic, type JsonDiagnostic, type SourceFile } from '@domaintrail/kernel';
 import { JOURNEY_FILE, journeyDiagnostics, journeyNames } from '@domaintrail/collaboration';
 import { KNOWLEDGE_DIR, knowledgeDiagnostics, readKnowledgeFiles } from '@domaintrail/knowledge';
@@ -63,7 +63,7 @@ import {
     type DecisionOptions,
 } from './decisions.js';
 import { defaultQuestionLedger, ledgerScope, readQuestionLedger, recordQuestionLedger, useDefaultQuestionLedger } from './question-ledger.js';
-import { isModelSource, questionBaseline, QuestionBaselineError, readRevisionSources, resolveModelRevision } from './question-baseline.js';
+import { questionBaseline, QuestionBaselineError, readRevisionSources, resolveModelRevision } from './question-baseline.js';
 import { compareDependencies, dependenciesText, dependencyCatalog, dependencyChangeText, dependencyNotes } from './dependencies.js';
 import { lookup, showAllJson, showJson, showText } from './show.js';
 import { showTypeScript, showTypeScriptText } from './show-typescript.js';
