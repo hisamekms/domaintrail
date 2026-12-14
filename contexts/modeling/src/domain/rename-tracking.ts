@@ -269,7 +269,7 @@ function infer(
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const bySource = (a: Correspondence | Ambiguity, b: Correspondence | Ambiguity) => byText(a.from, b.from) || byText(a.declarationKind, b.declarationKind);
 
-export function compareRenameDeclarations(base: ComparisonDeclaration[], current: ComparisonDeclaration[], ref: string): RenameComparison {
+export function compareRenameDeclarations(base: ComparisonDeclaration[], current: ComparisonDeclaration[], ref: string) {
     const rules = new RuleSink();
     const { declared, reservedBase, reservedCurrent, stale } = validateClaims(base, current, rules, ref);
     const report = (from: ComparisonDeclaration, to: ComparisonDeclaration, confidence: number): Candidate => ({
@@ -331,7 +331,13 @@ export function compareRenameDeclarations(base: ComparisonDeclaration[], current
             successor && related(oldSite, 'Persistent event in the base.'),
         );
     }
-    return { tracking: { correspondences: correspondences.sort(bySource), ambiguous: ambiguous.sort(bySource) }, diagnostics: rules.items, stale };
+    const comparison: RenameComparison = {
+        tracking: { correspondences: correspondences.sort(bySource), ambiguous: ambiguous.sort(bySource) },
+        diagnostics: rules.items,
+        stale,
+    };
+    const pairs = [...anchors, ...inferred].map(([from, to]) => ({ from, to, renamed: declared.has(from) || inferred.has(from) }));
+    return { comparison, pairs };
 }
 
 function qualifyBase(at: Site, ref: string): Site {

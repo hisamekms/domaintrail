@@ -5287,6 +5287,13 @@ generation refused) is an `error` message in the document, e.g. `{ "error": "Roo
 `diagnostics` and `summary` are there whenever the check ran.
 
 A completed `dt check --base <ref> --json` comparison includes `renameTracking` alongside these fields.
+It also includes `decisions.review.declarations`, a beta declaration diff with `schemaVersion: 1` and an `entries`
+array. Each entry gives its stable declaration IDs, the kind of edit (`added`, `removed`, `changed`, or `renamed`),
+and the changed items with before and after values. An accepted rename or move can carry content edits in the same
+entry. `compatibility` is `strengthened`, `relaxed`, `breaking`, or `unknown`, and `basis` gives the rule or the reason
+the class is unknown. Treat `unknown` as possibly relaxed when gating changes. This field is also present with
+`--only-open`. See [ADR 0053](adr/0053-declaration-diff-and-compatibility.md) for the schema and rules.
+
 The following fragment shows a declared move and an unresolved rename candidate.
 
 ```json

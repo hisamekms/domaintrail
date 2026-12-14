@@ -9,6 +9,7 @@ import {
     analyzeDomain,
     completeChanges,
     compareRenames,
+    type DeclarationDiff,
     type RenameTracking,
     DOMAIN_LANGUAGE,
     type DomainModel,
@@ -121,11 +122,16 @@ function usageErrorWithExitThree(error: CommanderError): never {
 
 const formatOption = () => new Option('--format <format>', 'output format').choices(['text', 'json']).default('text');
 
+type DeclarationReview = { declarations: DeclarationDiff };
+
 /** What `--format json` prints: one JSON document on stdout (see schema/diagnostics.schema.json). */
 interface JsonReport {
     diagnostics?: JsonDiagnostic[];
     renameTracking?: RenameTracking;
-    decisions?: ReturnType<typeof decisions> | ReturnType<typeof openDecisionReport>;
+    decisions?:
+        | (ReturnType<typeof decisions> & { review?: { declarations?: DeclarationDiff } })
+        | (ReturnType<typeof openDecisionReport> & { review?: DeclarationReview })
+        | { review: DeclarationReview };
     rules?: { id: string; label?: string; reading: string }[];
     summary?: { files: number; errors: number; warnings: number; infos?: number };
     /** Output directories written by `generate ts`, relative to the working directory. */
@@ -212,11 +218,11 @@ async function runCheck(
         sources?: SourceFile[];
         comparison?: { baseline: Awaited<ReturnType<typeof questionBaseline>>; ref: string };
     } = {},
-): Promise<Analysis> {
+): Promise<Analysis & { declarationDiff?: DeclarationDiff }> {
     const root = config.root;
     const sources = options.sources ?? (await loadCheckSources(config, deps));
     const model = await analyze(sources, config);
-    const comparison = options.comparison && compareRenames(options.comparison.baseline, model, options.comparison.ref);
+    const comparison = options.comparison && compareRenames(options.comparison.baseline, model, options.comparison.ref, !!report);
     const analyzed = comparison
         ? {
               ...model,
@@ -271,7 +277,7 @@ async function runCheck(
         report.summary = { files: analysis.files.length, errors, warnings, ...(infos > 0 && { infos }) };
         if (analysis.files.length === 0) report.error = noFiles;
         else if (incomplete) report.error = incomplete;
-        return analysis;
+        return { ...analysis, declarationDiff: comparison?.declarations };
     }
     for (const d of analysis.diagnostics) {
         for (const line of formatDiagnostic(d).split('\n')) (d.severity === 'error' ? io.err : io.out)(line);
@@ -425,7 +431,7 @@ Examples:
 Prints \`file:line:col - error CODE: message\` per problem (errors on stderr, warnings on stdout), followed by an
 indented \`hint:\` line when there is a suggested fix, then a summary line. With --format json, prints one JSON document
 on stdout instead: {"diagnostics": [...], "summary": {...}, "decisions": {...}}, or {"error": "..."} when the check could not run.
-Use --base <ref> to review this change. It includes renameTracking in JSON after a completed comparison.
+Use --base <ref> to review this change. JSON includes renameTracking and a declaration diff in decisions.review.declarations.
 Use dt ask for the requester sheet and dt show <topic> for evidence.
 Checks the Event Storming files (.dtes) too, their \`ref\`s against the .dt model; their rules start with S. An info
 (on stdout) only informs; the gaps of a storming that open hotspots keep undecided are listed before the summary.
@@ -437,7 +443,7 @@ diagnostics (so \`--no-knowledge\` adds nothing), and fails if no .dtes file is 
 the ref check. Use \`--base\` and \`--for-generation\` with the default scope.
 The compact decisions block follows the diagnostics. Use --only-open to list remaining open items by topic
 and omit answered and reported items and change detail. With JSON, decisions contains open topic counts,
-item IDs and obligation lines, plus persistent items outside the change. Rename tracking, validation and exit codes still apply.
+item IDs and obligation lines, plus persistent items outside the change. Rename tracking and the declaration diff still apply.
 Exits 0 when checks pass, 1 for open decisions configured to fail, 2 for static errors, and 3 for configuration,
 I/O or usage errors. See \`dt guide decisions\`.
 
@@ -513,10 +519,17 @@ Examples:
                 exitCode = a.files.length === 0 ? 3 : a.ok ? 0 : 2;
                 if (opts.scope === 'dtes') return;
                 if (base?.status === 'rejected') throw base.reason;
-                if (a.files.length === 0) return;
+                if (a.files.length === 0) {
+                    if (report && a.declarationDiff) report.decisions = { review: { declarations: a.declarationDiff } };
+                    return;
+                }
                 const result = a.model ? await decisionReport(cfg, a, a.model, opts, comparison?.baseline) : emptyDecisions;
-                if (report) report.decisions = opts.onlyOpen ? openDecisionReport(result) : result;
-                else {
+                if (report) {
+                    const declarationDiff = a.declarationDiff;
+                    report.decisions = opts.onlyOpen
+                        ? { ...openDecisionReport(result), ...(declarationDiff && { review: { declarations: declarationDiff } }) }
+                        : { ...result, ...(declarationDiff && result.review && { review: { ...result.review, declarations: declarationDiff } }) };
+                } else {
                     const lines = decisionSummary(result, !a.ok, opts.lang, opts.onlyOpen);
                     const count = a.index.elements.filter(({ $type }) => $type === 'UndecidedDecl').length;
                     if (count) {

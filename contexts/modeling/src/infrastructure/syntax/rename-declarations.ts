@@ -69,7 +69,7 @@ function removalOf(node: RenameDeclaration, clause: ast.RenameClause, fileOf: Fi
 
 const siteKey = ({ file, start }: Pick<Site, 'file' | 'start'>) => JSON.stringify([file, start.line, start.column]);
 
-export function comparisonDeclarations(index: ModelIndex, fileOf: FileResolver, facts: Iterable<ExpressionFact>): ComparisonDeclaration[] {
+export function comparisonDeclarations(index: ModelIndex, fileOf: FileResolver, facts: Iterable<ExpressionFact>) {
     const declarations = new Map<RenameDeclaration, ComparisonDeclaration>();
     const contexts = new Map<string, ComparisonDeclaration>();
     const bySite = new Map<string, ComparisonDeclaration>();
@@ -184,5 +184,5 @@ export function comparisonDeclarations(index: ModelIndex, fileOf: FileResolver, 
         d.tokens.push('context', '{', '}', ...labels);
         if (index.isShared(d.name)) d.tokens.push('shared');
     }
-    return [...new Set(declarations.values())];
+    return declarations;
 }

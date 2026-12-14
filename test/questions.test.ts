@@ -6,7 +6,16 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cliDeps, decisions, runCli } from '@domaintrail/dt';
-import { analyzeDomain, commandId, policyQuestions, questionAnswers, questionOccurrences, ruleObservations, type PreviewCoverage } from '@domaintrail/modeling';
+import {
+    analyzeDomain,
+    commandId,
+    policyQuestions,
+    questionAnswers,
+    questionOccurrences,
+    ruleObservations,
+    type DeclarationDiff,
+    type PreviewCoverage,
+} from '@domaintrail/modeling';
 import { workspaceDirs } from '@domaintrail/workspace';
 import Ajv from 'ajv';
 
@@ -905,6 +914,7 @@ test('dt check --base touches scenarios for emitter, competing and target declar
         const empty = await run(...args, '--json');
         expect(empty.code).toBe(3);
         expect(JSON.parse(empty.out[0]!)).toEqual({
+            decisions: { review: { declarations: { schemaVersion: 1, entries: expect.any(Array) } } },
             renameTracking: { correspondences: [], ambiguous: [] },
             diagnostics: [],
             summary: { files: 0, errors: 0, warnings: 0 },
@@ -1353,8 +1363,9 @@ test('a new event role turns a policy automatic without editing its declaration'
         const sheet = JSON.parse((await runAsk(args, '--json')).out[0]!);
         await expectReportSchema(sheet);
         expect(sheet.bindingChanges).toEqual(report.bindingChanges);
-        expect(sheet.review).toEqual(report.review);
-        const review: BaseReview = report.review;
+        const { declarations, ...review }: BaseReview & { declarations: DeclarationDiff } = report.review;
+        expect(declarations.schemaVersion).toBe(1);
+        expect(sheet.review).toEqual(review);
         const topic = review.topics.find(({ bindingIds }) => bindingIds.includes('Dispatch.CancelShipmentOnOrderCancelled'))!;
         expect(topic.bindingIds).toContain('Ordering.OrderCancelled.orderId');
         const route = topic.routeChanges.find(({ before, after }) => before && after)!;
@@ -1985,11 +1996,13 @@ async function reviewModel(
         const output = await runDecisions(...args);
         expect(output.code).toBe(expectedExit);
         expect(output.err).toEqual([]);
-        const report: ClosureReport = JSON.parse(output.out[0]!);
+        const report: ClosureReport & { review: BaseReview & { declarations: DeclarationDiff } } = JSON.parse(output.out[0]!);
         const sheet = JSON.parse((await runAsk(args, '--json')).out[0]!);
         await expectReportSchema(JSON.parse(output.out[0]!));
         await expectReportSchema(sheet);
-        expect(sheet.review).toEqual(report.review);
+        const { declarations, ...review } = report.review;
+        expect(declarations.schemaVersion).toBe(1);
+        expect(sheet.review).toEqual(review);
         expect(sheet.bindingChanges).toEqual(report.bindingChanges);
         const text = (await Promise.all([showTopics(args), runAsk(args), run(...args)])).map(({ out }) => out.join('\n'));
         await verify(report, report.review!, text, async () => (await runAsk(args, '--lang', 'ja')).out.join('\n'));

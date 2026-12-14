@@ -458,6 +458,7 @@
       "properties": {
         "onlyOpen": { "const": true },
         "base": { "type": "string" },
+        "review": { "$ref": "#/definitions/declarationReview" },
         "open": { "$ref": "#/definitions/openTopics" },
         "failing": { "type": "integer", "minimum": 0 },
         "items": { "type": "array", "items": { "$ref": "#/definitions/openItem" } },
@@ -2268,12 +2269,152 @@
         }
       }
     },
+    "declarationsOnlyReport": {
+      "description": "Declaration review after a base comparison removes all candidate sources.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["review"],
+      "properties": { "review": { "$ref": "#/definitions/declarationReview" } }
+    },
+    "declarationReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["declarations"],
+      "properties": { "declarations": { "$ref": "#/definitions/declarationDiff" } }
+    },
+    "declarationDiff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "entries"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "entries": { "type": "array", "items": { "$ref": "#/definitions/declarationChange" } }
+      }
+    },
+    "declarationChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "declarationKind", "changes", "compatibility", "basis"],
+      "properties": {
+        "kind": { "enum": ["added", "removed", "changed", "renamed"] },
+        "declarationKind": {
+          "enum": [
+            "context",
+            "aggregate",
+            "entity",
+            "valueObject",
+            "idType",
+            "field",
+            "state",
+            "transition",
+            "command",
+            "event",
+            "invariant",
+            "requires",
+            "ensures"
+          ]
+        },
+        "beforeId": { "type": "string" },
+        "afterId": { "type": "string" },
+        "before": { "type": "object" },
+        "after": { "type": "object" },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "before", "after"],
+            "properties": {
+              "item": {
+                "enum": [
+                  "label",
+                  "description",
+                  "shared",
+                  "terms",
+                  "fieldSets",
+                  "initialStates",
+                  "lifecycleRules",
+                  "type",
+                  "multiplicity",
+                  "role",
+                  "target",
+                  "unique",
+                  "readonly",
+                  "fromEmitter",
+                  "emitterReference",
+                  "factory",
+                  "reaction",
+                  "scope",
+                  "parameters",
+                  "errors",
+                  "writes",
+                  "emits",
+                  "from",
+                  "to",
+                  "selection",
+                  "persistent",
+                  "payload",
+                  "expression",
+                  "externalReason",
+                  "error"
+                ]
+              },
+              "before": {},
+              "after": {}
+            }
+          }
+        },
+        "compatibility": { "enum": ["strengthened", "relaxed", "breaking", "unknown"] },
+        "basis": {
+          "enum": [
+            "invalid-snapshot",
+            "field-removed",
+            "field-type-changed",
+            "field-multiplicity-form-changed",
+            "field-made-required",
+            "id-type-changed",
+            "state-removed",
+            "command-removed",
+            "command-added",
+            "persistent-event-removed",
+            "event-persistence-removed",
+            "persistent-event-payload-incompatible",
+            "constraint-added",
+            "constraint-removed",
+            "transition-source-removed",
+            "transition-source-added",
+            "mixed-source-changes",
+            "range-narrowed",
+            "range-widened",
+            "mixed-range-changes",
+            "expression-implication-undecided",
+            "no-decisive-rule"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "added" } } },
+          "then": { "required": ["afterId", "after"], "properties": { "beforeId": false, "before": false, "changes": { "maxItems": 0 } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "removed" } } },
+          "then": { "required": ["beforeId", "before"], "properties": { "afterId": false, "after": false, "changes": { "maxItems": 0 } } }
+        },
+        {
+          "if": { "properties": { "kind": { "enum": ["changed", "renamed"] } } },
+          "then": { "required": ["beforeId", "afterId"], "properties": { "before": false, "after": false } }
+        },
+        { "if": { "properties": { "kind": { "const": "changed" } } }, "then": { "properties": { "changes": { "minItems": 1 } } } }
+      ]
+    },
     "baseReview": {
       "type": "object",
       "additionalProperties": false,
       "required": ["changes", "ruleChanges", "rules", "topics", "routes", "edges", "evaluations"],
       "properties": {
         "changes": { "type": "array", "items": { "$ref": "#/definitions/orderedReviewChange" } },
+        "declarations": { "$ref": "#/definitions/declarationDiff" },
         "ruleChanges": {
           "type": "array",
           "items": {

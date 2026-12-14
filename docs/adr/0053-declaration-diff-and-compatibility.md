@@ -1,0 +1,142 @@
+# ADR 0053: Declaration diffs and compatibility classes
+
+- Status: proposed
+- Date: 2026-12-15
+- Related: [ADR 0040](0040-semantic-ir-and-stable-identities.md),
+  [ADR 0050](0050-rename-tracking-for-base-comparisons.md), [ADR 0008](0008-persistent-events.md)
+
+## Context
+
+Consumers governing a model change need its declaration-level edits and the grounds for each compatibility decision.
+Comparing two `dt show` outputs leaves consumers to reconstruct declaration identity and decide which edits affect a
+contract. [Issue #226](https://github.com/hisamekms/domaintrail/issues/226) calls for that review data in `dt check`.
+
+## Decision
+
+Add `review.declarations` to the decision report in `dt check --base <ref> --json`. Its wire path is
+`decisions.review.declarations`. The full report retains the existing review fields, and `--only-open` includes
+the same declaration diff in its compact report. The declaration diff has its own `schemaVersion`, initially `1`,
+and is a beta format without a compatibility promise. It appears when both `.dt` snapshots can be parsed and
+the Git comparison completes. A completed comparison with no declaration changes has an empty `entries` array.
+If the working tree has no sources, the report gives the removals under `decisions.review.declarations` alongside
+the existing no-sources error message and exit code.
+Text output, `dt ask`, `dt show`, and `domaintrail/unstable` retain their existing formats and scope.
+
+```json
+{
+  "decisions": {
+    "review": {
+      "declarations": {
+        "schemaVersion": 1,
+        "entries": [
+          {
+            "kind": "renamed",
+            "declarationKind": "idType",
+            "beforeId": "Sales.OrderId",
+            "afterId": "Sales.PurchaseId",
+            "changes": [{ "item": "type", "before": "Int", "after": "UUID" }],
+            "compatibility": "breaking",
+            "basis": "id-type-changed"
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+### Identity and structure
+
+`kind` is `added`, `removed`, `changed`, or `renamed`. Additions carry `afterId` and `after`, and removals carry
+`beforeId` and `before`. These content objects use the same item names as `changes`, and `changes` is empty for
+additions and removals. Changed and renamed entries carry both IDs and put the edited items in `changes` as
+`{ item, before, after }`. An absent value in a change is `null`. Sort entries by candidate ID or, for removals,
+by base ID, then by declaration kind and change kind. Within an entry, sort changes by item name.
+
+Use ADR 0040's name-derived stable IDs. For declarations supported by ADR 0050, use its comparison pairs, including
+declared and inferred moves. An accepted rename or move of a target yields one `renamed` entry with all of its own
+content changes. Its `changes` is empty for a pure address change. `renameTracking` remains the source of its
+correspondence basis and confidence. Unconfirmed rename candidates retain their addition and removal entries.
+Match fields and clauses by local identity within a paired owner and compare resolved references by their
+correspondence. Display stable IDs from the relevant snapshot. A reference can keep the same displayed ID while
+its target changes when an explicit claim displaces a base declaration.
+
+Targets and changed items are as follows. Each named declaration can carry its inline `label` and `description`
+from `///` comments. Split context fragments form one declaration with labels and descriptions collected across
+fragments. Multiple distinct values for either item are reported as a sorted array.
+Ordinary comments, formatting, file moves, and comparison clauses are excluded from content.
+
+| Target | Additional items |
+| --- | --- |
+| `context` | `shared`, `terms` (names, labels and descriptions) |
+| `aggregate` | `fieldSets`, `initialStates` (including kind), `lifecycleRules` |
+| `entity`, `valueObject` | `fieldSets` |
+| `idType` | `type` (primitive and optional scale) |
+| `field` | `type`, `multiplicity`, `role`, `target`, `unique`, `readonly`, `fromEmitter`, `emitterReference` |
+| `state` | Its own label and description |
+| `transition` | `from`, `to`, `selection`, `externalReason`, `writes`, `emits` |
+| `command` | `factory`, `reaction`, `scope` (kind), `parameters` (ordered), `errors`, `writes`, `emits` |
+| `event` | `persistent`, `fieldSets`, `payload` (each effective field's type and multiplicity, keyed by name) |
+| `invariant` | `expression`, `externalReason` |
+| `requires` | `expression`, `externalReason`, `error` |
+| `ensures` | `expression` |
+
+Types are built-in spellings or stable IDs, and multiplicities are `{ form, lower, upper }`. `form` is `single`
+or `list`, and an unbounded `upper` is `null`. Expressions are formatted DSL text. Compare set-valued items
+without regard to order, including transition source and target sets. Report child edits on the child, with
+an event's immediate payload shape also visible on the event. Field entries include declared fields and fields
+included with `with` under the consumer's ID. Fields in kinds, field sets, errors, and union variants are in scope
+even though their owners are outside the target list. An anonymous ID or primitive constraint uses the invariant
+name `valid`. An `ensures` clause uses its command or outcome ID followed by `.ensures`.
+
+Use the outcome ID for a named transition, including `on` cases. Represent shorthand transitions by
+`shorthandOutcomeId(command, target)`, one entry per target with all its sources. A named outcome can change its
+target in place. A shorthand target without a correspondence appears as a removed or added transition.
+
+### Compatibility
+
+Use the first applicable rule in the following table. An expression-free `invariant` or `requires` also declares
+a constraint. Range rules compare a single inclusive `in lower..upper` expression over the same resolved built-in
+`Int` or `Decimal` operand with ordered literal bounds. Integer literals must be safe integers and decimal literals
+are compared exactly on `Decimal` operands. The range and source-set rules apply when the range expression or source set is the only
+non-documentation item that changed on the entry.
+
+| Condition | Compatibility | `basis` |
+| --- | --- | --- |
+| Either parsed model has static errors in `.dt` sources, or the comparison has an invalid claim or ambiguous declaration identity | `unknown` | `invalid-snapshot` |
+| Field removed | `breaking` | `field-removed` |
+| State removed | `breaking` | `state-removed` |
+| Command removed | `breaking` | `command-removed` |
+| Persistent event removed | `breaking` | `persistent-event-removed` |
+| Command added | `relaxed` | `command-added` |
+| Invariant or `requires` added | `strengthened` | `constraint-added` |
+| Invariant or `requires` removed | `relaxed` | `constraint-removed` |
+| Resolved field type changed | `breaking` | `field-type-changed` |
+| ID base type or scale changed | `breaking` | `id-type-changed` |
+| Field switches between single and list | `breaking` | `field-multiplicity-form-changed` |
+| Field starts requiring a value (lower bound changes from zero to positive) | `breaking` | `field-made-required` |
+| Event stops being persistent | `breaking` | `event-persistence-removed` |
+| Persistent event payload loses a field, gains a required field, changes a resolved field type or multiplicity form, or tightens cardinality bounds | `breaking` | `persistent-event-payload-incompatible` |
+| Transition both loses and gains a resolved source state | `unknown` | `mixed-source-changes` |
+| Transition loses a resolved source state | `breaking` | `transition-source-removed` |
+| Transition gains a resolved source state | `relaxed` | `transition-source-added` |
+| Comparable range is strictly narrowed | `strengthened` | `range-narrowed` |
+| Comparable range is strictly widened | `relaxed` | `range-widened` |
+| Comparable range moves one bound in and one out | `unknown` | `mixed-range-changes` |
+| Other expression text edit, including adding or removing an expression on a retained declaration | `unknown` | `expression-implication-undecided` |
+| All remaining edits, including a pure rename or an edit to a transition target | `unknown` | `no-decisive-rule` |
+
+Keep edits to distinct declarations in separate entries even when their directions differ. An unsplittable mixed edit
+gets `unknown`. Treat `unknown` as possibly relaxed in a gate. Arbitrary expression implication requires evidence
+and remains undecided by static comparison. A future `dt verify` result can supply evidence for a more precise class.
+Neither the classes nor their basis strings affect `dt check` exit codes.
+
+## Alternatives considered
+
+- Add a separate `dt diff` command. The Git comparison and its review already run in `dt check`.
+- Infer expression implication in the structural comparison. General implication needs verified evidence.
+
+## Consequences
+
+A consumer can inspect all in-scope changes from one comparison and gate on compatibility classes and their bases.
+Conservative rules leave changes such as indirect changes to referenced payload types for review on their own entries.

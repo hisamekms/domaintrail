@@ -37,7 +37,11 @@
       }
     },
     "decisions": {
-      "oneOf": [{ "$ref": "decisions.schema.json#/definitions/report" }, { "$ref": "decisions.schema.json#/definitions/openReport" }]
+      "oneOf": [
+        { "$ref": "decisions.schema.json#/definitions/report" },
+        { "$ref": "decisions.schema.json#/definitions/openReport" },
+        { "$ref": "decisions.schema.json#/definitions/declarationsOnlyReport" }
+      ]
     },
     "renameTracking": {
       "description": "Declaration correspondence after a completed check --base comparison.",
