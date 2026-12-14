@@ -51,6 +51,19 @@ should precede it. Both questions can be asked of the transition graph of one ag
   by ADR 0041). A future `dt verify` backend can confirm the findings with guards and emit separate formal
   diagnostics with F-codes. Cross-aggregate properties under arbitrary command order remain in
   [Phase 7 of the formal verification plan](../plans/formal-verification.md).
+- **Relation to F008.** The formal plan assigns unintended deadlock to F008 (ADR 0041), checked by TLC with
+  intended terminal states excluded. M052 complements F008 and does not replace it. TLC's deadlock check
+  finds a state in which no action is enabled. It does not find a cycle that keeps some action enabled
+  but never reaches a terminal state, because "a terminal state stays reachable from every state" is a
+  branching-time property that TLA+ cannot state directly. M052 finds such cycles in the graph. F008 then
+  confirms, with guards, that a reachable state is not stuck. Neither code moves to the other command:
+  they name different problems.
+- **Translation to formal verification.** The lifecycle `rule ... requires` declaration states a model
+  property. It is not a setting of the static check, so the TLA+ generator of Phase 4 can translate the same
+  declaration. A candidate translation adds one history flag per required command, set by the command's
+  actions and never reset, and checks the invariant `state = Target => flag`. This confirms an M053
+  finding under guards or shows it infeasible. The formal result code is assigned when the generator is
+  designed; this ADR does not reserve one.
 
 ## Alternatives considered
 
