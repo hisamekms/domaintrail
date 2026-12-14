@@ -4,7 +4,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
-import type { PolicyMode } from './typescript.js';
+import type { PolicyMode } from './config.js';
 import { check, generateFromAnalysis, linkNodeModules } from '../test-helpers.js';
 
 const SALES = `context Sales {

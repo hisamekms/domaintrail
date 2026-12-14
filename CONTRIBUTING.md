@@ -9,19 +9,22 @@ Requires [Bun](https://bun.sh) (the version is pinned in `mise.toml`) and Node.j
 in `mise.toml`; it is needed only for formal verification with TLC or Apalache. Everything else runs without Java.
 `bun run dt` runs the CLI from source.
 
-The repository is a Bun workspace: the root package (the published CLI and `domaintrail/testing`, `test/`) and the private packages under
-`contexts/`, `capabilities/`, `platform/`, `shared/` and `apps/` (see [Repository layout](#repository-layout)). `bun install` at the root installs all of them
-with the isolated linker (`bunfig.toml`), so each package resolves the dependencies its own `package.json` declares.
+The Bun workspace includes the root package (the published CLI, `domaintrail/testing`, `domaintrail/unstable`, and the
+integration tests in `test/`) and the private packages under `contexts/`, `capabilities/`, `platform/`, `shared/` and
+`apps/` (see [Repository layout](#repository-layout)). `bun install` at the root installs all of them with the isolated
+linker (`bunfig.toml`), so each package resolves the dependencies its own `package.json` declares.
 
 ```bash
 bun install
 bun run langium:generate   # after editing a .langium grammar (and once after cloning); one Langium project per context
+bun run build              # dist/: the CLI, Live View, knowledge Worker, domaintrail/testing and domaintrail/unstable
 bun run typecheck
 bun run lint               # oxlint --type-aware, no narrowing casts without a reason (needs generated files; run `bun run dt -r examples/shop generate ts` first)
 bun run fmt                # oxfmt (`fmt:check` in CI); the .dt files are formatted by `dt fmt`, the Markdown by hand
 bun test                   # all the tests: unit tests next to the code, integration tests in test/ (see Tests)
-bun run build              # dist/: the CLI bundled for Node, the Live View page, domaintrail/testing (needed by `open`, examples/shop and the tests)
 ```
+
+The build supplies the Live View for `dt open` and the package exports used by `examples/shop`, the type check and tests.
 
 ### Git hooks
 
@@ -82,10 +85,11 @@ CI (`.github/workflows/ci.yml`) runs the build, the type check, the lint, the fo
 | `capabilities/agent` | `@domaintrail/agent`, `dt agent` and the agent in process (ADR 0026, ADR 0030): `core` (the subscriber and the run pipeline over its ports, the answerer, the extractor of knowledge, their prompts), `adapters` (the agent API client and its SSE parser, the Claude Code adapters, `dt fmt`/`dt check`, the workspace scan; their settings in the config's `agent` section: `agent.run`, `agent.answer`, `agent.triage`, `agent.extract`) |
 | `platform/workspace` | `@domaintrail/workspace`, the workspace on disk: sources and `.gitignore` (which files are sources is given by the app), finding and reading the config file (its format given by the app), the output of `dt generate ts`, the file and git ref watchers |
 | `shared/kernel` | `@domaintrail/kernel`, ADR 0027's shared kernel: `Diagnostic` (its code a plain string; each context owns its rule IDs), the suggestions, `SourceFile`, `Location`, `camel`; it imports nothing. Its types are the shared context Kernel in `model/` (`.dt`), generated into `src/generated` (committed) and exported whole by its index.ts, through which the generated code of other packages imports the context (`@domaintrail/kernel`; see [Bootstrap](#bootstrap)) |
-| `apps/dt` | `@domaintrail/dt`, the one binary: `main.ts` (`runDt`, called by `bin/dt.ts`, and `cliDeps`), `wiring` (the Live View server, the session server, the subscriber, the model validator, the knowledge store of the config's `knowledge` (`openKnowledgeStore`, the one place it is opened), with every adapter wired), `cli` (the commands, `dt guide`, `dt show`), `lsp` (`dt lsp`), `mcp` (`dt mcp`: a minimal MCP server over stdio, no SDK, and the knowledge tools), `server` (`http` and `websocket`: the Live View server and its access check; `session`: the session's routes, identities, presence, the agent API), `config` (`domaintrail.jsonc` composed from its sections' owners; the ports, hosts and allowed hosts and origins are the app's own) |
+| `apps/dt` | `@domaintrail/dt`: `main.ts` (`runDt`, called by `bin/dt.ts`, and `cliDeps`), `src/unstable.ts` (the `domaintrail/unstable` entry), `wiring` (the Live View server, the session server, the subscriber, the model validator, the knowledge store of the config's `knowledge` (`openKnowledgeStore`, the one place it is opened), with every adapter wired), `cli` (the commands, `dt guide`, `dt show`), `lsp` (`dt lsp`), `mcp` (`dt mcp`: a minimal MCP server over stdio, no SDK, and the knowledge tools), `server` (`http` and `websocket`: the Live View server and its access check; `session`: the session's routes, identities, presence, the agent API), `config` (`domaintrail.jsonc` composed from its sections' owners; the ports, hosts and allowed hosts and origins are the app's own) |
 | `apps/web` | `@domaintrail/web`, the Live View page (React; the diagrams through the canvas port `view/diagram.ts`, drawn with React Flow by `view/flow-canvas.tsx` only, see [ADR 0029](docs/adr/0029-react-flow-canvas.md) and [the plan](docs/plans/react-flow.md)): `app` (shell, top bar, socket), `view` (the view's hooks and workspace), `session`, `shared`, `knowledge`; `published` (a second entry: the knowledge store Worker's read-only page, the same canvas and knowledge panels, built into `dist/knowledge-worker/page`); `render.ts` builds the scene (`scene.ts`) the canvas draws, `diagram-items.tsx` draws its items |
 | `apps/knowledge-worker` | `@domaintrail/knowledge-worker`, the knowledge store's Worker (ADR 0031) that users deploy: `src` (the HTTP API over D1 and R2, the Access check, the sweep), `template/` (`wrangler.jsonc`, the D1 migrations, the README of its deploy), shipped as `dist/knowledge-worker/` with the Worker bundled into `worker.js` and its read-only page (`apps/web/published`) into `page/` by `bun run build`; its tests run it in workerd with Miniflare |
 | `testing` | `domaintrail/testing`, the support of the generated contract tests (ADR 0028, decision 5): a subpath of the published package, built into `dist/testing.js` (see [The testing support](#the-testing-support)) |
+| `apps/dt/src/unstable.ts` | `domaintrail/unstable`, the published beta subpath for in-memory model checks (see [The beta library API](#the-beta-library-api)) |
 | `docs` | the guide (`dt guide`), Getting started, the Live View, the ADRs, releasing |
 | `examples/shop` | the complete example, also run by the tests |
 | `tree-sitter-domaintrail` | the tree-sitter grammar |
@@ -108,6 +112,17 @@ resolves without a package to install:
 The generated tests state the version of domaintrail that generated them and check it when loaded
 (`testing.checkVersion`); the baselines of the generated code leave it out (`withoutVersion` in `test/helpers.ts`), so
 that a release changes no snapshot.
+
+## The beta library API
+
+The source entry for the root package's `domaintrail/unstable` export is `apps/dt/src/unstable.ts`. During `bun run build`,
+`scripts/unstable-bundle.ts` produces the browser-target bundle at `dist/unstable.js`. The build also emits
+`dist/unstable.d.ts` and its supporting declarations under `dist/unstable-types/`.
+
+Run `bun run build` before type-checking or running `test/unstable.test.ts` and
+`test/architecture/unstable.test.ts`. These tests use the built package export to check CLI parity and run the browser
+bundle in an isolated JavaScript context. See the [library API guide](docs/unstable-library-api.md) and
+[ADR 0052](docs/adr/0052-unstable-library-api.md).
 
 ## Boundaries
 

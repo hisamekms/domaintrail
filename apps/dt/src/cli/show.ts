@@ -240,13 +240,24 @@ export type ElementJson = Exclude<ElementModel, AggregateModel> | (Omit<Aggregat
 type ElementDetail = Extract<ShowJson, { show: 'element' }>;
 type StateDetail = Extract<ShowJson, { show: 'state' }>;
 
-interface WholeModelJson {
+export const WHOLE_MODEL_SCHEMA_VERSION = 1;
+
+interface WholeModelDocument {
     show: 'all';
-    schemaVersion: number;
+    schemaVersion: typeof WHOLE_MODEL_SCHEMA_VERSION;
     domaintrailVersion: string;
     contexts: (Omit<ContextSummary, 'elements'> & { elements: (ElementDetail & { states?: StateDetail[] })[] })[];
     modelErrors?: number;
 }
+
+type OmitExpressions<T> = T extends readonly unknown[]
+    ? { [K in keyof T]: OmitExpressions<T[K]> }
+    : T extends object
+      ? { [K in keyof T as Exclude<K, 'expr'>]: OmitExpressions<T[K]> }
+      : T;
+
+/** The serialized whole-model view. Expression trees are omitted at every depth. */
+export type WholeModelJson = OmitExpressions<WholeModelDocument>;
 
 /** A command's outcome that enters or leaves a state. */
 export interface Move {
@@ -313,9 +324,9 @@ const omitExpressions = (key: string, value: unknown): unknown => (key === 'expr
 
 /** The beta whole-model format. Increment schemaVersion for incompatible changes. */
 export function showAllJson(model: DomainModel, errors: number): string {
-    const document: WholeModelJson = {
+    const document: WholeModelDocument = {
         show: 'all',
-        schemaVersion: 1,
+        schemaVersion: WHOLE_MODEL_SCHEMA_VERSION,
         domaintrailVersion: version,
         contexts: contextNames(model).map((name) => ({
             ...contextDetails(model, name),

@@ -65,13 +65,10 @@ import {
 } from './naming.js';
 import { emittedModule, type ModuleChunk } from './export-metadata.js';
 import { allowCommand, generatedRules, scenarioCommandSources, type ruleGeneration } from './rules.js';
-import type { PolicyMode, GeneratedFile } from './typescript.js';
+import type { PolicyMode, Runner } from './config.js';
+import type { GeneratedFile } from './typescript.js';
 // the version of domaintrail, which the generated tests state (outside the package: the root package is domaintrail)
 import { version as VERSION } from '../../../../package.json' with { type: 'json' };
-
-/** The test runners `dt` writes an adapter for (`generate.ts.tests.runner`). */
-export const RUNNERS = ['bun', 'vitest', 'jest', 'node'] as const;
-export type Runner = (typeof RUNNERS)[number];
 
 export interface TestsOptions {
     /** Directory of the test modules (`/`-separated, relative to the output root). */
