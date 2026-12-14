@@ -57,6 +57,7 @@ await Bun.write(path.join(DIST, 'unstable.js'), await bundleUnstable());
 // Emit declarations together, then ship the testing entry and the model types that unstable exposes.
 const types = await mkdtemp(path.join(tmpdir(), 'domaintrail-types-'));
 const modelTypes = 'contexts/modeling/src/domain/model';
+const modelRuntimeTypes = 'contexts/modeling/src/generated/_runtime';
 const kernelTypes = 'shared/kernel/src/generated/Kernel';
 const tsc = Bun.spawnSync(
     [
@@ -83,6 +84,7 @@ const tsc = Bun.spawnSync(
         path.join(ROOT, 'testing', 'index.ts'),
         path.join(ROOT, `${UNSTABLE_ENTRY}.ts`),
         path.join(ROOT, `${modelTypes}.ts`),
+        path.join(ROOT, `${modelRuntimeTypes}.ts`),
         path.join(ROOT, `${kernelTypes}.ts`),
     ],
     { cwd: ROOT },
@@ -105,7 +107,7 @@ for (const source of [
     'apps/dt/src/cli/show',
     modelTypes,
     'contexts/modeling/src/generated/Modeling',
-    'contexts/modeling/src/generated/_runtime',
+    modelRuntimeTypes,
     kernelTypes,
     'shared/kernel/src/generated/_runtime',
 ]) {

@@ -406,3 +406,131 @@ context A {
                 (identifier))
               (number
                 (decimal)))))))))
+
+================================================================================
+Comparison clauses and contextual names
+================================================================================
+
+context moved renamed from renamed {
+  id RecordId renamed from OldId: UUID
+  persistent event Saved moved from Old.Original
+  aggregate Record {
+    state moved moved from Old.Record.Open
+    kind renamed renamed from Normal {
+      command moved moved from Old.Record.Normal.create()
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (context
+    (identifier)
+    (rename_clause
+      (identifier))
+    (id_declaration
+      (identifier)
+      (rename_clause
+        (identifier))
+      (primitive_type))
+    (event_declaration
+      (identifier)
+      (rename_clause
+        (comparison_address
+          (identifier)
+          (identifier))))
+    (aggregate_declaration
+      (identifier)
+      (aggregate_body
+        (state
+          (identifier)
+          (rename_clause
+            (comparison_address
+              (identifier)
+              (identifier)
+              (identifier))))
+        (kind
+          (identifier)
+          (rename_clause
+            (identifier))
+          (command
+            (identifier)
+            (rename_clause
+              (comparison_address
+                (identifier)
+                (identifier)
+                (identifier)
+                (identifier)))
+            (parameters)))))))
+
+================================================================================
+Comparison keywords as fields after bodyless declarations
+================================================================================
+
+context Sales {
+  id RecordId renamed from OldId: UUID
+  primitive Priority moved from Archive.Priority: Int
+  value Details renamed from OldDetails
+  verified Checked renamed from OldChecked of String
+  persistent event Saved moved from Archive.Saved
+  error Missing renamed from Absent
+  aggregate Record {
+    state Draft
+    renamed: Int
+    state Ready renamed from Open
+    moved: Int
+    state Done moved from Archive.Record.Closed
+    command finish()
+    kind Special renamed from Normal {
+      command restart moved from Archive.Record.Normal.restart()
+      moved: Int
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (context
+    (identifier)
+    (id_declaration
+      (identifier)
+      (rename_clause (identifier))
+      (primitive_type))
+    (primitive_declaration
+      (identifier)
+      (rename_clause (comparison_address (identifier) (identifier)))
+      (primitive_type))
+    (value_declaration
+      (identifier)
+      (rename_clause (identifier)))
+    (verified_declaration
+      (identifier)
+      (rename_clause (identifier))
+      (primitive_type))
+    (event_declaration
+      (identifier)
+      (rename_clause (comparison_address (identifier) (identifier))))
+    (error_declaration
+      (identifier)
+      (rename_clause (identifier)))
+    (aggregate_declaration
+      (identifier)
+      (aggregate_body
+        (state (identifier))
+        (field (identifier) (primitive_type))
+        (state (identifier) (rename_clause (identifier)))
+        (field (identifier) (primitive_type))
+        (state
+          (identifier)
+          (rename_clause (comparison_address (identifier) (identifier) (identifier))))
+        (command (identifier) (parameters))
+        (kind
+          (identifier)
+          (rename_clause (identifier))
+          (command
+            (identifier)
+            (rename_clause (comparison_address (identifier) (identifier) (identifier) (identifier)))
+            (parameters))
+          (field (identifier) (primitive_type)))))))

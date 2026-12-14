@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { SourceFile } from '@domaintrail/kernel';
 import { analyze, isModelSource } from '@domaintrail/analysis';
-import { commandId, written, type DomainAnalysis, type DomainModel, type PolicyQuestion, type Site } from '@domaintrail/modeling';
+import { ast, commandId, written, type DomainAnalysis, type DomainModel, type PolicyQuestion, type Site } from '@domaintrail/modeling';
 import { createGitRevisions, filesAt, gitRoot, UnknownRevisionError } from '@domaintrail/visualization';
 import { findConfigFiles } from '@domaintrail/workspace';
 import { isStormingFile } from '@domaintrail/storming';
@@ -103,7 +103,7 @@ function declarationTexts({ documents, resolveFile, sourceModel }: QuestionModel
         const nodes = CstUtils.streamCst(root).iterator();
         for (const node of nodes) {
             if (node.end <= first || node.offset >= last) nodes.prune();
-            else if (isLeafCstNode(node) && !node.hidden) tokens.push(node.text);
+            else if (isLeafCstNode(node) && !node.hidden && !ast.isRenameClause(node.astNode)) tokens.push(node.text);
         }
         return tokens.join(' ');
     };

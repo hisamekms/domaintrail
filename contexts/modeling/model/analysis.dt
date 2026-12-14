@@ -56,7 +56,8 @@ context Modeling {
   /// M024 (verified types), M025 (a context's description written once), M026 (a union without fields is an enum),
   /// M027 (an ID kept as a primitive), M028–M029 (lifecycles and their decision rules), M030 (the kinds of an aggregate)
   /// and M031 (their idioms), M032 (functions), M038–M040 (correlation), M041–M049 (cross-aggregate rules), M050 (undecided),
-  /// M051 (a doubled backslash in a pattern), M052–M053 (lifecycle path checks), L001–L003 (Japanese names).
+  /// M051 (a doubled backslash in a pattern), M052–M053 (lifecycle path checks),
+  /// M054–M060 (rename tracking), L001–L003 (Japanese names).
   /// M011 (the generated TypeScript names) is reported by the generator's check, which the project analysis runs.
   enum ModelingRuleId {
     SYNTAX
@@ -108,6 +109,13 @@ context Modeling {
     M051
     M052
     M053
+    M054
+    M055
+    M056
+    M057
+    M058
+    M059
+    M060
     L001
     L002
     L003

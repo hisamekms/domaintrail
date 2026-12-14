@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -41,8 +41,8 @@ class Client {
         connection.onNotification('window/logMessage', () => {});
     }
 
-    static async start(root: string, args: string[] = []): Promise<Client> {
-        const child = spawn(process.execPath, [BIN, ...args, 'lsp'], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
+    static async start(root: string, args: string[] = [], lspArgs: string[] = []): Promise<Client> {
+        const child = spawn(process.execPath, [BIN, ...args, 'lsp', ...lspArgs], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
         const connection = createMessageConnection(new StreamMessageReader(child.stdout!), new StreamMessageWriter(child.stdin!));
         const client = new Client(root, child, connection);
         connection.listen();
@@ -376,13 +376,13 @@ describe('dt lsp', () => {
         const range = await client.request<{ start: { character: number }; end: { character: number } }>(
             'textDocument/prepareRename',
             'billing.dt',
-            at(BILLING, '-> Sales.Order', 4),
+            at(BILLING, '-> Sales.Order', '-> Sales.'.length),
         );
         expect(BILLING.split('\n')[at(BILLING, 'Sales.Order').line].slice(range.start.character, range.end.character)).toBe('Order');
 
         const edit = await client.request<{
             changes: Record<string, { range: { start: { line: number; character: number }; end: { character: number } }; newText: string }[]>;
-        }>('textDocument/rename', 'billing.dt', at(BILLING, '-> Sales.Order', 4), { newName: 'PurchaseOrder' });
+        }>('textDocument/rename', 'billing.dt', at(BILLING, '-> Sales.Order', '-> Sales.'.length), { newName: 'PurchaseOrder' });
         const apply = (text: string, edits: (typeof edit.changes)[string] = []) => {
             const lines = text.split('\n');
             for (const e of [...edits].sort((a, b) => b.range.start.line - a.range.start.line || b.range.start.character - a.range.start.character)) {
@@ -392,7 +392,7 @@ describe('dt lsp', () => {
             return lines.join('\n');
         };
         expect(apply(BILLING, edit.changes[client.uri('billing.dt')])).toBe(BILLING.replace('-> Sales.Order', '-> Sales.PurchaseOrder'));
-        expect(apply(SALES, edit.changes[client.uri('sales.dt')])).toBe(SALES.replace('aggregate Order', 'aggregate PurchaseOrder'));
+        expect(apply(SALES, edit.changes[client.uri('sales.dt')])).toBe(SALES.replace('aggregate Order', 'aggregate PurchaseOrder renamed from Order'));
 
         // fields are also named in expressions, which are not references: not renamed
         expect(await client.request('textDocument/prepareRename', 'sales.dt', at(SALES, 'total:'))).toBeNull();
@@ -672,11 +672,15 @@ describe('dt lsp', () => {
         };
         // the command, from the policy and from its declaration
         const byPolicy = await client.request<Edits>('textDocument/rename', 'billing.dt', at(billing, 'Invoice.issue', 'Invoice.'.length), { newName: 'bill' });
-        expect(renamed(billing, 'billing.dt', byPolicy)).toBe(billing.replace('Invoice.issue', 'Invoice.bill').replace('command issue', 'command bill'));
+        expect(renamed(billing, 'billing.dt', byPolicy)).toBe(
+            billing.replace('Invoice.issue', 'Invoice.bill').replace('command issue', 'command bill renamed from issue'),
+        );
         const byCommand = await client.request<Edits>('textDocument/rename', 'billing.dt', at(billing, 'command issue', 'command '.length), {
             newName: 'bill',
         });
-        expect(renamed(billing, 'billing.dt', byCommand)).toBe(billing.replace('Invoice.issue', 'Invoice.bill').replace('command issue', 'command bill'));
+        expect(renamed(billing, 'billing.dt', byCommand)).toBe(
+            billing.replace('Invoice.issue', 'Invoice.bill').replace('command issue', 'command bill renamed from issue'),
+        );
         // the event (qualified in the policy) and the aggregate
         const event = await client.request<Edits>('textDocument/rename', 'sales.dt', at(SALES, 'event OrderPlaced', 'event '.length), {
             newName: 'OrderSubmitted',
@@ -686,7 +690,7 @@ describe('dt lsp', () => {
             newName: 'Bill',
         });
         expect(renamed(billing, 'billing.dt', aggregate)).toBe(
-            billing.replace('-> Invoice.issue', '-> Bill.issue').replace('aggregate Invoice', 'aggregate Bill'),
+            billing.replace('-> Invoice.issue', '-> Bill.issue').replace('aggregate Invoice', 'aggregate Bill renamed from Invoice'),
         );
     });
 
@@ -917,4 +921,85 @@ test('allow targets link to the participant and command and hover shows both cla
     const definition = (offset: number) => client.request<Link[]>('textDocument/definition', 'billing.dt', at(billing, 'i.while while', offset));
     expect((await definition(0))[0]?.targetSelectionRange.start.line).toBe(at(billing, 'for o: Order').line);
     expect((await definition(2))[0]?.targetSelectionRange.start.line).toBe(at(billing, 'reaction command while').line);
+});
+
+test('renames all context fragments and puts the clause at the invoked declaration or the first fragment for a reference', async () => {
+    const first = 'context Before { value Item }\n';
+    const second = 'context Before { value Next renamed from Prior }\n';
+    const uses = 'context Uses { value Container { item: Before.Item } }\n';
+    const client = await start({ 'a.dt': first, 'b.dt': second, 'uses.dt': uses });
+    await client.until('uses.dt', () => true);
+    type Edit = { range: Range; newText: string };
+    type Edits = { changes: Record<string, Edit[]> };
+    const invoke = (file: string, text: string) => client.request<Edits>('textDocument/rename', file, at(text, 'Before'), { newName: 'After' });
+    const direct = await invoke('b.dt', second);
+    expect(direct.changes[client.uri('a.dt')].map((edit) => edit.newText)).toEqual(['After']);
+    expect(direct.changes[client.uri('b.dt')].map((edit) => edit.newText)).toEqual(['After renamed from Before', 'moved', 'Before.']);
+    expect(direct.changes[client.uri('uses.dt')].map((edit) => edit.newText)).toEqual(['After']);
+    const byReference = await invoke('uses.dt', uses);
+    expect(byReference.changes[client.uri('a.dt')].map((edit) => edit.newText)).toEqual(['After renamed from Before']);
+    expect(byReference.changes[client.uri('b.dt')].map((edit) => edit.newText)).toEqual(['After', 'moved', 'Before.']);
+});
+
+test('renames a function from its resolved call and retains its recorded source', async () => {
+    const source = 'context A { function old renamed from original(): Bool { true } function caller(): Bool { old() } }';
+    const client = await start({ 'domain.dt': source });
+    await client.until('domain.dt', () => true);
+    const { changes } = await client.request<{ changes: Record<string, { range: Range; newText: string }[]> }>(
+        'textDocument/rename',
+        'domain.dt',
+        at(source, 'old()'),
+        { newName: 'newName' },
+    );
+    expect(changes[client.uri('domain.dt')].map((edit) => edit.newText)).toEqual(['newName', 'newName']);
+});
+
+test('offers a quick fix only for a stale clause verified against the selected base', async () => {
+    const file = 'domain.dt';
+    const source = 'context A { value New renamed from Old persistent event Recorded renamed from Previous }';
+    const root = await workspace({ [file]: source });
+    const git = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=DomainTrail Test', '-c', 'user.email=dt@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd: root });
+    git('init', '-q');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+    const client = await Client.start(root, [], ['--base', 'HEAD']);
+    clients.push(client);
+    const diagnostics = await client.until(file, (items) => items.some((item) => item.code === 'M059'));
+    expect(diagnostics.map((item) => item.code)).toEqual(['M059']);
+    const actions = await client.connection.sendRequest<{ kind: string; edit: { changes: Record<string, { range: Range; newText: string }[]> } }[]>(
+        'textDocument/codeAction',
+        { textDocument: { uri: client.uri(file) }, range: diagnostics[0].range, context: { diagnostics } },
+    );
+    expect(actions).toMatchObject([
+        {
+            kind: 'quickfix',
+            edit: {
+                changes: {
+                    [client.uri(file)]: [
+                        {
+                            range: { start: at(source, ' renamed from Old'), end: at(source, ' persistent') },
+                            newText: '',
+                        },
+                    ],
+                },
+            },
+        },
+    ]);
+});
+
+test('renames a supported declaration from its storming reference', async () => {
+    const storming = 'storming Review { event Placed { ref Sales.OrderPlaced } }';
+    const client = await start({ 'common.dt': COMMON, 'sales.dt': SALES, 'review.dtes': storming });
+    await client.until('review.dtes', () => true);
+    const { changes } = await client.request<{ changes: Record<string, { range: Range; newText: string }[]> }>(
+        'textDocument/rename',
+        'review.dtes',
+        at(storming, 'OrderPlaced'),
+        { newName: 'OrderSubmitted' },
+    );
+    expect(changes[client.uri('review.dtes')].map((edit) => edit.newText)).toEqual(['OrderSubmitted']);
+    expect(changes[client.uri('sales.dt')].map((edit) => edit.newText)).toEqual(
+        expect.arrayContaining(['OrderSubmitted renamed from OrderPlaced', 'OrderSubmitted']),
+    );
 });

@@ -14,6 +14,9 @@
 
 ; Declarations
 
+(rename_clause ["renamed" "moved" "from"] @keyword)
+(comparison_address (identifier) @type)
+
 (context name: (identifier) @module)
 (id_declaration name: (identifier) @type)
 (primitive_declaration name: (identifier) @type)

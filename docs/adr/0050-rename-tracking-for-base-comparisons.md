@@ -59,6 +59,8 @@ context Ordering {
 
 ### Base validation and diagnostics
 
+The codes were renumbered to M054–M060 because ADR 0051 assigned M052 and M053 to lifecycle path checks.
+
 Index declarations by absolute dotted path and declaration kind. The path is a comparison address. Nested addresses
 can coincide for distinct grammar namespaces, so resolve the old path by the destination's declaration kind first.
 Within that kind the lookup must be unique. A change of modifier, such as `persistent` or `create`, is a content
@@ -66,13 +68,13 @@ change. A change of grammar declaration kind, such as ID type to ordinary primit
 
 | Code | Severity | Condition |
 | --- | --- | --- |
-| `M052` | Error | The old name has no matching declaration in the base and the clause fails the stale test below. |
-| `M053` | Error | The old name still resolves in the candidate, including a self-claim. |
-| `M054` | Error | Multiple clauses claim the same old declaration address and kind, or multiple fragments of a destination context carry clauses. Report each claimant. |
-| `M055` | Error | The old path exists in the base in a different declaration kind, or lookup within the required kind is ambiguous. |
-| `M056` | Error | `moved from` names the candidate's own parent path. Suggest the same-parent spelling. |
-| `M057` | Warning | The clause is stale and can be removed. |
-| `M058` | Warning | A persistent event disappears without a valid declaration claiming it. |
+| `M054` | Error | The old name has no matching declaration in the base and the clause fails the stale test below. |
+| `M055` | Error | The old name still resolves in the candidate, including a self-claim. |
+| `M056` | Error | Multiple clauses claim the same old declaration address and kind, or multiple fragments of a destination context carry clauses. Report each claimant. |
+| `M057` | Error | The old path exists in the base in a different declaration kind, or lookup within the required kind is ambiguous. |
+| `M058` | Error | `moved from` names the candidate's own parent path. Suggest the same-parent spelling. |
+| `M059` | Warning | The clause is stale and can be removed. |
+| `M060` | Warning | A persistent event disappears without a valid declaration claiming it. |
 
 When the base resolves the old path, require that its declaration be absent from the candidate in the same
 namespace. If a declaration of another kind occupies that path, it also blocks the match when that kind shares the
@@ -84,7 +86,7 @@ codes in the usual `diagnostics` list and `summary` counts. Errors exit 2, and w
 A clause is stale when the old declaration's path is absent from both snapshots and the base already contains the
 same clause (same keyword and resolved old path) on the same destination address and kind. This distinguishes a
 clause carried forward after a merge from a newly introduced missing source. A stale clause yields no correspondence.
-Keep stale clauses on persistent events without `M057`. A reused old name, kind mismatch, or duplicate claim remains
+Keep stale clauses on persistent events without `M059`. A reused old name, kind mismatch, or duplicate claim remains
 an error. Checks without a base can parse the clause but lack the snapshots needed for these comparison diagnostics.
 If either snapshot cannot supply a reliable declaration index, skip correspondence and absence diagnostics and
 report the existing load or model errors.
@@ -187,7 +189,7 @@ The initial public output is limited to `dt check --base`. Library exposure foll
 
 Retain a persistent event's clause after rebasing because persisted records may carry its previous name. The clause
 records that name for consumers. Event storage and migration remain application concerns under ADR 0008. When a
-persistent event's base address disappears without a valid declared event correspondence, report `M058` even if
+persistent event's base address disappears without a valid declared event correspondence, report `M060` even if
 inference found a pair. Point at the inferred successor when there is one. Otherwise report the base event's
 ref-qualified name and source location so a reviewer can find the removed contract. The warning also covers removals
 with no successor and events whose address changed because their context was renamed.
@@ -197,7 +199,7 @@ definition and updates its references. For a split context, rename all fragments
 fragment where the rename was invoked, or the first fragment by source location if invoked on a reference. For a
 declaration that already has a clause, retain its recorded source and
 adjust the spelling if the edit changes the relationship to the source parent. A subsequent `dt check --base` validates
-the resulting claim against the chosen snapshot. An LSP code action removes an `M057` clause. Add an explicit
+the resulting claim against the chosen snapshot. An LSP code action removes an `M059` clause. Add an explicit
 `dt fmt --base <ref> --remove-stale-renames` mode that uses the same stale test. Both cleanup paths require an
 available comparison and preserve persistent event clauses.
 

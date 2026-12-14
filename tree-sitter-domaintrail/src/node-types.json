@@ -82,9 +82,13 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "rename_clause",
+          "named": true
+        },
         {
           "type": "with_clause",
           "named": true
@@ -658,6 +662,10 @@
           "named": true
         },
         {
+          "type": "rename_clause",
+          "named": true
+        },
+        {
           "type": "requirement",
           "named": true
         },
@@ -693,6 +701,21 @@
         },
         {
           "type": "requirement",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "comparison_address",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
           "named": true
         }
       ]
@@ -996,6 +1019,10 @@
           "named": true
         },
         {
+          "type": "rename_clause",
+          "named": true
+        },
+        {
           "type": "rule_declaration",
           "named": true
         },
@@ -1189,9 +1216,13 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "rename_clause",
+          "named": true
+        },
         {
           "type": "with_clause",
           "named": true
@@ -1230,6 +1261,10 @@
       "types": [
         {
           "type": "enum_value",
+          "named": true
+        },
+        {
+          "type": "rename_clause",
           "named": true
         }
       ]
@@ -1297,9 +1332,13 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "rename_clause",
+          "named": true
+        },
         {
           "type": "with_clause",
           "named": true
@@ -1359,9 +1398,13 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "rename_clause",
+          "named": true
+        },
         {
           "type": "with_clause",
           "named": true
@@ -1568,9 +1611,13 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "rename_clause",
+          "named": true
+        },
         {
           "type": "with_clause",
           "named": true
@@ -1706,11 +1753,15 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": true,
       "types": [
         {
           "type": "parameters",
+          "named": true
+        },
+        {
+          "type": "rename_clause",
           "named": true
         }
       ]
@@ -1777,9 +1828,13 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "rename_clause",
+          "named": true
+        },
         {
           "type": "scale",
           "named": true
@@ -1968,6 +2023,10 @@
         },
         {
           "type": "reference_field",
+          "named": true
+        },
+        {
+          "type": "rename_clause",
           "named": true
         }
       ]
@@ -3345,11 +3404,15 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
         {
           "type": "policy_binding",
+          "named": true
+        },
+        {
+          "type": "rename_clause",
           "named": true
         }
       ]
@@ -3491,9 +3554,13 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "rename_clause",
+          "named": true
+        },
         {
           "type": "scale",
           "named": true
@@ -3814,6 +3881,26 @@
     }
   },
   {
+    "type": "rename_clause",
+    "named": true,
+    "fields": {
+      "source": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "comparison_address",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "requirement",
     "named": true,
     "fields": {
@@ -3994,6 +4081,10 @@
         },
         {
           "type": "never_clause",
+          "named": true
+        },
+        {
+          "type": "rename_clause",
           "named": true
         },
         {
@@ -4307,6 +4398,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "rename_clause",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -4487,6 +4588,10 @@
       "required": true,
       "types": [
         {
+          "type": "rename_clause",
+          "named": true
+        },
+        {
           "type": "undecided_about",
           "named": true
         }
@@ -4558,6 +4663,10 @@
       "required": false,
       "types": [
         {
+          "type": "rename_clause",
+          "named": true
+        },
+        {
           "type": "variant",
           "named": true
         }
@@ -4600,9 +4709,13 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "rename_clause",
+          "named": true
+        },
         {
           "type": "with_clause",
           "named": true
@@ -4708,11 +4821,15 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
         {
           "type": "errors_clause",
+          "named": true
+        },
+        {
+          "type": "rename_clause",
           "named": true
         }
       ]
@@ -5058,6 +5175,10 @@
     "named": false
   },
   {
+    "type": "moved",
+    "named": false
+  },
+  {
     "type": "never",
     "named": false
   },
@@ -5103,6 +5224,10 @@
   },
   {
     "type": "references",
+    "named": false
+  },
+  {
+    "type": "renamed",
     "named": false
   },
   {
