@@ -268,8 +268,9 @@ test('the external checks of a value and of a command with the same stem have th
     expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
     const files = generateFromAnalysis(result, {}, { dir: 'tests' });
     const tests = files.find((f) => f.path === 'tests/Sales.ts')!.content;
-    expect(tests).toContain('readonly FinishOrder?: Partial<Sales.FinishOrderDeclaredChecks>;');
-    expect(tests).toContain('readonly FinishOrderCommand?: Partial<Sales.FinishOrderDeclaredRequires>;');
+    const inputs = files.find((f) => f.path === 'tests/_inputs.ts')!.content;
+    expect(inputs).toContain('readonly FinishOrder?: Partial<Sales.FinishOrderDeclaredChecks>;');
+    expect(inputs).toContain('readonly FinishOrderCommand?: Partial<Sales.FinishOrderDeclaredRequires>;');
     expect(tests).toContain("throw new Error('Missing external check Sales.FinishOrderCommand.known')");
     const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-external-slots-'));
     try {

@@ -256,4 +256,11 @@ describe('a cycle across contexts', async () => {
         expect([Math.min(...depths), Math.max(...depths)]).toEqual([1, 3]);
         expect(fc.sample<Value>(tests.B.arbitraries().Other, { seed: 1, numRuns: 20 }).every((o) => typeof o.name === 'string')).toBe(true);
     });
+
+    test('arbitrary overrides reach a recursive type in another context', async () => {
+        const tests = await import(path.join(dir, 'tests', 'index.ts'));
+        const leaf = { kind: 'leaf', value: 42 };
+        const arbs = tests.B.arbitraries({ arbitraries: { A: { Node: fc.constant(leaf) } } });
+        expect(fc.sample<Value>(arbs.Other, { seed: 1, numRuns: 10 }).map((o) => o.node)).toEqual(Array.from({ length: 10 }, () => leaf));
+    });
 });
