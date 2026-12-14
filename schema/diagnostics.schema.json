@@ -39,6 +39,56 @@
     "decisions": {
       "oneOf": [{ "$ref": "decisions.schema.json#/definitions/report" }, { "$ref": "decisions.schema.json#/definitions/openReport" }]
     },
+    "renameTracking": {
+      "description": "Declaration correspondence after a completed check --base comparison.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["correspondences", "ambiguous"],
+      "properties": {
+        "correspondences": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to", "declarationKind", "kind", "basis", "confidence"],
+            "properties": {
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "declarationKind": { "$ref": "#/definitions/declarationKind" },
+              "kind": { "$ref": "#/definitions/addressChange" },
+              "basis": { "enum": ["declared", "inferred"] },
+              "confidence": { "$ref": "#/definitions/confidence" }
+            }
+          }
+        },
+        "ambiguous": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "declarationKind", "candidates"],
+            "properties": {
+              "from": { "type": "string" },
+              "declarationKind": { "$ref": "#/definitions/declarationKind" },
+              "candidates": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["to", "kind", "confidence"],
+                  "properties": {
+                    "to": { "type": "string" },
+                    "kind": { "$ref": "#/definitions/addressChange" },
+                    "confidence": { "$ref": "#/definitions/confidence" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "written": {
       "description": "generate ts only: the output directories written, relative to the working directory.",
       "type": "array",
@@ -69,6 +119,31 @@
     }
   },
   "definitions": {
+    "declarationKind": {
+      "enum": [
+        "context",
+        "idType",
+        "primitive",
+        "verified",
+        "enum",
+        "valueObject",
+        "union",
+        "entity",
+        "aggregate",
+        "event",
+        "error",
+        "fieldSet",
+        "policy",
+        "rule",
+        "undecided",
+        "function",
+        "state",
+        "kind",
+        "command"
+      ]
+    },
+    "addressChange": { "enum": ["rename", "move"] },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
     "position": {
       "type": "object",
       "additionalProperties": false,

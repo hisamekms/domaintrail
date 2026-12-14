@@ -8,6 +8,8 @@ import {
     ruleReading,
     analyzeDomain,
     completeChanges,
+    compareRenames,
+    type RenameTracking,
     DOMAIN_LANGUAGE,
     type DomainModel,
     semanticIROf,
@@ -122,6 +124,7 @@ const formatOption = () => new Option('--format <format>', 'output format').choi
 /** What `--format json` prints: one JSON document on stdout (see schema/diagnostics.schema.json). */
 interface JsonReport {
     diagnostics?: JsonDiagnostic[];
+    renameTracking?: RenameTracking;
     decisions?: ReturnType<typeof decisions> | ReturnType<typeof openDecisionReport>;
     rules?: { id: string; label?: string; reading: string }[];
     summary?: { files: number; errors: number; warnings: number; infos?: number };
@@ -202,15 +205,25 @@ async function runCheck(
         forGeneration?: boolean;
         target?: 'ts';
         advice?: { storming?: string; timeline?: string };
+        lang?: DecisionOptions['lang'];
         scope?: 'dtes';
         noKnowledge?: boolean;
         explain?: boolean;
         sources?: SourceFile[];
+        comparison?: { baseline: Awaited<ReturnType<typeof questionBaseline>>; ref: string };
     } = {},
 ): Promise<Analysis> {
     const root = config.root;
     const sources = options.sources ?? (await loadCheckSources(config, deps));
-    const analyzed = await analyze(sources, config);
+    const model = await analyze(sources, config);
+    const comparison = options.comparison && compareRenames(options.comparison.baseline, model, options.comparison.ref);
+    const analyzed = comparison
+        ? {
+              ...model,
+              diagnostics: [...model.diagnostics, ...comparison.diagnostics].sort(compareDiagnostics),
+              ok: model.ok && !comparison.diagnostics.some((d) => d.severity === 'error'),
+          }
+        : model;
     const gateDiagnostics = [
         ...(options.forGeneration && analyzed.sourceModel ? generationGateDiagnostics(analyzed.sourceModel) : []),
         ...(options.target && analyzed.model ? targetCapabilityDiagnostics(analyzed.model, options.target) : []),
@@ -253,6 +266,7 @@ async function runCheck(
             : undefined;
     if (report) {
         if (readings) report.rules = readings;
+        if (comparison) report.renameTracking = comparison.tracking;
         report.diagnostics = analysis.diagnostics.map(jsonDiagnostic);
         report.summary = { files: analysis.files.length, errors, warnings, ...(infos > 0 && { infos }) };
         if (analysis.files.length === 0) report.error = noFiles;
@@ -271,9 +285,29 @@ async function runCheck(
     if (gaps.length) io.out(`${gaps.length} element(s) incomplete under open hotspots: ${gaps.join(', ')}.`);
     const summary = `${analysis.files.length} file(s) checked: ${errors} error(s), ${warnings} warning(s)${infos ? `, ${infos} info(s)` : ''}.`;
     if (analysis.files.length === 0) io.err(noFiles);
-    else {
+    if (analysis.files.length > 0 || comparison) {
         if (incomplete) io.err(incomplete);
         (errors || incomplete ? io.err : io.out)(summary);
+    }
+    if (comparison) {
+        const { correspondences, ambiguous } = comparison.tracking;
+        const japanese = options.lang === 'ja';
+        const kindText = (kind: 'rename' | 'move') => (japanese ? (kind === 'move' ? '移動' : '改名') : kind);
+        io.out(
+            japanese
+                ? `改名と移動の追跡: 対応 ${correspondences.length} 件、曖昧 ${ambiguous.length} 件。`
+                : `Rename tracking: ${correspondences.length} correspondence(s), ${ambiguous.length} ambiguous declaration(s).`,
+        );
+        for (const { from, to, declarationKind, kind, basis, confidence } of correspondences) {
+            const origin = japanese ? (basis === 'declared' ? '宣言' : '推定') : basis;
+            const address = japanese ? `\`${declarationKind} ${from}\` → \`${to}\`` : `${declarationKind} ${from} -> ${to}`;
+            io.out(`  ${address} (${kindText(kind)}, ${origin}, ${confidence.toFixed(2)})`);
+        }
+        for (const { from, declarationKind, candidates } of ambiguous) {
+            const address = japanese ? `\`${declarationKind} ${from}\`` : `${declarationKind} ${from}`;
+            const names = candidates.map(({ to, kind, confidence }) => `${japanese ? `\`${to}\`` : to} (${kindText(kind)}, ${confidence.toFixed(2)})`);
+            io.out(`  ${address}: ${names.join(', ')}`);
+        }
     }
     return analysis;
 }
@@ -391,7 +425,8 @@ Examples:
 Prints \`file:line:col - error CODE: message\` per problem (errors on stderr, warnings on stdout), followed by an
 indented \`hint:\` line when there is a suggested fix, then a summary line. With --format json, prints one JSON document
 on stdout instead: {"diagnostics": [...], "summary": {...}, "decisions": {...}}, or {"error": "..."} when the check could not run.
-Use --base <ref> to review this change, dt ask for the requester sheet, and dt show <topic> for evidence.
+Use --base <ref> to review this change. It includes renameTracking in JSON after a completed comparison.
+Use dt ask for the requester sheet and dt show <topic> for evidence.
 Checks the Event Storming files (.dtes) too, their \`ref\`s against the .dt model; their rules start with S. An info
 (on stdout) only informs; the gaps of a storming that open hotspots keep undecided are listed before the summary.
 Checks the knowledge items' files (knowledge/kn_*.md) when there are any and the knowledge store is \`files\`; their
@@ -402,7 +437,7 @@ diagnostics (so \`--no-knowledge\` adds nothing), and fails if no .dtes file is 
 the ref check. Use \`--base\` and \`--for-generation\` with the default scope.
 The compact decisions block follows the diagnostics. Use --only-open to list remaining open items by topic
 and omit answered and reported items and change detail. With JSON, decisions contains open topic counts,
-item IDs and obligation lines, plus persistent items outside the change. The filter preserves validation and exit codes.
+item IDs and obligation lines, plus persistent items outside the change. Rename tracking, validation and exit codes still apply.
 Exits 0 when checks pass, 1 for open decisions configured to fail, 2 for static errors, and 3 for configuration,
 I/O or usage errors. See \`dt guide decisions\`.
 
@@ -448,7 +483,7 @@ Examples:
                 const candidateMessage = configCandidateMessage(cfg, 'check');
                 if (candidateMessage) io.err(`Warning: ${candidateMessage}`);
                 const sources = await loadCheckSources(cfg, deps);
-                if (!sources.length && opts.scope === 'all') {
+                if (!sources.length && opts.scope === 'all' && opts.base === undefined) {
                     if (report) {
                         if (opts.explain) report.rules = [];
                         report.diagnostics = [];
@@ -457,10 +492,18 @@ Examples:
                     fail(noSourcesMessage(cfg), 3);
                     return;
                 }
-                // Resolve the ref first, but report current static errors even when the ref is unusable.
-                const [base] = opts.base === undefined ? [] : await Promise.allSettled([resolveModelRevision(cfg, opts.base)]);
+                // Report current static errors even when the ref is unusable.
+                const [base] =
+                    opts.base === undefined
+                        ? []
+                        : await Promise.allSettled([
+                              resolveModelRevision(cfg, opts.base).then((ref) => questionBaseline(cfg, ref, program.opts().root, program.opts().config)),
+                          ]);
+                const comparison = opts.base !== undefined && base?.status === 'fulfilled' ? { baseline: base.value, ref: opts.base } : undefined;
                 const a = await runCheck(cfg, io, deps, report, {
                     sources,
+                    comparison,
+                    lang: opts.lang,
                     forGeneration: opts.forGeneration,
                     explain: opts.explain,
                     noKnowledge: opts.knowledge === false,
@@ -470,7 +513,8 @@ Examples:
                 exitCode = a.files.length === 0 ? 3 : a.ok ? 0 : 2;
                 if (opts.scope === 'dtes') return;
                 if (base?.status === 'rejected') throw base.reason;
-                const result = a.model ? await decisionReport(cfg, a, a.model, opts, base?.value) : emptyDecisions;
+                if (a.files.length === 0) return;
+                const result = a.model ? await decisionReport(cfg, a, a.model, opts, comparison?.baseline) : emptyDecisions;
                 if (report) report.decisions = opts.onlyOpen ? openDecisionReport(result) : result;
                 else {
                     const lines = decisionSummary(result, !a.ok, opts.lang, opts.onlyOpen);
@@ -670,13 +714,16 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
         .command('fmt')
         .description('Format .dt and .dtes files in place: one canonical layout, keeping every comment.')
         .argument('[files...]', 'files to format, relative to the current directory (default: the sources of the workspace)')
+        .option('--base <ref>', 'compare the workspace against a Git revision for stale rename cleanup')
+        .option('--remove-stale-renames', 'remove stale comparison clauses (requires --base)')
         .option('--check', 'write nothing; list the files that are not formatted and exit 1 if there are any')
         .addHelpText(
             'after',
             `
 Rewrites each file in the layout described in \`dt guide fmt\`: 2-space indentation, one member per line,
 a command's clauses on lines of their own unless it is short, and \`[0..1]\` written as \`?\`. Only whitespace and
-these spellings change, never the model; comments stay where they are. Run it after editing .dt files.
+these spellings change during ordinary formatting. Explicit cleanup with --base <ref> --remove-stale-renames
+also removes comparison clauses found to be stale against that ref, retaining persistent event clauses.
 .dtes files get their own layout: 2-space indentation, one element, clause or timeline step per line, an element
 without clauses on one line.
 A file with syntax errors is reported like \`dt check\` does and left untouched (exit 1).
@@ -687,26 +734,60 @@ formatted (or, without --check, was formatted), 1 on syntax errors, with --check
 Examples:
   dt fmt
   dt fmt --check
+  dt fmt --base HEAD --remove-stale-renames
   dt fmt sales/order.dt
   dt fmt stormings/checkout.dtes
   dt -r domain fmt`,
         )
-        .action(async (files: string[], opts: { check?: boolean }) => {
+        .action(async (files: string[], opts: { check?: boolean; base?: string; removeStaleRenames?: boolean }) => {
+            if (opts.removeStaleRenames && opts.base === undefined) throw new CliError('--remove-stale-renames requires --base.');
+            if (opts.base !== undefined && !opts.removeStaleRenames) throw new CliError('--base requires --remove-stale-renames for dt fmt.');
+            const cfg = !files.length || opts.removeStaleRenames ? await config() : undefined;
             let entries: { path: string; file: string }[];
             if (files.length) entries = files.map((f) => ({ path: f, file: path.resolve(f) }));
             else {
-                const cfg = await config();
+                if (!cfg) throw new CliError('Workspace configuration is unavailable.');
                 entries = (await deps.findDomainFiles(cfg.root, cfg.sources, cfg.respectGitignore)).map((f) => ({ path: f, file: path.join(cfg.root, f) }));
                 if (!entries.length) throw new CliError(noSourcesMessage(cfg));
             }
-            const sources = await Promise.all(entries.map(async (e) => ({ path: e.path, text: await readFile(e.file, 'utf8') })));
+            const snapshot = new Map<string, string>();
+            const stale = new Map<string, NonNullable<ReturnType<typeof compareRenames>>['stale']>();
+            if (cfg && opts.base !== undefined) {
+                const [before, current] = await Promise.all([
+                    readRevisionSources(cfg, await resolveModelRevision(cfg, opts.base)),
+                    loadCheckSources(cfg, deps),
+                ]);
+                for (const source of current) snapshot.set(path.join(cfg.root, source.path), source.text);
+                const [baseModel, candidateModel] = await Promise.all([
+                    analyzeDomain(before.filter(isModelSource)),
+                    analyzeDomain(current.filter(isModelSource)),
+                ]);
+                if (!baseModel.syntaxOk) throw new CliError(`The model at '${opts.base}' has syntax errors and cannot be compared.`);
+                if (!candidateModel.syntaxOk) {
+                    for (const diagnostic of candidateModel.diagnostics.filter(({ code }) => code === 'SYNTAX'))
+                        for (const line of formatDiagnostic(diagnostic).split('\n')) io.err(line);
+                    throw new CliError('Stale rename cleanup requires the workspace .dt model to parse.');
+                }
+                const comparison = compareRenames(baseModel, candidateModel, opts.base)!;
+                for (const edit of comparison.stale) {
+                    const file = path.join(cfg.root, edit.at.file);
+                    const edits = stale.get(file) ?? [];
+                    edits.push(edit);
+                    stale.set(file, edits);
+                }
+            }
+            const sources = await Promise.all(entries.map(async (e) => ({ path: e.path, text: snapshot.get(e.file) ?? (await readFile(e.file, 'utf8')) })));
             const syntax = (await analyze(sources)).diagnostics.filter((d) => d.code === 'SYNTAX');
             for (const d of syntax) for (const line of formatDiagnostic(d).split('\n')) io.err(line);
             const broken = new Set(syntax.map((d) => d.file));
             let changed = 0;
             for (const [i, source] of sources.entries()) {
                 if (broken.has(source.path)) continue;
-                const formatted = isStormingFile(source.path) ? formatStorming(source.text) : formatDomain(source.text);
+                let text = source.text;
+                const edits = stale.get(entries[i].file) ?? [];
+                for (const { offset, end, text: replacement } of edits.sort((a, b) => b.offset - a.offset))
+                    text = text.slice(0, offset) + replacement + text.slice(end);
+                const formatted = isStormingFile(source.path) ? formatStorming(text) : formatDomain(text);
                 if (formatted === source.text) continue;
                 changed++;
                 io.out(source.path);
@@ -1413,6 +1494,7 @@ Examples:
     program
         .command('lsp')
         .description('Start the language server over stdio, for editors and AI agents (runs until the client exits).')
+        .option('--base <ref>', 'publish rename comparison diagnostics and offer stale-clause cleanup')
         .option('--stdio', 'talk over stdin/stdout (the default and only transport; accepted for clients that pass it)')
         .addHelpText(
             'after',
@@ -1427,10 +1509,10 @@ Examples:
   dt lsp
   dt -r domain lsp`,
         )
-        .action(async () => {
+        .action(async (opts: { base?: string }) => {
             const root = program.getOptionValueSource('root') === 'default' ? undefined : path.resolve(program.opts().root);
             if (root !== undefined || program.opts().config) await config(); // fail early on a bad --root or --config
-            await deps.startLanguageServer({ root, configPath: program.opts().config });
+            await deps.startLanguageServer({ root, configPath: program.opts().config, base: opts.base });
             await new Promise<void>(() => {}); // the server exits the process when the client says so
         });
 
@@ -1577,7 +1659,14 @@ Examples:
                 asked = await ledger(defaultReadFile === undefined ? read : useDefaultQuestionLedger(defaultReadFile, read, true));
             }
             const requester = requesterEvaluation(asked?.identities, asked?.previews, asked?.wholeQuestions, asked?.wordings);
-            const result = await decisionReport(cfg, analysis, model, { ...opts, ask: true }, base, requester);
+            const result = await decisionReport(
+                cfg,
+                analysis,
+                model,
+                { ...opts, ask: true },
+                base && (await questionBaseline(cfg, base, program.opts().root, program.opts().config)),
+                requester,
+            );
             const sheet = questionSheet(model, result, requester, opts.lang);
             if (opts.record !== undefined && scope) {
                 const file = opts.record === true ? (defaultReadFile ?? (await ledger(defaultFile(true)))) : opts.record;
@@ -1663,7 +1752,13 @@ Examples:
                 if (!model) throw new CliError('The model has syntax errors; run `dt check` and fix them first.', 2);
                 const errors = analysis.diagnostics.filter(({ severity }) => severity === 'error').length;
                 const base = opts.base === undefined ? undefined : await resolveModelRevision(cfg, opts.base);
-                const result = await decisionReport(cfg, analysis, model, { ...opts, topic: name }, base);
+                const result = await decisionReport(
+                    cfg,
+                    analysis,
+                    model,
+                    { ...opts, topic: name },
+                    base && (await questionBaseline(cfg, base, program.opts().root, program.opts().config)),
+                );
                 if (!result.totals.topics && !result.gone?.length) {
                     const hidden = result.omittedTopics?.ids.includes(name);
                     const error = hidden
@@ -1963,11 +2058,10 @@ Examples:
         analysis: Analysis,
         model: DomainModel,
         opts: DecisionOptions,
-        base: Awaited<ReturnType<typeof resolveModelRevision>> | undefined,
+        baseline: Awaited<ReturnType<typeof questionBaseline>> | undefined,
         requester?: ReturnType<typeof requesterEvaluation>,
     ) => {
         if (analysis.syntaxOk) checkRuleContexts(cfg, contextNames(model));
-        const baseline = base && (await questionBaseline(cfg, base, program.opts().root, program.opts().config));
         const result = decisions({ ...analysis, model }, opts, baseline, cfg.rules, requester);
         if (baseline && !isDeepStrictEqual(baseline.rules, cfg.rules)) {
             io.err(`note: rules configuration at '${opts.base}' differs from the working tree.`);

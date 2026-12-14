@@ -5,12 +5,39 @@ entry Model:
 
 // A shared context (shared kernel) holds value types usable by name from every context.
 Context:
-    (shared?='shared')? 'context' name=Identifier label=STRING? '{' (elements+=ContextElement | terms+=Terms | functions+=FunctionDecl)* '}';
+    (shared?='shared')? 'context' name=Identifier rename=ContextRename? label=STRING? '{' (elements+=ContextElement | terms+=Terms | functions+=FunctionDecl)* '}';
+
+// Comparison addresses are text. The old declaration can only be resolved with a base snapshot.
+interface RenameClause {
+    kind: 'renamed' | 'moved'
+    source: string
+}
+
+ContextRename returns RenameClause:
+    kind='renamed' 'from' source=Identifier;
+
+ElementRename returns RenameClause:
+    kind='renamed' 'from' source=Identifier | kind='moved' 'from' source=ElementMovePath;
+
+NestedRename returns RenameClause:
+    kind='renamed' 'from' source=Identifier | kind='moved' 'from' source=NestedMovePath;
+
+CommandRename returns RenameClause:
+    kind='renamed' 'from' source=FeatureName | kind='moved' 'from' source=CommandMovePath;
+
+ElementMovePath returns string:
+    Identifier '.' Identifier;
+
+NestedMovePath returns string:
+    Identifier '.' Identifier '.' Identifier;
+
+CommandMovePath returns string:
+    Identifier '.' Identifier '.' (Identifier '.' FeatureName | FeatureName);
 
 // `function name(p: T, …): R { expr }`: a pure function (a predicate when R is Bool) of its parameters, called in
 // expressions of its context and, from a shared context, of every context. No recursion or call cycles (M032).
 FunctionDecl:
-    'function' name=Identifier label=STRING? '(' (params+=Parameter (',' params+=Parameter)*)? ')' ':' returns=TypeRef
+    'function' name=Identifier rename=ElementRename? label=STRING? '(' (params+=Parameter (',' params+=Parameter)*)? ')' ':' returns=TypeRef
         multiplicity=Multiplicity? '{' body=Expression '}';
 
 // Japanese (display) names of fields and parameters, defined once per name in a context.
@@ -29,16 +56,16 @@ type TypeDecl = IdType | PrimitiveDecl | VerifiedDecl | EnumDecl | ValueObject |
 // Domain primitives: a single value wrapping a primitive type, with optional invariants on `value`.
 // An ID is a domain primitive that identifies an aggregate or entity.
 IdType:
-    'id' name=Identifier label=STRING? ':' base=PrimitiveType ('(' scale=INT ')')? PrimitiveBody?;
+    'id' name=Identifier rename=ElementRename? label=STRING? ':' base=PrimitiveType ('(' scale=INT ')')? PrimitiveBody?;
 
 PrimitiveDecl:
-    'primitive' name=Identifier label=STRING? ':' base=PrimitiveType ('(' scale=INT ')')? PrimitiveBody?;
+    'primitive' name=Identifier rename=ElementRename? label=STRING? ':' base=PrimitiveType ('(' scale=INT ')')? PrimitiveBody?;
 
 // Evidence that a check outside the aggregate was made (ADR 0023): a value of the base type that only its factory
 // makes. `for` names the context the check needs (optional with `?`); `errors` are those of the factory. Used as the
 // type of command parameters (and as the base of another verified type) only, checked by M024.
 VerifiedDecl:
-    'verified' name=Identifier label=STRING? 'of' base=TypeRef ('for' context=TypeRef contextOptional?='?'?)?
+    'verified' name=Identifier rename=ElementRename? label=STRING? 'of' base=TypeRef ('for' context=TypeRef contextOptional?='?'?)?
     ('errors' errors+=[ErrorDecl:QualifiedName] (',' errors+=[ErrorDecl:QualifiedName])*)?;
 
 // Either named invariants, or a single anonymous constraint: `{ value > 0 }`.
@@ -46,17 +73,17 @@ fragment PrimitiveBody:
     '{' (invariants+=Invariant+ | constraint=Expression) '}';
 
 EnumDecl:
-    'enum' name=Identifier label=STRING? '{' (values+=EnumValue (','? values+=EnumValue)*)? '}';
+    'enum' name=Identifier rename=ElementRename? label=STRING? '{' (values+=EnumValue (','? values+=EnumValue)*)? '}';
 
 EnumValue:
     name=ValueName label=STRING?;
 
 ValueObject:
-    'value' name=Identifier label=STRING? WithFieldSets? ('{' members+=DataMember* '}')?;
+    'value' name=Identifier rename=ElementRename? label=STRING? WithFieldSets? ('{' members+=DataMember* '}')?;
 
 // Fields that several aggregates, entities, value objects or events take on with `with`: plain fields only.
 FieldSet:
-    'fields' name=Identifier label=STRING? WithFieldSets? '{' members+=DataMember* '}';
+    'fields' name=Identifier rename=ElementRename? label=STRING? WithFieldSets? '{' members+=DataMember* '}';
 
 // `with A, B`: the fields of field sets, placed before the element's own fields. Only aggregates, entities, value
 // objects and events take field sets; elsewhere (and nested in a field set) it is reported by M016.
@@ -66,17 +93,17 @@ fragment WithFieldSets:
 // A value whose shape depends on a fixed kind: a tagged union of variants. The discriminator is `kind` unless
 // named with `by`; `by name: Enum` binds its values to an enum.
 UnionDecl:
-    'union' name=Identifier label=STRING? ('by' discriminator=FeatureName (':' tagType=[EnumDecl:QualifiedName])?)?
+    'union' name=Identifier rename=ElementRename? label=STRING? ('by' discriminator=FeatureName (':' tagType=[EnumDecl:QualifiedName])?)?
     '{' variants+=Variant* '}';
 
 Variant:
     name=ValueName label=STRING? ('{' members+=DataMember* '}')?;
 
 Entity:
-    'entity' name=Identifier label=STRING? WithFieldSets? '{' members+=DataMember* '}';
+    'entity' name=Identifier rename=ElementRename? label=STRING? WithFieldSets? '{' members+=DataMember* '}';
 
 Aggregate:
-    'aggregate' name=Identifier label=STRING? WithFieldSets? '{' members+=AggregateMember* '}';
+    'aggregate' name=Identifier rename=ElementRename? label=STRING? WithFieldSets? '{' members+=AggregateMember* '}';
 
 AggregateMember:
     DataMember | State | Command | Initial | Kind | LifecycleRule;
@@ -94,7 +121,7 @@ Initial:
 // to the common ones; its commands (its create commands among them) are for this kind only; `on command { … }` gives
 // the outcomes of a common command for this kind.
 Kind:
-    'kind' name=Identifier label=STRING? '{' members+=KindMember* '}';
+    'kind' name=Identifier rename=NestedRename? label=STRING? '{' members+=KindMember* '}';
 
 KindMember:
     DataMember | Command | Initial | CommandCase;
@@ -106,7 +133,7 @@ DataMember:
     Field | OwnsField | ReferenceField | Invariant;
 
 State:
-    'state' name=Identifier label=STRING? ('{' members+=DataMember* '}')?;
+    'state' name=Identifier rename=NestedRename? label=STRING? ('{' members+=DataMember* '}')?;
 
 Field:
     (readonly?='readonly')? name=FeatureName ':' type=TypeRef multiplicity=Multiplicity? label=STRING?;
@@ -121,7 +148,7 @@ ReferenceField:
 // state-specific fields it would otherwise carry over. Without it, a command changes no common field. Field names,
 // checked by M021.
 Command:
-    (reaction?='reaction')? (factory?='create')? 'command' name=FeatureName '(' (params+=Parameter (',' params+=Parameter)*)? ')' label=STRING?
+    (reaction?='reaction')? (factory?='create')? 'command' name=FeatureName rename=CommandRename? '(' (params+=Parameter (',' params+=Parameter)*)? ')' label=STRING?
     ('{' (requirements+=Requirement | outcomes+=Outcome)* ('errors' errors+=[ErrorDecl:QualifiedName] (',' errors+=[ErrorDecl:QualifiedName])*)? '}'
     |
     (transitions+=Transition (','? transitions+=Transition)*)?
@@ -175,7 +202,7 @@ Parameter:
 
 // `persistent` marks an event whose contract is to be persisted (stored as a fact); events are not persisted by default.
 EventDecl:
-    (persistent?='persistent')? 'event' name=Identifier label=STRING? WithFieldSets? ('{' members+=EventMember* '}')?;
+    (persistent?='persistent')? 'event' name=Identifier rename=ElementRename? label=STRING? WithFieldSets? ('{' members+=EventMember* '}')?;
 
 EventMember:
     Field | EventRoleField;
@@ -188,18 +215,18 @@ EventRoleField:
 // any mechanism). Declared in the reacting context: the aggregate is one of its own, the event may be of any context
 // (checked by M023), so the aggregate is named without its context. The command is looked up in the aggregate.
 Policy:
-    'policy' name=Identifier label=STRING? 'when' event=[EventDecl:QualifiedName] '->' aggregate=[Aggregate:Identifier] '.' command=[Command:FeatureName] binding=PolicyBinding?;
+    'policy' name=Identifier rename=ElementRename? label=STRING? 'when' event=[EventDecl:QualifiedName] '->' aggregate=[Aggregate:Identifier] '.' command=[Command:FeatureName] binding=PolicyBinding?;
 
 PolicyBinding:
     'by' (application?='application' | targetField=[BindingField:BindingName] ('=' eventField=[EventRoleField:FeatureName])? (all?='all')?);
 
 // Parse missing labels and invalid clause sequences so the checker can report M041 and M045.
 RuleDecl:
-    'rule' name=Identifier label=STRING? '{' 'for' participants+=RuleParticipant (',' participants+=RuleParticipant)*
+    'rule' name=Identifier rename=ElementRename? label=STRING? '{' 'for' participants+=RuleParticipant (',' participants+=RuleParticipant)*
     ';'? clauses+=RuleClause* '}';
 
 UndecidedDecl:
-    'undecided' name=Identifier label=STRING? '{'
+    'undecided' name=Identifier rename=ElementRename? label=STRING? '{'
     'between' first=UndecidedCommand '->' second=UndecidedCommand
     'about' about+=UndecidedAbout (',' about+=UndecidedAbout)*
     ('said' said=STRING ('on' on=UndecidedDate)?)? '}';
@@ -236,7 +263,7 @@ type RuleField = Field | ReferenceField | OwnsField;
 type BindingField = Field | ReferenceField;
 
 ErrorDecl:
-    'error' name=Identifier label=STRING? WithFieldSets? ('{' members+=Field* '}')?;
+    'error' name=Identifier rename=ElementRename? label=STRING? WithFieldSets? ('{' members+=Field* '}')?;
 
 TypeRef:
     // `Decimal(2)`: a decimal with 2 digits after the point, which `/` rounds to (half-even)
@@ -347,7 +374,7 @@ FeatureName returns string:
     BindingName | 'application';
 
 BindingName returns string:
-    ID | 'undecided' | 'between' | 'about' | 'step' | 'target' | 'said' | 'rule' | 'never' | 'settled' | 'allow' | 'while' | 'reaction' | 'is' | 'becomes' | 'from' | 'emitter' | 'id' | 'value' | 'by' | 'persistent' | 'fields' | 'with' | 'requires' | 'else' | 'when' | 'changes' | 'verified' | 'of' | 'for' | 'policy'
+    ID | 'renamed' | 'moved' | 'undecided' | 'between' | 'about' | 'step' | 'target' | 'said' | 'rule' | 'never' | 'settled' | 'allow' | 'while' | 'reaction' | 'is' | 'becomes' | 'from' | 'emitter' | 'id' | 'value' | 'by' | 'persistent' | 'fields' | 'with' | 'requires' | 'else' | 'when' | 'changes' | 'verified' | 'of' | 'for' | 'policy'
     | 'context' | 'shared' | 'terms' | 'primitive' | 'enum' | 'union' | 'entity' | 'aggregate' | 'state' | 'owns' | 'references' | 'create'
     | 'command' | 'emits' | 'errors' | 'event' | 'error' | 'invariant'
     | 'readonly' | 'initial' | 'kind' | 'on' | 'outcome' | 'select'
@@ -364,7 +391,7 @@ QualifiedName returns string:
 
 // Contextual keywords added for correlation are identifiers outside their clauses.
 Identifier returns string:
-    ID | 'undecided' | 'between' | 'about' | 'step' | 'target' | 'said' | 'from' | 'emitter' | 'application' | 'rule' | 'never' | 'settled' | 'allow' | 'while' | 'reaction' | 'is' | 'becomes';
+    ID | 'renamed' | 'moved' | 'undecided' | 'between' | 'about' | 'step' | 'target' | 'said' | 'from' | 'emitter' | 'application' | 'rule' | 'never' | 'settled' | 'allow' | 'while' | 'reaction' | 'is' | 'becomes';
 
 hidden terminal WS: /\s+/;
 terminal DECIMAL returns string: /\d+\.\d+/;

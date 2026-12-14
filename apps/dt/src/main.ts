@@ -5,6 +5,7 @@ import { type CliIO, consoleIO, runCli } from './cli/main.js';
 import { checkLocalReadPaths, CONFIG_FILE_FORMAT, ConfigError, readsOutside, type ResolvedConfig } from './config/config.js';
 import { type LanguageServerFiles } from './lsp/server.js';
 import { fileTrustStore } from './cli/trust.js';
+import { isModelSource, readRevisionSources, resolveModelRevision } from './cli/question-baseline.js';
 import { startLanguageServer } from './lsp/start.js';
 import {
     createGeneratedOutput,
@@ -44,6 +45,7 @@ const languageServerFiles: LanguageServerFiles = {
     loadConfig,
     sourceScope: (root, sources, respectGitignore) => new SourceScope(root, sourceSelection(sources, respectGitignore)),
     findDomainFiles,
+    readBase: async (config, ref) => (await readRevisionSources(config, await resolveModelRevision(config, ref))).filter(isModelSource),
 };
 
 /** Asks `question` on the terminal (stderr), and whether the answer is yes. */

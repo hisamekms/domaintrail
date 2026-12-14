@@ -161,6 +161,23 @@ describe('tree-sitter grammar', () => {
         for (const file of files) new Query(language, await readFile(file, 'utf8')).delete();
     });
 
+    test('highlights comparison clauses and treats the same words as contextual names', async () => {
+        const source = 'context moved renamed from renamed { id renamed moved from Before.Old: UUID }';
+        expect(problems(source)).toEqual([]);
+        const tree = parser.parse(source)!;
+        const query = new Query(language, await readFile(path.join(GRAMMAR_DIR, 'queries', 'highlights.scm'), 'utf8'));
+        try {
+            const keywords = query
+                .captures(tree.rootNode)
+                .filter(({ name }) => name === 'keyword')
+                .map(({ node }) => node.text);
+            expect(keywords).toEqual(['context', 'renamed', 'from', 'id', 'moved', 'from']);
+        } finally {
+            query.delete();
+            tree.delete();
+        }
+    });
+
     test('highlights correlation keywords and the names they select', async () => {
         const source = `context Sales {
           aggregate Shipment { references order: OrderId -> Order unique }

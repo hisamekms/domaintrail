@@ -9,6 +9,7 @@ import {
     DocumentState,
     URI,
     inject,
+    isMultiReference,
     GrammarUtils,
     type AstNode,
     type CstNode,
@@ -22,6 +23,7 @@ import {
     DefaultDocumentSymbolProvider,
     DefaultNodeKindProvider,
     DefaultRenameProvider,
+    addCodeActionHandler,
     addCompletionHandler,
     addConfigurationChangeHandler,
     addDocumentHighlightHandler,
@@ -46,12 +48,15 @@ import {
 } from 'langium/lsp';
 import { NodeFileSystem } from 'langium/node';
 import {
+    CodeActionKind,
     CompletionItemKind,
     DiagnosticSeverity,
     MessageType,
     ShowMessageNotification,
     SymbolKind,
     createConnection,
+    type CodeAction,
+    type CodeActionParams,
     type Connection,
     type Diagnostic as LspDiagnostic,
     type DocumentSymbol,
@@ -65,7 +70,9 @@ import {
     type WorkspaceFolder,
 } from 'vscode-languageserver/node';
 import {
+    analyzeDomain,
     ast,
+    compareRenames,
     docComment,
     DomainGeneratedModule,
     DomainModule,
@@ -73,12 +80,14 @@ import {
     expressionDeclarationKey,
     expressionReferences,
     formatDomain,
+    isRenameDeclaration,
     LabelResolver,
     ModelIndex,
+    renameExpressionReferences,
 } from '@domaintrail/modeling';
 import { docComment as stormingDocComment, EventStormingGeneratedModule, EventStormingModule, formatStorming, stormingAst } from '@domaintrail/storming';
-import { analyze, DEFAULT_SOURCES } from '@domaintrail/analysis';
-import { type Diagnostic } from '@domaintrail/kernel';
+import { analyze, DEFAULT_SOURCES, type Analysis } from '@domaintrail/analysis';
+import { type Diagnostic, type SourceFile } from '@domaintrail/kernel';
 import { CONFIG_FILES, ConfigError, defaultConfig, LOCAL_CONFIG_FILES, type ResolvedConfig } from '../config/config.js';
 
 export interface LanguageServerOptions {
@@ -86,6 +95,8 @@ export interface LanguageServerOptions {
     root?: string;
     /** Explicit `--config` file. */
     configPath?: string;
+    /** Compare against this Git revision when publishing comparison diagnostics and offering cleanup. */
+    base?: string;
 }
 
 /**
@@ -99,6 +110,8 @@ export interface LanguageServerFiles {
     sourceScope(root: string, sources?: readonly string[], respectGitignore?: boolean): SourceScope;
     /** The sources below `root` (paths relative to it, sorted), as `dt check` finds them. */
     findDomainFiles(root: string, sources: readonly string[], respectGitignore: boolean): Promise<string[]>;
+    /** The workspace .dt sources at a Git revision. */
+    readBase(config: ResolvedConfig, ref: string): Promise<SourceFile[]>;
 }
 
 /** Whether `file` exists under exactly its name (a case variant on a case-insensitive file system is not it). */
@@ -288,6 +301,23 @@ class NearestConfig {
     }
 }
 
+async function analyzeWorkspace(shared: LangiumSharedServices, workspace: DomainWorkspace) {
+    const uriOf = new Map<string, string>();
+    const sources = [];
+    for (const doc of shared.workspace.LangiumDocuments.all) {
+        const rel = workspace.sourcePath(doc.uri);
+        if (rel === undefined || uriOf.has(rel)) continue;
+        uriOf.set(rel, doc.uri.toString());
+        sources.push({ path: rel, text: doc.textDocument.getText() });
+    }
+    // in the order `dt check` reads them (by code point), so that rules that keep the first of several agree (M025)
+    sources.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const analysis = await analyze(sources);
+    return { uriOf, analysis };
+}
+
+type CompareWorkspace = (analysis: Analysis) => Promise<ReturnType<typeof compareRenames>>;
+
 /**
  * Publishes the diagnostics of `dt check`, computed by `analyze` over the workspace's sources (with the unsaved text of
  * open documents) after every build. Langium's own validation results are never sent.
@@ -301,6 +331,7 @@ class DiagnosticsPublisher {
         private readonly shared: LangiumSharedServices,
         private readonly workspace: DomainWorkspace,
         private readonly connection: Connection,
+        private readonly compare: CompareWorkspace,
     ) {}
 
     schedule(): void {
@@ -316,20 +347,11 @@ class DiagnosticsPublisher {
     }
 
     private async publish(): Promise<void> {
-        const uriOf = new Map<string, string>();
-        const sources = [];
-        for (const doc of this.shared.workspace.LangiumDocuments.all) {
-            const rel = this.workspace.sourcePath(doc.uri);
-            if (rel === undefined || uriOf.has(rel)) continue;
-            uriOf.set(rel, doc.uri.toString());
-            sources.push({ path: rel, text: doc.textDocument.getText() });
-        }
-        // in the order `dt check` reads them (by code point), so that rules that keep the first of several agree (M025)
-        sources.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-        const analysis = await analyze(sources);
+        const { uriOf, analysis } = await analyzeWorkspace(this.shared, this.workspace);
+        const comparison = await this.compare(analysis);
         // every source gets a (possibly empty) list, so that a client sees each file checked
         const byUri = new Map<string, LspDiagnostic[]>([...uriOf.values()].map((uri) => [uri, []]));
-        for (const d of [...analysis.diagnostics, ...analysis.policyBindingHints]) {
+        for (const d of [...analysis.diagnostics, ...analysis.policyBindingHints, ...(comparison?.diagnostics ?? [])]) {
             const uri = uriOf.get(d.file) ?? URI.file(path.resolve(this.workspace.config.root, d.file)).toString();
             byUri.set(uri, [
                 ...(byUri.get(uri) ?? []),
@@ -544,6 +566,89 @@ class DomainNodeKindProvider extends DefaultNodeKindProvider {
 
 const IDENTIFIER = /^[_a-zA-Z][\w_]*$/;
 
+const sameStart = (a: Range, b: Range) => a.start.line === b.start.line && a.start.character === b.start.character;
+
+function declarationPath(node: AstNode): string[] {
+    const path: string[] = [];
+    for (let current: AstNode | undefined = node; current && isRenameDeclaration(current); current = current.$container) path.unshift(current.name);
+    return path;
+}
+
+interface RenameReference {
+    source: LangiumDocument;
+    range: Range;
+    target: AstNode;
+}
+
+/** Include path qualifiers and references resolved by the expression checker or the storming link. */
+async function declarationReferences(documents: LangiumDocument[]): Promise<RenameReference[]> {
+    const models = documents.map((doc) => doc.parseResult.value).filter(ast.isModel);
+    const index = new ModelIndex(models);
+    const references: RenameReference[] = [];
+    const byUri = new Map(documents.map((doc) => [doc.uri.toString(), doc]));
+    const declared = new Map<string, AstNode>();
+    const segmentsOf = (node: CstNode) =>
+        CstUtils.flattenCst(node)
+            .filter((leaf) => !leaf.hidden && leaf.text !== '.')
+            .toArray();
+    for (const source of documents) {
+        for (const node of AstUtils.streamAllContents(source.parseResult.value)) {
+            if (isRenameDeclaration(node)) declared.set(expressionDeclarationKey(node), node);
+            if (stormingAst.isEsRefClause(node)) {
+                const path = GrammarUtils.findNodeForProperty(node.$cstNode, 'path');
+                if (!path) continue;
+                const segments = segmentsOf(path);
+                const [contextName, elementName, commandName] = segments.map((leaf) => leaf.text);
+                const context = index.fragments.find((f) => f.name === contextName);
+                const element = index.lookup(`${contextName}.${elementName}`);
+                if (!context || !element) continue;
+                const command = ast.isAggregate(element)
+                    ? element.members
+                          .flatMap((member) => (ast.isKind(member) ? member.members.filter(ast.isCommand) : ast.isCommand(member) ? [member] : []))
+                          .find((c) => c.name === commandName)
+                    : undefined;
+                const owner = node.$container;
+                const valid =
+                    segments.length === 3
+                        ? stormingAst.isEsCommand(owner) && command
+                        : segments.length === 2 &&
+                          ((stormingAst.isEsAggregate(owner) && ast.isAggregate(element)) || (stormingAst.isEsEvent(owner) && ast.isEventDecl(element)));
+                if (!valid) continue;
+                references.push({ source, range: segments[0].range, target: context }, { source, range: segments[1].range, target: element });
+                if (command) references.push({ source, range: segments[2].range, target: command });
+            }
+            for (const { reference } of AstUtils.streamReferences(node)) {
+                if (isMultiReference(reference) || !reference.ref || !reference.$refNode) continue;
+                const segments = segmentsOf(reference.$refNode);
+                let owner = reference.ref.$container;
+                for (const segment of segments.slice(0, -1).reverse()) {
+                    while (owner && (!isRenameDeclaration(owner) || owner.name !== segment.text)) owner = owner.$container;
+                    if (!owner) break;
+                    references.push({ source, range: segment.range, target: owner });
+                    owner = owner.$container;
+                }
+            }
+        }
+    }
+
+    const analysis = await analyzeDomain(
+        documents.filter((doc) => ast.isModel(doc.parseResult.value)).map((doc) => ({ path: doc.uri.toString(), text: doc.textDocument.getText() })),
+    );
+    for (const ref of renameExpressionReferences(analysis.expressionFacts.values())) {
+        const source = byUri.get(ref.at.file);
+        const target = ref.target
+            ? declared.get(JSON.stringify([ref.target.file, ref.target.start.line, ref.target.start.column, ref.target.end.line, ref.target.end.column]))
+            : index.fragments.find((f) => f.name === ref.context);
+        if (!source || !target) continue;
+        const range = {
+            start: { line: ref.at.start.line - 1, character: ref.at.start.column - 1 },
+            end: { line: ref.at.end.line - 1, character: ref.at.end.column - 1 },
+        };
+        references.push({ source, range, target });
+    }
+    return references;
+}
+
 /**
  * Renames linked declarations, including common aggregate references and event roles used in correlation.
  * A qualified reference (`Sales.Order`) keeps its context.
@@ -555,8 +660,13 @@ class DomainRenameProvider extends DefaultRenameProvider {
 
     override async rename(document: LangiumDocument, params: RenameParams): Promise<WorkspaceEdit | undefined> {
         if (!IDENTIFIER.test(params.newName)) return undefined;
-        const rename = this.renameSites(document, params.position);
+        const rename = await this.renameSites(document, params.position);
         if (!rename) return undefined;
+        const tracking = rename.targets.filter(isRenameDeclaration);
+        if (tracking.some((target) => target.name === params.newName)) return undefined;
+        const clauseOwner = tracking.some((target) => target.rename) ? undefined : (tracking.find((target) => target === rename.invoked) ?? tracking[0]);
+        const ownerDocument = clauseOwner && AstUtils.getDocument(clauseOwner);
+        const ownerName = clauseOwner && GrammarUtils.findNodeForProperty(clauseOwner.$cstNode, 'name');
         if (rename.targets.some(ast.isReferenceField) && ['application', 'id'].includes(params.newName)) return undefined;
         const changes: Record<string, TextEdit[]> = {};
         const seen = new Set<string>();
@@ -565,22 +675,54 @@ class DomainRenameProvider extends DefaultRenameProvider {
             const key = `${uri}:${range.start.line}:${range.start.character}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            (changes[uri] ??= []).push({ range, newText: params.newName });
+            const insertClause = ownerDocument === source && ownerName && sameStart(ownerName.range, range);
+            const newText = insertClause ? `${params.newName} renamed from ${clauseOwner!.name}` : params.newName;
+            (changes[uri] ??= []).push({ range, newText });
+        }
+        for (const target of tracking) {
+            for (const node of AstUtils.streamAllContents(target).filter(isRenameDeclaration)) {
+                const clause = node.rename;
+                if (!clause) continue;
+                const parent = declarationPath(node).slice(0, -1);
+                const previous = clause.kind === 'moved' ? clause.source : [...parent, clause.source].join('.');
+                const renamedParent = parent.with(declarationPath(target).length - 1, params.newName).join('.');
+                const lastDot = previous.lastIndexOf('.');
+                const sameParent = previous.slice(0, lastDot) === renamedParent;
+                if (sameParent === (clause.kind === 'renamed')) continue;
+                const sourceNode = GrammarUtils.findNodeForProperty(clause.$cstNode, 'source')!;
+                const keyword = GrammarUtils.findNodeForProperty(clause.$cstNode, 'kind')!;
+                const edits = (changes[AstUtils.getDocument(node).uri.toString()] ??= []);
+                edits.push({ range: keyword.range, newText: sameParent ? 'renamed' : 'moved' });
+                if (sameParent) {
+                    for (const token of CstUtils.flattenCst(sourceNode).filter((leaf) => !leaf.hidden && leaf.end < sourceNode.end))
+                        edits.push({ range: token.range, newText: '' });
+                } else {
+                    edits.push({ range: { start: sourceNode.range.start, end: sourceNode.range.start }, newText: previous.slice(0, lastDot + 1) });
+                }
+            }
         }
         return { changes };
     }
 
-    override prepareRename(document: LangiumDocument, params: TextDocumentPositionParams): Range | undefined {
-        return this.renameSites(document, params.position)?.range;
+    override async prepareRename(document: LangiumDocument, params: TextDocumentPositionParams): Promise<Range | undefined> {
+        return (await this.renameSites(document, params.position))?.range;
     }
 
-    private renameSites(document: LangiumDocument, position: Position) {
+    private async renameSites(document: LangiumDocument, position: Position) {
         const leaf = this.leafAt(document, position);
         if (!leaf) return undefined;
         const documents = this.services.shared.workspace.LangiumDocuments;
         const fieldOf = (node: AstNode): node is ast.ReferenceField | ast.EventRoleField | ast.RuleParticipant =>
             ast.isRuleParticipant(node) || ast.isEventRoleField(node) || (ast.isReferenceField(node) && ast.isAggregate(node.$container));
+        if (ast.isRenameClause(leaf.astNode)) return undefined;
         let targets = new Set(this.targets(document, position));
+        let supplemental: Awaited<ReturnType<typeof declarationReferences>> | undefined;
+        if (!targets.size || AstUtils.streamReferences(leaf.astNode).some(({ reference }) => reference.$refNode?.text.includes('.'))) {
+            supplemental = await declarationReferences(documents.all.toArray());
+            const reference = supplemental.find(({ source, range }) => source === document && sameStart(range, leaf.range));
+            if (reference) targets = new Set([reference.target]);
+        }
+        const invoked = [...targets].find((target) => target === leaf.astNode);
         let expressionUses: ReturnType<typeof expressionReferences> | undefined;
         const domainDocuments = documents.all.filter((doc) => ast.isModel(doc.parseResult.value)).toArray();
         const syntaxOk = domainDocuments.every((doc) => !doc.parseResult.lexerErrors.length && !doc.parseResult.parserErrors.length);
@@ -605,8 +747,15 @@ class DomainRenameProvider extends DefaultRenameProvider {
         const ref = AstUtils.streamReferences(leaf.astNode)
             .map((r) => r.reference.$refNode)
             .find((n) => !!n && n.offset <= leaf.offset && leaf.end <= n.end);
-        const range = lastSegment(document, (ref ?? leaf).range);
+        const isQualifier = supplemental?.some(({ source, range }) => source === document && sameStart(range, leaf.range));
+        const range = isQualifier ? leaf.range : lastSegment(document, (ref ?? leaf).range);
         const sites: { source: LangiumDocument; range: Range }[] = [];
+        if ([...targets].some(ast.isContext)) {
+            const names = new Set([...targets].filter(ast.isContext).map(({ name }) => name));
+            for (const doc of domainDocuments)
+                for (const context of ast.isModel(doc.parseResult.value) ? doc.parseResult.value.contexts : [])
+                    if (names.has(context.name)) targets.add(context);
+        }
         for (const target of targets) {
             for (const reference of this.references.findReferences(target, { includeDeclaration: true })) {
                 const source = documents.getDocument(reference.sourceUri);
@@ -617,6 +766,16 @@ class DomainRenameProvider extends DefaultRenameProvider {
                     for (const sibling of this.targets(source, reference.segment.range.start)) targets.add(sibling);
                 }
                 sites.push({ source, range: lastSegment(source, reference.segment.range) });
+            }
+        }
+        if ([...targets].some(isRenameDeclaration)) {
+            for (const { source, range, target } of supplemental ?? (await declarationReferences(documents.all.toArray()))) {
+                if (targets.has(target) || (ast.isContext(target) && [...targets].some((t) => ast.isContext(t) && t.name === target.name)))
+                    sites.push({ source, range });
+            }
+            for (const target of targets) {
+                const name = GrammarUtils.findNodeForProperty(target.$cstNode, 'name');
+                if (name) sites.push({ source: AstUtils.getDocument(target), range: name.range });
             }
         }
         const fields = [...targets].filter(fieldOf);
@@ -649,7 +808,12 @@ class DomainRenameProvider extends DefaultRenameProvider {
                 }
             }
         }
-        return { range, sites, targets: [...targets] };
+        const ordered = [...targets].sort(
+            (a, b) =>
+                AstUtils.getDocument(a).uri.toString().localeCompare(AstUtils.getDocument(b).uri.toString()) ||
+                (a.$cstNode?.offset ?? 0) - (b.$cstNode?.offset ?? 0),
+        );
+        return { range, sites, targets: ordered, invoked };
     }
 
     private leafAt(document: LangiumDocument, position: Position) {
@@ -664,10 +828,8 @@ class DomainRenameProvider extends DefaultRenameProvider {
                   .findDeclarations(leaf)
                   .filter(
                       (target) =>
-                          ast.isState(target) ||
+                          isRenameDeclaration(target) ||
                           ast.isRuleParticipant(target) ||
-                          ast.isCommand(target) ||
-                          ast.isContext(target.$container) ||
                           ast.isEventRoleField(target) ||
                           (ast.isReferenceField(target) && ast.isAggregate(target.$container)),
                   )
@@ -803,11 +965,49 @@ export function createDomainLspServices(connection: Connection, options: Languag
             lsp: { NodeKindProvider: () => new DomainNodeKindProvider() },
         },
     );
+    let lastComparisonError: string | undefined;
+    const compare: CompareWorkspace = async (analysis) => {
+        if (options.base === undefined || !analysis.syntaxOk) return undefined;
+        try {
+            const base = await analyzeDomain(await files.readBase(workspace.config, options.base));
+            if (!base.syntaxOk) throw new Error(`The model at '${options.base}' has syntax errors and cannot be compared.`);
+            lastComparisonError = undefined;
+            return compareRenames(base, analysis, options.base);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (message !== lastComparisonError) warn(message);
+            lastComparisonError = message;
+            return undefined;
+        }
+    };
+    const getCodeActions = async (document: LangiumDocument, params: CodeActionParams): Promise<CodeAction[]> => {
+        const file = workspace.sourcePath(document.uri);
+        const requested = params.context.diagnostics.filter((d) => d.code === 'M059');
+        if (file === undefined || !requested.length) return [];
+        const { analysis } = await analyzeWorkspace(shared, workspace);
+        const comparison = await compare(analysis);
+        return (comparison?.stale ?? []).flatMap(({ at, offset, end, text }) => {
+            if (at.file !== file) return [];
+            const range = { start: document.textDocument.positionAt(offset), end: document.textDocument.positionAt(end) };
+            const diagnostic = requested.find((d) => d.range.end.line === range.end.line && d.range.end.character === range.end.character);
+            return diagnostic
+                ? [
+                      {
+                          title: 'Remove stale comparison clause',
+                          kind: CodeActionKind.QuickFix,
+                          diagnostics: [diagnostic],
+                          edit: { changes: { [document.uri.toString()]: [{ range, newText: text }] } },
+                      },
+                  ]
+                : [];
+        });
+    };
     const Domain = inject(createDefaultModule({ shared }), DomainGeneratedModule, DomainModule, {
         lsp: {
             HoverProvider: (s: LangiumServices) => new DomainHoverProvider(s),
             DocumentSymbolProvider: (s: LangiumServices) => new DomainDocumentSymbolProvider(s),
             RenameProvider: (s: LangiumServices) => new DomainRenameProvider(s),
+            ...(options.base !== undefined && { CodeActionProvider: () => ({ getCodeActions }) }),
             Formatter: () => new DomainFormatter(formatDomain),
         },
     });
@@ -816,11 +1016,12 @@ export function createDomainLspServices(connection: Connection, options: Languag
         lsp: {
             HoverProvider: (s: LangiumServices) => new StormingHoverProvider(s),
             DefinitionProvider: (s: LangiumServices) => new StormingDefinitionProvider(s),
+            RenameProvider: (s: LangiumServices) => new DomainRenameProvider(s),
             Formatter: () => new DomainFormatter(formatStorming),
         },
     });
     shared.ServiceRegistry.register(EventStorming);
-    return { shared, Domain, EventStorming, workspace, warn };
+    return { shared, Domain, EventStorming, workspace, warn, compare };
 }
 
 /**
@@ -834,8 +1035,8 @@ export function startLanguageServer(
 ) {
     // stdout carries the protocol: anything logged goes to the client instead.
     console.log = console.info = (...args: unknown[]) => connection.console.log(format(...args));
-    const { shared, workspace, warn } = createDomainLspServices(connection, options, files);
-    const diagnostics = new DiagnosticsPublisher(shared, workspace, connection);
+    const { shared, workspace, warn, compare } = createDomainLspServices(connection, options, files);
+    const diagnostics = new DiagnosticsPublisher(shared, workspace, connection, compare);
     shared.workspace.DocumentBuilder.onBuildPhase(DocumentState.IndexedReferences, () => diagnostics.schedule());
     const nearest = new NearestConfig(shared, workspace, diagnostics, warn);
     shared.workspace.TextDocuments.onDidOpen((e) => nearest.opened(URI.parse(e.document.uri)));
@@ -851,6 +1052,7 @@ export function startLanguageServer(
     addFoldingRangeHandler(connection, shared);
     addFormattingHandler(connection, shared);
     addRenameHandler(connection, shared);
+    addCodeActionHandler(connection, shared, DocumentState.IndexedReferences);
     addHoverHandler(connection, shared);
     addWorkspaceSymbolHandler(connection, shared);
     addExecuteCommandHandler(connection, shared);

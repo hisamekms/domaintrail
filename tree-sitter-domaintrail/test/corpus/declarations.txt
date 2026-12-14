@@ -406,3 +406,60 @@ context A {
                 (identifier))
               (number
                 (decimal)))))))))
+
+================================================================================
+Comparison clauses and contextual names
+================================================================================
+
+context moved renamed from renamed {
+  id RecordId renamed from OldId: UUID
+  persistent event Saved moved from Old.Original
+  aggregate Record {
+    state moved moved from Old.Record.Open
+    kind renamed renamed from Normal {
+      command moved moved from Old.Record.Normal.create()
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (context
+    (identifier)
+    (rename_clause
+      (identifier))
+    (id_declaration
+      (identifier)
+      (rename_clause
+        (identifier))
+      (primitive_type))
+    (event_declaration
+      (identifier)
+      (rename_clause
+        (comparison_address
+          (identifier)
+          (identifier))))
+    (aggregate_declaration
+      (identifier)
+      (aggregate_body
+        (state
+          (identifier)
+          (rename_clause
+            (comparison_address
+              (identifier)
+              (identifier)
+              (identifier))))
+        (kind
+          (identifier)
+          (rename_clause
+            (identifier))
+          (command
+            (identifier)
+            (rename_clause
+              (comparison_address
+                (identifier)
+                (identifier)
+                (identifier)
+                (identifier)))
+            (parameters)))))))

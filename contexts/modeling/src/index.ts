@@ -236,3 +236,7 @@ export { questionItemId, stableQuestionId } from './domain/rules/question-paths.
 export { expressionDeclarationKey, expressionReferences } from './infrastructure/syntax/expression-references.js';
 
 export { ruleObservations } from './domain/rules/rule-observations.js';
+
+export { compareRenames } from './application/compare-renames.js';
+export type { RenameComparison, RenameTracking } from './domain/rename-tracking.js';
+export { isRenameDeclaration, renameExpressionReferences } from './infrastructure/syntax/rename-declarations.js';

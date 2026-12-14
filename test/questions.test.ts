@@ -905,6 +905,7 @@ test('dt check --base touches scenarios for emitter, competing and target declar
         const empty = await run(...args, '--json');
         expect(empty.code).toBe(3);
         expect(JSON.parse(empty.out[0]!)).toEqual({
+            renameTracking: { correspondences: [], ambiguous: [] },
             diagnostics: [],
             summary: { files: 0, errors: 0, warnings: 0 },
             error: expect.stringContaining('No .dt or .dtes files found'),

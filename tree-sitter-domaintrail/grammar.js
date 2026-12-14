@@ -26,7 +26,7 @@ const PREC = {
 
 /** Keywords that may also name fields, parameters, terms, commands and lambda parameters (FeatureName). */
 const BINDING_KEYWORDS = [
-  'undecided', 'between', 'about', 'step', 'target', 'said', 'rule', 'never', 'settled', 'allow', 'while', 'reaction', 'is', 'becomes', 'id', 'value', 'by', 'persistent', 'fields', 'with', 'requires', 'else', 'when', 'changes', 'verified', 'of', 'for', 'policy',
+  'renamed', 'moved', 'undecided', 'between', 'about', 'step', 'target', 'said', 'rule', 'never', 'settled', 'allow', 'while', 'reaction', 'is', 'becomes', 'id', 'value', 'by', 'persistent', 'fields', 'with', 'requires', 'else', 'when', 'changes', 'verified', 'of', 'for', 'policy',
   'context', 'shared', 'terms', 'primitive', 'enum', 'union', 'entity', 'aggregate', 'state', 'owns', 'references', 'create',
   'command', 'emits', 'errors', 'event', 'error', 'invariant',
   'readonly', 'initial', 'kind', 'on', 'outcome', 'select', 'from', 'emitter',
@@ -34,7 +34,7 @@ const BINDING_KEYWORDS = [
 ];
 
 /** The other keywords that may name enum values, union variants and members after `.` (ValueName). */
-const CONTEXTUAL_KEYWORDS = ['undecided', 'between', 'about', 'step', 'target', 'said', 'from', 'emitter', 'application', 'rule', 'never', 'settled', 'allow', 'while', 'reaction', 'is', 'becomes'];
+const CONTEXTUAL_KEYWORDS = ['renamed', 'moved', 'undecided', 'between', 'about', 'step', 'target', 'said', 'from', 'emitter', 'application', 'rule', 'never', 'settled', 'allow', 'while', 'reaction', 'is', 'becomes'];
 const OTHER_FEATURE_KEYWORDS = BINDING_KEYWORDS.filter((keyword) => !CONTEXTUAL_KEYWORDS.includes(keyword));
 const VALUE_KEYWORDS = ['not', 'in', 'and', 'or', 'implies', 'true', 'false', 'null', 'String', 'Int', 'Decimal', 'Bool', 'Timestamp', 'UUID', 'Date', 'Time', 'YearMonth', 'DateTime', 'ZonedDateTime', 'TimeZone'];
 
@@ -67,11 +67,33 @@ module.exports = grammar({
       optional('shared'),
       'context',
       field('name', $._name),
+      optional(alias($._context_rename, $.rename_clause)),
       optional(field('label', $.string)),
       '{',
       repeat(choice($._context_element, $.terms, $.function_declaration)),
       '}',
     ),
+
+    _context_rename: ($) => seq('renamed', 'from', field('source', $._name)),
+
+    rename_clause: ($) => choice(
+      $._context_rename,
+      seq('moved', 'from', field('source', alias($._element_move_path, $.comparison_address))),
+    ),
+
+    _nested_rename: ($) => choice(
+      $._context_rename,
+      seq('moved', 'from', field('source', alias($._nested_move_path, $.comparison_address))),
+    ),
+
+    _command_rename: ($) => choice(
+      seq('renamed', 'from', field('source', $._feature_name)),
+      seq('moved', 'from', field('source', alias($._command_move_path, $.comparison_address))),
+    ),
+
+    _element_move_path: ($) => seq($._name, '.', $._name),
+    _nested_move_path: ($) => seq($._name, '.', $._name, '.', $._name),
+    _command_move_path: ($) => seq($._name, '.', $._name, '.', optional(seq($._name, '.')), $._feature_name),
 
     terms: ($) => seq('terms', '{', repeat($.term_entry), '}'),
 
@@ -79,6 +101,7 @@ module.exports = grammar({
     function_declaration: ($) => seq(
       'function',
       field('name', $._name),
+      optional($.rename_clause),
       optional(field('label', $.string)),
       $.parameters,
       ':',
@@ -116,6 +139,7 @@ module.exports = grammar({
 
     _primitive_head: ($) => seq(
       field('name', $._name),
+      optional($.rename_clause),
       optional(field('label', $.string)),
       ':',
       field('base', $.primitive_type),
@@ -130,6 +154,7 @@ module.exports = grammar({
     verified_declaration: ($) => seq(
       'verified',
       field('name', $._name),
+      optional($.rename_clause),
       optional(field('label', $.string)),
       'of',
       field('base', $._type),
@@ -140,6 +165,7 @@ module.exports = grammar({
     enum_declaration: ($) => seq(
       'enum',
       field('name', $._name),
+      optional($.rename_clause),
       optional(field('label', $.string)),
       '{',
       optional(seq($.enum_value, repeat(seq(optional(','), $.enum_value)))),
@@ -151,6 +177,7 @@ module.exports = grammar({
     value_declaration: ($) => seq(
       'value',
       field('name', $._name),
+      optional($.rename_clause),
       optional(field('label', $.string)),
       optional($.with_clause),
       optional(field('body', $.member_block)),
@@ -159,6 +186,7 @@ module.exports = grammar({
     field_set_declaration: ($) => seq(
       'fields',
       field('name', $._name),
+      optional($.rename_clause),
       optional(field('label', $.string)),
       optional($.with_clause),
       field('body', $.member_block),
@@ -169,6 +197,7 @@ module.exports = grammar({
     union_declaration: ($) => seq(
       'union',
       field('name', $._name),
+      optional($.rename_clause),
       optional(field('label', $.string)),
       optional(seq(
         'by',
@@ -189,6 +218,7 @@ module.exports = grammar({
     entity_declaration: ($) => seq(
       'entity',
       field('name', $._name),
+      optional($.rename_clause),
       optional(field('label', $.string)),
       optional($.with_clause),
       field('body', $.member_block),
@@ -197,6 +227,7 @@ module.exports = grammar({
     aggregate_declaration: ($) => seq(
       'aggregate',
       field('name', $._name),
+      optional($.rename_clause),
       optional(field('label', $.string)),
       optional($.with_clause),
       field('body', $.aggregate_body),
@@ -217,7 +248,7 @@ module.exports = grammar({
 
     // `kind Name { … }` (ADR 0037): one of the kinds of an aggregate, fixed when it is made
     kind: ($) => seq(
-      'kind', field('name', $._name), optional(field('label', $.string)),
+      'kind', field('name', $._name), optional(alias($._nested_rename, $.rename_clause)), optional(field('label', $.string)),
       '{', repeat(choice($._data_member, $.command, $.initial, $.command_case)), '}',
     ),
 
@@ -230,6 +261,7 @@ module.exports = grammar({
     state: ($) => seq(
       'state',
       field('name', $._name),
+      optional(alias($._nested_rename, $.rename_clause)),
       optional(field('label', $.string)),
       optional(field('body', $.member_block)),
     ),
@@ -284,6 +316,7 @@ module.exports = grammar({
       optional('create'),
       'command',
       field('name', $._feature_name),
+      optional(alias($._command_rename, $.rename_clause)),
       $.parameters,
       optional(field('label', $.string)),
       choice(
@@ -358,6 +391,7 @@ module.exports = grammar({
     policy_declaration: ($) => seq(
       'policy',
       field('name', $._name),
+      optional($.rename_clause),
       optional(field('label', $.string)),
       'when',
       field('event', $.qualified_name),
@@ -378,13 +412,13 @@ module.exports = grammar({
     ),
 
     rule_declaration: ($) => seq(
-      'rule', field('name', $._name), optional(field('label', $.string)), '{',
+      'rule', field('name', $._name), optional($.rename_clause), optional(field('label', $.string)), '{',
       'for', commaSep1($.rule_participant), optional(';'),
       choice($.never_clause, $.settled_clause, seq($.allow_clause, optional($.settled_clause))), '}',
     ),
 
     undecided_declaration: ($) => seq(
-      'undecided', field('name', $._name), optional(field('label', $.string)), '{',
+      'undecided', field('name', $._name), optional($.rename_clause), optional(field('label', $.string)), '{',
       'between', field('first', $.undecided_path), '->', field('second', $.undecided_path),
       'about', commaSep1($.undecided_about),
       optional(seq('said', field('said', $.string), optional(seq('on', field('on', $.undecided_date))))),
@@ -429,6 +463,7 @@ module.exports = grammar({
       optional('persistent'),
       'event',
       field('name', $._name),
+      optional($.rename_clause),
       optional(field('label', $.string)),
       optional($.with_clause),
       optional(field('body', alias($._event_field_block, $.field_block))),
@@ -437,6 +472,7 @@ module.exports = grammar({
     error_declaration: ($) => seq(
       'error',
       field('name', $._name),
+      optional($.rename_clause),
       optional(field('label', $.string)),
       optional($.with_clause),
       optional(field('body', $.field_block)),

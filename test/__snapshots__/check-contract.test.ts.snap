@@ -1115,6 +1115,7 @@ exports[`dt check X4q trial: check against a base with decisions off 1`] = `
   "lines": [
     "out: stock.dt:162:13 - warning M044: Settled path for 'Ordering.PurchaseOrder' leaves the family and can return: Stock.Allocation.hold —[Billing.RefuseCreditOverLimit]→ Billing.CreditLine.refuse —[Ordering.CancelOrderOnCreditRefusal]→ Ordering.PurchaseOrder.cancel. Bindings are unsupported scope while work is at CreditLine. Affected rules: Dispatch.DispatchShipsRemainingLines, Stock.DispatchConsumesRemainingLines.",
     "out: 5 file(s) checked: 0 error(s), 1 warning(s).",
+    "out: Rename tracking: 0 correspondence(s), 0 ambiguous declaration(s).",
     "err: note: rules configuration at 'HEAD' differs from the working tree.",
     "err: note: omitted 7 topics at rule level off.",
     "out: decisions: 54 open (32 fail this check), 24 reported, 10 answered (0 stated).",

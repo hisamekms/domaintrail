@@ -2081,6 +2081,42 @@ A visible open item fails `dt check` when a target or emitter context has `open:
 items introduced or affected by the change count toward failure. The summary marks failing rows with `[fail]`
 and lists unmatched rules with a `dt show <Rule>` command.
 
+#### Rename and move tracking
+
+Put `renamed from OldName` immediately after the declaration name to record a rename within the same
+parent. Use `moved from OldContext.OldName` when the parent changed. Include the old aggregate and, for
+a command inside a kind, the old kind in a nested move path. A context takes only `renamed from`, on one
+fragment when split across files. These clauses apply to contexts, named context members, and named states,
+kinds and commands. A claim can pair declarations whose contracts also changed.
+
+```dt
+// ordering/rename-tracking.dt
+context Ordering {
+  id PurchaseId renamed from OrderId: UUID
+  persistent event PurchasePlaced moved from Sales.OrderPlaced {
+    id: PurchaseId
+  }
+}
+```
+
+`dt check --base HEAD` validates claims against the chosen Git snapshot and reports declared and inferred
+pairs. Inference uses declaration content, parents, names and resolved references. It accepts a unique
+match on each side with identical normalized content and confidence of at least 0.85. Candidates with
+insufficient evidence remain separate declarations in the comparison. Comparison diagnostics M054–M060
+require `--base`.
+
+`dt check --base HEAD --json` includes `renameTracking` after a completed comparison, even under
+`--only-open`. Both arrays are sorted by source address and declaration kind. Candidates are sorted by
+descending confidence and then by destination address. See the [JSON output](#output-and-exit-codes).
+
+The language server inserts a clause when renaming a supported declaration. When the base already
+contains the same clause at the destination and the old address is absent from both snapshots, M059
+marks the clause as stale and `dt fmt --base HEAD --remove-stale-renames` removes it. Run `dt lsp --base HEAD` to
+publish comparison diagnostics and enable the stale-clause quick fix in an editor. Both cleanup paths
+retain persistent-event clauses for consumers of stored records. M060 identifies a disappearing persistent
+event whose prior address has no valid declared successor.
+
+
 ```text
 decisions: 20 open (14 fail this check), 7 reported, 10 answered (0 stated).
   open      Billing.Invoice.pay~Ordering.PurchaseOrder.cancel  4 items, 2 reported
@@ -4942,6 +4978,13 @@ storming](#diagnostics-of-a-storming).
 | M051 | (warning) a `matches` pattern has an escaped backslash before an escape letter (`\\s`, `\\d`, `\\w`, …), usually a doubled `\s`, `\d`, `\w` |
 | M052 | (warning) a creation-reachable state has no graph path to a terminal state in its lifecycle |
 | M053 | (error) a graph path reaches the declared state while skipping a required command. The message gives the command sequence with guards ignored |
+| M054 | (error, `--base`) the claimed source is missing from the base and the clause is new |
+| M055 | (error, `--base`) the claimed source still resolves in the candidate |
+| M056 | (error, `--base`) multiple clauses claim one source, or multiple fragments of a context carry clauses |
+| M057 | (error, `--base`) the base source has a different declaration kind or the required kind is ambiguous |
+| M058 | (error, `--base`) a move points within the same parent. Use `renamed from` |
+| M059 | (warning, `--base`) a carried comparison clause is stale and can be removed |
+| M060 | (warning, `--base`) a persistent event disappeared without a valid declaration claiming it |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |
@@ -5105,9 +5148,10 @@ lists the files that are not formatted and exits 1 if there is one (for CI). A f
 like `dt check` does and left untouched (exit 1). The language server formats a document the same way.
 
 Formatting changes only whitespace and three spellings: `[0..1]` becomes `?`, `[1..1]` is removed, and the commas
-between enum values or between transitions are dropped. The model never changes, strings (regular expressions
-included) are untouched, and every comment stays in its place: on the line of the code before it, or on a line of its
-own. The layout:
+between enum values or between transitions are dropped. Strings and comments are preserved. With
+`dt fmt --base <ref> --remove-stale-renames`, formatting also removes nonpersistent comparison clauses
+that are stale against the selected revision. See [Rename and move tracking](#rename-and-move-tracking).
+The layout:
 
 - 2 spaces of indentation per level. Every member of a block (`context`, `aggregate`, `state`, `value`, `event`, `terms`,
   …) is on its own line; a block without members is `{}`. One blank line between members is kept where the author wrote
@@ -5242,6 +5286,33 @@ objects with `context`, `added` and `removed`). Text output lists up to 20 names
 counts for any remaining additions and removals. A failure other than the diagnostics (missing root, invalid config, no `.dt` or `.dtes` file,
 generation refused) is an `error` message in the document, e.g. `{ "error": "Root directory not found: domain" }`;
 `diagnostics` and `summary` are there whenever the check ran.
+
+A completed `dt check --base <ref> --json` comparison includes `renameTracking` alongside these fields.
+The following fragment shows a declared move and an unresolved rename candidate.
+
+```json
+{
+  "renameTracking": {
+    "correspondences": [
+      {
+        "from": "Sales.OrderPlaced",
+        "to": "Ordering.PurchasePlaced",
+        "declarationKind": "event",
+        "kind": "move",
+        "basis": "declared",
+        "confidence": 1
+      }
+    ],
+    "ambiguous": [
+      {
+        "from": "Ordering.LegacyId",
+        "declarationKind": "idType",
+        "candidates": [{ "to": "Ordering.CartId", "kind": "rename", "confidence": 0.75 }]
+      }
+    ]
+  }
+}
+```
 
 | Exit code | `dt check` | `dt ask` | `dt generate ts` | Other commands |
 |---|---|---|---|---|
