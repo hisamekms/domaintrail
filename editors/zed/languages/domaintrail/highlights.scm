@@ -14,6 +14,9 @@
 
 ; Declarations
 
+(rename_clause ["renamed" "moved" "from"] @keyword)
+(comparison_address (identifier) @type)
+
 (context name: (identifier) @type)
 (id_declaration name: (identifier) @type)
 (primitive_declaration name: (identifier) @type)
@@ -28,6 +31,13 @@
 (field_set_declaration name: (identifier) @type)
 (rule_declaration name: (identifier) @type)
 (rule_declaration ["rule" "for"] @keyword)
+(lifecycle_rule "rule" @keyword name: (identifier) @type)
+(lifecycle_requirement state: (identifier) @constant)
+(lifecycle_requirement command: (identifier) @function)
+(undecided_declaration name: (identifier) @type)
+(undecided_declaration ["undecided" "between" "about" "said" "on"] @keyword)
+(undecided_about ["step" "target"] @keyword)
+(undecided_date) @number
 (never_clause "never" @keyword)
 (settled_clause "settled" @keyword)
 (allow_clause ["allow" "while"] @keyword)
