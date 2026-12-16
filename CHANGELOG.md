@@ -9,6 +9,45 @@ code).
 **After upgrading domaintrail**, read the **Upgrading** section of every version between the one you had and the new
 one, oldest first, and follow its steps. This file is in the package: `node_modules/domaintrail/CHANGELOG.md`.
 
+## [0.18.0] - 2026-12-16
+
+### Upgrading
+
+- Run `dt check` again. M052 warns when a state reachable from creation has no graph path to a terminal state, as
+  can happen in an intentionally reversible lifecycle. Warnings do not change the exit code. M053 applies only
+  when an aggregate declares a lifecycle `rule ... requires` and a graph path bypasses a required command.
+- Update `dt check --base --json` consumers to handle `renameTracking` and `decisions.review.declarations` after a
+  completed comparison. A renamed or moved declaration can appear as one correspondence in place of a removal and
+  an addition. An invalid `renamed from` or `moved from` clause can fail the base check with M054–M058 (exit code 2).
+- `renamed` and `moved` remain usable as names.
+- Rerun `dt generate ts` to refresh generated contract test helpers.
+
+### Added
+
+- `dt show --all --format json` exports the whole resolved model in one beta JSON document with `schemaVersion: 1`.
+  Use `--rev <ref>` with `--all` or a named model lookup to read committed sources at a branch, tag, or commit using
+  the current workspace configuration.
+- `dt check` checks lifecycle paths per aggregate or kind, with guards ignored. M052 reports reachable states with
+  no graph path to a terminal state. Declare `rule Name { requires State: command }` inside an aggregate to require
+  a command on every path to a state. M053 shows a shortest path that skips the required command.
+- `domaintrail/unstable` exports the async `checkModel(sources, configText?)` for in-memory model checks in runtimes
+  such as Cloudflare Workers. Pass source text keyed by workspace-relative paths and optional `domaintrail.jsonc`
+  text to get `{ schemaVersion, diagnostics, model }`. The API needs no filesystem and carries no compatibility
+  promise before 1.0. [Library API guide](docs/unstable-library-api.md)
+- Use `renamed from OldName` or `moved from Old.Qualified.Name` to declare continuity across a Git base comparison.
+  `dt check --base` validates clauses, infers pairs when the evidence is strong enough, and reports ambiguous
+  candidates in `renameTracking` with `--json`. LSP rename adds the clause for supported declarations. M059 warns
+  about stale clauses, and M060 warns when a persistent event disappears without a valid declared successor. Use
+  `dt fmt --base <ref> --remove-stale-renames` or the LSP quick fix to remove stale clauses on nonpersistent declarations.
+- `dt check --base --json` includes a beta declaration diff at `decisions.review.declarations` (`schemaVersion: 1`).
+  It reports additions, removals, changes, and renames or moves with any accompanying content edits. Each entry has
+  a `compatibility` class (`breaking`, `strengthened`, `relaxed`, or `unknown`) and a `basis` explaining it.
+
+### Fixed
+
+- Generated contract test helpers for different contexts no longer import each other. Helpers in the same output
+  directory use a shared module for input types and arbitrary factories.
+
 ## [0.17.1] - 2026-12-06
 
 ### Added
@@ -1436,6 +1475,7 @@ The first published version.
 - The Live View (`dt view`): the context map, the structure diagram (three levels), the catalog, the state diagram,
   the inspector with the source, problems and changes, updated on every save; in Japanese or English, light or dark.
 
+[0.18.0]: https://github.com/hisamekms/domaintrail/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/hisamekms/domaintrail/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/hisamekms/domaintrail/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/hisamekms/domaintrail/compare/v0.15.0...v0.16.0

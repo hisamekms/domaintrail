@@ -1,6 +1,6 @@
 # ADR 0053: Declaration diffs and compatibility classes
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-15
 - Related: [ADR 0040](0040-semantic-ir-and-stable-identities.md),
   [ADR 0050](0050-rename-tracking-for-base-comparisons.md), [ADR 0008](0008-persistent-events.md)

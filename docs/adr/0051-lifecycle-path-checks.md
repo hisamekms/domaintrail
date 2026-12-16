@@ -1,6 +1,6 @@
 # ADR 0051: Static lifecycle path checks
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-14
 - See [ADR 0035](0035-kind-specific-lifecycles.md), [ADR 0041](0041-check-verify-boundary-and-results.md),
   and [ADR 0049](0049-rule-decisions-and-verification.md).

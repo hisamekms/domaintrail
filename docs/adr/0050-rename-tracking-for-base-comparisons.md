@@ -1,6 +1,6 @@
 # ADR 0050: Rename tracking for base comparisons
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-14
 - Related: [ADR 0040](0040-semantic-ir-and-stable-identities.md) (name-derived identities),
   [ADR 0008](0008-persistent-events.md) (persistent events),
