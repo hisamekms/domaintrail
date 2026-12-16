@@ -10,6 +10,46 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 従ってください。このファイルはパッケージに含まれています: `node_modules/domaintrail/CHANGELOG.ja.md`（英語版は
 `CHANGELOG.md`）。
 
+## [0.18.0] - 2026-12-16
+
+### アップグレード手順
+
+- `dt check` を再実行してください。集約の作成から到達できる状態に終端状態へのグラフ上の経路がない場合は、M052 が警告します。
+  意図的に状態を行き来できるライフサイクルなどで発生します。警告は終了コードに影響しません。集約内の `rule ... requires` で
+  ライフサイクルの必須コマンドを宣言し、それを通らない経路がある場合にだけ M053 が発生します。
+- `dt check --base --json` を利用するコードを更新し、比較が完了したときの `renameTracking` と `decisions.review.declarations`
+  に対応してください。名前を変更した宣言や移動した宣言は、削除と追加の 2 件に代わって 1 件の
+  対応関係として報告されることがあります。無効な `renamed from` / `moved from` 句があると、ベースとの比較が M054–M058 の
+  エラー（終了コード 2）になることがあります。
+- `renamed` と `moved` は引き続き名前に使えます。
+- `dt generate ts` を再実行して、生成された契約テストのヘルパーを更新してください。
+
+### 追加
+
+- `dt show --all --format json` は、解決済みモデル全体を `schemaVersion: 1` の単一のベータ JSON 文書として出力します。
+  `--all` や宣言名を指定した参照に `--rev <ref>` を付けると、現在のワークスペース設定を使ってブランチ、タグ、コミットの
+  ソースを読み取れます。
+- `dt check` は集約または種別ごとに、ガードを考慮せずにライフサイクルの経路を検査します。M052 は、到達可能で終端状態への
+  グラフ上の経路がない状態を報告します。状態へのすべての経路でコマンドを必須にするには、集約内に
+  `rule Name { requires State: command }` を宣言します。M053 は、必須コマンドを通らない最短経路を示します。
+- `domaintrail/unstable` は、Cloudflare Workers などのランタイムでメモリ上のモデルを検査する非同期関数
+  `checkModel(sources, configText?)` を公開します。ワークスペースからの相対パスをキーとするソーステキストと、任意で
+  `domaintrail.jsonc` のテキストを渡すと、`{ schemaVersion, diagnostics, model }` が得られます。ファイルシステムは不要で、
+  1.0 より前の互換性は保証しません。[ライブラリ API ガイド](docs/unstable-library-api.md)
+- `renamed from OldName` または `moved from Old.Qualified.Name` で、Git のベースとの比較で同一とみなす宣言を指定できます。
+  `dt check --base` は句を検証し、十分な根拠があれば対応関係を推定します。`--json` では、対応が確定しなかった候補も
+  `renameTracking` に含まれます。LSP で対応する宣言の名前を変更すると句が追加されます。M059 は古くなった句を、M060 は有効な句で
+  後継が宣言されていない永続イベントの消失を警告します。永続イベント以外の宣言から古くなった句を取り除くには、
+  `dt fmt --base <ref> --remove-stale-renames` または LSP のクイックフィックスを使います。
+- `dt check --base --json` は、宣言単位のベータ差分を `decisions.review.declarations`（`schemaVersion: 1`）に出力します。
+  追加、削除、変更のほか、名前の変更や移動を、同時に行われた内容の変更とともに報告します。各項目には互換性の分類
+  `compatibility`（`breaking`、`strengthened`、`relaxed`、`unknown`）と、その根拠 `basis` が含まれます。
+
+### 修正
+
+- 異なるコンテキストの生成済み契約テストヘルパーが互いをインポートしなくなりました。同じ出力ディレクトリのヘルパーは、
+  入力型と任意値生成器のファクトリーを共通モジュールから読み込みます。
+
 ## [0.17.1] - 2026-12-06
 
 ### 追加
@@ -1449,6 +1489,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 - Live View（`dt view`）: コンテキストマップ、構造図（3 段階）、カタログ、状態遷移図、ソースを表示するインスペクタ、問題と
   変更の一覧。保存のたびに更新されます。日本語と英語、ライトとダーク。
 
+[0.18.0]: https://github.com/hisamekms/domaintrail/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/hisamekms/domaintrail/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/hisamekms/domaintrail/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/hisamekms/domaintrail/compare/v0.15.0...v0.16.0

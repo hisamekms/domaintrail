@@ -1,6 +1,6 @@
 # ADR 0052: A filesystem-free beta library API
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-14
 - Related: [ADR 0027](0027-domain-and-application-boundaries.md), [ADR 0040](0040-semantic-ir-and-stable-identities.md)
 
