@@ -10,7 +10,7 @@
     "@domaintrail/storming": "workspace:*",
     "@domaintrail/visualization": "workspace:*",
     "@lexical/history": "0.53.0",
-    "@lexical/plain-text": "0.53.0",
+    "@lexical/plain-text": "0.54.0",
     "@xyflow/react": "12.12.0",
     "lexical": "0.53.0",
     "lucide-react": "1.70.0",
