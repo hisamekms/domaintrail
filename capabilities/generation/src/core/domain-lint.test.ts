@@ -21,7 +21,7 @@ describe('generated domain purity lint config', () => {
         ]);
     });
 
-    test('oxlint 1.90 reports all forbidden effects and imports, while allowed imports pass', () => {
+    test('oxlint reports all forbidden effects and imports, while allowed imports pass', () => {
         const dir = mkdtempSync(path.join(os.tmpdir(), 'domaintrail-purity-'));
         const write = (name: string, content: string) => writeFileSync(path.join(dir, name), content);
         const run = (file: string) =>
@@ -31,6 +31,8 @@ describe('generated domain purity lint config', () => {
                     '--config',
                     path.join(dir, '.oxlintrc.json'),
                     '--type-aware',
+                    '--format',
+                    'json',
                     path.join(dir, file),
                 ],
                 { cwd: dir },
@@ -113,8 +115,12 @@ describe('generated domain purity lint config', () => {
             );
             write('src/domain/sibling.ts', 'export const value = 1;\n');
             const bad = run('src/domain/bad.ts');
-            const output = bad.stdout.toString() + bad.stderr.toString();
             expect(bad.exitCode).not.toBe(0);
+            const diagnostics = (
+                JSON.parse(bad.stdout.toString()) as {
+                    diagnostics: { code: string; labels: { span: { line: number } }[] }[];
+                }
+            ).diagnostics;
             const badLines = [
                 'Date.now();',
                 'new Date();',
@@ -176,9 +182,9 @@ describe('generated domain purity lint config', () => {
                         ? 'typescript(no-unsafe-type-assertion)'
                         : 'eslint(no-restricted-globals)';
             for (const [index, line] of badLines.entries()) {
-                const diagnostics = output.split('\n').filter((entry) => entry.includes(`bad.ts:${index + 1}:`));
-                expect(diagnostics.length).toBeGreaterThan(0);
-                expect(diagnostics.some((entry) => entry.includes(ruleFor(line)))).toBe(true);
+                const lineDiagnostics = diagnostics.filter((entry) => entry.labels.some(({ span }) => span.line === index + 1));
+                expect(lineDiagnostics.length).toBeGreaterThan(0);
+                expect(lineDiagnostics.some((entry) => entry.code === ruleFor(line))).toBe(true);
             }
             expect(run('src/domain/good.ts').exitCode).toBe(0);
         } finally {
