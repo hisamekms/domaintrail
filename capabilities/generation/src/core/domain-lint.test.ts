@@ -31,9 +31,17 @@ describe('generated domain purity lint config', () => {
                     '--config',
                     path.join(dir, '.oxlintrc.json'),
                     '--type-aware',
+                    '--format',
+                    'json',
+                    '--threads=1',
                     path.join(dir, file),
                 ],
-                { cwd: dir },
+                {
+                    cwd: dir,
+                    // JSON avoids terminal-width-dependent wrapping; one worker and a bounded timeout make type-aware runs predictable.
+                    env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' },
+                    timeout: 30_000,
+                },
             );
         try {
             mkdirSync(path.join(dir, 'generated/domain'), { recursive: true });
@@ -113,8 +121,10 @@ describe('generated domain purity lint config', () => {
             );
             write('src/domain/sibling.ts', 'export const value = 1;\n');
             const bad = run('src/domain/bad.ts');
-            const output = bad.stdout.toString() + bad.stderr.toString();
-            expect(bad.exitCode).not.toBe(0);
+            const stdout = bad.stdout.toString();
+            const stderr = bad.stderr.toString();
+            const execution = `Exit code: ${bad.exitCode}; signal: ${bad.signalCode}; timed out: ${bad.exitedDueToTimeout}\nstdout:\n${stdout}\nstderr:\n${stderr}`;
+            expect(bad.exitCode, `oxlint did not exit with its expected diagnostics status. ${execution}`).toBe(1);
             const badLines = [
                 'Date.now();',
                 'new Date();',
@@ -175,11 +185,30 @@ describe('generated domain purity lint config', () => {
                       : line.includes('as string')
                         ? 'typescript(no-unsafe-type-assertion)'
                         : 'eslint(no-restricted-globals)';
-            for (const [index, line] of badLines.entries()) {
-                const diagnostics = output.split('\n').filter((entry) => entry.includes(`bad.ts:${index + 1}:`));
-                expect(diagnostics.length).toBeGreaterThan(0);
-                expect(diagnostics.some((entry) => entry.includes(ruleFor(line)))).toBe(true);
+            let report: { diagnostics?: unknown };
+            try {
+                report = JSON.parse(stdout);
+            } catch (error) {
+                throw new Error(`Could not parse oxlint JSON output: ${String(error)}\n${execution}`);
             }
+            if (!Array.isArray(report.diagnostics)) {
+                throw new Error(`oxlint JSON output did not contain a diagnostics array. ${execution}`);
+            }
+            const diagnostics = report.diagnostics as {
+                message: string;
+                code: string;
+                filename: string;
+                labels?: { span?: { start: number; line: number } }[];
+            }[];
+            const missing = badLines.flatMap((line, index) => {
+                const lineDiagnostics = diagnostics.filter(
+                    (diagnostic) => diagnostic.filename.endsWith('src/domain/bad.ts') && diagnostic.labels?.some((label) => label.span?.line === index + 1),
+                );
+                return lineDiagnostics.some((diagnostic) => diagnostic.code === ruleFor(line))
+                    ? []
+                    : [{ index, line, expectedRule: ruleFor(line), diagnosticsForLine: lineDiagnostics }];
+            });
+            expect(missing, `Missing domain lint diagnostics. ${execution}`).toEqual([]);
             expect(run('src/domain/good.ts').exitCode).toBe(0);
         } finally {
             rmSync(dir, { recursive: true, force: true });
