@@ -21,7 +21,7 @@ describe('generated domain purity lint config', () => {
         ]);
     });
 
-    test('oxlint 1.90 reports all forbidden effects and imports, while allowed imports pass', () => {
+    test('oxlint reports all forbidden effects and imports, while allowed imports pass', () => {
         const dir = mkdtempSync(path.join(os.tmpdir(), 'domaintrail-purity-'));
         const write = (name: string, content: string) => writeFileSync(path.join(dir, name), content);
         const run = (file: string) =>
