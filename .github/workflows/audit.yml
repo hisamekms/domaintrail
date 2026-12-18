@@ -24,6 +24,19 @@ jobs:
 
       - run: bun audit --audit-level=high
 
+  site:
+    # The site has its own Bun package and lockfile.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - run: bun audit --audit-level=high
+        working-directory: site
+
   mise:
     # Check pinned tools for advisories; the daily run catches advisories published without repository changes.
     runs-on: ubuntu-latest
