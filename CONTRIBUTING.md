@@ -166,6 +166,8 @@ The rules, with the name a failure gives (a failure also names the section of AD
   and every third-party package it imports. A third-party dependency the CLI needs at run time is also in the root's
   `dependencies` (the bundle keeps those external), at the same version: a dependency declared in several manifests has
   the same version everywhere. Between kinds, only what the table above allows (`kinds`).
+  Root overrides for `undici`, `sharp` and `ws` keep miniflare 4's pinned transitive dependencies at patched versions;
+  remove them when miniflare is upgraded to a release that no longer needs them.
 - **Public surface.** `exports` lists only `.` (`src/index.ts`: published language, use cases, the adapters an app
   wires), where a package has wire types, `./protocol` (`src/protocol.ts`; collaboration and visualization), and, where
   the tests of other packages draw values of its context, `./tests` (its generated `src/generated/tests/<Context>.ts`;
