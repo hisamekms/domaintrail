@@ -2,13 +2,14 @@
 // worker.js, run by Miniflare with a local D1 and R2 and the bindings of template/wrangler.jsonc, its migrations
 // applied, and listening on a loopback port.
 import * as path from 'node:path';
-import { Miniflare } from 'miniflare';
+import { Miniflare, type WorkerOptions } from 'miniflare';
 import type { D1Database } from './env.js';
 
 const ROOT = path.join(import.meta.dir, '..');
 const TEMPLATE = path.join(ROOT, 'template');
 
 interface WranglerConfig {
+    name: string;
     compatibility_date: string;
     assets: { directory: string; binding: string };
     d1_databases: { binding: string }[];
@@ -60,25 +61,34 @@ export interface StartOptions {
 /** Starts the Worker with the template's bindings, `vars` over its variables, and (unless `migrate: false`) its schema. */
 export async function startWorker(vars: Record<string, string> = {}, options: StartOptions = {}): Promise<RunningWorker> {
     const config = Bun.JSONC.parse(await Bun.file(path.join(TEMPLATE, 'wrangler.jsonc')).text()) as WranglerConfig;
+    const env: NonNullable<WorkerOptions['config']['env']> = {};
+    for (const [name, value] of Object.entries({ ...config.vars, ...vars })) env[name] = { type: 'text', value };
+    for (const { binding } of config.d1_databases) env[binding] = { type: 'd1', id: binding };
+    for (const { binding } of config.r2_buckets) env[binding] = { type: 'r2', name: binding };
+    if (options.page !== undefined) env[config.assets.binding] = { type: 'assets' };
+
     const mf = new Miniflare({
-        modules: true,
-        script: await bundle(),
-        compatibilityDate: config.compatibility_date,
-        d1Databases: config.d1_databases.map((d) => d.binding),
-        r2Buckets: config.r2_buckets.map((r) => r.binding),
-        bindings: { ...config.vars, ...vars },
-        ...(options.page !== undefined && {
-            assets: {
-                directory: options.page,
-                binding: config.assets.binding,
-                routerConfig: { has_user_worker: true, invoke_user_worker_ahead_of_assets: true },
+        workers: [
+            {
+                config: {
+                    name: config.name,
+                    compatibilityDate: config.compatibility_date,
+                    manifest: {
+                        mainModule: 'worker.js',
+                        modules: { 'worker.js': { type: 'esm', contents: await bundle() } },
+                    },
+                    env,
+                    assets: options.page === undefined ? undefined : { directory: options.page, hasUserWorker: true, runWorkerFirst: true },
+                },
             },
-        }),
+        ],
         host: '127.0.0.1',
         port: options.port ?? 0,
+        cf: false,
+        enableDevRegistry: false,
     });
     const url = (await mf.ready).toString().replace(/\/$/, '');
-    const db = (await mf.getD1Database('DB')) as unknown as D1Database;
+    const db = await mf.getD1Database('DB');
     if (options.migrate !== false) {
         const files = [...new Bun.Glob('*.sql').scanSync(path.join(TEMPLATE, 'migrations'))].sort();
         for (const file of files) {
@@ -91,8 +101,7 @@ export async function startWorker(vars: Record<string, string> = {}, options: St
         db,
         config,
         async scheduled(time) {
-            // the Fetcher of workerd, typed by @cloudflare/workers-types, which this repository does not install
-            const worker = (await mf.getWorker()) as unknown as { scheduled(event: { scheduledTime: Date; cron: string }): Promise<unknown> };
+            const worker = await mf.getWorker();
             await worker.scheduled({ scheduledTime: time, cron: config.triggers.crons[0] });
         },
         dispose: () => mf.dispose(),

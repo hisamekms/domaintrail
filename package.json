@@ -76,7 +76,7 @@
     "bench:check": "bun bench/cli/check.ts"
   },
   "dependencies": {
-    "chokidar": "6.0.0",
+    "chokidar": "6.0.1",
     "commander": "15.1.0",
     "elkjs": "0.12.1",
     "ignore": "7.0.14",
@@ -126,6 +126,6 @@
     "react-dom": "19.3.1",
     "typescript": "7.0.2",
     "vscode-jsonrpc": "10.0.2",
-    "web-tree-sitter": "0.27.2"
+    "web-tree-sitter": "0.27.3"
   }
 }
