@@ -1,0 +1,71 @@
+name: Site check
+
+# site.yml is manual-only, so this check catches changes that could break the guide's site. Its paths filter means it
+# should not be required, and it does not check the site's appearance.
+on:
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'apps/**'
+      - 'bin/**'
+      - 'capabilities/**'
+      - 'contexts/**'
+      - 'platform/**'
+      - 'shared/**'
+      - 'testing/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/site-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'apps/**'
+      - 'bin/**'
+      - 'capabilities/**'
+      - 'contexts/**'
+      - 'platform/**'
+      - 'shared/**'
+      - 'testing/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/site-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # Build dt, which the guide uses to check and render its examples.
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+
+      # The site is a standalone package with its own lockfile.
+      - run: bun install --frozen-lockfile
+        working-directory: site
+
+      - name: Check the example workspaces
+        run: bun run examples:check
+        working-directory: site
+        env:
+          DT: node ../dist/dt.js
+
+      - name: Build the site
+        run: bun run build
+        working-directory: site
+        env:
+          DT: node ../dist/dt.js

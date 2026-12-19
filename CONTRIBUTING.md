@@ -69,7 +69,8 @@ their own (a test that starts one with `Bun.spawn` passes `env: process.env`: Bu
 process started with).
 
 CI (`.github/workflows/ci.yml`) runs the build, the type check, the lint, the format check and the tests, and checks
-`examples/shop` with the built CLI on Node.
+`examples/shop` with the built CLI on Node. The site check builds `site/` for changes that can affect it; it does not
+check the site's appearance.
 
 The audit workflow (`.github/workflows/audit.yml`) checks dependencies in the root and `site/` with `bun audit`, and
 tool versions pinned in `mise.toml` with `mise audit`; it also runs daily because advisories can appear without
