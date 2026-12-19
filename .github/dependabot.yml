@@ -17,6 +17,16 @@ updates:
       # LSP stack (#9). Bump it together with a Langium release that depends on it (eclipse-langium/langium#2249).
       - dependency-name: vscode-languageserver
         update-types: ['version-update:semver-major']
+  # The site is a standalone Bun package with its own lockfile outside the root workspace.
+  - package-ecosystem: bun
+    directory: /site
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: chore
+      include: scope
   - package-ecosystem: cargo
     directory: /editors/zed
     schedule:
