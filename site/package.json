@@ -15,7 +15,7 @@
   "dependencies": {
     "@astrojs/markdown-remark": "7.3.3",
     "@astrojs/starlight": "0.42.8",
-    "@lucide/astro": "1.62.0",
+    "@lucide/astro": "1.92.0",
     "astro": "7.4.14",
     "remark-cjk-friendly": "2.3.2"
   }
