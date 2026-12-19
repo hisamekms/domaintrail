@@ -168,8 +168,10 @@ The rules, with the name a failure gives (a failure also names the section of AD
   and every third-party package it imports. A third-party dependency the CLI needs at run time is also in the root's
   `dependencies` (the bundle keeps those external), at the same version: a dependency declared in several manifests has
   the same version everywhere. Between kinds, only what the table above allows (`kinds`).
-  Root overrides for `undici`, `sharp` and `ws` keep miniflare 4's pinned transitive dependencies at patched versions;
-  remove them when miniflare is upgraded to a release that no longer needs them.
+  The root overrides move Miniflare 5's `sharp` and `ws` dependencies to newer patch releases. They pin `undici` to
+  `7.30.5` while Miniflare 5 declares `8.13.1`. Review the overrides when upgrading Miniflare or when an override causes
+  a knowledge worker test or dependency audit failure. Remove an override once Miniflare's declared version passes the
+  knowledge worker tests and the root dependency audit.
 - **Public surface.** `exports` lists only `.` (`src/index.ts`: published language, use cases, the adapters an app
   wires), where a package has wire types, `./protocol` (`src/protocol.ts`; collaboration and visualization), and, where
   the tests of other packages draw values of its context, `./tests` (its generated `src/generated/tests/<Context>.ts`;
