@@ -11,7 +11,7 @@ generated types and held to the model by the compiler and the tests.
 
 ## Quick start
 
-Requires Node.js 22.13 or later.
+Requires Node.js 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 or later.
 
 ```bash
 npm i -D domaintrail

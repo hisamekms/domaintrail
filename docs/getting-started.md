@@ -96,7 +96,8 @@ This part builds a small model by hand, as the agent would: one bounded context 
 
 ### Install
 
-DomainTrail needs Node.js 22.13 or later. Install it into your project:
+DomainTrail needs Node.js 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 or later.
+Install it into your project:
 
 ```bash
 npm i -D domaintrail

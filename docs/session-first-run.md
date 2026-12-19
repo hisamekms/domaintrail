@@ -9,9 +9,10 @@ with every display pattern is one command away: [A seeded session for review](de
 
 ## Before you start
 
-- Node.js 22.13 or later (`node --version`), and a clone of the repository, built: `bun install` and `bun run build` at
-  its root. Below, `dt` stands for `node <the clone>/dist/dt.js` (`alias dt="node $PWD/dist/dt.js"` at the clone's
-  root), so that the version under test is the one that runs.
+- Node.js 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 or later (`node --version`). Build a
+  clone of the repository by running `bun install` and `bun run build` at its root. Below, `dt` stands for
+  `node <the clone>/dist/dt.js` (`alias dt="node $PWD/dist/dt.js"` at the clone's root), so that the version under test
+  is the one that runs.
 - Claude Code on the `PATH`, signed in (`claude --version`; the adapter was written against 2.1.314). `claude --help`
   must list `--setting-sources`, `--strict-mcp-config`, `--tools`, `--allowedTools` and the `dontAsk` permission mode.
 - **Your user settings.** The agent runs with `--setting-sources user`: the workspace's `.claude/` settings are not

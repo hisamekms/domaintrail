@@ -13,8 +13,8 @@ updates:
       prefix: chore
       include: scope
     ignore:
-      # Langium 4.4 needs vscode-languageserver ~10.1: a newer major gives the language server a second, incompatible
-      # LSP stack (#9). Bump it together with a Langium release that depends on it (eclipse-langium/langium#2249).
+      # Langium 4.5 depends on vscode-languageserver ~11.0.2. A newer major gives the language server a second,
+      # incompatible LSP stack (#9). Bump it together with a Langium release that depends on it.
       - dependency-name: vscode-languageserver
         update-types: ['version-update:semver-major']
   # Group site dependencies so its mutually constrained framework packages are tested together.
