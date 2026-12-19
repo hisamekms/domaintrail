@@ -5900,7 +5900,8 @@ participants open the page in their browsers, see each other, and post **message
 the agent (Claude Code) runs in the same process when `claude` is usable, on the facilitator's workspace, one run at a
 time (`dt agent` runs it alone, in another terminal or on another machine). The edits reach every page through the
 Live View, and every run leaves a **revision** of all the `.dt` and `.dtes` sources that can be compared or restored.
-Sessions need Node.js 22.13 or later (for `node:sqlite`). In the repository,
+Sessions need Node.js for `node:sqlite`. The Langium dependency requires Node.js 22.22.2 or later in the 22 line,
+24.15.0 or later in the 24 line, or 26 or later. In the repository,
 `docs/session-first-run.md` walks through a first run with Claude Code, and ADR 0026 has the decisions behind them.
 
 **The commands.** All four find the workspace like `dt check` (`-r`, `-c`):

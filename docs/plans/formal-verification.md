@@ -39,9 +39,10 @@ and the ADRs above. At the input commit (`origin/main` 4d8a2ed), `ExprModel` is 
 The expression language has no arithmetic or conditional node; it has logic, comparisons, `range`, `count`, `exists`,
 `length`, `matches`, `unique`, `contains` and `all`/`any` quantification. `requires` may omit its expression and keep
 only a natural-language label; `changes` identifies permitted fields but not their new values, which come from decision
-`set`. Decimal is a branded TypeScript string; time types are in ADR 0038. Node is 22.13 or later. The primitive list
-includes UUID and TimeZone. The Japanese plan's “List と Set” has no Set type at this commit; this correction is recorded
-here. Code and accepted ADRs take precedence over conflicts with the Japanese plan. Proposed syntax, CLI, settings and
+`set`. Decimal is a branded TypeScript string. Time types are in ADR 0038. The current CLI requires Node.js 22.22.2 or
+later in the 22 line, 24.15.0 or later in the 24 line, or 26 or later. The primitive list includes UUID and TimeZone.
+The Japanese plan's “List と Set” has no Set type at this commit; this correction is recorded here.
+Code and accepted ADRs take precedence over conflicts with the Japanese plan. Proposed syntax, CLI, settings and
 diagnostics are candidates, not current behavior.
 
 ## Principles

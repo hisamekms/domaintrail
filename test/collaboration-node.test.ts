@@ -1,5 +1,6 @@
-// The collaboration store runs in the CLI, on Node (>= 22.13, node:sqlite unflagged), while the tests run on Bun. This
-// bundles a session's whole stack for Node the way scripts/build.ts bundles the CLI (the root's dependencies kept
+// The collaboration store runs in the CLI with unflagged node:sqlite, while the tests run on Bun. Langium requires
+// Node.js 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 or later.
+// This bundles a session's whole stack for Node the way scripts/build.ts bundles the CLI (the root's dependencies kept
 // external) and runs it with `node`: a file database, blobs, the workspace snapshot and the analyzer, through the use
 // cases from a session's start to a restore, and a second process that reads what the first stored.
 import { afterAll, describe, expect, test } from 'bun:test';

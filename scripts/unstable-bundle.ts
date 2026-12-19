@@ -15,9 +15,9 @@ const browserFallbacks: Bun.BunPlugin = {
         builder.onLoad({ filter: /[\\/]vscode-uri[\\/]lib[\\/]esm[\\/]index\.mjs$/ }, async ({ path }) => ({
             loader: 'js',
             contents: (await Bun.file(path).text())
-                .replace('"object"==typeof process)i="win32"===process.platform;else if(', '')
+                .replace(/"object"==typeof process\)[\w$]+="win32"===process\.platform;else if\(/, '')
                 // Resolve relative URI paths from the virtual POSIX root.
-                .replace('(t=process.cwd())', '(t="/")'),
+                .replace('process.cwd()', '"/"'),
         }));
         builder.onLoad({ filter: /[\\/]langium[\\/]lib[\\/]utils[\\/](?:uri-utils|promise-utils)\.js$/ }, async ({ path }) => ({
             loader: 'js',

@@ -19,8 +19,9 @@ DomainTrail never creates, changes or deletes anything in Cloudflare: the tunnel
   application → Overview).
 - Two people (or two browsers with two identities the policy allows), and a third browser profile or a private window
   that is signed in to nothing.
-- Node.js 22.13 or later and the `dt` of the version under test; a workspace with `.dt` and `.dtes` sources (e.g.
-  `examples/shop`), committed to git so a restore can be checked against `git diff`.
+- Node.js 22.22.2 or later in the 22 line, 24.15.0 or later in the 24 line, or 26 or later, and the `dt` of the version
+  under test. Use a workspace with `.dt` and `.dtes` sources (e.g. `examples/shop`), committed to git so a restore can
+  be checked against `git diff`.
 - For the run step: Claude Code, as for a local session (`dt collab` starts the agent in its process, or `dt agent`).
 - **No secret in the workspace that git does not ignore.** The AI reads any file of the workspace that `.gitignore`
   does not ignore (never `.domaintrail/`, `.git/` or anything outside it) and answers every participant in the chat:

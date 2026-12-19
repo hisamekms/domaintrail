@@ -5,8 +5,9 @@ This page is about working on DomainTrail itself. To use it, start with the [REA
 
 ## Setup
 
-Requires [Bun](https://bun.sh) (the version is pinned in `mise.toml`) and Node.js 22.13 or later. A JDK is also pinned
-in `mise.toml`; it is needed only for formal verification with TLC or Apalache. Everything else runs without Java.
+Requires [Bun](https://bun.sh) (the version is pinned in `mise.toml`) and Node.js 22.22.2 or later in the 22 line,
+24.15.0 or later in the 24 line, or 26 or later. The JDK pinned in `mise.toml` is needed only for formal verification
+with TLC or Apalache.
 `bun run dt` runs the CLI from source.
 
 The Bun workspace includes the root package (the published CLI, `domaintrail/testing`, `domaintrail/unstable`, and the
