@@ -15,6 +15,7 @@ const JA_SECTIONS: Record<string, string> = {
     '### 削除': '### Removed',
     '### 修正': '### Fixed',
     '### アップグレード手順': '### Upgrading',
+    '### セキュリティ': '### Security',
 };
 
 /** The versions of the release tags (`v0.2.0` → `0.2.0`); none in a clone without tags. */

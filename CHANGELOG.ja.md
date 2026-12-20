@@ -10,6 +10,22 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 従ってください。このファイルはパッケージに含まれています: `node_modules/domaintrail/CHANGELOG.ja.md`（英語版は
 `CHANGELOG.md`）。
 
+## [0.19.0] - 2026-12-20
+
+### アップグレード手順
+
+- Node.js 22.22.2 未満の 22.x、24.15.0 未満の 24.x、または 23.x・25.x を使用している場合は、Node.js を更新してください。サポート範囲は
+  `^22.22.2 || ^24.15.0 || >=26` になりました。22 系では 22.22.2 以降、24 系では 24.15.0 以降、または 26 以降を使用してください。
+  サポート外の Node.js では npm が警告し、`engine-strict` が有効な場合は失敗します。
+
+### セキュリティ
+
+- セッションサーバーで使う `ws` を 8.23.2 に更新し、高重要度のアドバイザリ GHSA-37g9-w4hg-h9qr を修正しました。
+
+### 変更
+
+- ランタイム依存関係を更新しました。`langium` は 4.5.0、`vscode-languageserver` は 11.0.2、`chokidar` は 6.0.1 です。
+
 ## [0.18.0] - 2026-12-16
 
 ### アップグレード手順
@@ -1489,6 +1505,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 - Live View（`dt view`）: コンテキストマップ、構造図（3 段階）、カタログ、状態遷移図、ソースを表示するインスペクタ、問題と
   変更の一覧。保存のたびに更新されます。日本語と英語、ライトとダーク。
 
+[0.19.0]: https://github.com/hisamekms/domaintrail/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/hisamekms/domaintrail/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/hisamekms/domaintrail/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/hisamekms/domaintrail/compare/v0.16.0...v0.17.0

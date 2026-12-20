@@ -9,6 +9,23 @@ code).
 **After upgrading domaintrail**, read the **Upgrading** section of every version between the one you had and the new
 one, oldest first, and follow its steps. This file is in the package: `node_modules/domaintrail/CHANGELOG.md`.
 
+## [0.19.0] - 2026-12-20
+
+### Upgrading
+
+- Update Node.js if you use a 22.x release before 22.22.2, a 24.x release before 24.15.0, or any 23.x or 25.x release.
+  The supported range is now `^22.22.2 || ^24.15.0 || >=26`: use Node.js 22.22.2 or later in the 22 line,
+  24.15.0 or later in the 24 line, or 26 or later. npm warns on an unsupported Node.js version and fails when
+  `engine-strict` is enabled.
+
+### Security
+
+- Upgrade to `ws` 8.23.2 to fix high severity advisory GHSA-37g9-w4hg-h9qr in the session server.
+
+### Changed
+
+- Update the runtime dependencies `langium` to 4.5.0, `vscode-languageserver` to 11.0.2, and `chokidar` to 6.0.1.
+
 ## [0.18.0] - 2026-12-16
 
 ### Upgrading
@@ -1475,6 +1492,7 @@ The first published version.
 - The Live View (`dt view`): the context map, the structure diagram (three levels), the catalog, the state diagram,
   the inspector with the source, problems and changes, updated on every save; in Japanese or English, light or dark.
 
+[0.19.0]: https://github.com/hisamekms/domaintrail/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/hisamekms/domaintrail/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/hisamekms/domaintrail/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/hisamekms/domaintrail/compare/v0.16.0...v0.17.0
