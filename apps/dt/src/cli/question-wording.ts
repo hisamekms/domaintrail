@@ -142,10 +142,11 @@ export function predicateWording(model: DomainModel, { expression, participants 
             case 'match': {
                 const subject = reference(expr.subject, scope);
                 return join(
-                    expr.cases.map(({ variant, bindings, body }) => {
+                    expr.cases.map(({ names, bindings, body }) => {
                         const locals = bindings.map((binding) => [binding, fieldOf(subject, binding)] as const);
                         const value = render(body, new Map([...scope, ...locals]));
-                        return ja ? `${subject.text}が${proseName(variant)}なら${value}` : `for ${subject.text} in ${proseName(variant)}, ${value}`;
+                        const cases = names.map(({ name }) => proseName(name)).join(ja ? 'または' : ' or ');
+                        return ja ? `${subject.text}が${cases}なら${value}` : `for ${subject.text} in ${cases}, ${value}`;
                     }),
                 );
             }

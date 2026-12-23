@@ -981,6 +981,13 @@ the valid states and named outcomes per kind; restored data and migrations remai
 - Functions: `function name(p: T, …): R { expr }` in a context is a pure function of its parameters, called as
   `name(args)` from the expressions of its context and, when the context is shared, of every context. A function
   cannot call itself, directly or through others (M032). Functions are declared in a context, not inside an aggregate.
+- Missing or invalid input: use `Int?` when absence is one case, for example
+  `deadline == null || now >= deadline ? Action.Withdraw : Action.Revise`. If missing and invalid input lead to
+  different decisions, use a union such as `union Hold { None Invalid Held { code: String } }` and match its variants.
+  The code belongs to the `Held` variant. Both types express missing input without a Bool flag paired with a
+  placeholder.
+- Named constants: declare a function without parameters, such as `function maxRevisions(): Int { 6 }`.
+  Call `maxRevisions()` in model expressions. TypeScript can import it from the generated context module.
 - Functions of the aggregate: a parameter may be an aggregate of the function's context (`o: Order`), so that a rule
   about the aggregate's states is written once and called from wherever the aggregate is in scope:
   ```dt
@@ -1064,6 +1071,27 @@ the valid states and named outcomes per kind; restored data and migrations remai
   invariant's name joins the invariants of `Invalid<Name>`.
 - `count`, `exists`, `length`, `matches`, `all`, `any`, `unique` and `contains` are also usable as field and parameter
   names; followed by `(` they are the functions.
+
+<!-- topic: enum-and-grouped-matches -->
+### Enum matches and grouped cases
+
+`match` takes a non-optional enum value. Use bare case names and name every enum value exactly once. The cases
+must give compatible types. There is no default case, so adding a value requires deciding what it does in each
+match. Compare an optional enum subject with `null` first, for example `action != null && match (action) { … }` (M009).
+
+```dt
+// review/action.dt
+context Review {
+  enum Action { Approve Revise Withdraw Resume }
+  function blocked(action: Action): Bool { match (action) { Withdraw | Resume => false, Approve | Revise => true } }
+}
+```
+
+Use `|` to group alternatives that give the same result. Groups work for enum values, union variants, aggregate
+states, and aggregate kinds. Only a single union variant, state or kind can bind fields, as in
+`Held { code } => code`. Write separate cases to bind fields. A grouped state or kind case keeps the aggregate in
+any of the named (kind, state) pairs. A field available in all those pairs can still be read through the subject,
+for example `before.x` or `o.x`.
 
 <!-- topic: requires -->
 ### Command requirements
@@ -4937,7 +4965,7 @@ storming](#diagnostics-of-a-storming).
 | M006 | command transitions: states exist; stateful: `create` has one `-> X`, others one or more `A -> B` with sources; a state is the source of one transition per command; stateless: none. `emits … when`: its states are sources / targets of the command, it matches an outcome, a factory selects by target only, stateless: no `when` |
 | M007 | `emits` / `errors` / `else` refer to existing events / errors |
 | M008 | an invariant or requirement is a Bool expression |
-| M009 | operators and operands have compatible types; optional values need a null check before field access, and emitted event values are compared by fields, not as whole values; a Decimal of known scale fits the `Decimal(n)` it is placed in (`x.round(n)` rounds it: a Decimal `x`, an Int literal `n` from 0 to 30); a domain primitive compares with the same one, literals, and (over `Int` / `Decimal`) `.length`; `match` has one case for each variant of a union, or for each state (kind) the aggregate can be in there (`this`, `before`, `after`), states and kinds not mixed, and `this` is only a `match` subject or a function's argument |
+| M009 | operators and operands have compatible types; optional values need a null check before field access, and emitted event values are compared by fields, not as whole values; a Decimal of known scale fits the `Decimal(n)` it is placed in (`x.round(n)` rounds it: a Decimal `x`, an Int literal `n` from 0 to 30); a domain primitive compares with the same one, literals, and (over `Int` / `Decimal`) `.length`; `match` names each alternative of the subject exactly once and does not mix aggregate states and kinds, and `this` is only a `match` subject or a function's argument |
 | M010 | state-specific fields are used only in their own state's invariants, and in requirements of commands whose every source state has them; a kind's fields only inside its kind |
 | M011 | generated TypeScript names do not collide, including rule predicates and descriptors and the events of one command (keyed by name) |
 | M012 | the ownership graph has no cycle through an entity or an aggregate; a recursive value object or union has a finite value |

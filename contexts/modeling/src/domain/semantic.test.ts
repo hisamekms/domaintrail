@@ -1120,3 +1120,32 @@ context Shop { id CustomerId: UUID aggregate Customer { id: CustomerId balance: 
         });
     });
 });
+
+test('an enum match resolves every alternative at its own site and keeps paths to case bodies', async () => {
+    const text = `context Review {
+  enum Action { Approve Revise Withdraw Resume }
+  function blocked(a: Action): Bool {
+    match (a) { Withdraw | Resume => false, Approve => true, Revise => true }
+  }
+}`;
+    const analysis = await analyzeDomain([{ path: 'review.dt', text }]);
+    expect(analysis.diagnostics).toEqual([]);
+    const ir = semanticIROf(analysis);
+    const match = ir.expressions.find((e) => e.root === 'Review.blocked')!;
+    const labels = match.children.filter((child) => child.symbol?.kind === 'enumValue');
+    expect(
+        labels.map(({ site, symbol }) => ({
+            source: text.split('\n')[site.startLine - 1]!.slice(site.startColumn - 1, site.endColumn - 1),
+            declaration: ir.declarations.find((d) => d.id === symbol!.id)?.name,
+        })),
+    ).toEqual([
+        { source: 'Withdraw', declaration: 'Withdraw' },
+        { source: 'Resume', declaration: 'Resume' },
+        { source: 'Approve', declaration: 'Approve' },
+        { source: 'Revise', declaration: 'Revise' },
+    ]);
+    const typed = analysis.model!.contexts.find((c) => c.name === 'Review')!.functions[0]!.expr;
+    if (typed.k !== 'match') throw new Error('Expected a match');
+    const index = exprModelIndex(ir, analysis.model!);
+    expect(typed.cases.map((c) => index.get(c.body)?.source)).toEqual(['false', 'true', 'true']);
+});

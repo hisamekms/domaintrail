@@ -174,7 +174,7 @@ describe('match over the states of the aggregate', () => {
         ]);
     });
 
-    test('an aggregate without states or kinds has nothing to match on; a value that is not a union or the aggregate is not matched', async () => {
+    test('reports an aggregate without states or kinds and an unsupported subject type', async () => {
         expect(
             await errors(`context S {
   id PlainId: UUID
@@ -182,7 +182,7 @@ describe('match over the states of the aggregate', () => {
 }`),
         ).toEqual([
             "M009 'match (this)' chooses by the state or the kind of 'Plain', which has neither. | read the fields of 'Plain' by name",
-            "M009 'match' takes a union value or the aggregate ('this', 'before', 'after'), but 'n' is a 'Int'.",
+            "M009 'match' takes an enum value, a union value or the aggregate ('this', 'before', 'after'), but 'n' is a 'Int'.",
         ]);
     });
 });
@@ -330,4 +330,38 @@ describe('match over the kinds of the aggregate (ADR 0037)', () => {
             "M009 Kind 'Center' is not among the kinds of 'on pause' of kind 'Store' ('Store'): 'match (this)' has a case for each of them, and only for them. | remove the case 'Center'",
         ]);
     });
+});
+
+test('grouped states keep fields that all named states have and narrow both transition frames', async () => {
+    const text = order(`
+    command amend() Draft -> Draft
+      Confirmed -> Confirmed
+      Cancelled -> Cancelled
+      ensures {
+        match (after) {
+          Draft | Confirmed => match (before) { Draft | Confirmed => before.cost == after.cost },
+          Cancelled => before.reason == after.reason
+        }
+      }`)
+        .replace('state Draft', 'state Draft { cost: Int }')
+        .replace('state Confirmed {', 'state Confirmed { cost: Int')
+        .replace('changes id = id, total = 0', 'changes id = id, total = 0, cost = 0');
+    expect(await errors(text)).toEqual([]);
+    expect(await errors(text.replace('before.cost == after.cost', 'before.confirmedAt == after.confirmedAt'))).toEqual([
+        "M001 'before.confirmedAt': the aggregate has no field 'confirmedAt' before this outcome.",
+        "M001 'after.confirmedAt': the aggregate has no field 'confirmedAt' after this outcome.",
+    ]);
+});
+
+test('grouped aggregate cases check missing and repeated names and forbid bindings or mixed kinds and states', async () => {
+    const run = (cases: string) => errors(site(`    invariant valid { match (this) { ${cases} } }`));
+    expect(await run('Active | Active => true')).toEqual([
+        "M009 'match (this)' has no case for 'Paused': it has one case for each of the states of 'Site' ('Active', 'Paused').",
+        "M009 State 'Active' has two cases.",
+    ]);
+    expect(await run('Store | Center => true, Center => false')).toEqual(["M009 Kind 'Center' has two cases."]);
+    expect(await run('Store | Center { score } => score > 0')).toEqual(['M009 A grouped case cannot bind fields. | write separate cases to read fields']);
+    expect(await run('Active | Store => true, Paused => true')).toEqual([
+        "M009 'match (this)' names states ('Active', 'Paused') and kinds ('Store'): one 'match' chooses by the state or by the kind, not both. | match on one of them, and write a 'match (this)' over the other inside a case",
+    ]);
 });

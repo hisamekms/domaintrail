@@ -546,14 +546,20 @@ export class ExprCompiler {
                 return { js: `decimalDiv(String(${this.compile(e.operand, scope).js}), '1', ${e.scale.value})` };
             }
             case 'match': {
-                // nested conditionals on the discriminator, which TypeScript narrows; a binding reads the variant's field
                 const s = this.compile(e.subject, scope);
                 if (s.aggregate) return this.matchAggregate(e, s, s.aggregate, scope);
                 const u = strip(s.ty);
+                if (u.k === 'enum') {
+                    // Use the declared enum even when TypeScript knows the subject is a particular literal.
+                    const type = this.env.typeRef(this.irNode(e.subject)!.type!.name);
+                    const cases = e.cases.map((c) => `${c.names.map((name) => `case '${name}':`).join(' ')} return ${this.compile(c.body, scope).js};`);
+                    return { js: `(() => { switch (${s.js} as ${type}) { ${cases.join(' ')} } })()` };
+                }
+                // Nested conditionals narrow the discriminator in TypeScript and let bindings read variant fields.
                 const tag = u.k === 'union' ? u.el.discriminator : 'kind';
                 const arms = e.cases.map((c) => {
                     const inner: Scope = new Map([...scope, ...c.bindings.map((b): [string, Binding] => [b, { js: `${s.js}.${b}` }])]);
-                    return { test: `${s.js}.${tag} === '${c.variant}'`, js: this.compile(c.body, inner).js };
+                    return { test: c.names.map((name) => `${s.js}.${tag} === '${name}'`).join(' || '), js: this.compile(c.body, inner).js };
                 });
                 const last = arms.at(-1)!;
                 return wrapped(
@@ -688,21 +694,25 @@ export class ExprCompiler {
     private matchAggregate(e: Extract<ExprModel, { k: 'match' }>, s: TypedBinding, tags: AggregateTags, scope: Scope): Binding {
         const { agg, side } = tags;
         const isState = (n: string): boolean => agg.states.some((x) => x.name === n);
-        const byKind = e.cases.every((c) => !isState(c.variant));
+        const byKind = e.cases.every((c) => !c.names.some(isState));
         const tagOf = (p: PairTag): string | undefined => (byKind ? p.kind : p[side]);
         const possible = new Set(tags.pairs.map(tagOf));
-        const cases = e.cases.filter((c) => possible.has(c.variant));
+        const cases = e.cases.flatMap((c) => {
+            const names = c.names.filter((name) => possible.has(name));
+            return names.length ? [{ ...c, names }] : [];
+        });
         if (!cases.length) throw new Error(`'match (${this.sourceOf(e.subject) ?? ''})' has no case the aggregate can be in`);
         const arms = cases.map((c) => {
             // in the case: the pairs of its state or kind, for the subject and the bindings that narrow with it
-            const pairs = tags.pairs.filter((p) => tagOf(p) === c.variant);
+            const pairs = tags.pairs.filter((p) => c.names.includes(tagOf(p) ?? ''));
             const inner: Scope = new Map([
                 ...[...scope].map(([name, b]): [string, Binding] =>
                     b.aggregate?.group === tags.group ? [name, { ...b, aggregate: { ...b.aggregate, pairs } }] : [name, b],
                 ),
                 ...c.bindings.map((b): [string, Binding] => [b, { js: `${s.js}.${b}` }]),
             ]);
-            return { test: `${s.js}.${byKind ? KIND_TAG : STATE_TAG} === '${c.variant}'`, body: this.compile(c.body, inner) };
+            const tag = byKind ? KIND_TAG : STATE_TAG;
+            return { test: c.names.map((name) => `${s.js}.${tag} === '${name}'`).join(' || '), body: this.compile(c.body, inner) };
         });
         if (arms.length === 1) return arms[0]!.body;
         const last = arms.at(-1)!;

@@ -140,13 +140,15 @@ export function ruleCommandCatalogs(model: DomainModel, ir: SemanticIR, includeD
                 if (expr.k === 'member' && readsParticipant(expr.receiver)) fields.add(expr.member);
                 if (expr.k === 'exists' && readsParticipant(expr.operand)) presenceTests.push(positive);
                 if (expr.k === 'match' && readsParticipant(expr.subject)) {
-                    for (const { variant, bindings } of expr.cases) {
-                        if (stateFields.has(variant)) {
-                            states.add(variant);
-                            stateTests.push({ selectors: [variant] });
-                        } else if (kindNames.has(variant)) {
-                            readKinds.add(variant);
-                            kindTests.push({ selectors: [variant] });
+                    for (const { names, bindings } of expr.cases) {
+                        for (const name of names) {
+                            if (stateFields.has(name)) {
+                                states.add(name);
+                                stateTests.push({ selectors: [name] });
+                            } else if (kindNames.has(name)) {
+                                readKinds.add(name);
+                                kindTests.push({ selectors: [name] });
+                            }
                         }
                         bindings.forEach((field) => fields.add(field));
                     }

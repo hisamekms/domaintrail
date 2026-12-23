@@ -138,7 +138,11 @@ function toExprModel(e: Expr): ExprModel {
             return {
                 k: 'match',
                 subject: toExprModel(e.subject),
-                cases: e.cases.map((c) => ({ variant: c.variant, bindings: c.bindings, body: toExprModel(c.body) })),
+                cases: e.cases.map(({ names: [first, ...rest], bindings, body }) => ({
+                    names: [first.name, ...rest.map((name) => name.name)],
+                    bindings,
+                    body: toExprModel(body),
+                })),
             };
         case 'call':
             return { k: 'call', name: e.name, args: e.args.map(toExprModel) };

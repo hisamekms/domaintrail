@@ -243,7 +243,7 @@ function clauseBlock(
             if (assumeChange && expr === step) return true;
             const name = expr.k === 'ruleState' ? expr.participant : expr.k === 'match' ? checked.reads.get(expr.subject) : undefined;
             const record = name === undefined ? undefined : records.get(name);
-            const selectors = expr.k === 'ruleState' ? expr.selectors : expr.k === 'match' ? expr.cases.map(({ variant }) => variant) : [];
+            const selectors = expr.k === 'ruleState' ? expr.selectors : expr.k === 'match' ? expr.cases.flatMap((c) => c.names.map(({ name }) => name)) : [];
             return (
                 // The generic grid accepts either tag. Keep ambiguous tag names unknown here.
                 record &&

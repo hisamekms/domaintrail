@@ -270,3 +270,17 @@ context Sales { // trailing the brace
         expect(() => formatDomain('context S { id X UUID }')).toThrow(FormatError);
     });
 });
+
+test('formats grouped match cases and keeps comments between alternatives', () => {
+    const input = `context Review {
+  enum Action { Approve Revise Withdraw Resume }
+  function blocked(a: Action): Bool {
+    match(a){Withdraw/* closed */|Resume=>false,Approve| // continue
+    Revise=>true}
+  }
+}`;
+    const formatted = formatDomain(input);
+    expect(formatted).toContain('match (a) { Withdraw /* closed */ | Resume => false, Approve | // continue');
+    expect(formatted).toContain('Revise => true }');
+    expect(formatDomain(formatted)).toBe(formatted);
+});

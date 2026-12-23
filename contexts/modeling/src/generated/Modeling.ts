@@ -226,11 +226,11 @@ export type Quantifier = 'all' | 'any';
 export type ListMethod = 'map' | 'filter' | 'sum';
 
 /**
- * A case of `match`: the variant (or the aggregate's state or kind), the fields it binds by name, and its value.
+ * A case of `match`: its alternatives, the fields it binds by name, and its value.
  * @see contexts/modeling/model/expressions.dt:11
  */
 export interface MatchCaseModel {
-    readonly variant: string;
+    readonly names: readonly [string, ...string[]];
     readonly bindings: readonly string[];
     readonly body: ExprModel;
 }
@@ -241,7 +241,7 @@ export interface MatchCaseModel {
  */
 export function equalMatchCaseModel(a: MatchCaseModel, b: MatchCaseModel): boolean {
     if (a === b) return true;
-    return a.variant === b.variant && sameList(a.bindings, b.bindings, ($8: string, $9: string) => $8 === $9) && equalExprModel(a.body, b.body);
+    return sameList(a.names, b.names, ($8: string, $9: string) => $8 === $9) && sameList(a.bindings, b.bindings, ($10: string, $11: string) => $10 === $11) && equalExprModel(a.body, b.body);
 }
 
 /**
@@ -321,9 +321,8 @@ export type ExprModel =
           readonly right: ExprModel;
       }
     /**
-     * `match (subject) { Variant { fields } => body, … }`: one case per variant of a union, each once; over the
-     * aggregate (`this`, `before`, `after`, a function's aggregate parameter), one case per state or per kind it can be
-     * in there.
+     * `match (subject) { A | B => body, … }`: each enum value, union variant, or possible state or kind of the
+     * aggregate is named once.
      */
     | {
           readonly k: 'match';
@@ -437,11 +436,11 @@ export function equalExprModel(a: ExprModel, b: ExprModel): boolean {
     }
     if (a.k === 'member') {
         const y = b as Extract<ExprModel, { readonly k: 'member' }>;
-        return equalExprModel(a.receiver, y.receiver) && a.member === y.member && sameOptional(a.optional, y.optional, ($10: boolean, $11: boolean) => $10 === $11);
+        return equalExprModel(a.receiver, y.receiver) && a.member === y.member && sameOptional(a.optional, y.optional, ($12: boolean, $13: boolean) => $12 === $13);
     }
     if (a.k === 'ruleState') {
         const y = b as Extract<ExprModel, { readonly k: 'ruleState' }>;
-        return a.participant === y.participant && a.enters === y.enters && sameList(a.selectors, y.selectors, ($12: string, $13: string) => $12 === $13) && a.byKind === y.byKind;
+        return a.participant === y.participant && a.enters === y.enters && sameList(a.selectors, y.selectors, ($14: string, $15: string) => $14 === $15) && a.byKind === y.byKind;
     }
     if (a.k === 'ruleChange') {
         const y = b as Extract<ExprModel, { readonly k: 'ruleChange' }>;
@@ -469,7 +468,7 @@ export function equalExprModel(a: ExprModel, b: ExprModel): boolean {
     }
     if (a.k === 'listMethod') {
         const y = b as Extract<ExprModel, { readonly k: 'listMethod' }>;
-        return a.method === y.method && equalExprModel(a.collection, y.collection) && sameOptional(a.param, y.param, ($14: string, $15: string) => $14 === $15) && sameOptional(a.body, y.body, equalExprModel);
+        return a.method === y.method && equalExprModel(a.collection, y.collection) && sameOptional(a.param, y.param, ($16: string, $17: string) => $16 === $17) && sameOptional(a.body, y.body, equalExprModel);
     }
     if (a.k === 'conditional') {
         const y = b as Extract<ExprModel, { readonly k: 'conditional' }>;
@@ -501,7 +500,7 @@ export function equalExprModel(a: ExprModel, b: ExprModel): boolean {
     }
     if (a.k === 'unique') {
         const y = b as Extract<ExprModel, { readonly k: 'unique' }>;
-        return equalExprModel(a.collection, y.collection) && sameOptional(a.param, y.param, ($16: string, $17: string) => $16 === $17) && sameList(a.keys, y.keys, equalExprModel);
+        return equalExprModel(a.collection, y.collection) && sameOptional(a.param, y.param, ($18: string, $19: string) => $18 === $19) && sameList(a.keys, y.keys, equalExprModel);
     }
     if (a.k === 'contains') {
         const y = b as Extract<ExprModel, { readonly k: 'contains' }>;
@@ -563,7 +562,7 @@ export interface ContextModel extends Described {
  */
 export function equalContextModel(a: ContextModel, b: ContextModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($18: string, $19: string) => $18 === $19) && sameOptional(a.doc, b.doc, ($20: string, $21: string) => $20 === $21) && a.name === b.name && a.shared === b.shared && sameList(a.terms, b.terms, equalTermModel) && sameList(a.functions, b.functions, equalFunctionModel);
+    return sameOptional(a.label, b.label, ($20: string, $21: string) => $20 === $21) && sameOptional(a.doc, b.doc, ($22: string, $23: string) => $22 === $23) && a.name === b.name && a.shared === b.shared && sameList(a.terms, b.terms, equalTermModel) && sameList(a.functions, b.functions, equalFunctionModel);
 }
 
 /**
@@ -587,7 +586,7 @@ export interface FunctionModel extends Described {
  */
 export function equalFunctionModel(a: FunctionModel, b: FunctionModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($22: string, $23: string) => $22 === $23) && sameOptional(a.doc, b.doc, ($24: string, $25: string) => $24 === $25) && a.name === b.name && sameList(a.params, b.params, equalFieldModel) && equalTypeExpr(a.returns, b.returns) && a.cardinality === b.cardinality && equalExprModel(a.expr, b.expr) && a.source === b.source && Kernel.equalLocation(a.location, b.location);
+    return sameOptional(a.label, b.label, ($24: string, $25: string) => $24 === $25) && sameOptional(a.doc, b.doc, ($26: string, $27: string) => $26 === $27) && a.name === b.name && sameList(a.params, b.params, equalFieldModel) && equalTypeExpr(a.returns, b.returns) && a.cardinality === b.cardinality && equalExprModel(a.expr, b.expr) && a.source === b.source && Kernel.equalLocation(a.location, b.location);
 }
 
 /**
@@ -606,7 +605,7 @@ export interface TermModel {
  */
 export function equalTermModel(a: TermModel, b: TermModel): boolean {
     if (a === b) return true;
-    return a.name === b.name && a.label === b.label && sameOptional(a.doc, b.doc, ($26: string, $27: string) => $26 === $27);
+    return a.name === b.name && a.label === b.label && sameOptional(a.doc, b.doc, ($28: string, $29: string) => $28 === $29);
 }
 
 /**
@@ -816,59 +815,59 @@ export function equalElementModel(a: ElementModel, b: ElementModel): boolean {
     if (a.kind !== b.kind) return false;
     if (a.kind === 'id') {
         const y = b as Extract<ElementModel, { readonly kind: 'id' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($28: string, $29: string) => $28 === $29) && sameOptional(a.doc, y.doc, ($30: string, $31: string) => $30 === $31) && Kernel.equalLocation(a.location, y.location) && a.base === y.base && sameOptional(a.scale, y.scale, ($32: number, $33: number) => $32 === $33) && sameList(a.invariants, y.invariants, equalInvariantModel);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($30: string, $31: string) => $30 === $31) && sameOptional(a.doc, y.doc, ($32: string, $33: string) => $32 === $33) && Kernel.equalLocation(a.location, y.location) && a.base === y.base && sameOptional(a.scale, y.scale, ($34: number, $35: number) => $34 === $35) && sameList(a.invariants, y.invariants, equalInvariantModel);
     }
     if (a.kind === 'primitive') {
         const y = b as Extract<ElementModel, { readonly kind: 'primitive' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($34: string, $35: string) => $34 === $35) && sameOptional(a.doc, y.doc, ($36: string, $37: string) => $36 === $37) && Kernel.equalLocation(a.location, y.location) && a.base === y.base && sameOptional(a.scale, y.scale, ($38: number, $39: number) => $38 === $39) && sameList(a.invariants, y.invariants, equalInvariantModel);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($36: string, $37: string) => $36 === $37) && sameOptional(a.doc, y.doc, ($38: string, $39: string) => $38 === $39) && Kernel.equalLocation(a.location, y.location) && a.base === y.base && sameOptional(a.scale, y.scale, ($40: number, $41: number) => $40 === $41) && sameList(a.invariants, y.invariants, equalInvariantModel);
     }
     if (a.kind === 'verified') {
         const y = b as Extract<ElementModel, { readonly kind: 'verified' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($40: string, $41: string) => $40 === $41) && sameOptional(a.doc, y.doc, ($42: string, $43: string) => $42 === $43) && Kernel.equalLocation(a.location, y.location) && equalVerifiedModel(a.verified, y.verified);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($42: string, $43: string) => $42 === $43) && sameOptional(a.doc, y.doc, ($44: string, $45: string) => $44 === $45) && Kernel.equalLocation(a.location, y.location) && equalVerifiedModel(a.verified, y.verified);
     }
     if (a.kind === 'enum') {
         const y = b as Extract<ElementModel, { readonly kind: 'enum' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($44: string, $45: string) => $44 === $45) && sameOptional(a.doc, y.doc, ($46: string, $47: string) => $46 === $47) && Kernel.equalLocation(a.location, y.location) && sameList(a.values, y.values, equalEnumValueModel);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($46: string, $47: string) => $46 === $47) && sameOptional(a.doc, y.doc, ($48: string, $49: string) => $48 === $49) && Kernel.equalLocation(a.location, y.location) && sameList(a.values, y.values, equalEnumValueModel);
     }
     if (a.kind === 'valueObject') {
         const y = b as Extract<ElementModel, { readonly kind: 'valueObject' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($48: string, $49: string) => $48 === $49) && sameOptional(a.doc, y.doc, ($50: string, $51: string) => $50 === $51) && Kernel.equalLocation(a.location, y.location) && sameList(a.fieldSets, y.fieldSets, ($52: QualifiedName, $53: QualifiedName) => $52 === $53) && sameList(a.fields, y.fields, equalFieldModel) && sameList(a.invariants, y.invariants, equalInvariantModel);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($50: string, $51: string) => $50 === $51) && sameOptional(a.doc, y.doc, ($52: string, $53: string) => $52 === $53) && Kernel.equalLocation(a.location, y.location) && sameList(a.fieldSets, y.fieldSets, ($54: QualifiedName, $55: QualifiedName) => $54 === $55) && sameList(a.fields, y.fields, equalFieldModel) && sameList(a.invariants, y.invariants, equalInvariantModel);
     }
     if (a.kind === 'union') {
         const y = b as Extract<ElementModel, { readonly kind: 'union' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($54: string, $55: string) => $54 === $55) && sameOptional(a.doc, y.doc, ($56: string, $57: string) => $56 === $57) && Kernel.equalLocation(a.location, y.location) && a.discriminator === y.discriminator && sameOptional(a.tagType, y.tagType, ($58: QualifiedName, $59: QualifiedName) => $58 === $59) && sameList(a.variants, y.variants, equalVariantModel);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($56: string, $57: string) => $56 === $57) && sameOptional(a.doc, y.doc, ($58: string, $59: string) => $58 === $59) && Kernel.equalLocation(a.location, y.location) && a.discriminator === y.discriminator && sameOptional(a.tagType, y.tagType, ($60: QualifiedName, $61: QualifiedName) => $60 === $61) && sameList(a.variants, y.variants, equalVariantModel);
     }
     if (a.kind === 'entity') {
         const y = b as Extract<ElementModel, { readonly kind: 'entity' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($60: string, $61: string) => $60 === $61) && sameOptional(a.doc, y.doc, ($62: string, $63: string) => $62 === $63) && Kernel.equalLocation(a.location, y.location) && sameList(a.fieldSets, y.fieldSets, ($64: QualifiedName, $65: QualifiedName) => $64 === $65) && sameList(a.fields, y.fields, equalFieldModel) && sameList(a.invariants, y.invariants, equalInvariantModel);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($62: string, $63: string) => $62 === $63) && sameOptional(a.doc, y.doc, ($64: string, $65: string) => $64 === $65) && Kernel.equalLocation(a.location, y.location) && sameList(a.fieldSets, y.fieldSets, ($66: QualifiedName, $67: QualifiedName) => $66 === $67) && sameList(a.fields, y.fields, equalFieldModel) && sameList(a.invariants, y.invariants, equalInvariantModel);
     }
     if (a.kind === 'aggregate') {
         const y = b as Extract<ElementModel, { readonly kind: 'aggregate' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($66: string, $67: string) => $66 === $67) && sameOptional(a.doc, y.doc, ($68: string, $69: string) => $68 === $69) && Kernel.equalLocation(a.location, y.location) && sameList(a.fieldSets, y.fieldSets, ($70: QualifiedName, $71: QualifiedName) => $70 === $71) && sameList(a.fields, y.fields, equalFieldModel) && sameList(a.invariants, y.invariants, equalInvariantModel) && sameList(a.states, y.states, equalStateModel) && sameList(a.commands, y.commands, equalCommandModel) && sameList(a.initials, y.initials, equalInitialModel) && sameList(a.kinds, y.kinds, equalKindModel) && sameList(a.validStates, y.validStates, equalValidKindStatesModel);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($68: string, $69: string) => $68 === $69) && sameOptional(a.doc, y.doc, ($70: string, $71: string) => $70 === $71) && Kernel.equalLocation(a.location, y.location) && sameList(a.fieldSets, y.fieldSets, ($72: QualifiedName, $73: QualifiedName) => $72 === $73) && sameList(a.fields, y.fields, equalFieldModel) && sameList(a.invariants, y.invariants, equalInvariantModel) && sameList(a.states, y.states, equalStateModel) && sameList(a.commands, y.commands, equalCommandModel) && sameList(a.initials, y.initials, equalInitialModel) && sameList(a.kinds, y.kinds, equalKindModel) && sameList(a.validStates, y.validStates, equalValidKindStatesModel);
     }
     if (a.kind === 'event') {
         const y = b as Extract<ElementModel, { readonly kind: 'event' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($72: string, $73: string) => $72 === $73) && sameOptional(a.doc, y.doc, ($74: string, $75: string) => $74 === $75) && Kernel.equalLocation(a.location, y.location) && sameList(a.fieldSets, y.fieldSets, ($76: QualifiedName, $77: QualifiedName) => $76 === $77) && sameList(a.fields, y.fields, equalFieldModel) && a.persistent === y.persistent;
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($74: string, $75: string) => $74 === $75) && sameOptional(a.doc, y.doc, ($76: string, $77: string) => $76 === $77) && Kernel.equalLocation(a.location, y.location) && sameList(a.fieldSets, y.fieldSets, ($78: QualifiedName, $79: QualifiedName) => $78 === $79) && sameList(a.fields, y.fields, equalFieldModel) && a.persistent === y.persistent;
     }
     if (a.kind === 'error') {
         const y = b as Extract<ElementModel, { readonly kind: 'error' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($78: string, $79: string) => $78 === $79) && sameOptional(a.doc, y.doc, ($80: string, $81: string) => $80 === $81) && Kernel.equalLocation(a.location, y.location) && sameList(a.fieldSets, y.fieldSets, ($82: QualifiedName, $83: QualifiedName) => $82 === $83) && sameList(a.fields, y.fields, equalFieldModel);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($80: string, $81: string) => $80 === $81) && sameOptional(a.doc, y.doc, ($82: string, $83: string) => $82 === $83) && Kernel.equalLocation(a.location, y.location) && sameList(a.fieldSets, y.fieldSets, ($84: QualifiedName, $85: QualifiedName) => $84 === $85) && sameList(a.fields, y.fields, equalFieldModel);
     }
     if (a.kind === 'fieldSet') {
         const y = b as Extract<ElementModel, { readonly kind: 'fieldSet' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($84: string, $85: string) => $84 === $85) && sameOptional(a.doc, y.doc, ($86: string, $87: string) => $86 === $87) && Kernel.equalLocation(a.location, y.location) && sameList(a.fields, y.fields, equalFieldModel);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($86: string, $87: string) => $86 === $87) && sameOptional(a.doc, y.doc, ($88: string, $89: string) => $88 === $89) && Kernel.equalLocation(a.location, y.location) && sameList(a.fields, y.fields, equalFieldModel);
     }
     if (a.kind === 'policy') {
         const y = b as Extract<ElementModel, { readonly kind: 'policy' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($88: string, $89: string) => $88 === $89) && sameOptional(a.doc, y.doc, ($90: string, $91: string) => $90 === $91) && Kernel.equalLocation(a.location, y.location) && equalPolicyModel(a.policy, y.policy);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($90: string, $91: string) => $90 === $91) && sameOptional(a.doc, y.doc, ($92: string, $93: string) => $92 === $93) && Kernel.equalLocation(a.location, y.location) && equalPolicyModel(a.policy, y.policy);
     }
     if (a.kind === 'rule') {
         const y = b as Extract<ElementModel, { readonly kind: 'rule' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($92: string, $93: string) => $92 === $93) && sameOptional(a.doc, y.doc, ($94: string, $95: string) => $94 === $95) && Kernel.equalLocation(a.location, y.location) && equalRuleModel(a.rule, y.rule);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($94: string, $95: string) => $94 === $95) && sameOptional(a.doc, y.doc, ($96: string, $97: string) => $96 === $97) && Kernel.equalLocation(a.location, y.location) && equalRuleModel(a.rule, y.rule);
     }
     if (a.kind === 'undecided') {
         const y = b as Extract<ElementModel, { readonly kind: 'undecided' }>;
-        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($96: string, $97: string) => $96 === $97) && sameOptional(a.doc, y.doc, ($98: string, $99: string) => $98 === $99) && Kernel.equalLocation(a.location, y.location) && equalUndecidedModel(a.undecided, y.undecided);
+        return a.id === y.id && a.context === y.context && a.name === y.name && sameOptional(a.label, y.label, ($98: string, $99: string) => $98 === $99) && sameOptional(a.doc, y.doc, ($100: string, $101: string) => $100 === $101) && Kernel.equalLocation(a.location, y.location) && equalUndecidedModel(a.undecided, y.undecided);
     }
     return true;
 }
@@ -900,7 +899,7 @@ export interface UndecidedAbout {
  */
 export function equalUndecidedAbout(a: UndecidedAbout, b: UndecidedAbout): boolean {
     if (a === b) return true;
-    return a.aspect === b.aspect && sameOptional(a.step, b.step, ($100: string, $101: string) => $100 === $101) && sameOptional(a.target, b.target, ($102: string, $103: string) => $102 === $103);
+    return a.aspect === b.aspect && sameOptional(a.step, b.step, ($102: string, $103: string) => $102 === $103) && sameOptional(a.target, b.target, ($104: string, $105: string) => $104 === $105);
 }
 
 /** @see contexts/modeling/model/model.dt:232 */
@@ -939,7 +938,7 @@ export interface RuleParticipantModel {
  */
 export function equalRuleParticipantModel(a: RuleParticipantModel, b: RuleParticipantModel): boolean {
     if (a === b) return true;
-    return a.name === b.name && a.aggregate === b.aggregate && sameOptional(a.reference, b.reference, ($104: string, $105: string) => $104 === $105) && a.optional === b.optional && a.unique === b.unique;
+    return a.name === b.name && a.aggregate === b.aggregate && sameOptional(a.reference, b.reference, ($106: string, $107: string) => $106 === $107) && a.optional === b.optional && a.unique === b.unique;
 }
 
 /** @see contexts/modeling/model/model.dt:250 */
@@ -959,7 +958,7 @@ export interface RuleClauseModel {
  */
 export function equalRuleClauseModel(a: RuleClauseModel, b: RuleClauseModel): boolean {
     if (a === b) return true;
-    return a.form === b.form && equalExprModel(a.body, b.body) && a.source === b.source && a.reading === b.reading && sameOptional(a.participant, b.participant, ($106: string, $107: string) => $106 === $107) && sameOptional(a.command, b.command, ($108: string, $109: string) => $108 === $109);
+    return a.form === b.form && equalExprModel(a.body, b.body) && a.source === b.source && a.reading === b.reading && sameOptional(a.participant, b.participant, ($108: string, $109: string) => $108 === $109) && sameOptional(a.command, b.command, ($110: string, $111: string) => $110 === $111);
 }
 
 /** @see contexts/modeling/model/model.dt:260 */
@@ -992,7 +991,7 @@ export interface EnumValueModel {
  */
 export function equalEnumValueModel(a: EnumValueModel, b: EnumValueModel): boolean {
     if (a === b) return true;
-    return a.name === b.name && sameOptional(a.label, b.label, ($110: string, $111: string) => $110 === $111);
+    return a.name === b.name && sameOptional(a.label, b.label, ($112: string, $113: string) => $112 === $113);
 }
 
 /**
@@ -1029,11 +1028,11 @@ export function equalTypeExpr(a: TypeExpr, b: TypeExpr): boolean {
     if (a.kind !== b.kind) return false;
     if (a.kind === 'primitive') {
         const y = b as Extract<TypeExpr, { readonly kind: 'primitive' }>;
-        return a.name === y.name && sameOptional(a.scale, y.scale, ($112: number, $113: number) => $112 === $113);
+        return a.name === y.name && sameOptional(a.scale, y.scale, ($114: number, $115: number) => $114 === $115);
     }
     if (a.kind === 'ref') {
         const y = b as Extract<TypeExpr, { readonly kind: 'ref' }>;
-        return a.ref === y.ref && a.text === y.text && sameOptional(a.target, y.target, ($114: string, $115: string) => $114 === $115);
+        return a.ref === y.ref && a.text === y.text && sameOptional(a.target, y.target, ($116: string, $117: string) => $116 === $117);
     }
     return true;
 }
@@ -1095,7 +1094,7 @@ export interface FieldModel extends Described {
  */
 export function equalFieldModel(a: FieldModel, b: FieldModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($116: string, $117: string) => $116 === $117) && sameOptional(a.doc, b.doc, ($118: string, $119: string) => $118 === $119) && a.name === b.name && a.kind === b.kind && equalTypeExpr(a.type, b.type) && a.cardinality === b.cardinality && a.multiplicity === b.multiplicity && sameOptional(a.target, b.target, ($120: QualifiedName, $121: QualifiedName) => $120 === $121) && sameOptional(a.unique, b.unique, ($122: boolean, $123: boolean) => $122 === $123) && sameOptional(a.eventRole, b.eventRole, equalEventRoleModel) && sameOptional(a.labelSource, b.labelSource, ($124: string, $125: string) => $124 === $125) && sameOptional(a.fieldSet, b.fieldSet, ($126: QualifiedName, $127: QualifiedName) => $126 === $127) && sameOptional(a.readonly, b.readonly, ($128: boolean, $129: boolean) => $128 === $129);
+    return sameOptional(a.label, b.label, ($118: string, $119: string) => $118 === $119) && sameOptional(a.doc, b.doc, ($120: string, $121: string) => $120 === $121) && a.name === b.name && a.kind === b.kind && equalTypeExpr(a.type, b.type) && a.cardinality === b.cardinality && a.multiplicity === b.multiplicity && sameOptional(a.target, b.target, ($122: QualifiedName, $123: QualifiedName) => $122 === $123) && sameOptional(a.unique, b.unique, ($124: boolean, $125: boolean) => $124 === $125) && sameOptional(a.eventRole, b.eventRole, equalEventRoleModel) && sameOptional(a.labelSource, b.labelSource, ($126: string, $127: string) => $126 === $127) && sameOptional(a.fieldSet, b.fieldSet, ($128: QualifiedName, $129: QualifiedName) => $128 === $129) && sameOptional(a.readonly, b.readonly, ($130: boolean, $131: boolean) => $130 === $131);
 }
 
 /** @see contexts/modeling/model/model.dt:316 */
@@ -1111,7 +1110,7 @@ export interface EventRoleModel {
  */
 export function equalEventRoleModel(a: EventRoleModel, b: EventRoleModel): boolean {
     if (a === b) return true;
-    return a.fromEmitter === b.fromEmitter && sameOptional(a.emitterReference, b.emitterReference, ($130: string, $131: string) => $130 === $131);
+    return a.fromEmitter === b.fromEmitter && sameOptional(a.emitterReference, b.emitterReference, ($132: string, $133: string) => $132 === $133);
 }
 
 /**
@@ -1133,7 +1132,7 @@ export interface InvariantModel extends Described {
  */
 export function equalInvariantModel(a: InvariantModel, b: InvariantModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($132: string, $133: string) => $132 === $133) && sameOptional(a.doc, b.doc, ($134: string, $135: string) => $134 === $135) && a.name === b.name && sameOptional(a.source, b.source, ($136: string, $137: string) => $136 === $137) && sameOptional(a.expr, b.expr, equalExprModel) && sameOptional(a.externalReason, b.externalReason, ($138: string, $139: string) => $138 === $139);
+    return sameOptional(a.label, b.label, ($134: string, $135: string) => $134 === $135) && sameOptional(a.doc, b.doc, ($136: string, $137: string) => $136 === $137) && a.name === b.name && sameOptional(a.source, b.source, ($138: string, $139: string) => $138 === $139) && sameOptional(a.expr, b.expr, equalExprModel) && sameOptional(a.externalReason, b.externalReason, ($140: string, $141: string) => $140 === $141);
 }
 
 /**
@@ -1154,7 +1153,7 @@ export interface StateModel extends Described {
  */
 export function equalStateModel(a: StateModel, b: StateModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($140: string, $141: string) => $140 === $141) && sameOptional(a.doc, b.doc, ($142: string, $143: string) => $142 === $143) && a.id === b.id && a.name === b.name && sameList(a.fields, b.fields, equalFieldModel) && sameList(a.invariants, b.invariants, equalInvariantModel) && Kernel.equalLocation(a.location, b.location);
+    return sameOptional(a.label, b.label, ($142: string, $143: string) => $142 === $143) && sameOptional(a.doc, b.doc, ($144: string, $145: string) => $144 === $145) && a.id === b.id && a.name === b.name && sameList(a.fields, b.fields, equalFieldModel) && sameList(a.invariants, b.invariants, equalInvariantModel) && Kernel.equalLocation(a.location, b.location);
 }
 
 /**
@@ -1173,7 +1172,7 @@ export interface VariantModel extends Described {
  */
 export function equalVariantModel(a: VariantModel, b: VariantModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($144: string, $145: string) => $144 === $145) && sameOptional(a.doc, b.doc, ($146: string, $147: string) => $146 === $147) && a.name === b.name && sameList(a.fields, b.fields, equalFieldModel) && sameList(a.invariants, b.invariants, equalInvariantModel);
+    return sameOptional(a.label, b.label, ($146: string, $147: string) => $146 === $147) && sameOptional(a.doc, b.doc, ($148: string, $149: string) => $148 === $149) && a.name === b.name && sameList(a.fields, b.fields, equalFieldModel) && sameList(a.invariants, b.invariants, equalInvariantModel);
 }
 
 /**
@@ -1197,7 +1196,7 @@ export interface RequirementModel extends Described {
  */
 export function equalRequirementModel(a: RequirementModel, b: RequirementModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($148: string, $149: string) => $148 === $149) && sameOptional(a.doc, b.doc, ($150: string, $151: string) => $150 === $151) && a.name === b.name && sameOptional(a.source, b.source, ($152: string, $153: string) => $152 === $153) && sameOptional(a.expr, b.expr, equalExprModel) && a.error === b.error && sameOptional(a.externalReason, b.externalReason, ($154: string, $155: string) => $154 === $155);
+    return sameOptional(a.label, b.label, ($150: string, $151: string) => $150 === $151) && sameOptional(a.doc, b.doc, ($152: string, $153: string) => $152 === $153) && a.name === b.name && sameOptional(a.source, b.source, ($154: string, $155: string) => $154 === $155) && sameOptional(a.expr, b.expr, equalExprModel) && a.error === b.error && sameOptional(a.externalReason, b.externalReason, ($156: string, $157: string) => $156 === $157);
 }
 
 /** @see contexts/modeling/model/model.dt:360 */
@@ -1213,7 +1212,7 @@ export interface InitialModel {
  */
 export function equalInitialModel(a: InitialModel, b: InitialModel): boolean {
     if (a === b) return true;
-    return a.state === b.state && sameList(a.kinds, b.kinds, ($156: string, $157: string) => $156 === $157);
+    return a.state === b.state && sameList(a.kinds, b.kinds, ($158: string, $159: string) => $158 === $159);
 }
 
 /** @see contexts/modeling/model/model.dt:366 */
@@ -1228,7 +1227,7 @@ export interface ValidKindStatesModel {
  */
 export function equalValidKindStatesModel(a: ValidKindStatesModel, b: ValidKindStatesModel): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && sameList(a.states, b.states, ($158: string, $159: string) => $158 === $159);
+    return a.kind === b.kind && sameList(a.states, b.states, ($160: string, $161: string) => $160 === $161);
 }
 
 /**
@@ -1251,7 +1250,7 @@ export interface KindModel extends Described {
  */
 export function equalKindModel(a: KindModel, b: KindModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($160: string, $161: string) => $160 === $161) && sameOptional(a.doc, b.doc, ($162: string, $163: string) => $162 === $163) && a.id === b.id && a.name === b.name && sameList(a.fields, b.fields, equalFieldModel) && sameList(a.invariants, b.invariants, equalInvariantModel) && sameList(a.cases, b.cases, equalCommandCaseModel) && Kernel.equalLocation(a.location, b.location);
+    return sameOptional(a.label, b.label, ($162: string, $163: string) => $162 === $163) && sameOptional(a.doc, b.doc, ($164: string, $165: string) => $164 === $165) && a.id === b.id && a.name === b.name && sameList(a.fields, b.fields, equalFieldModel) && sameList(a.invariants, b.invariants, equalInvariantModel) && sameList(a.cases, b.cases, equalCommandCaseModel) && Kernel.equalLocation(a.location, b.location);
 }
 
 /** @see contexts/modeling/model/model.dt:382 */
@@ -1290,7 +1289,7 @@ export interface OutcomeModel {
  */
 export function equalOutcomeModel(a: OutcomeModel, b: OutcomeModel): boolean {
     if (a === b) return true;
-    return a.name === b.name && sameList(a.from, b.from, ($164: string, $165: string) => $164 === $165) && a.to === b.to && sameList(a.changes, b.changes, ($166: string, $167: string) => $166 === $167) && sameList(a.assignments, b.assignments, equalChangeAssignmentModel) && sameList(a.emits, b.emits, equalEmitModel) && sameOptional(a.select, b.select, equalChoiceRuleModel) && sameOptional(a.ensures, b.ensures, equalEnsuresModel);
+    return a.name === b.name && sameList(a.from, b.from, ($166: string, $167: string) => $166 === $167) && a.to === b.to && sameList(a.changes, b.changes, ($168: string, $169: string) => $168 === $169) && sameList(a.assignments, b.assignments, equalChangeAssignmentModel) && sameList(a.emits, b.emits, equalEmitModel) && sameOptional(a.select, b.select, equalChoiceRuleModel) && sameOptional(a.ensures, b.ensures, equalEnsuresModel);
 }
 
 /**
@@ -1381,7 +1380,7 @@ export interface TransitionModel {
  */
 export function equalTransitionModel(a: TransitionModel, b: TransitionModel): boolean {
     if (a === b) return true;
-    return sameList(a.from, b.from, ($168: string, $169: string) => $168 === $169) && sameList(a.to, b.to, ($170: string, $171: string) => $170 === $171);
+    return sameList(a.from, b.from, ($170: string, $171: string) => $170 === $171) && sameList(a.to, b.to, ($172: string, $173: string) => $172 === $173);
 }
 
 /**
@@ -1400,7 +1399,7 @@ export interface OutcomePatternModel {
  */
 export function equalOutcomePatternModel(a: OutcomePatternModel, b: OutcomePatternModel): boolean {
     if (a === b) return true;
-    return sameList(a.from, b.from, ($172: string, $173: string) => $172 === $173) && sameList(a.to, b.to, ($174: string, $175: string) => $174 === $175);
+    return sameList(a.from, b.from, ($174: string, $175: string) => $174 === $175) && sameList(a.to, b.to, ($176: string, $177: string) => $176 === $177);
 }
 
 /**
@@ -1429,7 +1428,7 @@ export interface EmitModel {
  */
 export function equalEmitModel(a: EmitModel, b: EmitModel): boolean {
     if (a === b) return true;
-    return a.event === b.event && a.cardinality === b.cardinality && a.multiplicity === b.multiplicity && a.lower === b.lower && sameOptional(a.upper, b.upper, ($176: number, $177: number) => $176 === $177) && sameOptional(a.when, b.when, equalOutcomePatternModel);
+    return a.event === b.event && a.cardinality === b.cardinality && a.multiplicity === b.multiplicity && a.lower === b.lower && sameOptional(a.upper, b.upper, ($178: number, $179: number) => $178 === $179) && sameOptional(a.when, b.when, equalOutcomePatternModel);
 }
 
 /**
@@ -1485,7 +1484,7 @@ export interface CommandModel extends Described {
  */
 export function equalCommandModel(a: CommandModel, b: CommandModel): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($178: string, $179: string) => $178 === $179) && sameOptional(a.doc, b.doc, ($180: string, $181: string) => $180 === $181) && a.id === b.id && a.name === b.name && a.factory === b.factory && a.reaction === b.reaction && sameList(a.params, b.params, equalFieldModel) && sameList(a.transitions, b.transitions, equalTransitionModel) && sameList(a.outcomes, b.outcomes, equalOutcomeModel) && a.legacy === b.legacy && sameOptional(a.kind, b.kind, ($182: string, $183: string) => $182 === $183) && sameList(a.requires, b.requires, equalRequirementModel) && sameList(a.changes, b.changes, ($184: string, $185: string) => $184 === $185) && sameList(a.assignments, b.assignments, equalChangeAssignmentModel) && sameList(a.emits, b.emits, equalEmitModel) && sameOptional(a.ensures, b.ensures, equalEnsuresModel) && sameList(a.errors, b.errors, ($186: QualifiedName, $187: QualifiedName) => $186 === $187) && sameList(a.declaredErrors, b.declaredErrors, ($188: QualifiedName, $189: QualifiedName) => $188 === $189) && Kernel.equalLocation(a.location, b.location);
+    return sameOptional(a.label, b.label, ($180: string, $181: string) => $180 === $181) && sameOptional(a.doc, b.doc, ($182: string, $183: string) => $182 === $183) && a.id === b.id && a.name === b.name && a.factory === b.factory && a.reaction === b.reaction && sameList(a.params, b.params, equalFieldModel) && sameList(a.transitions, b.transitions, equalTransitionModel) && sameList(a.outcomes, b.outcomes, equalOutcomeModel) && a.legacy === b.legacy && sameOptional(a.kind, b.kind, ($184: string, $185: string) => $184 === $185) && sameList(a.requires, b.requires, equalRequirementModel) && sameList(a.changes, b.changes, ($186: string, $187: string) => $186 === $187) && sameList(a.assignments, b.assignments, equalChangeAssignmentModel) && sameList(a.emits, b.emits, equalEmitModel) && sameOptional(a.ensures, b.ensures, equalEnsuresModel) && sameList(a.errors, b.errors, ($188: QualifiedName, $189: QualifiedName) => $188 === $189) && sameList(a.declaredErrors, b.declaredErrors, ($190: QualifiedName, $191: QualifiedName) => $190 === $191) && Kernel.equalLocation(a.location, b.location);
 }
 
 /**
@@ -1581,7 +1580,7 @@ export interface PolicyFactoryParameter {
  */
 export function equalPolicyFactoryParameter(a: PolicyFactoryParameter, b: PolicyFactoryParameter): boolean {
     if (a === b) return true;
-    return sameOptional(a.outcome, b.outcome, ($190: string, $191: string) => $190 === $191) && sameOptional(a.kind, b.kind, ($192: string, $193: string) => $192 === $193) && a.parameter === b.parameter;
+    return sameOptional(a.outcome, b.outcome, ($192: string, $193: string) => $192 === $193) && sameOptional(a.kind, b.kind, ($194: string, $195: string) => $194 === $195) && a.parameter === b.parameter;
 }
 
 /** @see contexts/modeling/model/model.dt:533 */
@@ -1597,7 +1596,7 @@ export interface PolicySelectionModel {
  */
 export function equalPolicySelectionModel(a: PolicySelectionModel, b: PolicySelectionModel): boolean {
     if (a === b) return true;
-    return a.targetField === b.targetField && sameOptional(a.eventField, b.eventField, ($194: string, $195: string) => $194 === $195) && a.all === b.all;
+    return a.targetField === b.targetField && sameOptional(a.eventField, b.eventField, ($196: string, $197: string) => $196 === $197) && a.all === b.all;
 }
 
 /**
@@ -1619,7 +1618,7 @@ export interface VerifiedModel {
  */
 export function equalVerifiedModel(a: VerifiedModel, b: VerifiedModel): boolean {
     if (a === b) return true;
-    return equalTypeExpr(a.of, b.of) && sameOptional(a.for, b.for, equalVerifiedFor) && sameList(a.errors, b.errors, ($196: QualifiedName, $197: QualifiedName) => $196 === $197);
+    return equalTypeExpr(a.of, b.of) && sameOptional(a.for, b.for, equalVerifiedFor) && sameList(a.errors, b.errors, ($198: QualifiedName, $199: QualifiedName) => $198 === $199);
 }
 
 /**
@@ -1719,7 +1718,7 @@ export interface SemanticType {
  */
 export function equalSemanticType(a: SemanticType, b: SemanticType): boolean {
     if (a === b) return true;
-    return a.name === b.name && a.cardinality === b.cardinality && a.tag === b.tag && sameOptional(a.scale, b.scale, ($198: number, $199: number) => $198 === $199);
+    return a.name === b.name && a.cardinality === b.cardinality && a.tag === b.tag && sameOptional(a.scale, b.scale, ($200: number, $201: number) => $200 === $201);
 }
 
 /**
@@ -1772,7 +1771,7 @@ export interface SemanticExpression {
  */
 export function equalSemanticExpression(a: SemanticExpression, b: SemanticExpression): boolean {
     if (a === b) return true;
-    return a.id === b.id && a.owner === b.owner && a.root === b.root && a.path === b.path && equalSemanticSpan(a.site, b.site) && a.syntaxKind === b.syntaxKind && a.source === b.source && sameOptional(a.symbol, b.symbol, equalSemanticSymbol) && sameOptional(a.type, b.type, equalSemanticType) && sameList(a.children, b.children, equalSemanticExpression) && sameOptional(a.comparison, b.comparison, ($200: string, $201: string) => $200 === $201);
+    return a.id === b.id && a.owner === b.owner && a.root === b.root && a.path === b.path && equalSemanticSpan(a.site, b.site) && a.syntaxKind === b.syntaxKind && a.source === b.source && sameOptional(a.symbol, b.symbol, equalSemanticSymbol) && sameOptional(a.type, b.type, equalSemanticType) && sameList(a.children, b.children, equalSemanticExpression) && sameOptional(a.comparison, b.comparison, ($202: string, $203: string) => $202 === $203);
 }
 
 /** @see contexts/modeling/model/semantic.dt:104 */
@@ -1811,7 +1810,7 @@ export interface SemanticScopeFact {
  */
 export function equalSemanticScopeFact(a: SemanticScopeFact, b: SemanticScopeFact): boolean {
     if (a === b) return true;
-    return a.expression === b.expression && equalSemanticSpan(a.site, b.site) && a.owner === b.owner && sameOptional(a.command, b.command, ($202: string, $203: string) => $202 === $203) && sameOptional(a.onCase, b.onCase, ($204: string, $205: string) => $204 === $205) && sameList(a.fields, b.fields, equalSemanticSymbol) && sameList(a.parameters, b.parameters, equalSemanticSymbol) && sameList(a.lambdas, b.lambdas, equalSemanticSymbol) && sameList(a.sourceStates, b.sourceStates, ($206: string, $207: string) => $206 === $207) && sameOptional(a.targetOutcome, b.targetOutcome, ($208: string, $209: string) => $208 === $209) && sameOptional(a.kind, b.kind, ($210: string, $211: string) => $210 === $211);
+    return a.expression === b.expression && equalSemanticSpan(a.site, b.site) && a.owner === b.owner && sameOptional(a.command, b.command, ($204: string, $205: string) => $204 === $205) && sameOptional(a.onCase, b.onCase, ($206: string, $207: string) => $206 === $207) && sameList(a.fields, b.fields, equalSemanticSymbol) && sameList(a.parameters, b.parameters, equalSemanticSymbol) && sameList(a.lambdas, b.lambdas, equalSemanticSymbol) && sameList(a.sourceStates, b.sourceStates, ($208: string, $209: string) => $208 === $209) && sameOptional(a.targetOutcome, b.targetOutcome, ($210: string, $211: string) => $210 === $211) && sameOptional(a.kind, b.kind, ($212: string, $213: string) => $212 === $213);
 }
 
 /** @see contexts/modeling/model/semantic.dt:124 */
@@ -1858,7 +1857,7 @@ export interface SemanticValueCycle {
  */
 export function equalSemanticValueCycle(a: SemanticValueCycle, b: SemanticValueCycle): boolean {
     if (a === b) return true;
-    return sameList(a.members, b.members, ($212: string, $213: string) => $212 === $213) && sameList(a.ending, b.ending, equalSemanticValueCycleEnding);
+    return sameList(a.members, b.members, ($214: string, $215: string) => $214 === $215) && sameList(a.ending, b.ending, equalSemanticValueCycleEnding);
 }
 
 /** @see contexts/modeling/model/semantic.dt:141 */
@@ -1893,7 +1892,7 @@ export interface SemanticUnspecified {
  */
 export function equalSemanticUnspecified(a: SemanticUnspecified, b: SemanticUnspecified): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && a.declaration === b.declaration && sameOptional(a.field, b.field, ($214: string, $215: string) => $214 === $215) && sameOptional(a.source, b.source, ($216: string, $217: string) => $216 === $217) && equalSemanticSpan(a.site, b.site);
+    return a.kind === b.kind && a.declaration === b.declaration && sameOptional(a.field, b.field, ($216: string, $217: string) => $216 === $217) && sameOptional(a.source, b.source, ($218: string, $219: string) => $218 === $219) && equalSemanticSpan(a.site, b.site);
 }
 
 /** @see contexts/modeling/model/semantic.dt:156 */
@@ -1911,7 +1910,7 @@ export interface SemanticProvenance {
  */
 export function equalSemanticProvenance(a: SemanticProvenance, b: SemanticProvenance): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && a.declaration === b.declaration && sameOptional(a.field, b.field, ($218: string, $219: string) => $218 === $219) && sameOptional(a.source, b.source, ($220: string, $221: string) => $220 === $221) && equalSemanticSpan(a.site, b.site);
+    return a.kind === b.kind && a.declaration === b.declaration && sameOptional(a.field, b.field, ($220: string, $221: string) => $220 === $221) && sameOptional(a.source, b.source, ($222: string, $223: string) => $222 === $223) && equalSemanticSpan(a.site, b.site);
 }
 
 /** @see contexts/modeling/model/semantic.dt:164 */
@@ -1937,7 +1936,7 @@ export interface SemanticOutcome {
  */
 export function equalSemanticOutcome(a: SemanticOutcome, b: SemanticOutcome): boolean {
     if (a === b) return true;
-    return a.id === b.id && a.command === b.command && sameOptional(a.kind, b.kind, ($222: string, $223: string) => $222 === $223) && a.name === b.name && sameList(a.from, b.from, ($224: string, $225: string) => $224 === $225) && sameOptional(a.to, b.to, ($226: string, $227: string) => $226 === $227) && a.selectKind === b.selectKind && sameOptional(a.select, b.select, equalSemanticExpression) && sameList(a.changes, b.changes, ($228: string, $229: string) => $228 === $229) && sameList(a.set, b.set, ($230: string, $231: string) => $230 === $231) && sameList(a.carried, b.carried, ($232: string, $233: string) => $232 === $233) && sameList(a.dropped, b.dropped, ($234: string, $235: string) => $234 === $235) && equalSemanticSpan(a.site, b.site);
+    return a.id === b.id && a.command === b.command && sameOptional(a.kind, b.kind, ($224: string, $225: string) => $224 === $225) && a.name === b.name && sameList(a.from, b.from, ($226: string, $227: string) => $226 === $227) && sameOptional(a.to, b.to, ($228: string, $229: string) => $228 === $229) && a.selectKind === b.selectKind && sameOptional(a.select, b.select, equalSemanticExpression) && sameList(a.changes, b.changes, ($230: string, $231: string) => $230 === $231) && sameList(a.set, b.set, ($232: string, $233: string) => $232 === $233) && sameList(a.carried, b.carried, ($234: string, $235: string) => $234 === $235) && sameList(a.dropped, b.dropped, ($236: string, $237: string) => $236 === $237) && equalSemanticSpan(a.site, b.site);
 }
 
 /** @see contexts/modeling/model/semantic.dt:180 */
@@ -1953,7 +1952,7 @@ export interface SemanticChoice {
  */
 export function equalSemanticChoice(a: SemanticChoice, b: SemanticChoice): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && sameOptional(a.source, b.source, ($236: string, $237: string) => $236 === $237) && sameList(a.outcomes, b.outcomes, ($238: string, $239: string) => $238 === $239);
+    return a.kind === b.kind && sameOptional(a.source, b.source, ($238: string, $239: string) => $238 === $239) && sameList(a.outcomes, b.outcomes, ($240: string, $241: string) => $240 === $241);
 }
 
 /** @see contexts/modeling/model/semantic.dt:186 */
@@ -1970,7 +1969,7 @@ export interface SemanticKindLifecycle {
  */
 export function equalSemanticKindLifecycle(a: SemanticKindLifecycle, b: SemanticKindLifecycle): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && sameList(a.initialStates, b.initialStates, ($240: string, $241: string) => $240 === $241) && sameList(a.validStates, b.validStates, ($242: string, $243: string) => $242 === $243) && sameList(a.onCases, b.onCases, equalSemanticOutcome);
+    return a.kind === b.kind && sameList(a.initialStates, b.initialStates, ($242: string, $243: string) => $242 === $243) && sameList(a.validStates, b.validStates, ($244: string, $245: string) => $244 === $245) && sameList(a.onCases, b.onCases, equalSemanticOutcome);
 }
 
 /** @see contexts/modeling/model/semantic.dt:193 */
@@ -1989,7 +1988,7 @@ export interface SemanticRequirement {
  */
 export function equalSemanticRequirement(a: SemanticRequirement, b: SemanticRequirement): boolean {
     if (a === b) return true;
-    return a.id === b.id && a.name === b.name && sameOptional(a.expression, b.expression, equalSemanticExpression) && a.error === b.error && sameOptional(a.externalReason, b.externalReason, ($244: string, $245: string) => $244 === $245) && equalSemanticSpan(a.site, b.site);
+    return a.id === b.id && a.name === b.name && sameOptional(a.expression, b.expression, equalSemanticExpression) && a.error === b.error && sameOptional(a.externalReason, b.externalReason, ($246: string, $247: string) => $246 === $247) && equalSemanticSpan(a.site, b.site);
 }
 
 /** @see contexts/modeling/model/semantic.dt:202 */
@@ -2009,7 +2008,7 @@ export interface SemanticAggregate {
  */
 export function equalSemanticAggregate(a: SemanticAggregate, b: SemanticAggregate): boolean {
     if (a === b) return true;
-    return a.id === b.id && sameList(a.initialStates, b.initialStates, ($246: string, $247: string) => $246 === $247) && sameList(a.validStates, b.validStates, ($248: string, $249: string) => $248 === $249) && sameList(a.kinds, b.kinds, equalSemanticKindLifecycle) && sameList(a.outcomes, b.outcomes, equalSemanticOutcome) && sameList(a.choices, b.choices, equalSemanticChoice) && sameList(a.requirements, b.requirements, equalSemanticRequirement);
+    return a.id === b.id && sameList(a.initialStates, b.initialStates, ($248: string, $249: string) => $248 === $249) && sameList(a.validStates, b.validStates, ($250: string, $251: string) => $250 === $251) && sameList(a.kinds, b.kinds, equalSemanticKindLifecycle) && sameList(a.outcomes, b.outcomes, equalSemanticOutcome) && sameList(a.choices, b.choices, equalSemanticChoice) && sameList(a.requirements, b.requirements, equalSemanticRequirement);
 }
 
 /**

@@ -88,3 +88,10 @@ test('highlights allow and reaction keywords in their clauses and as names', () 
     expect(tokens.filter(({ kind }) => kind === 'keyword').map(({ text }) => text)).toEqual(['reaction', 'create', 'command', 'allow', 'while', 'is']);
     expect(tokens.filter(({ kind }) => kind === 'name').map(({ text }) => text)).toEqual(['allow', 'while', 'reaction', 'while', 'p', 'while', 'i']);
 });
+
+test('highlights match with grouped cases and preserves their separator', () => {
+    const tokens = highlight('match (a) { Withdraw | match => false, Approve => true }').flat();
+    expect(tokens.filter(({ text }) => text === 'match').map(({ kind }) => kind)).toEqual(['keyword', 'name']);
+    expect(tokens).toContainEqual({ kind: 'plain', text: '|' });
+    expect(tokens).toContainEqual({ kind: 'type', text: 'Withdraw' });
+});

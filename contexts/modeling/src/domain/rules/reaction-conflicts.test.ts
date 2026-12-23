@@ -39,6 +39,11 @@ const inspect = async (source: string, clause = rule()) => {
 };
 
 describe('M049 policy delivery', () => {
+    test('selects the alternative of a grouped rule case at a reachable state', async () => {
+        const grouped = rule('o is Cancelled && match (i) { Refunded | Paid => true, Issued => false }');
+        expect(await inspect(model, grouped)).toMatchObject([{ severity: 'error', message: expect.stringContaining('Order.cancel while Invoice is Paid') }]);
+    });
+
     test('reports the measured cancellation/refund conflict with a witness and policy location', async () => {
         const [diagnostic] = await inspect(model);
         expect(diagnostic).toMatchObject({

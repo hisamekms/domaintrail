@@ -184,6 +184,15 @@ The Semantic IR represents `emitted` with the `frame` symbol, like `before` and 
 payload read to the selected success branch's `events['Context.Event']` and check the relation under strict TypeScript.
 The bound command constructor runs the check after the handler; a wrong payload is a postcondition violation.
 
+## Supervisor decisions (2026-12-23): enum matches and grouped cases
+
+The canonical form accepts a non-optional enum value with one bare label per value, for example
+`match (action) { Approve => true, Revise | Withdraw => false }`. Compare an optional enum subject with `null`
+before matching it. A case can group labels with `|` for enums, unions, aggregate states and aggregate kinds.
+Each label still appears exactly once, without a default case. Bindings require separate cases. A grouped aggregate
+case narrows to all (kind, state) pairs of its alternatives and can read shared fields through the subject.
+A match uses either states or kinds throughout. Diagnostics stay under M009, and the M2 and M3 trial forms are unchanged.
+
 ## 1. Current language and command contract
 
 ### Expressions

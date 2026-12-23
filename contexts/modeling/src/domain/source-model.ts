@@ -428,12 +428,12 @@ export type Expr = ExprBase &
               subject: Expr;
               /** `tag`: the trial's M2/M3 spellings name the variant by its tag, `kind: Union.Variant` (trial-arm.ts). */
               cases: {
-                  variant: string;
+                  names: [MatchName, ...MatchName[]];
                   bindings: string[];
+                  binds?: boolean;
                   bindingsAt?: Site[];
                   body: Expr;
                   at: Site;
-                  variantAt: Site;
                   tag?: { key: string; union: string; at: Site };
               }[];
               subjectAt: Site;
@@ -464,9 +464,11 @@ interface ExprBase {
     /** State matches in the copyable DSL, with character offsets into `source`. */
     stateMatches?: {
         frame: 'before' | 'after';
-        cases: { state: string; start: number; end: number }[];
+        cases: { names: string[]; start: number; namesEnd: number; end: number }[];
     }[];
 }
+
+type MatchName = ExprBase & { k: 'name'; name: string };
 
 export type ExprKind = Expr['k'];
 

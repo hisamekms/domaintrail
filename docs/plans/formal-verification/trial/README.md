@@ -92,7 +92,8 @@ matched variant; `v` alone is an error.
 
 `bun scripts/trial-guides.ts <run-dir>/guides` renders the four guides from docs/guide.md and
 [guide-arms.json](guide-arms.json), the only parameters, and writes `manifest.json` with the template's, the parameters'
-and each guide's SHA-256 and the lines each arm changes. It fails if a parameter does not apply exactly once, changes
+and each guide's SHA-256 and the lines each arm changes. The renderer omits the post-trial topic on enum matches and
+grouped cases from the common template. It fails if a parameter does not apply exactly once, changes
 the line count or a line outside it, or if a guide's examples do not check under its arm.
 
 ## Harness

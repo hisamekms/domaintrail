@@ -40,7 +40,7 @@ export function renameExpressionReferences(facts: Iterable<ExpressionFact>) {
         if (!symbol) return [];
         const at = expression.k === 'call' ? expression.nameAt : expression.k === 'member' ? expression.memberAt : expression.at;
         if (symbol.kind === 'context') return [{ at, context: symbol.name, role: 'expression.context' }];
-        if (!symbol.declaration || !['function', 'type', 'state', 'kind'].includes(symbol.kind)) return [];
+        if (!symbol.declaration || !['function', 'type', 'state', 'kind', 'enumValue'].includes(symbol.kind)) return [];
         return [{ at, target: symbol.declaration.nameAt, role: `expression.${symbol.kind}` }];
     });
 }

@@ -325,6 +325,11 @@ test.each([
         expected: { request: [], dispatch: ['Dispatch.CatalogRule'] },
     },
     {
+        name: 'a match grouping states in a refusal',
+        body: 'never (o.invoiceWaived && match (s) { Requested | Packing => false, Dispatched | Cancelled => true })',
+        expected: { dispatch: ['Dispatch.CatalogRule'], cancel: ['Dispatch.CatalogRule'], removeLine: [] },
+    },
+    {
         name: 'presence of an optional participant',
         optional: true,
         body: 'never (o.invoiceWaived && s != null)',

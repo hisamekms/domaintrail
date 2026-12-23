@@ -90,6 +90,15 @@ describe('the arms of the AI trial', () => {
         expect(await typed(Q2, 'Q2')).toEqual(a0);
     });
 
+    test.each([
+        ['M2', 'match (a) { when { kind: Action.Approve }: true; when { kind: Action.Revise }: false; }'],
+        ['M3', 'match(a).with({ kind: Action.Approve }, v => true).with({ kind: Action.Revise }, v => false).exhaustive()'],
+    ])('%s does not match enum values or parse grouped labels', async (arm, match) => {
+        const source = (expr: string) => `context Rota { enum Action { Approve Revise } function blocked(a: Action): Bool { ${expr} } }`;
+        expect(await errors(source(match), arm)).toEqual(["M009 This form of 'match' cannot take an enum value."]);
+        expect((await errors(source(match.replace('Action.Approve', 'Action.Approve | Revise')), arm)).some((error) => error.startsWith('SYNTAX'))).toBe(true);
+    });
+
     test('a tag of another union or key, a chain without exhaustive(), the variant used whole, are errors', async () => {
         expect(
             await errors(model('match (shift) { when { tag: Shift.Staffed, hours }: hours; when { kind: Shift.Open, hours }: hours; }', 'true'), 'M2'),
