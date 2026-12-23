@@ -447,3 +447,78 @@ context A {
                 (number
                   (integer))))
             (identifier)))))))
+
+================================================================================
+Match with grouped enum values
+================================================================================
+
+context A {
+  value Decision {
+    action: Action
+    invariant blocked { match (action) { Withdraw | Resume => false, Approve | Revise => true } }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (context
+    (identifier)
+    (value_declaration
+      (identifier)
+      (member_block
+        (field
+          (identifier)
+          (qualified_name
+            (identifier)))
+        (invariant
+          (identifier)
+          (match_expression
+            (identifier)
+            (match_case
+              (identifier)
+              (identifier)
+              (boolean))
+            (match_case
+              (identifier)
+              (identifier)
+              (boolean))))))))
+
+================================================================================
+Grouped and bound match cases
+================================================================================
+
+context A {
+  value Request {
+    hold: Hold
+    invariant valid { match (hold) { None | Invalid | Expired => false, Held { code } => code != "" } }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (context
+    (identifier)
+    (value_declaration
+      (identifier)
+      (member_block
+        (field
+          (identifier)
+          (qualified_name
+            (identifier)))
+        (invariant
+          (identifier)
+          (match_expression
+            (identifier)
+            (match_case
+              (identifier)
+              (identifier)
+              (identifier)
+              (boolean))
+            (match_case
+              (identifier)
+              (identifier)
+              (binary_expression
+                (identifier)
+                (string)))))))))

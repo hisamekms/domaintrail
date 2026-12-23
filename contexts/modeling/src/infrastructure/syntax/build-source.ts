@@ -3,7 +3,7 @@
 // properties (`siteOf`), where Modeling's rules report.
 import { methodForm, nullComparison, patternSource } from './methods.js';
 import { undecidedModel } from './undecided.js';
-import { AstUtils, type AstNode, type MultiReference, type Reference } from 'langium';
+import { AstUtils, GrammarUtils, type AstNode, type MultiReference, type Reference } from 'langium';
 import {
     isAggregate,
     isInitial,
@@ -82,6 +82,8 @@ import { regexSource } from './regex-source.js';
 import { expressionText } from './format.js';
 import { commandId, elementId, kindId, stateId } from '../../domain/ids.js';
 import type * as src from '../../domain/source-model.js';
+
+type MatchCase = Extract<src.Expr, { k: 'match' }>['cases'][number];
 
 /** Builds the model as written of the elements of `index` (the sources parse: every declaration has its name). */
 export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.SourceModel {
@@ -221,31 +223,32 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
                 subjectAt: site(e, 'subject'),
                 // the trial's M2 and M3 spellings (trial-arm.ts) build the same cases as A0's
                 cases: [
-                    ...e.cases.map((c) => ({
-                        variant: c.variant,
+                    ...e.cases.map((c): MatchCase => ({
+                        names: [
+                            { k: 'name', name: c.variant, text: c.variant, at: site(c, 'variant') },
+                            ...c.alternatives.map((name, i) => ({ k: 'name' as const, name, text: name, at: site(c, 'alternatives', i) })),
+                        ],
+                        binds: c.binds,
                         bindings: [...c.bindings],
                         bindingsAt: c.bindings.map((_, i) => site(c, 'bindings', i)),
                         body: expr(c.body),
                         at: site(c),
-                        variantAt: site(c, 'variant'),
                     })),
-                    ...e.whenCases.map((c) => ({
-                        variant: c.variant,
+                    ...e.whenCases.map((c): MatchCase => ({
+                        names: [{ k: 'name', name: c.variant, text: c.variant, at: site(c, 'variant') }],
                         bindings: [...c.bindings],
                         bindingsAt: c.bindings.map((_, i) => site(c, 'bindings', i)),
                         body: expr(c.body),
                         at: site(c),
-                        variantAt: site(c, 'variant'),
                         tag: { key: c.tagKey, union: c.tagType, at: site(c, 'tagKey') },
                     })),
-                    ...e.withCases.map((c) => {
+                    ...e.withCases.map((c): MatchCase => {
                         const { body, bindings } = narrowedHandler(c.param.name, () => expr(c.body));
                         return {
-                            variant: c.variant,
+                            names: [{ k: 'name', name: c.variant, text: c.variant, at: site(c, 'variant') }],
                             bindings,
                             body,
                             at: site(c),
-                            variantAt: site(c, 'variant'),
                             tag: { key: c.tagKey, union: c.tagType, at: site(c, 'tagKey') },
                         };
                     }),
@@ -427,8 +430,13 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
                 stateMatches.push({
                     frame,
                     cases: match.cases.map((arm) => ({
-                        state: arm.variant,
+                        names: [arm.variant, ...arm.alternatives],
                         start: arm.$cstNode!.offset - node.offset,
+                        namesEnd:
+                            (arm.alternatives.length
+                                ? GrammarUtils.findNodeForProperty(arm.$cstNode, 'alternatives', arm.alternatives.length - 1)!
+                                : GrammarUtils.findNodeForProperty(arm.$cstNode, 'variant')!
+                            ).end - node.offset,
                         end: arm.$cstNode!.end - node.offset,
                     })),
                 });

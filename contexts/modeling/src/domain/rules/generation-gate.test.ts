@@ -39,3 +39,12 @@ test('M029 only suggests named outcomes when the source and target sets differ',
 test('a duplicate target alone does not trigger M029', async () => {
     expect(await checkTransition('Issued -> Paid | Paid')).toEqual([]);
 });
+
+test('the named-outcome hint prunes grouped states to the sources and target of each outcome', async () => {
+    const diagnostics = await checkTransition(`Issued -> Issued | Paid, Paid -> Paid
+        ensures { match (after) { Issued | Paid => match (before) { Issued | Paid => true } } }`);
+    const hint = diagnostics[0]?.hint;
+    expect(hint).toContain('ensures { match (after) { Issued => match (before) { Issued => true } } }');
+    expect(hint).toContain('ensures { match (after) { Paid => match (before) { Paid => true } } }');
+    expect(hint).toContain('ensures { match (after) { Paid => match (before) { Issued => true } } }');
+});

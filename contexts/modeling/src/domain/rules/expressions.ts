@@ -445,8 +445,8 @@ export function predicateShape(expr: Expr, names: ReadonlyMap<string, string> = 
                         return [
                             [
                                 key,
-                                node.cases.map(({ variant, bindings, body, tag }) => [
-                                    variant,
+                                node.cases.map(({ names, bindings, body, tag }) => [
+                                    names.length === 1 ? names[0].name : names.map(({ name }) => name).sort(),
                                     bindings.length,
                                     shape(body, localScope(scope, bindings, depth), depth + 1),
                                     tag,
@@ -1176,6 +1176,7 @@ export function checkRuleExpression(rule: RuleDecl, body: Expr, model: SourceMod
 }
 
 type ExprOf<K extends Expr['k']> = Extract<Expr, { k: K }>;
+type MatchCase = ExprOf<'match'>['cases'][number];
 
 class ExprChecker {
     private readonly symbols = new WeakMap<Expr, NonNullable<ExpressionFact['symbol']>>();
@@ -1335,81 +1336,31 @@ class ExprChecker {
                 return { k: 'prim', name: 'Decimal', computed: true, scale: e.scale.value };
             }
             case 'match': {
-                // `match (u) { V { f } => e, … }`: every variant of the union once, each body of one type
                 this.matchSubjects.add(e.subject);
                 const subject = this.check(e.subject, scope);
                 if (subject.k === 'error') return ERROR;
                 if (subject.k === 'frame' && subject.aggregate) return this.matchAggregate(e, subject, subject.aggregate, scope);
-                if (subject.k !== 'union') {
+                if (subject.k === 'union') return this.matchUnion(e, subject.decl, scope);
+                if (subject.k === 'enum') {
+                    if (!e.cases.some((c) => c.tag)) return this.matchEnum(e, subject, scope);
+                    this.rules.error('M009', `This form of 'match' cannot take an enum value.`, e.subjectAt);
+                    return ERROR;
+                }
+                if (subject.k === 'opt' && subject.inner.k === 'enum') {
                     this.rules.error(
                         'M009',
-                        `'match' takes a union value or the aggregate ('this', 'before', 'after'), but '${e.subject.text}' is a '${showType(subject)}'.`,
+                        `'match' requires a non-optional enum value, but '${e.subject.text}' is a '${showType(subject)}'.`,
                         e.subjectAt,
+                        `compare it with null first ('${e.subject.text} != null')`,
                     );
                     return ERROR;
                 }
-                const u = subject.decl;
-                const seen = new Set<string>();
-                let result: Ty | undefined;
-                for (const c of e.cases) {
-                    const variant = u.variants.find((v) => v.name === c.variant);
-                    if (!variant) {
-                        this.rules.error(
-                            'M009',
-                            `Union '${u.name}' has no variant '${c.variant}'.`,
-                            c.variantAt,
-                            didYouMean(
-                                c.variant,
-                                u.variants.map((v) => v.name),
-                            ),
-                        );
-                        continue;
-                    }
-                    if (c.tag && c.tag.key !== discriminatorOf(u))
-                        this.rules.error(
-                            'M009',
-                            `The tag of union '${u.name}' is '${discriminatorOf(u)}', not '${c.tag.key}'.`,
-                            c.tag.at,
-                            `write '${discriminatorOf(u)}: ${u.name}.${c.variant}'`,
-                        );
-                    if (c.tag && c.tag.union !== u.name)
-                        this.rules.error(
-                            'M009',
-                            `'${c.tag.union}.${c.variant}' is not a variant of '${u.name}', the union matched.`,
-                            c.variantAt,
-                            `write '${discriminatorOf(u)}: ${u.name}.${c.variant}'`,
-                        );
-                    if (seen.has(c.variant)) this.rules.error('M009', `Variant '${c.variant}' has two cases.`, c.variantAt);
-                    seen.add(c.variant);
-                    const fields = new Map(fieldsOf(variant.members).map((f) => [f.name, f]));
-                    const lambdas = [...scope.lambdas];
-                    for (const [i, name] of c.bindings.entries()) {
-                        this.reserved(name, c.at);
-                        const f = fields.get(name);
-                        if (!f) this.rules.error('M009', `Variant '${c.variant}' has no field '${name}'.`, c.at, didYouMean(name, [...fields.keys()]));
-                        const site = c.bindingsAt?.[i];
-                        if (site) this.sink?.matchBinding?.(site, f);
-                        lambdas.push([name, f ? memberType(f) : ERROR, c.body, f]);
-                    }
-                    const t = this.check(c.body, { ...scope, lambdas });
-                    if (t.k === 'error' || this.aggregateResult(t, c.body)) continue;
-                    const joined = joinCase(result, t);
-                    if (!joined) {
-                        this.rules.error(
-                            'M009',
-                            `The cases of 'match' give '${showType(result!)}' and '${showType(t)}': every case must have the same type.`,
-                            c.at,
-                        );
-                        continue;
-                    }
-                    result = joined;
-                }
-                const missing = u.variants.filter((v) => !seen.has(v.name)).map((v) => v.name);
-                if (missing.length) {
-                    this.rules.error('M009', `'match' over '${u.name}' has no case for ${missing.map((m) => `'${m}'`).join(', ')}.`, e.at);
-                    return ERROR;
-                }
-                return result ?? ERROR;
+                this.rules.error(
+                    'M009',
+                    `'match' takes an enum value, a union value or the aggregate ('this', 'before', 'after'), but '${e.subject.text}' is a '${showType(subject)}'.`,
+                    e.subjectAt,
+                );
+                return ERROR;
             }
             case 'call': {
                 // `name(args)`: a function of this context or of a shared context, with arguments of its parameters' types
@@ -1723,6 +1674,119 @@ class ExprChecker {
             this.rules.error('M021', `'this' is the aggregate in 'match (this)': it cannot name a lambda parameter or a binding.`, at, `give it another name`);
     }
 
+    private matchEnum(e: ExprOf<'match'>, subject: Extract<Ty, { k: 'enum' }>, scope: Scope): Ty {
+        const { decl } = subject;
+        const seen = new Set<string>();
+        let result: Ty | undefined;
+        for (const c of e.cases) {
+            for (const token of c.names) {
+                const value = decl.values.find((v) => v.name === token.name);
+                if (!value) {
+                    this.rules.error(
+                        'M009',
+                        `Enum '${decl.name}' has no value '${token.name}'.`,
+                        token.at,
+                        didYouMean(
+                            token.name,
+                            decl.values.map((v) => v.name),
+                        ),
+                    );
+                    continue;
+                }
+                this.seeMatchName(seen, 'Value', token);
+                this.sink?.({ expression: token, type: subject, symbol: { kind: 'enumValue', name: token.name, declaration: value } });
+            }
+            if (this.groupedBindings(c)) continue;
+            if (c.binds) {
+                this.rules.error('M009', `The enum value '${c.names[0].name}' has no fields to bind.`, c.at);
+                continue;
+            }
+            result = this.checkMatchBody(c, scope, result);
+        }
+        return this.exhaustiveValueMatch(e.subjectAt, decl.name, decl.values, seen, result);
+    }
+
+    private matchUnion(e: ExprOf<'match'>, u: UnionDecl, scope: Scope): Ty {
+        const seen = new Set<string>();
+        let result: Ty | undefined;
+        for (const c of e.cases) {
+            for (const { name, at } of c.names) {
+                if (u.variants.some((v) => v.name === name)) this.seeMatchName(seen, 'Variant', { name, at });
+                else
+                    this.rules.error(
+                        'M009',
+                        `Union '${u.name}' has no variant '${name}'.`,
+                        at,
+                        didYouMean(
+                            name,
+                            u.variants.map((v) => v.name),
+                        ),
+                    );
+            }
+            if (this.groupedBindings(c)) continue;
+            const [{ name, at }] = c.names;
+            const variant = u.variants.find((v) => v.name === name);
+            if (!variant && c.names.length === 1) continue;
+            if (c.tag && c.tag.key !== discriminatorOf(u))
+                this.rules.error(
+                    'M009',
+                    `The tag of union '${u.name}' is '${discriminatorOf(u)}', not '${c.tag.key}'.`,
+                    c.tag.at,
+                    `write '${discriminatorOf(u)}: ${u.name}.${name}'`,
+                );
+            if (c.tag && c.tag.union !== u.name)
+                this.rules.error(
+                    'M009',
+                    `'${c.tag.union}.${name}' is not a variant of '${u.name}', the union matched.`,
+                    at,
+                    `write '${discriminatorOf(u)}: ${u.name}.${name}'`,
+                );
+            const fields = new Map(variant ? fieldsOf(variant.members).map((f) => [f.name, f]) : []);
+            const lambdas = [...scope.lambdas];
+            for (const [i, binding] of c.bindings.entries()) {
+                this.reserved(binding, c.at);
+                const f = fields.get(binding);
+                if (!f) this.rules.error('M009', `Variant '${name}' has no field '${binding}'.`, c.at, didYouMean(binding, [...fields.keys()]));
+                const site = c.bindingsAt?.[i];
+                if (site) this.sink?.matchBinding?.(site, f);
+                lambdas.push([binding, f ? memberType(f) : ERROR, c.body, f]);
+            }
+            result = this.checkMatchBody(c, { ...scope, lambdas }, result);
+        }
+        return this.exhaustiveValueMatch(e.at, u.name, u.variants, seen, result);
+    }
+
+    private exhaustiveValueMatch(at: Site, name: string, values: readonly { name: string }[], seen: ReadonlySet<string>, result?: Ty): Ty {
+        const missing = values.filter((v) => !seen.has(v.name)).map((v) => v.name);
+        if (missing.length) {
+            this.rules.error('M009', `'match' over '${name}' has no case for ${quoted(missing)}.`, at);
+            return ERROR;
+        }
+        return result ?? ERROR;
+    }
+
+    private groupedBindings(c: MatchCase): boolean {
+        if (c.names.length === 1 || !c.binds) return false;
+        this.rules.error('M009', `A grouped case cannot bind fields.`, c.at, `write separate cases to read fields`);
+        return true;
+    }
+
+    private seeMatchName(seen: Set<string>, noun: string, { name, at }: { name: string; at: Site }): void {
+        if (seen.has(name)) this.rules.error('M009', `${noun} '${name}' has two cases.`, at);
+        seen.add(name);
+    }
+
+    private checkMatchBody(c: MatchCase, scope: Scope, result?: Ty): Ty | undefined {
+        const t = this.check(c.body, scope);
+        if (t.k === 'error' || this.aggregateResult(t, c.body)) return result;
+        const joined = joinCase(result, t);
+        if (!joined) {
+            this.rules.error('M009', `The cases of 'match' give '${showType(result!)}' and '${showType(t)}': every case must have the same type.`, c.at);
+            return result;
+        }
+        return joined;
+    }
+
     /**
      * `match (this) { State { f } => e, … }` (and over `before`, `after`): one case for each state the aggregate can be
      * in there, or for each kind (ADR 0037), never both; a case reads the fields it names (common ones, its state's or
@@ -1748,9 +1812,10 @@ class ExprChecker {
         // a name of a state and of a kind is reported by M011 (the generated types); it is the state's here
         const sort = (name: string): 'state' | 'kind' | undefined =>
             states.some((s) => s.name === name) ? 'state' : kinds.some((k) => k.name === name) ? 'kind' : undefined;
-        const sorts = new Set(e.cases.map((c) => sort(c.variant)).filter((x) => x !== undefined));
+        const caseNames = e.cases.flatMap((c) => c.names.map(({ name }) => name));
+        const sorts = new Set(caseNames.map(sort).filter((x) => x !== undefined));
         if (sorts.size > 1) {
-            const named = (which: 'state' | 'kind'): string => quoted(e.cases.filter((c) => sort(c.variant) === which).map((c) => c.variant));
+            const named = (which: 'state' | 'kind'): string => quoted(caseNames.filter((name) => sort(name) === which));
             this.rules.error(
                 'M009',
                 `'match (${subject})' names states (${named('state')}) and kinds (${named('kind')}): one 'match' chooses by the state or by the kind, not both.`,
@@ -1766,37 +1831,41 @@ class ExprChecker {
         const seen = new Set<string>();
         let result: Ty | undefined;
         for (const c of e.cases) {
-            const which = sort(c.variant);
-            if (!which) {
-                const names = [...states, ...kinds].map((x) => x.name);
-                const noun = !kinds.length ? 'state' : !states.length ? 'kind' : 'state or kind';
-                this.rules.error('M009', `'${agg.name}' has no ${noun} '${c.variant}'.`, c.variantAt, didYouMean(c.variant, names));
-                continue;
+            const valid = new Set<string>();
+            for (const token of c.names) {
+                const { name, at } = token;
+                if (!sort(name)) {
+                    const names = [...states, ...kinds].map((x) => x.name);
+                    const noun = !kinds.length ? 'state' : !states.length ? 'kind' : 'state or kind';
+                    this.rules.error('M009', `'${agg.name}' has no ${noun} '${name}'.`, at, didYouMean(name, names));
+                    continue;
+                }
+                if (!among.some((x) => x.name === name)) {
+                    this.rules.error(
+                        'M009',
+                        `${Which} '${name}' is not among ${what} (${quoted(among.map((x) => x.name)) || 'none'}): 'match (${subject})' has a case for each of them, and only for them.`,
+                        at,
+                        `remove the case '${name}'`,
+                    );
+                    continue;
+                }
+                this.seeMatchName(seen, Which, token);
+                valid.add(name);
             }
-            if (!among.some((x) => x.name === c.variant)) {
-                this.rules.error(
-                    'M009',
-                    `${Which} '${c.variant}' is not among ${what} (${quoted(among.map((x) => x.name)) || 'none'}): 'match (${subject})' has a case for each of them, and only for them.`,
-                    c.variantAt,
-                    `remove the case '${c.variant}'`,
-                );
-                continue;
-            }
-            if (seen.has(c.variant)) this.rules.error('M009', `${Which} '${c.variant}' has two cases.`, c.variantAt);
-            seen.add(c.variant);
-            // in the case: the pairs of that state or kind, for the subject and the frames that narrow with it
-            const keep = (p: AggregatePair): boolean => (by === 'state' ? p[frame.side]?.name === c.variant : p.kind?.name === c.variant);
-            const pairs = frame.pairs.filter(keep);
+            if (this.groupedBindings(c) || !valid.size) continue;
+            // Keep every pair of the alternatives, including the corresponding side of a transition.
+            const pairs = frame.pairs.filter((p) => valid.has((by === 'state' ? p[frame.side]?.name : p.kind?.name) ?? ''));
             const subjectName = subjectTy.name;
-            const where = `where '${subjectName}' is ${by === 'state' ? 'in' : 'of'} ${by} '${c.variant}'`;
+            const label = c.names.map(({ name }) => name).join(' | ');
+            const where = `where '${subjectName}' is ${by === 'state' ? 'in' : 'of'} ${by} '${label}'`;
             const narrow = (name: string, a: AggregateFrame, own: boolean, param?: ParamDecl): Ty =>
                 aggregateFrameTy(
                     name,
                     {
                         ...a,
                         pairs,
-                        statesWhat: own && by === 'state' ? `the states of the case '${c.variant}'` : `${a.statesWhat} ${where}`,
-                        kindsWhat: own && by === 'kind' ? `the kinds of the case '${c.variant}'` : `${a.kindsWhat} ${where}`,
+                        statesWhat: own && by === 'state' ? `the states of the case '${label}'` : `${a.statesWhat} ${where}`,
+                        kindsWhat: own && by === 'kind' ? `the kinds of the case '${label}'` : `${a.kindsWhat} ${where}`,
                     },
                     param,
                 );
@@ -1809,7 +1878,7 @@ class ExprChecker {
                 if (!f)
                     this.rules.error(
                         'M009',
-                        `${Which} '${c.variant}' of '${agg.name}' has no field '${name}'${by === 'state' ? '' : ' that every state it can be in here has'}.`,
+                        `${Which} '${label}' of '${agg.name}' has no field '${name}'${by === 'state' ? '' : ' that every state it can be in here has'}.`,
                         c.at,
                         didYouMean(name, [...fields.keys()]),
                     );
@@ -1817,7 +1886,7 @@ class ExprChecker {
                 if (f && shadowed?.kind === 'param')
                     this.rules.error(
                         'M019',
-                        `The binding '${name}' in the case '${c.variant}' of 'match (${subject})' has the name of a parameter, which it would hide.`,
+                        `The binding '${name}' in the case '${label}' of 'match (${subject})' has the name of a parameter, which it would hide.`,
                         c.at,
                         e.subject.k === 'name' && e.subject.name !== 'this'
                             ? `read the field as '${e.subject.name}.${name}' without binding it, or rename the parameter`
@@ -1861,14 +1930,7 @@ class ExprChecker {
                       ),
                   )
                 : undefined;
-            const t = this.check(c.body, { ...scope, lambdas, ...(frames && { frames }) });
-            if (t.k === 'error' || this.aggregateResult(t, c.body)) continue;
-            const joined = joinCase(result, t);
-            if (!joined) {
-                this.rules.error('M009', `The cases of 'match' give '${showType(result!)}' and '${showType(t)}': every case must have the same type.`, c.at);
-                continue;
-            }
-            result = joined;
+            result = this.checkMatchBody(c, { ...scope, lambdas, ...(frames && { frames }) }, result);
         }
         const missing = among.filter((x) => !seen.has(x.name)).map((x) => x.name);
         if (missing.length) {

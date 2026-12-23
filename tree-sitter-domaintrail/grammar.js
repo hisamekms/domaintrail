@@ -565,14 +565,14 @@ module.exports = grammar({
 
     lambda: ($) => seq(field('parameter', $._feature_name), '=>', field('body', $._expression)),
 
-    // `match (x) { Variant { fields } => value, … }`
+    // `match (x) { A | B => value, Variant { fields } => value, … }`
     match_expression: ($) => seq(
       'match', '(', field('subject', $._expression), ')',
       '{', commaSep1($.match_case), optional(','), '}',
     ),
 
     match_case: ($) => seq(
-      field('variant', $._value_name),
+      pipeSep1(field('variant', $._value_name)),
       optional(seq('{', optional(commaSep1(field('binding', $._feature_name))), '}')),
       '=>',
       field('value', $._expression),

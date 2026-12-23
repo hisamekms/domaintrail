@@ -1003,3 +1003,32 @@ test('renames a supported declaration from its storming reference', async () => 
         expect.arrayContaining(['OrderSubmitted renamed from OrderPlaced', 'OrderSubmitted']),
     );
 });
+
+test('navigates to enum values and renames alternatives in grouped matches', async () => {
+    const declaration = 'shared context Review { enum Action { Approve Revise Withdraw Resume } }';
+    const source = `context Intake {
+      enum Other { Approve Revise }
+      function unrelated(a: Other): Bool { match (a) { Approve | Revise => false } }
+      function blocked(a: Action): Bool { match (a) { Withdraw | Resume => false, Approve | Revise => true } }
+      function rejected(a: Action): Bool { match (a) { Revise => true, Approve | Withdraw | Resume => false } }
+      function answer(): Action { Action.Revise }
+    }`;
+    const client = await start({ 'review.dt': declaration, 'intake.dt': source });
+    await client.until('intake.dt', (diagnostics) => !diagnostics.length);
+    type Link = { targetUri: string; targetSelectionRange: { start: ReturnType<typeof at> } };
+    type Location = { uri: string; range: { start: ReturnType<typeof at>; end: ReturnType<typeof at> } };
+    type Edit = { changes: Record<string, { range: Location['range']; newText: string }[]> };
+    const grouped = at(source, 'Approve | Revise => true', 'Approve | '.length);
+    const decl = at(declaration, 'Revise');
+    expect(await client.request<Link[]>('textDocument/definition', 'intake.dt', grouped)).toEqual([
+        expect.objectContaining({ targetUri: client.uri('review.dt'), targetSelectionRange: expect.objectContaining({ start: decl }) }),
+    ]);
+    const uses = [grouped, at(source, 'Revise => true', 0, 1), at(source, 'Action.Revise', 'Action.'.length)];
+    const references = await client.request<Location[]>('textDocument/references', 'review.dt', decl, { context: { includeDeclaration: false } });
+    expect(references.map(({ uri, range }) => [uri, range.start])).toEqual(uses.map((start) => [client.uri('intake.dt'), start]));
+    const edit = await client.request<Edit>('textDocument/rename', 'intake.dt', grouped, { newName: 'Rework' });
+    expect(edit.changes[client.uri('intake.dt')]!.map(({ range, newText }) => [range.start, newText])).toEqual(uses.map((start) => [start, 'Rework']));
+    expect(edit.changes[client.uri('review.dt')]).toEqual([
+        { range: { start: decl, end: { ...decl, character: decl.character + 'Revise'.length } }, newText: 'Rework' },
+    ]);
+});

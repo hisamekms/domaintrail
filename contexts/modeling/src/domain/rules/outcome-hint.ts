@@ -31,7 +31,7 @@ export const transitionText = (transition: TransitionDecl): string =>
 function contractText(expr: Expr, states: ReadonlySet<string>, from: readonly string[], to: string): string {
     const text = expr.source ?? expr.text;
     if (!expr.stateMatches) return text;
-    const matches = expr.stateMatches.filter((m) => m.cases.every((c) => states.has(c.state)));
+    const matches = expr.stateMatches.filter((m) => m.cases.every((c) => c.names.every((name) => states.has(name))));
     const render = (start: number, end: number, sources: readonly string[]): string => {
         let cursor = start;
         let result = '';
@@ -40,10 +40,17 @@ function contractText(expr: Expr, states: ReadonlySet<string>, from: readonly st
             const last = cases.at(-1)!.end;
             if (first < cursor || last > end) continue;
             const allowed = frame === 'after' ? [to] : sources;
-            const retained = cases.filter((c) => allowed.includes(c.state));
-            if (retained.length === cases.length || !retained.length) continue;
+            const retained = cases.flatMap((c) => {
+                const names = c.names.filter((name) => allowed.includes(name));
+                if (!names.length) return [];
+                const label = names.length === c.names.length ? text.slice(c.start, c.namesEnd) : names.join(' | ');
+                return [{ ...c, text: label + render(c.namesEnd, c.end, frame === 'before' ? names : sources) }];
+            });
+            if (!retained.length) continue;
             result += text.slice(cursor, first);
-            result += retained.map((c) => render(c.start, c.end, frame === 'before' ? [c.state] : sources)).join(', ');
+            result += retained
+                .map((c, i) => (i === 0 ? '' : retained.length === cases.length ? text.slice(retained[i - 1]!.end, c.start) : ', ') + c.text)
+                .join('');
             cursor = last;
         }
         return result + text.slice(cursor, end);

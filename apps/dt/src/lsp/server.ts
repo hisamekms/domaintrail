@@ -22,6 +22,7 @@ import {
     DefaultDefinitionProvider,
     DefaultDocumentSymbolProvider,
     DefaultNodeKindProvider,
+    DefaultReferencesProvider,
     DefaultRenameProvider,
     addCodeActionHandler,
     addCompletionHandler,
@@ -51,6 +52,7 @@ import {
     CodeActionKind,
     CompletionItemKind,
     DiagnosticSeverity,
+    LocationLink,
     MessageType,
     ShowMessageNotification,
     SymbolKind,
@@ -59,10 +61,12 @@ import {
     type CodeActionParams,
     type Connection,
     type Diagnostic as LspDiagnostic,
+    type DefinitionParams,
     type DocumentSymbol,
     type InitializeParams,
     type Position,
     type Range,
+    type ReferenceParams,
     type RenameParams,
     type TextEdit,
     type TextDocumentPositionParams,
@@ -593,7 +597,7 @@ async function declarationReferences(documents: LangiumDocument[]): Promise<Rena
             .toArray();
     for (const source of documents) {
         for (const node of AstUtils.streamAllContents(source.parseResult.value)) {
-            if (isRenameDeclaration(node)) declared.set(expressionDeclarationKey(node), node);
+            if (isRenameDeclaration(node) || ast.isEnumValue(node)) declared.set(expressionDeclarationKey(node), node);
             if (stormingAst.isEsRefClause(node)) {
                 const path = GrammarUtils.findNodeForProperty(node.$cstNode, 'path');
                 if (!path) continue;
@@ -647,6 +651,51 @@ async function declarationReferences(documents: LangiumDocument[]): Promise<Rena
         references.push({ source, range, target });
     }
     return references;
+}
+
+class DomainDefinitionProvider extends DefaultDefinitionProvider {
+    constructor(private readonly services: LangiumServices) {
+        super(services);
+    }
+
+    protected override async collectLocationLinks(leaf: CstNode, params: DefinitionParams) {
+        if (!ast.isMatchCase(leaf.astNode) && !ast.isMemberAccess(leaf.astNode)) return super.collectLocationLinks(leaf, params);
+        const references = await declarationReferences(this.services.shared.workspace.LangiumDocuments.all.toArray());
+        const document = AstUtils.getDocument(leaf.astNode);
+        const links = references.flatMap(({ source, range, target }) => {
+            if (source !== document || !sameStart(range, leaf.range) || !ast.isEnumValue(target)) return [];
+            const name = GrammarUtils.findNodeForProperty(target.$cstNode, 'name');
+            return name ? [LocationLink.create(AstUtils.getDocument(target).textDocument.uri, target.$cstNode!.range, name.range, range)] : [];
+        });
+        return links.length ? links : super.collectLocationLinks(leaf, params);
+    }
+}
+
+class DomainReferencesProvider extends DefaultReferencesProvider {
+    constructor(private readonly services: LangiumServices) {
+        super(services);
+    }
+
+    override async findReferences(document: LangiumDocument, params: ReferenceParams) {
+        const node = CstUtils.findDeclarationNodeAtOffset(
+            document.parseResult.value.$cstNode,
+            document.textDocument.offsetAt(params.position),
+            this.grammarConfig.nameRegexp,
+        );
+        if (!node || (!ast.isEnumValue(node.astNode) && !ast.isMatchCase(node.astNode) && !ast.isMemberAccess(node.astNode)))
+            return super.findReferences(document, params);
+        const references = await declarationReferences(this.services.shared.workspace.LangiumDocuments.all.toArray());
+        const nameNode = ast.isEnumValue(node.astNode) && GrammarUtils.findNodeForProperty(node.astNode.$cstNode, 'name');
+        const target =
+            nameNode && sameStart(nameNode.range, node.range)
+                ? node.astNode
+                : references.find(({ source, range, target }) => ast.isEnumValue(target) && source === document && sameStart(range, node.range))?.target;
+        if (!target) return super.findReferences(document, params);
+        const uses = references.flatMap(({ source, range, target: declaration }) => (target === declaration ? [{ uri: source.textDocument.uri, range }] : []));
+        const name = GrammarUtils.findNodeForProperty(target.$cstNode, 'name');
+        if (params.context.includeDeclaration && name) uses.push({ uri: AstUtils.getDocument(target).textDocument.uri, range: name.range });
+        return uses;
+    }
 }
 
 /**
@@ -768,7 +817,7 @@ class DomainRenameProvider extends DefaultRenameProvider {
                 sites.push({ source, range: lastSegment(source, reference.segment.range) });
             }
         }
-        if ([...targets].some(isRenameDeclaration)) {
+        if ([...targets].some((target) => isRenameDeclaration(target) || ast.isEnumValue(target))) {
             for (const { source, range, target } of supplemental ?? (await declarationReferences(documents.all.toArray()))) {
                 if (targets.has(target) || (ast.isContext(target) && [...targets].some((t) => ast.isContext(t) && t.name === target.name)))
                     sites.push({ source, range });
@@ -829,6 +878,7 @@ class DomainRenameProvider extends DefaultRenameProvider {
                   .filter(
                       (target) =>
                           isRenameDeclaration(target) ||
+                          ast.isEnumValue(target) ||
                           ast.isRuleParticipant(target) ||
                           ast.isEventRoleField(target) ||
                           (ast.isReferenceField(target) && ast.isAggregate(target.$container)),
@@ -1007,6 +1057,8 @@ export function createDomainLspServices(connection: Connection, options: Languag
             HoverProvider: (s: LangiumServices) => new DomainHoverProvider(s),
             DocumentSymbolProvider: (s: LangiumServices) => new DomainDocumentSymbolProvider(s),
             RenameProvider: (s: LangiumServices) => new DomainRenameProvider(s),
+            DefinitionProvider: (s: LangiumServices) => new DomainDefinitionProvider(s),
+            ReferencesProvider: (s: LangiumServices) => new DomainReferencesProvider(s),
             ...(options.base !== undefined && { CodeActionProvider: () => ({ getCodeActions }) }),
             Formatter: () => new DomainFormatter(formatDomain),
         },

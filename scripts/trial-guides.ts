@@ -1,5 +1,5 @@
-// Renders the `dt guide` of each arm of the Phase 2 AI trial from one template (docs/guide.md, the A0 guide) and the
-// parameters in docs/plans/formal-verification/trial/guide-arms.json, and checks them: each parameter applies exactly
+// Renders each arm's `dt guide` from docs/guide.md, omitting the post-trial match topic, and the parameters in
+// docs/plans/formal-verification/trial/guide-arms.json. Each parameter applies exactly
 // once and keeps its line count, an arm differs from A0 only on the lines of its parameters, and the guide's `dt`
 // examples check clean under that arm. The guides are frozen per run: they go to the run's directory with a manifest of
 // hashes, not into the repository. Run: `bun scripts/trial-guides.ts <out-dir>`.
@@ -85,7 +85,9 @@ export interface ArmGuide {
 export async function renderArmGuides(): Promise<{ guides: ArmGuide[]; manifest: unknown }> {
     const armsText = await readFile(path.join(TRIAL, 'guide-arms.json'), 'utf8');
     const arms = parseArms(JSON.parse(armsText));
-    const template = await readFile(path.join(ROOT, arms.template), 'utf8');
+    const source = await readFile(path.join(ROOT, arms.template), 'utf8');
+    // Keep the same guide for all arms before applying the trial's syntax parameters.
+    const template = source.replace(/^<!-- topic: enum-and-grouped-matches -->\n[\s\S]*?(?=^<!-- topic: )/m, '');
     const { analyzeDomain } = await import('@domaintrail/modeling');
     const before = process.env['DOMAINTRAIL_TRIAL_ARM'];
     const guides: ArmGuide[] = [];
@@ -108,7 +110,7 @@ export async function renderArmGuides(): Promise<{ guides: ArmGuide[]; manifest:
     }
     const manifest = {
         templateVersion: arms.version,
-        template: { path: arms.template, sha256: sha256(template) },
+        template: { path: arms.template, sha256: sha256(source) },
         parameters: { path: 'docs/plans/formal-verification/trial/guide-arms.json', sha256: sha256(armsText) },
         arms: Object.fromEntries(guides.map((g) => [g.arm, { guide: `${g.arm}.md`, sha256: g.sha256, changedLines: g.changedLines, sections: g.sections }])),
     };

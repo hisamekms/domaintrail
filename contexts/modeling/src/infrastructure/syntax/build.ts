@@ -408,6 +408,8 @@ const BINARY_OPS: Readonly<Record<string, BinaryOp>> = {
 const handlers: { readonly param: string; readonly fields: string[] }[] = [];
 
 /** The tree of an expression (syntax only; the model has no errors when it is read for generated checks). */
+type MatchCaseModel = Extract<ExprModel, { k: 'match' }>['cases'][number];
+
 function exprModel(e: Expression): ExprModel {
     const handler = handlers.at(-1);
     if (handler && isMemberAccess(e) && !e.call && !e.optional && isNameRef(e.receiver) && e.receiver.name === handler.param) {
@@ -461,13 +463,14 @@ function exprModel(e: Expression): ExprModel {
             k: 'match',
             subject: exprModel(e.subject),
             cases: [
-                ...[...e.cases, ...e.whenCases].map((c) => ({ variant: c.variant, bindings: [...c.bindings], body: exprModel(c.body) })),
-                ...e.withCases.map((c) => {
+                ...e.cases.map((c): MatchCaseModel => ({ names: [c.variant, ...c.alternatives], bindings: [...c.bindings], body: exprModel(c.body) })),
+                ...e.whenCases.map((c): MatchCaseModel => ({ names: [c.variant], bindings: [...c.bindings], body: exprModel(c.body) })),
+                ...e.withCases.map((c): MatchCaseModel => {
                     const handler = { param: c.param.name, fields: [] as string[] };
                     handlers.push(handler);
                     try {
                         const body = exprModel(c.body);
-                        return { variant: c.variant, bindings: handler.fields, body };
+                        return { names: [c.variant], bindings: handler.fields, body };
                     } finally {
                         handlers.pop();
                     }

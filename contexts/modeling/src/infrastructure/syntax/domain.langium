@@ -348,9 +348,9 @@ Primary infers Expression:
     | {infer CallExpr} function=Identifier '(' (args+=Expression (',' args+=Expression)*)? ')'
     | {infer NameRef} name=FeatureName;
 
-// `Variant { field, … } => value`: a case of `match`, with the variant's fields it reads by name
+// A case names one value or several alternatives. The checker permits bindings only on single union or aggregate cases.
 MatchCase:
-    variant=ValueName ('{' (bindings+=FeatureName (',' bindings+=FeatureName)*)? '}')? '=>' body=Expression;
+    variant=ValueName ('|' alternatives+=ValueName)* (binds?='{' (bindings+=FeatureName (',' bindings+=FeatureName)*)? '}')? '=>' body=Expression;
 
 // M2 (trial): `when { kind: Union.Variant, field, … }: value;`
 WhenCase:

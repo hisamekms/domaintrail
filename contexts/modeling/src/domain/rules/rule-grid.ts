@@ -50,7 +50,7 @@ export function gridTruth(expr: Expr, positions: ReadonlyMap<string, Position>, 
         case 'match': {
             const name = read(expr.subject);
             const position = name === undefined ? undefined : positions.get(name)?.before;
-            const branch = position && expr.cases.find((c) => c.variant === position.state || c.variant === position.kind);
+            const branch = position && expr.cases.find((c) => c.names.some(({ name }) => name === position.state || name === position.kind));
             return branch && evaluate(branch.body);
         }
         case 'ruleState': {

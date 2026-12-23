@@ -91,7 +91,9 @@ export function highlight(source: string): Token[][] {
             const isMember = /\.\s*$/.test(source.slice(Math.max(0, m.index - 16), m.index));
             const isCommandName = /^\s*\(/.test(source.slice(end, end + 16)) && /\bcommand\s*$/.test(source.slice(Math.max(0, m.index - 16), m.index));
             const isComparisonName = (word === 'renamed' || word === 'moved') && !/^\s+from\b/.test(source.slice(end));
+            const isMatch = word === 'match' && /^\s*\(/.test(source.slice(end));
             if (isComparisonName) push('name', text);
+            else if (isMatch && !isMember && !isCommandName) push('keyword', text);
             else if ((isMember || isCommandName) && (KEYWORDS.has(word) || PRIMITIVES.has(word))) push('name', text);
             else push(KEYWORDS.has(word) && !isFieldName ? 'keyword' : PRIMITIVES.has(word) ? 'primitive' : /^[A-Z]/.test(word) ? 'type' : 'name', text);
         } else push('plain', text);

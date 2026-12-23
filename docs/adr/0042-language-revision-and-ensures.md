@@ -73,6 +73,13 @@ aggregate](../plans/formal-verification/language-revision.md#supervisor-decision
 Amended (2026-11-29): `emitted.Event.field` in `ensures` reads the payload of an event emitted by that successful
 outcome (qualified as `emitted.Context.Event` for another context). `emitted` is unavailable in `changes`, `requires` and invariants (M001). Branch-specific events narrow with `match (after)`, `match (before)` or a kind case. `E` is one event, `E?` is optional, and `E[0..*]` / `E[1..*]` are lists. Optional events narrow on null checks like optional aggregate fields. An unavailable event is M001 with a hint listing only readable events and the emitting transitions/outcomes. `emitted` is reserved against lambda parameters and bindings (M021), and aggregate fields and command parameters (M030). Its Semantic IR symbol is `frame`; a context qualifier has a `context` symbol and the event has its declaration `type` symbol. Generated checks read the selected success value's `events` map and check payload relations at runtime.
 
+Amended (2026-12-23): canonical `match` also takes a non-optional enum value and names each value exactly once,
+using bare names. A case may group enum values, union variants, states or kinds with `|`. A grouped case cannot bind
+fields. For an aggregate, the case keeps the union of the alternatives' (kind, state) pairs, so fields common to those
+pairs remain readable through the subject. State and kind names cannot be mixed in one match. Check optional enum
+subjects against `null` first. Exhaustiveness, duplicate labels, invalid labels and incompatible case results use
+M009. There is no default case. The M2 and M3 trial forms are unchanged.
+
 ## Rejected alternatives
 
 - Freeze syntax before the AI trial, which would preempt evidence on the still-open `match` form and quantifier names.

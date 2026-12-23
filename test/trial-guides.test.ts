@@ -11,6 +11,10 @@ test('every arm guide renders from the guide, differs only on its parameters, an
         ['M3', true],
         ['Q2', true],
     ]);
+    for (const guide of guides) {
+        expect(guide.text).not.toContain('### Enum matches and grouped cases');
+        expect(guide.text).not.toContain('// review/action.dt');
+    }
     const m3 = guides.find((g) => g.arm === 'M3')!.text;
     expect(m3).toContain('.exhaustive()');
     expect(m3).not.toContain('COMPANY { billingEmail } =>');

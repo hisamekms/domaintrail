@@ -164,6 +164,8 @@ function expression(
     fieldOwner?: string,
 ): SemanticExpression {
     const children = expressionChildren(expr);
+    // Case names are references, not evaluated operands. Keep operand paths stable by appending the resolved names.
+    if (expr.k === 'match') children.push(...expr.cases.flatMap((c) => c.names.filter((name) => facts?.get(name)?.symbol?.kind === 'enumValue')));
     const fact = facts?.get(expr);
     const found = fact?.symbol;
     const id =
