@@ -347,8 +347,8 @@ const sameLook = (a: ItemLook, b: ItemLook): boolean =>
 function useFlowElements(state: CanvasState): { nodes: FlowNode[]; edges: ItemEdge[] } {
     const rendered = useSyncExternalStore(state.subscribeRender, () => state.rendered);
     const cache = useRef(new Map<SceneId, { item: SceneItem; look: ItemLook; element: FlowNode | ItemEdge }>());
+    // The render counter invalidates the memo when the canvas state changes in place.
     return useMemo(() => {
-        void rendered;
         const previous = cache.current;
         const next = new Map<SceneId, { item: SceneItem; look: ItemLook; element: FlowNode | ItemEdge }>();
         const nodes: FlowNode[] = [];

@@ -340,7 +340,8 @@ class DiagnosticsPublisher {
 
     schedule(): void {
         this.pending = true;
-        this.running ??= this.loop().finally(() => (this.running = undefined));
+        if (this.running) return;
+        this.running = this.loop().finally(() => (this.running = undefined));
     }
 
     private async loop(): Promise<void> {

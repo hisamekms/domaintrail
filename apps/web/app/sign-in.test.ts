@@ -7,7 +7,9 @@ function deps(now: { t: number }, storage: Map<string, string> | null = new Map(
         reloads: 0,
         storage: storage ? { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v) } : undefined,
         now: () => now.t,
-        reload: () => void d.reloads++,
+        reload: () => {
+            d.reloads++;
+        },
     };
     return d;
 }

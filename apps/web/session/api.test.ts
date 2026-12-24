@@ -26,7 +26,11 @@ beforeEach(() => {
     seen = [];
     const storage = new Map<string, string>();
     g.sessionStorage = { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v) };
-    g.location = { reload: () => void reloads++ };
+    g.location = {
+        reload: () => {
+            reloads++;
+        },
+    };
 });
 afterEach(() => {
     for (const [k, v] of Object.entries(saved)) g[k] = v;
