@@ -20,6 +20,7 @@
     "remark-cjk-friendly": "2.3.5"
   },
   "overrides": {
-    "domutils": "4.0.3"
+    "domutils": "4.1.2",
+    "hast-util-raw": "9.2.2"
   }
 }
