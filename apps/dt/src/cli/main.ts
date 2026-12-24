@@ -766,10 +766,8 @@ Examples:
             const snapshot = new Map<string, string>();
             const stale = new Map<string, NonNullable<ReturnType<typeof compareRenames>>['stale']>();
             if (cfg && opts.base !== undefined) {
-                const [before, current] = await Promise.all([
-                    readRevisionSources(cfg, await resolveModelRevision(cfg, opts.base)),
-                    loadCheckSources(cfg, deps),
-                ]);
+                const revision = await resolveModelRevision(cfg, opts.base);
+                const [before, current] = await Promise.all([readRevisionSources(cfg, revision), loadCheckSources(cfg, deps)]);
                 for (const source of current) snapshot.set(path.join(cfg.root, source.path), source.text);
                 const [baseModel, candidateModel] = await Promise.all([
                     analyzeDomain(before.filter(isModelSource)),

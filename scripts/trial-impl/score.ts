@@ -69,14 +69,14 @@ const csv = (value: unknown) => {
 const AST_METRICS = String.raw`
 import { readFileSync, existsSync } from 'node:fs';
 import * as path from 'node:path';
-import { API } from 'typescript/unstable/sync';
-import { createScanner, LanguageVariant, SyntaxKind } from 'typescript/unstable/ast';
+import { API } from 'typescript/sync';
+import { createScanner, LanguageVariant, SyntaxKind } from 'typescript/ast';
 const { entry, files } = JSON.parse(readFileSync(process.argv[1], 'utf8'));
 const absoluteFiles = files.map((f) => path.resolve(f));
 const all = new Set(absoluteFiles);
 const api = new API({ cwd: process.env.TRIAL_REPO_ROOT });
 try {
-  const snapshot = api.updateSnapshot({ openFiles: absoluteFiles });
+  const snapshot = api.createSnapshot({ openFiles: absoluteFiles });
   const source = (file) => snapshot.getDefaultProjectForFile(file)?.program.getSourceFile(file);
   const resolve = (from, specifier) => {
     if (!specifier.startsWith('.')) return undefined;

@@ -147,18 +147,26 @@ export function useDeletion(
             await api.retire(id, retirement);
             offer(id, 'retired');
         });
-    const unretire = (id: string): Promise<void> => attempt(async () => void (await api.unretire(id)));
+    const unretire = (id: string): Promise<void> =>
+        attempt(async () => {
+            await api.unretire(id);
+        });
     const approve = (proposal: Knowledge.OpenRetirementProposal): Promise<void> =>
         attempt(async () => {
             await api.approve(proposal.id);
             if (proposal.action === 'retire') offer(proposal.item, 'retired');
         });
-    const dismiss = (proposal: Knowledge.OpenRetirementProposal): Promise<void> => attempt(async () => void (await api.dismiss(proposal.id)));
+    const dismiss = (proposal: Knowledge.OpenRetirementProposal): Promise<void> =>
+        attempt(async () => {
+            await api.dismiss(proposal.id);
+        });
     const undo = async (): Promise<void> => {
         if (!undoable) return;
         clearTimeout(timer.current);
         setUndoable(undefined);
-        await attempt(async () => void (await (undoable.what === 'deleted' ? api.restore(undoable.id) : api.unretire(undoable.id))));
+        await attempt(async () => {
+            await (undoable.what === 'deleted' ? api.restore(undoable.id) : api.unretire(undoable.id));
+        });
     };
     return { undoable, remove, retire, unretire, undo, approve, dismiss };
 }

@@ -42,7 +42,13 @@ function fakeDeps(trust: string, over: { tunnelFails?: boolean; serverFails?: 'b
         startTunnel: async ({ port }) => {
             calls.tunnels.push({ port });
             if (over.tunnelFails) throw new TunnelError('cloudflared not found: install cloudflared');
-            return { url: URL_, exited: new Promise<void>(() => undefined), stop: async () => void calls.tunnelStops++ };
+            return {
+                url: URL_,
+                exited: new Promise<void>(() => undefined),
+                stop: async () => {
+                    calls.tunnelStops++;
+                },
+            };
         },
         startSessionServer: async (options) => {
             calls.sessions.push(options);
@@ -61,7 +67,9 @@ function fakeDeps(trust: string, over: { tunnelFails?: boolean; serverFails?: 'b
                 publicUrl: URL_,
                 issueInvite: async () => ({ link: `${URL_}/session/invite?code=y`, expiresAt: '2026-11-03T10:00:00.000Z' }),
                 closed: Promise.resolve(),
-                stop: async () => void calls.serverStops++,
+                stop: async () => {
+                    calls.serverStops++;
+                },
             };
         },
     };

@@ -115,10 +115,9 @@ function extractor(server: Awaited<ReturnType<typeof session>>['server'], names:
     return x;
 }
 
-const connected = async (server: Awaited<ReturnType<typeof session>>['server']): Promise<void> => {
+const waitForExtractionStream = async (): Promise<void> => {
     // the extraction stream opens shortly after the extractor starts
     await new Promise((r) => setTimeout(r, 300));
-    void server;
 };
 
 /** Waits until `probe` holds. */
@@ -138,7 +137,7 @@ describe("a hotspot's name (ADR 0033)", () => {
         expect(off.status).toBe(404);
         const prompts: string[] = [];
         extractor(s.server, 'Double returns!', prompts, 300);
-        await connected(s.server);
+        await waitForExtractionStream();
         const put = await s.put('同じ返品が\n二度来たら？');
         // the person does not wait for the AI
         expect(put).toMatchObject({ status: 201, hotspot: 'ReturnRequestedQuestion' });
@@ -163,14 +162,14 @@ describe("a hotspot's name (ADR 0033)", () => {
 
         const t = await session(200);
         extractor(t.server, 'Late', [], 2_000);
-        await connected(t.server);
+        await waitForExtractionStream();
         expect((await t.put('遅れたら？')).hotspot).toBe('ReturnRequestedQuestion');
         await new Promise((r) => setTimeout(r, 600));
         expect(await t.file()).toContain('hotspot ReturnRequestedQuestion ');
 
         const u = await session();
         extractor(u.server, '日本語だけ', []);
-        await connected(u.server);
+        await waitForExtractionStream();
         expect((await u.put('名前が付かなかったら？')).hotspot).toBe('ReturnRequestedQuestion');
         await new Promise((r) => setTimeout(r, 400));
         expect(await u.file()).toContain('hotspot ReturnRequestedQuestion ');
@@ -179,7 +178,7 @@ describe("a hotspot's name (ADR 0033)", () => {
     test("edited in between (the hotspot, or anything else): the AI name is dropped, the person's edit kept", async () => {
         const s = await session();
         extractor(s.server, 'DoubleReturns', [], 600);
-        await connected(s.server);
+        await waitForExtractionStream();
         expect((await s.put('二度来たら？')).hotspot).toBe('ReturnRequestedQuestion');
         // someone rewords the hotspot before the AI answers
         expect(await s.relabel('ReturnRequestedQuestion', '二度来たら？', '同じ返品が二度来たら？')).toBe(201);
@@ -194,7 +193,7 @@ describe("a hotspot's name (ADR 0033)", () => {
         const s = await session();
         const prompts: string[] = [];
         extractor(s.server, ['ReturnRequested', 'DuplicateReturns'], prompts);
-        await connected(s.server);
+        await waitForExtractionStream();
         expect((await s.put('二度来たら？')).hotspot).toBe('ReturnRequestedQuestion');
         await until('the AI name', async () => (await s.file()).includes('hotspot DuplicateReturns '));
         expect(prompts).toHaveLength(2);
@@ -210,7 +209,7 @@ describe("a hotspot's name (ADR 0033)", () => {
         const s = await session();
         const prompts: string[] = [];
         extractor(s.server, ['ReturnRequested', 'ReturnRequested'], prompts);
-        await connected(s.server);
+        await waitForExtractionStream();
         expect((await s.put('二度来たら？')).hotspot).toBe('ReturnRequestedQuestion');
         await until('the suffixed name', async () => (await s.file()).includes('hotspot ReturnRequested2 '));
         expect(prompts).toHaveLength(2);
