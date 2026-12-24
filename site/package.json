@@ -18,5 +18,9 @@
     "@lucide/astro": "1.93.0",
     "astro": "7.5.2",
     "remark-cjk-friendly": "2.3.5"
+  },
+  "overrides": {
+    "domutils": "4.1.2",
+    "hast-util-raw": "9.2.2"
   }
 }
