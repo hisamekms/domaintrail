@@ -9,6 +9,45 @@ code).
 **After upgrading domaintrail**, read the **Upgrading** section of every version between the one you had and the new
 one, oldest first, and follow its steps. This file is in the package: `node_modules/domaintrail/CHANGELOG.md`.
 
+## [0.20.0] - 2026-12-25
+
+### Upgrading
+
+- Rerun `dt generate ts` if you use contract tests generated with 0.19. The tests check their generator version at
+  load time, and `domaintrail/testing` 0.20 rejects tests generated with 0.19.
+- The whole-model `schemaVersion` changes from 1 to 2 in `dt show --all --format json` and in both the result of
+  `checkModel` from `domaintrail/unstable` and its `model`. If your code only accepts version 1, update it to accept
+  version 2 and read `case.names` in match expression trees. In rule clause `body` fields, the case field changes
+  from `{"variant":"A"}` to `{"names":["A"]}` for a single name and `{"names":["A","B"]}` for a grouped case.
+  The same case shape applies to named rule lookups with `dt show --format json` and to Live View payloads
+  (`/api/state` or WebSocket).
+
+### Added
+
+- `match` accepts a non-optional enum value. Use bare case names and list every value exactly once. There is no
+  default case. If you add an enum value, `dt check` reports M009 in each match that omits it. Compare an optional
+  enum subject with `null` first, for example `action != null && match (action) { … }`.
+- Use `A | B => ...` to group enum values, union variants, aggregate states, or aggregate kinds that give the same
+  result. Grouped cases cannot bind fields. A match over an aggregate uses either state names or kind names
+  throughout.
+
+  ```dt
+  context Review {
+    enum Action { Approve Revise Withdraw }
+    function canProceed(action: Action): Bool {
+      match (action) { Approve | Revise => true, Withdraw => false }
+    }
+  }
+  ```
+- In the language server, go to an enum value's definition from a match case, find its references in match cases
+  and qualified uses such as `Action.Revise`, and rename it from a case. Rename updates the declaration and its
+  uses, including individual names in grouped cases.
+
+### Changed
+
+- The Zed extension's grammar parses grouped match cases.
+- Update the Live View's bundled Lucide icons to 1.94.0.
+
 ## [0.19.0] - 2026-12-20
 
 ### Upgrading
@@ -1492,6 +1531,7 @@ The first published version.
 - The Live View (`dt view`): the context map, the structure diagram (three levels), the catalog, the state diagram,
   the inspector with the source, problems and changes, updated on every save; in Japanese or English, light or dark.
 
+[0.20.0]: https://github.com/hisamekms/domaintrail/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/hisamekms/domaintrail/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/hisamekms/domaintrail/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/hisamekms/domaintrail/compare/v0.17.0...v0.17.1
