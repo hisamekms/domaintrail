@@ -358,7 +358,7 @@ describe('dt show --format json', () => {
         expect(r.err).toEqual([]);
         expect(r.out).toHaveLength(1);
         const doc = JSON.parse(r.out[0]);
-        expect(doc).toMatchObject({ show: 'all', schemaVersion: 1, domaintrailVersion: version });
+        expect(doc).toMatchObject({ show: 'all', schemaVersion: 2, domaintrailVersion: version });
         const overview = await json('--full');
         expect(doc.contexts.map((c: (typeof overview.contexts)[number]) => c.name)).toEqual(['Billing', 'Common', 'Sales']);
         for (const [index, { elements, ...context }] of doc.contexts.entries()) {

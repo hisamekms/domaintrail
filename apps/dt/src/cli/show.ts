@@ -240,7 +240,7 @@ export type ElementJson = Exclude<ElementModel, AggregateModel> | (Omit<Aggregat
 type ElementDetail = Extract<ShowJson, { show: 'element' }>;
 type StateDetail = Extract<ShowJson, { show: 'state' }>;
 
-export const WHOLE_MODEL_SCHEMA_VERSION = 1;
+export const WHOLE_MODEL_SCHEMA_VERSION = 2;
 
 interface WholeModelDocument {
     show: 'all';
@@ -256,7 +256,7 @@ type OmitExpressions<T> = T extends readonly unknown[]
       ? { [K in keyof T as Exclude<K, 'expr'>]: OmitExpressions<T[K]> }
       : T;
 
-/** The serialized whole-model view. Expression trees are omitted at every depth. */
+/** The serialized whole-model view. Fields named `expr` are omitted at every depth. Rule clauses keep their `body`. */
 export type WholeModelJson = OmitExpressions<WholeModelDocument>;
 
 /** A command's outcome that enters or leaves a state. */
@@ -341,8 +341,8 @@ export function showAllJson(model: DomainModel, errors: number): string {
 }
 
 /**
- * The JSON of `dt show`. Invariants and requirements keep their `source`; the expression trees of the Typed Model
- * (`expr`, read by the generator) are left out.
+ * The JSON of `dt show`. Fields named `expr` are omitted. Invariants and requirements keep their `source`,
+ * and rule clauses keep their expression tree in `body`.
  */
 export function showJson(model: DomainModel, target: ShowTarget | undefined): ShowJson {
     return JSON.parse(JSON.stringify(showJsonOf(model, target), omitExpressions));

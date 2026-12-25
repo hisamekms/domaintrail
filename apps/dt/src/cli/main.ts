@@ -68,7 +68,7 @@ import {
 import { defaultQuestionLedger, ledgerScope, readQuestionLedger, recordQuestionLedger, useDefaultQuestionLedger } from './question-ledger.js';
 import { questionBaseline, QuestionBaselineError, readRevisionSources, resolveModelRevision } from './question-baseline.js';
 import { compareDependencies, dependenciesText, dependencyCatalog, dependencyChangeText, dependencyNotes } from './dependencies.js';
-import { lookup, showAllJson, showJson, showText } from './show.js';
+import { lookup, showAllJson, showJson, showText, WHOLE_MODEL_SCHEMA_VERSION } from './show.js';
 import { showTypeScript, showTypeScriptText } from './show-typescript.js';
 import {
     approveSettings,
@@ -1717,7 +1717,7 @@ gives their count; see \`dt check\`). Exits 0 when the name was found, whatever 
 or is ambiguous, 2 on an invalid config.
 
 Use --all with --format json and no name for details of all elements in every context. The beta
-JSON shape may change between minor versions. schemaVersion starts at 1 and changes with each
+JSON shape may change between minor versions. schemaVersion is ${WHOLE_MODEL_SCHEMA_VERSION} and changes with each
 incompatible shape change. domaintrailVersion records which release produced the document.
 Use --rev <ref> with a model lookup or --all to read committed sources using the current workspace
 configuration. --rev cannot be combined with --base or used for decision topic lookups.

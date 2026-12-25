@@ -5152,10 +5152,11 @@ prints `ts: not shown while the model has errors (dt check)`.
   (the suggestions) or ambiguous (the matches).
 
 `dt show --all --format json` (or `dt show --all --json`) exports the whole resolved model as one JSON document.
-`--all` takes no name and requires JSON. The document has `show: "all"`, `schemaVersion: 1`, `domaintrailVersion`,
+`--all` takes no name and requires JSON. The document has `show: "all"`, `schemaVersion: 2`, `domaintrailVersion`,
 and `contexts`. Each context includes its terms and functions, and its `elements` contains the resolved element
 details and `usedBy` lists. Aggregates include command contracts and invariants under `element`, plus a `states`
-list alongside `element` with the same transition details as a state lookup. The export contains model data.
+list alongside `element` with the same transition details as a state lookup. Rule clauses keep their expression trees
+under `body`. Each `match` case lists its alternatives in `names`, including cases with a single alternative.
 The JSON shape is beta and may change between minor versions. `schemaVersion` changes whenever the shape changes
 incompatibly. `--full` continues to expand text command and decision topic lookups.
 
