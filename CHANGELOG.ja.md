@@ -10,6 +10,45 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 従ってください。このファイルはパッケージに含まれています: `node_modules/domaintrail/CHANGELOG.ja.md`（英語版は
 `CHANGELOG.md`）。
 
+## [0.20.0] - 2026-12-25
+
+### アップグレード手順
+
+- 0.19 で生成した契約テストを使用している場合は、`dt generate ts` を再実行してください。契約テストは読み込み時に生成元の
+  バージョンを検査し、`domaintrail/testing` 0.20 は 0.19 で生成されたテストを拒否します。
+- モデル全体の `schemaVersion` が 1 から 2 に変わります。対象は `dt show --all --format json` の出力と、
+  `domaintrail/unstable` の `checkModel` の戻り値およびその `model` です。バージョン 1 のみを受け付けるコードは、
+  バージョン 2 を受け付け、`match` の式ツリーから `case.names` を読むように更新してください。ルールの節の `body` では、
+  ケースのフィールドが `{"variant":"A"}` から、名前が 1 つなら `{"names":["A"]}`、
+  まとめたケースなら `{"names":["A","B"]}` に変わります。ルール名を指定した `dt show --format json` と
+  Live View のペイロード（`/api/state` または WebSocket）でも、ケースは同じ形式になります。
+
+### 追加
+
+- `match` はオプショナルでない列挙型の値を受け取れます。ケースには修飾なしの名前を使い、すべての値を 1 回ずつ列挙
+  します。デフォルトのケースはありません。列挙型に値を追加すると、その値を扱っていない各 `match` で `dt check` が
+  M009 を報告します。オプショナルな列挙型の値は、`action != null && match (action) { … }` のように先に `null` と比較
+  してください。
+- 同じ結果を返す列挙型の値、直和型のバリアント、集約の状態や種別は、`A | B => ...` でまとめられます。まとめたケースでは
+  フィールドを束縛できません。集約を対象とする 1 つの `match` では、状態名か種別名のどちらか一方を使います。
+
+  ```dt
+  context Review {
+    enum Action { Approve Revise Withdraw }
+    function canProceed(action: Action): Bool {
+      match (action) { Approve | Revise => true, Withdraw => false }
+    }
+  }
+  ```
+- 言語サーバーでは、ケースから列挙型の値の定義に移動したり、ケース内の参照や `Action.Revise` のような修飾付きの参照を
+  検索したり、ケースから値の名前を変更したりできます。名前の変更は、宣言と参照に反映されます。
+  まとめたケース内の個々の名前も更新されます。
+
+### 変更
+
+- Zed 拡張の文法が、まとめた `match` ケースの構文を解析できるようになりました。
+- Live View に同梱する Lucide アイコンを 1.94.0 に更新しました。
+
 ## [0.19.0] - 2026-12-20
 
 ### アップグレード手順
@@ -1505,6 +1544,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 - Live View（`dt view`）: コンテキストマップ、構造図（3 段階）、カタログ、状態遷移図、ソースを表示するインスペクタ、問題と
   変更の一覧。保存のたびに更新されます。日本語と英語、ライトとダーク。
 
+[0.20.0]: https://github.com/hisamekms/domaintrail/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/hisamekms/domaintrail/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/hisamekms/domaintrail/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/hisamekms/domaintrail/compare/v0.17.0...v0.17.1
