@@ -183,6 +183,8 @@ composed model also needs occurrence identity beyond trace labels, the contents 
 atomic command or split read/commit step boundaries, repeated creation under `unique`, progress and fairness, and
 kind and key bounds.
 
+See the [cross-aggregate CancelOrPay spike results](cross-spike/results.md) for measured enforcement and delivery traces.
+
 ## Phase 0 tool and runtime notes
 
 TLC 1.7.4 (latest stable): [tla2tools.jar](https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar),
