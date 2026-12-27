@@ -9,6 +9,77 @@ code).
 **After upgrading domaintrail**, read the **Upgrading** section of every version between the one you had and the new
 one, oldest first, and follow its steps. This file is in the package: `node_modules/domaintrail/CHANGELOG.md`.
 
+## [0.21.0] - 2026-12-28
+
+### Upgrading
+
+- Rerun `dt generate ts` with 0.21 to refresh your TypeScript. Regenerate any contract tests generated with 0.20 as
+  well. `domaintrail/testing` 0.21 rejects those tests at load time.
+- Validate or map untyped input before passing it to generated functions. An undeclared value reaching a generated
+  `match` can now throw from context functions, rule predicates, command decisions, and direct checks that evaluate
+  the match, including invariants, requirements, outcome choices, and postconditions. Use the enum guard or map
+  unknown input to a declared case such as `Unknown`. The generated `validate<Aggregate>Transition` still returns an
+  invariant violation for a match error during its invariant check. Contract tests still report invalid policy input
+  and aggregate invariant failures for malformed match values.
+- Rename model elements or functions that `dt check` now reports under M011. For example, `enum Action` now reserves
+  `ActionValues`, which clashes with `value ActionValues`. A previously accepted `function Common(): Bool { true }`
+  in another context now clashes with the reserved import name of a context named `Common`, even if it is unused.
+- Update tools that parse or rewrite generated TypeScript, such as custom mutation tests. These excerpts show the
+  old and new output for an enum match and for the optional comparison `note == null`.
+
+  ```ts
+  // 0.20
+  switch (action as Action) { /* cases */ }
+  return !(note !== undefined);
+
+  // 0.21
+  const $0 = action as Action;
+  switch ($0) { /* cases */ default: return $unexpectedMatch('Review.Action', $0); }
+  return !(note != null);
+  ```
+
+  In a union match, `reply.kind === 'Yes' ? true : false` now binds the subject to a temporary variable and
+  tests `$1?.kind === 'No' ? false : $unexpectedMatch('Review.Reply', $1, 'kind')` after the first arm.
+  Aggregate matches with multiple possible states or kinds also test the last arm explicitly.
+
+### Added
+
+- Each enum exports a readonly tuple `<Enum>Values` in declaration order and an `is<Enum>(value: unknown)` type guard
+  that checks exact, case-sensitive membership.
+- `equivalent` from `domaintrail/testing` compares two pure, synchronous functions over every combination of the
+  supplied inputs. It returns the count on success and throws on differences. It works without fast-check.
+  The example uses a generated `Review.canProceed` that accepts `Action` and returns true only for `Approve`.
+
+  ```ts
+  import { equivalent } from 'domaintrail/testing';
+  import { Review } from './generated/index.js';
+
+  const input: unknown = 'Approve';
+  if (Review.isAction(input)) console.log(Review.canProceed(input));
+
+  equivalent({
+      model: Review.canProceed,
+      reference: (action) => action === 'Approve',
+      inputs: [Review.ActionValues],
+  });
+  ```
+
+### Changed
+
+- A generated `match` throws an `Error` for an undeclared enum value or union variant. An aggregate match with
+  multiple possible states or kinds throws for an unexpected state or kind. Previously, enum matches returned
+  `undefined` and union and aggregate matches fell through to the last case.
+- Generated checks and expressions treat a runtime `null` in an optional position as absent, just like `undefined`.
+  For example, `isMissing(note: String?)` with body `note == null` returned `false` for a runtime `null` in 0.20
+  and now returns `true`. The generated type stays `string | undefined` and the input is preserved. This change
+  handles absence only. Validate malformed input such as strings in numeric fields, `NaN`, and unsafe integers
+  separately.
+- Models can use `==` and `!=` between two optionals or between an optional and a present value if their types
+  are compatible, for example `Int?` with `Int` or `Decimal(2)?`. Two absent operands are equal. One absent
+  operand and one present operand are unequal. Guard optional operands before ordering comparisons.
+- `domaintrail/testing` loads the optional fast-check peer on first use of a helper that needs it. The helpers
+  resolve the peer's ESM entry so they share its instance with generated contract tests.
+
 ## [0.20.0] - 2026-12-25
 
 ### Upgrading
@@ -1531,6 +1602,7 @@ The first published version.
 - The Live View (`dt view`): the context map, the structure diagram (three levels), the catalog, the state diagram,
   the inspector with the source, problems and changes, updated on every save; in Japanese or English, light or dark.
 
+[0.21.0]: https://github.com/hisamekms/domaintrail/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/hisamekms/domaintrail/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/hisamekms/domaintrail/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/hisamekms/domaintrail/compare/v0.17.1...v0.18.0
