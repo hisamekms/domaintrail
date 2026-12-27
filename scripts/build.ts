@@ -6,7 +6,7 @@
 // the workspace packages (@domaintrail/*, private) and the page's own dependencies are bundled. fast-check, which
 // `domaintrail/testing` imports, is the user's project's (an optional peer dependency).
 import { existsSync } from 'node:fs';
-import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import pkg from '../package.json' with { type: 'json' };
@@ -116,12 +116,17 @@ try {
     const unstableTypes = path.join(DIST, 'unstable-types');
     for (const source of declarationSources) {
         const emitted = path.join(types, `${source}.d.ts`);
+        let declaration = await readFile(emitted, 'utf8');
         if (source === testingEntry) {
-            await rename(emitted, path.join(DIST, 'testing.d.ts'));
+            // Consumers of equivalent do not need the optional peer, including when they check declarations.
+            declaration = declaration.replace(
+                /^import type \* as fc from ['"]fast-check['"];$/m,
+                '// @ts-ignore -- fast-check is an optional peer for generated contract tests.\n$&',
+            );
+            await writeFile(path.join(DIST, 'testing.d.ts'), declaration);
             continue;
         }
 
-        let declaration = await readFile(emitted, 'utf8');
         for (const [specifier, target] of Object.entries(typeAliases)) {
             const relative = path.posix.relative(path.posix.dirname(source), target);
             const module = relative.startsWith('.') ? relative : `./${relative}`;
