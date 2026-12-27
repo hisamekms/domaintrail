@@ -1086,6 +1086,9 @@ context Review {
   function blocked(action: Action): Bool {
     match (action) { Withdraw | Resume | MergeQueue => false, Approve | Revise => true }
   }
+  function canProceed(action: Action, ready: Bool, note: String, score: Int): Bool {
+    !blocked(action) && ready && note != "" && score >= 0
+  }
 }
 ```
 
@@ -3175,6 +3178,41 @@ fc.sample(Sales.arbitraries(options).PlacedOrder, 5);
 
 Include the state's other required fields and use the domain constructor if the total is a domain primitive.
 The state arbitrary still checks its invariants, including on overrides. Command results are checked separately.
+
+#### Compare a generated function with its previous implementation
+
+When moving a pure function into the model, use `equivalent` from `domaintrail/testing` to compare the generated
+function with its previous implementation. The helper works with any test runner without fast-check.
+This Bun example uses `Review.canProceed` and the generated enum values from [Enum matches and grouped cases](#enum-matches-and-grouped-cases).
+
+```ts
+import { expect, test } from 'bun:test';
+import { equivalent } from 'domaintrail/testing';
+import { Review } from './generated/domain/index.js';
+
+function oldCanProceed(action: Review.Action, ready: boolean, note: string, score: number): boolean {
+    if (action === 'Approve' || action === 'Revise') return false;
+    return ready && note.length > 0 && score >= 0;
+}
+
+test('the generated review decision agrees with the previous implementation', () => {
+    const compared = equivalent({
+        model: Review.canProceed,
+        reference: oldCanProceed,
+        inputs: [Review.ActionValues, [false, true], ['', 'x'], [-1, 0, 1]],
+    });
+    expect(compared).toBe(60);
+});
+```
+
+Supply one candidate list per parameter. Include all enum and Bool values when the product is small. For text and
+numbers, choose representative values on both sides of each boundary and include the boundary itself where applicable.
+A passing test covers only the listed combinations. Both functions must be synchronous and pure, and must leave their
+arguments unmodified because the helper passes the same values to both functions.
+
+The helper returns the number of combinations compared. It compares results deeply by default and distinguishes
+`null` from `undefined`. Pass `equal(modelResult, referenceResult)` to use a custom comparison. An empty candidate
+list or a product above `maxCombinations` (100,000 by default) fails before either function runs.
 
 <!-- topic: validate-transition -->
 ### Validate one transition

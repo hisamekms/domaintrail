@@ -17,6 +17,7 @@ const guide = await readFile(path.join(ROOT, 'docs', 'guide.md'), 'utf8');
 const readme = await readFile(path.join(ROOT, 'README.md'), 'utf8');
 const generatorHelp = '#### When a generator runs out of valid inputs';
 const scenarioExample = '#### Minimal in-memory adapter';
+const equivalenceExample = '#### Compare a generated function with its previous implementation';
 const tsc = path.join(ROOT, 'node_modules', '.bin', 'tsc');
 const tscFlags = ['--noEmit', '--strict', '--target', 'ES2023', '--module', 'preserve', '--moduleResolution', 'bundler', '--lib', 'ES2023,DOM'];
 
@@ -154,6 +155,30 @@ describe('dt guide', () => {
             const r = Bun.spawnSync([process.execPath, tsc, ...tscFlags, '--types', 'bun', 'override.ts'], { cwd: dir });
             expect(r.stdout.toString() + r.stderr.toString()).toBe('');
             expect(r.exitCode).toBe(0);
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('the equivalence example type-checks and runs against the generated Review functions', async () => {
+        const [example] = blocks('ts', guide.split(equivalenceExample)[1]);
+        const analysis = await check({ 'review/action.dt': workspace()['review/action.dt'] });
+        expect(analysis.diagnostics).toEqual([]);
+        const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-guide-equivalence-'));
+        try {
+            await linkNodeModules(dir);
+            const output = path.join(dir, 'generated', 'domain');
+            await mkdir(output, { recursive: true });
+            for (const file of generateFromAnalysis(analysis)) await writeFile(path.join(output, file.path), file.content);
+            await writeFile(path.join(dir, 'equivalence.test.ts'), example);
+            const types = Bun.spawnSync([process.execPath, tsc, ...tscFlags, '--types', 'bun', 'equivalence.test.ts'], { cwd: dir });
+            expect(types.stdout.toString() + types.stderr.toString()).toBe('');
+            expect(types.exitCode).toBe(0);
+            const run = Bun.spawnSync([process.execPath, 'test', 'equivalence.test.ts'], { cwd: dir });
+            expect({ output: run.stderr.toString(), code: run.exitCode }).toEqual({
+                output: expect.stringContaining('1 pass'),
+                code: 0,
+            });
         } finally {
             await rm(dir, { recursive: true, force: true });
         }
