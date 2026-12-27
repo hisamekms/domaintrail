@@ -80,7 +80,7 @@ export function eventContractViolations(
         const allowed = new Set(contracts.filter((contract) => (!contract.from.length || (from !== undefined && contract.from.includes(from))) && (!contract.to.length || contract.to.includes(to))).map((contract) => contract.key));
         const unexpectedSite = contracts[0]?.site ?? site;
         for (const [key, value] of Object.entries(events)) {
-            if (value !== undefined && !allowed.has(key))
+            if (value != null && !allowed.has(key))
                 violations.push({ id: key, kind: 'events', source: 'unexpected event ' + key, ...(unexpectedSite ? { site: unexpectedSite } : {}), expected: 'event is declared for this transition', actual: key });
         }
     }

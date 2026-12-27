@@ -149,6 +149,17 @@ test('generated constructors, command checks and rules read absent fields withou
     expect(checkWindow({ deadline: NaN })).toContain('integer.deadline');
 });
 
+test('exact event contracts ignore absent events and reject unexpected present events', async () => {
+    const { eventContractViolations } = await import(path.join(dir, '_runtime.ts'));
+    const contracts = [{ key: 'Tasks.Finished', lower: 0, upper: 1, from: ['Draft'], to: ['Done'] }];
+    for (const absent of [null, undefined]) {
+        const events = { 'Tasks.Finished': absent, 'Tasks.Unexpected': absent };
+        expect(eventContractViolations(events, contracts, 'Draft', 'Done', true)).toEqual([]);
+    }
+    const events = { 'Tasks.Unexpected': { type: 'Tasks.Unexpected' } };
+    expect(eventContractViolations(events, contracts, 'Draft', 'Done', true)).toMatchObject([{ id: 'Tasks.Unexpected', kind: 'events' }]);
+});
+
 test('generated TypeScript continues to reject null arguments and fields', async () => {
     const probe = path.join(dir, 'typecheck.ts');
     await writeFile(
