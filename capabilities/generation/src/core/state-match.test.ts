@@ -134,14 +134,14 @@ describe('match over the aggregate in the generated TypeScript', () => {
                 "export function checkOrderCommon(order: Order): readonly ('integer.total' | 'reasonGiven')[] {",
                 "    const violated: ('integer.total' | 'reasonGiven')[] = [];",
                 "    if (!Number.isInteger(order.total)) violated.push('integer.total');",
-                "    if (!(order.state === 'Draft' ? true : order.state === 'Confirmed' ? (order.total > 0) : !(order.reason === ''))) violated.push('reasonGiven');",
+                "    if (!(order.state === 'Draft' ? true : order.state === 'Confirmed' ? (order.total > 0) : order.state === 'Cancelled' ? !(order.reason === '') : $unexpectedMatch('Shop.Order', order, 'state'))) violated.push('reasonGiven');",
                 '    return violated;',
                 '}',
             ].join('\n'),
         );
         // a kind case narrows the states of a match inside it to those of the kind
         expect(fn(code, 'checkSiteCommon')).toContain(
-            "if (!(site.kind === 'Store' ? (site.hours > 0) : (site.state === 'Active' ? (site.docks >= 0) : ((site.docks > 0) || !(site.reason === ''))))) violated.push('positive');",
+            "if (!(site.kind === 'Store' ? (site.hours > 0) : site.kind === 'Center' ? (site.state === 'Active' ? (site.docks >= 0) : site.state === 'Paused' ? ((site.docks > 0) || !(site.reason === '')) : $unexpectedMatch('Shop.Site', site, 'state')) : $unexpectedMatch('Shop.Site', site, 'kind'))) violated.push('positive');",
         );
         // the check of a state still passes its own type
         expect(fn(code, 'checkConfirmedOrder')).toContain('return checkOrderCommon(order);');
@@ -149,17 +149,25 @@ describe('match over the aggregate in the generated TypeScript', () => {
 
     test('a requirement and a choice rule test the source states (or the kinds) of the command; one case is its body', async () => {
         const code = await generated();
-        expect(fn(code, 'checkCancelOrderRequires')).toContain("if (!((order.state === 'Draft' ? true : (order.confirmedAt <= params.at)))) return 'notLate';");
-        expect(fn(code, 'checkAmendOrderRequires')).toContain("if (!(order.state === 'Draft' ? (params.n >= 0) : (params.n > 0))) return 'positive';");
-        expect(fn(code, 'checkRateSiteRequires')).toContain("if (!((site.kind === 'Store' ? (params.by <= site.hours) : true))) return 'sensible';");
+        expect(fn(code, 'checkCancelOrderRequires')).toContain(
+            "if (!((order.state === 'Draft' ? true : order.state === 'Confirmed' ? (order.confirmedAt <= params.at) : $unexpectedMatch('Shop.Order', order, 'state')))) return 'notLate';",
+        );
+        expect(fn(code, 'checkAmendOrderRequires')).toContain(
+            "if (!(order.state === 'Draft' ? (params.n >= 0) : order.state === 'Confirmed' ? (params.n > 0) : $unexpectedMatch('Shop.Order', order, 'state'))) return 'positive';",
+        );
+        expect(fn(code, 'checkRateSiteRequires')).toContain(
+            "if (!((site.kind === 'Store' ? (params.by <= site.hours) : site.kind === 'Center' ? true : $unexpectedMatch('Shop.Site', site, 'kind')))) return 'sensible';",
+        );
         expect(fn(code, 'checkPauseSiteRequires')).toContain(
             "if ((site.kind === 'Store') && (site.state === 'Active')) { if (!((site.hours > 0))) return 'Store_open'; }",
         );
         // the (kind, state) pairs of a command decided per kind: a Store is Paused, a Center Active
         expect(fn(code, 'checkResumeSiteRequires')).toContain(
-            "export function checkResumeSiteRequires(site: StorePausedSite | CenterActiveSite, params: ResumeSiteParams): 'resumable' | undefined {\n    if (!((site.kind === 'Store' ? !(site.reason === '') : (params.by <= site.docks)))) return 'resumable';",
+            "export function checkResumeSiteRequires(site: StorePausedSite | CenterActiveSite, params: ResumeSiteParams): 'resumable' | undefined {\n    if (!((site.kind === 'Store' ? !(site.reason === '') : site.kind === 'Center' ? (params.by <= site.docks) : $unexpectedMatch('Shop.Site', site, 'kind')))) return 'resumable';",
         );
-        expect(fn(code, 'checkRateSiteChoice')).toContain("rated: ((site.state === 'Active')) && ((site.kind === 'Store' ? true : (site.docks > 0)))");
+        expect(fn(code, 'checkRateSiteChoice')).toContain(
+            "rated: ((site.state === 'Active')) && ((site.kind === 'Store' ? true : site.kind === 'Center' ? (site.docks > 0) : $unexpectedMatch('Shop.Site', site, 'kind')))",
+        );
     });
 
     test('changes and ensures: each source state (and kind) is a branch of its own, where the case of before and after is chosen', async () => {

@@ -398,6 +398,25 @@ test.each([
     }
 });
 
+test('a rule match rejects an unknown state when its predicate reaches the match', async () => {
+    const rule = `context Dispatch {
+      rule Waived "Shipment on a waived invoice" {
+        for o: Ordering.PurchaseOrder, s: Shipment by order
+        never (o.invoiceWaived && match (s) { Requested | Packing => false, Dispatched | Cancelled => true })
+      }
+    }`;
+    const analysis = await check({ 'core.dt': core, 'rule.dt': rule });
+    expect(analysis.diagnostics).toEqual(orderCycleWarnings);
+    const ruleDir = path.join(dir, 'match');
+    await mkdir(ruleDir);
+    for (const { path: file, content } of generateFromAnalysis(analysis)) await writeFile(path.join(ruleDir, file), content);
+    const { holdsWaived } = await import(path.join(ruleDir, 'Dispatch.ts'));
+    expect(holdsWaived(order('Placed', true), shipment('Requested'))).toBe(true);
+    expect(holdsWaived(order('Placed', true), shipment('Cancelled'))).toBe(false);
+    expect(holdsWaived(order('Placed', false), shipment('Unknown'))).toBe(true);
+    expect(() => holdsWaived(order('Placed', true), shipment('Unknown'))).toThrow('Dispatch.Shipment.state received "Unknown"');
+});
+
 test('reaction exports and JSDoc follow the marker and name the delivering policies', async () => {
     const marked = core
         .replace('create command request(', 'reaction create command request(')

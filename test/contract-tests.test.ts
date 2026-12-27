@@ -492,6 +492,83 @@ describe('generated contract tests', () => {
     });
 });
 
+test('generated contracts report malformed match fields from policies and command results', async () => {
+    const model = await check({
+        'review.dt': `context Review {
+          enum Action { Approve Decline }
+          union Detail {
+            Empty
+            Given {
+              action: Action
+              invariant approved { match (action) { Approve => true, Decline => false } }
+            }
+          }
+          value Request {
+            detail: Detail
+            invariant present { match (detail) { Empty => false, Given => true } }
+          }
+          id TicketId: UUID
+          aggregate Ticket {
+            id: TicketId
+            detail: Detail
+            invariant present { match (detail) { Empty => false, Given => true } }
+            initial Open
+            state Open
+            create command receive(id: TicketId, detail: Detail, request: Request) {
+              outcome received: -> Open changes id, detail
+            }
+          }
+          event Submitted
+          policy ReceiveSubmission when Submitted -> Ticket.receive by application
+        }`,
+    });
+    expect(model.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
+    const generated = await tempDir();
+    for (const file of generateFromAnalysis(model, {}, { dir: 'tests' }, { Review: 'required' })) {
+        const target = path.join(generated, file.path);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, file.content);
+    }
+    expect(tsc(generated, ['tests/index.ts'])).toBe('');
+    const { Review } = await import(path.join(generated, 'tests', 'index.ts'));
+    const { Review: domain } = await import(path.join(generated, 'index.ts'));
+    const id = '6f1c2f4e-8a3b-4c5d-9e7f-0a1b2c3d4e5f';
+    const validDetail = { kind: 'Given', action: 'Approve' };
+    const malformedEnum = { kind: 'Given', action: 'X' };
+    const malformedUnion = { kind: 'Unknown' };
+    const result = (detail: object) => ({ ok: true, value: { received: { aggregate: { state: 'Open', id, detail }, events: {} } } });
+    const casesFor = (input: object, output: object) =>
+        testing.cases(Review.contract({ policies: { ReceiveSubmission: async () => input }, Ticket: { receive: () => result(output) } }, { runs: 1 }));
+    const policy = (input: object) => casesFor(input, validDetail).find((testCase: { name: string }) => testCase.name.includes('ReceiveSubmission'))!;
+    const invariants = (output: object) =>
+        casesFor({ id, detail: validDetail, request: { detail: validDetail } }, output).find((testCase: { name: string }) =>
+            testCase.name.includes('makes an aggregate that holds the invariants'),
+        )!;
+
+    await policy({ id, detail: validDetail, request: { detail: validDetail } }).run();
+    for (const [field, input] of [
+        ['detail', { id, detail: malformedEnum, request: { detail: validDetail } }],
+        ['request', { id, detail: validDetail, request: { detail: malformedUnion } }],
+    ] as const) {
+        const error: unknown = await Promise.resolve(policy(input).run()).catch((reason: unknown) => reason);
+        expect(error).toBeInstanceOf(Error);
+        expect(error).toHaveProperty('message', expect.stringContaining(`the command does not accept: '${field}' is not a valid value of its type`));
+    }
+    expect(() => domain.checkTicket({ state: 'Open', id, detail: malformedUnion })).toThrow('Review.Detail.kind received "Unknown"');
+    expect(() => invariants(validDetail).run()).not.toThrow();
+    expect(() => invariants(malformedUnion).run()).toThrow('made an aggregate that has an invalid match value');
+    expect(
+        domain.validateTicketTransition({
+            command: 'receive',
+            params: { id, detail: malformedUnion, request: { detail: validDetail } },
+            result: result(malformedUnion),
+        }),
+    ).toMatchObject({
+        ok: false,
+        violations: [{ kind: 'invariant', actual: 'DomainTrail match over Review.Detail.kind received "Unknown"' }],
+    });
+});
+
 describe('the shop example', () => {
     test('generates contract and rule scenario tests that pass against its implementation with bun:test', async () => {
         const shop = await tempCopyOfExamples();

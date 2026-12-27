@@ -1093,6 +1093,11 @@ states, and aggregate kinds. Only a single union variant, state or kind can bind
 any of the named (kind, state) pairs. A field available in all those pairs can still be read through the subject,
 for example `before.x` or `o.x`.
 
+Generated TypeScript throws an `Error` if an evaluated match receives an undeclared enum value or union variant.
+A match over multiple possible aggregate states or kinds also throws for an unexpected state or kind. The error
+names the matched type and gives the unexpected value or discriminator in abbreviated form. If unknown inputs
+need a result in the model, declare a case such as `Unknown` and map external inputs to it at the boundary.
+
 <!-- topic: requires -->
 ### Command requirements
 

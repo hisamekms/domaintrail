@@ -111,14 +111,16 @@ describe('functions of the aggregate in the generated TypeScript', () => {
     test('a function takes the aggregate in any state, and tests its state or kind', async () => {
         const code = await generated();
         expect(fn(code, 'isOpen')).toBe(
-            ['export function isOpen(o: Order): boolean {', "    return (o.state === 'Draft' ? true : o.state === 'Confirmed' ? true : false);", '}'].join(
-                '\n',
-            ),
+            [
+                'export function isOpen(o: Order): boolean {',
+                "    return (o.state === 'Draft' ? true : o.state === 'Confirmed' ? true : o.state === 'Cancelled' ? false : $unexpectedMatch('Shop.Order', o, 'state'));",
+                '}',
+            ].join('\n'),
         );
         expect(fn(code, 'openTotal')).toBe(
             [
                 'export function openTotal(o: Order, at: Timestamp): number {',
-                "    return (isOpen(o) ? (o.state === 'Draft' ? o.total : o.state === 'Confirmed' ? ((o.confirmedAt <= at) ? o.total : 0) : 0) : 0);",
+                "    return (isOpen(o) ? (o.state === 'Draft' ? o.total : o.state === 'Confirmed' ? ((o.confirmedAt <= at) ? o.total : 0) : o.state === 'Cancelled' ? 0 : $unexpectedMatch('Shop.Order', o, 'state')) : 0);",
                 '}',
             ].join('\n'),
         );
@@ -129,7 +131,7 @@ describe('functions of the aggregate in the generated TypeScript', () => {
         expect(fn(code, 'busy')).toBe(
             [
                 'export function busy(s: Site): boolean {',
-                "    return (s.kind === 'Store' ? (s.hours > 8) : (s.state === 'Active' ? (s.docks > 0) : !(s.reason === '')));",
+                "    return (s.kind === 'Store' ? (s.hours > 8) : s.kind === 'Center' ? (s.state === 'Active' ? (s.docks > 0) : s.state === 'Paused' ? !(s.reason === '') : $unexpectedMatch('Shop.Site', s, 'state')) : $unexpectedMatch('Shop.Site', s, 'kind'));",
                 '}',
             ].join('\n'),
         );

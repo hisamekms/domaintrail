@@ -80,6 +80,12 @@ pairs remain readable through the subject. State and kind names cannot be mixed 
 subjects against `null` first. Exhaustiveness, duplicate labels, invalid labels and incompatible case results use
 M009. There is no default case. The M2 and M3 trial forms are unchanged.
 
+Amended (2026-12-27): generated TypeScript throws an `Error` if an evaluated match receives an undeclared enum
+value or union variant. An aggregate match with multiple possible states or kinds also throws if it receives a
+state or kind outside that set. The error identifies the matched type and abbreviates the unexpected value or
+discriminator. An aggregate match with one possible state or kind may compile to its case body alone. To handle
+unknown external inputs within the model, declare a case such as `Unknown` and map those inputs to it at the boundary.
+
 ## Rejected alternatives
 
 - Freeze syntax before the AI trial, which would preempt evidence on the still-open `match` form and quantifier names.
