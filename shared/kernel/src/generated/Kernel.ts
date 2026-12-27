@@ -9,6 +9,20 @@ import { sameOptional } from './_runtime.js';
 export type Severity = 'error' | 'warning' | 'info';
 
 /**
+ * Names of Severity values in declaration order.
+ * @see shared/kernel/model/kernel.dt:6
+ */
+export const SeverityValues = ['error', 'warning', 'info'] as const satisfies readonly Severity[];
+
+/**
+ * Whether the value is an exact Severity name.
+ * @see shared/kernel/model/kernel.dt:6
+ */
+export function isSeverity(value: unknown): value is Severity {
+    return SeverityValues.some((name) => name === value);
+}
+
+/**
  * A place in a source.
  * @invariant integer.line: line contains only integers
  * @invariant integer.column: column contains only integers

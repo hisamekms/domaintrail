@@ -531,3 +531,17 @@ What the tasks chose where the decisions and details above left room, or where t
   goes, and this repository's model is checked and viewed as one.
 - What a factory's failure means is written down, for factories and policy handlers alike: the domain's answers in the
   `Result`, the infrastructure's in the rejection.
+
+## Amendment (2026-12-27) — enum value lists and type guards
+
+Each enum `<Name>` keeps its string-literal union with labels in comments. Its context module also exports
+`<Name>Values`, a readonly tuple of the declared names in order, and `is<Name>(value: unknown): value is <Name>`.
+The guard checks exact, case-sensitive membership. An empty enum keeps the type `never`, has an empty tuple,
+and its guard always returns false.
+
+The generated index exposes both exports through the context namespace. M011 reserves both names in the context
+module. M011 also checks context function names against generated names, runtime names, TypeScript reserved words,
+and the import names reserved for other contexts, even when the module does not import those contexts.
+
+Applications can validate stored text at the boundary and iterate the declared values in tests. Applications map
+any alternate storage spellings explicitly before calling the guard.

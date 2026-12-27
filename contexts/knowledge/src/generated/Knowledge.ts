@@ -662,6 +662,20 @@ export type When =
     | 'none'; // なし
 
 /**
+ * Names of When values in declaration order.
+ * @see contexts/knowledge/model/context.dt:53
+ */
+export const WhenValues = ['as_is', 'to_be', 'none'] as const satisfies readonly When[];
+
+/**
+ * Whether the value is an exact When name.
+ * @see contexts/knowledge/model/context.dt:53
+ */
+export function isWhen(value: unknown): value is When {
+    return WhenValues.some((name) => name === value);
+}
+
+/**
  * 種類
  * ナレッジの種類。決まった軸で、設定では足さない（抽出のプロンプトと絞り込みをどこでも同じにする）。
  * @see contexts/knowledge/model/context.dt:56
@@ -676,6 +690,20 @@ export type KnowledgeKind =
     | 'decision'; // 決定
 
 /**
+ * Names of KnowledgeKind values in declaration order.
+ * @see contexts/knowledge/model/context.dt:56
+ */
+export const KnowledgeKindValues = ['rule', 'flow', 'example', 'term', 'pain', 'want', 'decision'] as const satisfies readonly KnowledgeKind[];
+
+/**
+ * Whether the value is an exact KnowledgeKind name.
+ * @see contexts/knowledge/model/context.dt:56
+ */
+export function isKnowledgeKind(value: unknown): value is KnowledgeKind {
+    return KnowledgeKindValues.some((name) => name === value);
+}
+
+/**
  * 出どころ
  * どこまで信じてよいか: ひとりが言った、居合わせた何人かが合意した、AI がコードや文書を調べた、AI の仮説（だれも言っていない）。
  * @see contexts/knowledge/model/context.dt:67
@@ -685,6 +713,20 @@ export type Origin =
     | 'agreed' // 合意
     | 'investigated' // 調査
     | 'inferred'; // 推測
+
+/**
+ * Names of Origin values in declaration order.
+ * @see contexts/knowledge/model/context.dt:67
+ */
+export const OriginValues = ['said', 'agreed', 'investigated', 'inferred'] as const satisfies readonly Origin[];
+
+/**
+ * Whether the value is an exact Origin name.
+ * @see contexts/knowledge/model/context.dt:67
+ */
+export function isOrigin(value: unknown): value is Origin {
+    return OriginValues.some((name) => name === value);
+}
 
 /**
  * ラベル
@@ -1027,6 +1069,20 @@ export type AuditOperation =
     | 'unretire' // 廃止を取り消した
     | 'propose' // 廃止の候補を出した
     | 'dismiss'; // 廃止の候補を却下した
+
+/**
+ * Names of AuditOperation values in declaration order.
+ * @see contexts/knowledge/model/extraction.dt:61
+ */
+export const AuditOperationValues = ['add', 'addSource', 'rewrite', 'revise', 'linkConflict', 'correct', 'bookmark', 'unbookmark', 'delete', 'restore', 'unlinkConflict', 'handOverToHotspot', 'retire', 'unretire', 'propose', 'dismiss'] as const satisfies readonly AuditOperation[];
+
+/**
+ * Whether the value is an exact AuditOperation name.
+ * @see contexts/knowledge/model/extraction.dt:61
+ */
+export function isAuditOperation(value: unknown): value is AuditOperation {
+    return AuditOperationValues.some((name) => name === value);
+}
 
 /**
  * 監査の記録
@@ -3772,6 +3828,20 @@ export type RetirementReason =
     | 'wrong'; // 誤り
 
 /**
+ * Names of RetirementReason values in declaration order.
+ * @see contexts/knowledge/model/retirement.dt:12
+ */
+export const RetirementReasonValues = ['replaced', 'obsolete', 'wrong'] as const satisfies readonly RetirementReason[];
+
+/**
+ * Whether the value is an exact RetirementReason name.
+ * @see contexts/knowledge/model/retirement.dt:12
+ */
+export function isRetirementReason(value: unknown): value is RetirementReason {
+    return RetirementReasonValues.some((name) => name === value);
+}
+
+/**
  * 候補の操作
  * 候補が求めること: 廃止するか、廃止を取り消すか。
  * @see contexts/knowledge/model/retirement.dt:15
@@ -3779,6 +3849,20 @@ export type RetirementReason =
 export type ProposalAction =
     | 'retire' // 廃止する
     | 'unretire'; // 廃止を取り消す
+
+/**
+ * Names of ProposalAction values in declaration order.
+ * @see contexts/knowledge/model/retirement.dt:15
+ */
+export const ProposalActionValues = ['retire', 'unretire'] as const satisfies readonly ProposalAction[];
+
+/**
+ * Whether the value is an exact ProposalAction name.
+ * @see contexts/knowledge/model/retirement.dt:15
+ */
+export function isProposalAction(value: unknown): value is ProposalAction {
+    return ProposalActionValues.some((name) => name === value);
+}
 
 /**
  * 廃止
@@ -4615,6 +4699,20 @@ export type ProposalRefusal =
     | 'asIsAgainstStickies' // AS-IS の知見と TO-BE
     | 'replacementUnavailable' // ない置き換え先
     | 'evidenceUnavailable'; // ない根拠
+
+/**
+ * Names of ProposalRefusal values in declaration order.
+ * @see contexts/knowledge/model/retirement.dt:163
+ */
+export const ProposalRefusalValues = ['itemUnavailable', 'moot', 'pending', 'dismissedBefore', 'asIsAgainstStickies', 'replacementUnavailable', 'evidenceUnavailable'] as const satisfies readonly ProposalRefusal[];
+
+/**
+ * Whether the value is an exact ProposalRefusal name.
+ * @see contexts/knowledge/model/retirement.dt:163
+ */
+export function isProposalRefusal(value: unknown): value is ProposalRefusal {
+    return ProposalRefusalValues.some((name) => name === value);
+}
 
 /**
  * ない候補

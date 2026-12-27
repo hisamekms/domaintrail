@@ -8,6 +8,7 @@ import type {
     ElementModel,
     ElementOf,
     EmitModel,
+    EnumModel,
     FieldModel,
     InvariantModel,
     OutcomeModel,
@@ -93,6 +94,8 @@ import {
     requiresCheckName,
     requiresWithName,
     ensuresName,
+    enumGuardName,
+    enumValuesName,
     inputTypeName,
     invalidTypeName,
     isKindName,
@@ -1101,17 +1104,7 @@ class ContextEmitter {
                         this.verified(el);
                         break;
                     case 'enum':
-                        this.jsdoc([...describedLines(el), seeLine(el.location)]);
-                        if (!el.values.length) {
-                            this.line(`export type ${el.name} = never;`);
-                        } else if (el.values.some((v) => v.label)) {
-                            this.line(`export type ${el.name} =`);
-                            el.values.forEach((v, i) => {
-                                this.line(`    | '${v.name}'${i === el.values.length - 1 ? ';' : ''}${v.label ? ` // ${oneLine(v.label)}` : ''}`);
-                            });
-                        } else {
-                            this.line(`export type ${el.name} = ${el.values.map((v) => `'${v.name}'`).join(' | ')};`);
-                        }
+                        this.enum(el);
                         break;
                     case 'valueObject':
                     case 'entity':
@@ -1236,6 +1229,29 @@ class ContextEmitter {
             return element ? { text, element, declarationChunks: this.declarations.get(i) } : text;
         });
         return { ...emittedModule(this.ctx, 'domain', [HEADER, ...imports, ''], body), ruleData: this.ruleData };
+    }
+
+    private enum(el: EnumModel): void {
+        const names = el.values.map((v) => quote(v.name));
+        const values = enumValuesName(el);
+        const see = seeLine(el.location);
+        this.jsdoc([...describedLines(el), see]);
+        if (el.values.some((v) => v.label)) {
+            this.line(`export type ${el.name} =`);
+            el.values.forEach((v, i) => {
+                this.line(`    | ${names[i]}${i === el.values.length - 1 ? ';' : ''}${v.label ? ` // ${oneLine(v.label)}` : ''}`);
+            });
+        } else {
+            this.line(`export type ${el.name} = ${names.join(' | ') || 'never'};`);
+        }
+        this.out.push('');
+        this.jsdoc([`Names of ${el.name} values in declaration order.`, see]);
+        this.line(`export const ${values} = [${names.join(', ')}] as const satisfies readonly ${el.name}[];`);
+        this.out.push('');
+        this.jsdoc([`Whether the value is an exact ${el.name} name.`, see]);
+        this.line(`export function ${enumGuardName(el)}(value: unknown): value is ${el.name} {`);
+        this.line(`    return ${values}.some((name) => name === value);`);
+        this.line('}');
     }
 
     /** Context catalogs keyed by the local aggregate and command names. */

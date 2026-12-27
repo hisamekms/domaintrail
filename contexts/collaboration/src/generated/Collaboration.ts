@@ -62,6 +62,20 @@ export type FailureReason =
     | 'ReadScopeTooLarge'; // 読み取り範囲の除外が多すぎる
 
 /**
+ * Names of FailureReason values in declaration order.
+ * @see contexts/collaboration/model/agent-run.dt:6
+ */
+export const FailureReasonValues = ['RuleNotMet', 'AgentError', 'LeaseExpired', 'Interrupted', 'ReadScopeTooLarge'] as const satisfies readonly FailureReason[];
+
+/**
+ * Whether the value is an exact FailureReason name.
+ * @see contexts/collaboration/model/agent-run.dt:6
+ */
+export function isFailureReason(value: unknown): value is FailureReason {
+    return FailureReasonValues.some((name) => name === value);
+}
+
+/**
  * dt の工程の結果
  * 実行のあとの `dt fmt` / `dt check` の結果。ファイルが変わらなかった実行は省く。
  * @see contexts/collaboration/model/agent-run.dt:15
@@ -70,6 +84,20 @@ export type ToolOutcome =
     | 'Ran' // 実行した
     | 'Failed' // 失敗した
     | 'Skipped'; // 変更がなく省いた
+
+/**
+ * Names of ToolOutcome values in declaration order.
+ * @see contexts/collaboration/model/agent-run.dt:15
+ */
+export const ToolOutcomeValues = ['Ran', 'Failed', 'Skipped'] as const satisfies readonly ToolOutcome[];
+
+/**
+ * Whether the value is an exact ToolOutcome name.
+ * @see contexts/collaboration/model/agent-run.dt:15
+ */
+export function isToolOutcome(value: unknown): value is ToolOutcome {
+    return ToolOutcomeValues.some((name) => name === value);
+}
 
 /**
  * 実行の報告
@@ -290,6 +318,20 @@ export type RequestProgress =
     | 'Skipped' // 対応しなかった
     | 'Question' // 問いがある
     | 'Answered'; // 問いとして答えた
+
+/**
+ * Names of RequestProgress values in declaration order.
+ * @see contexts/collaboration/model/agent-run.dt:80
+ */
+export const RequestProgressValues = ['Done', 'Partial', 'Skipped', 'Question', 'Answered'] as const satisfies readonly RequestProgress[];
+
+/**
+ * Whether the value is an exact RequestProgress name.
+ * @see contexts/collaboration/model/agent-run.dt:80
+ */
+export function isRequestProgress(value: unknown): value is RequestProgress {
+    return RequestProgressValues.some((name) => name === value);
+}
 
 /**
  * 依頼ごとの返答
@@ -642,6 +684,20 @@ export type ReviewFindingKind =
     | 'ChangedOpen' // 付箋を変えたがホットスポットは開いたまま
     | 'StaleWording' // 前のラベル・名前が残る
     | 'DuplicateLabel'; // 同じラベルで別の ID
+
+/**
+ * Names of ReviewFindingKind values in declaration order.
+ * @see contexts/collaboration/model/agent-run.dt:198
+ */
+export const ReviewFindingKindValues = ['ResolvedUnchanged', 'ChangedOpen', 'StaleWording', 'DuplicateLabel'] as const satisfies readonly ReviewFindingKind[];
+
+/**
+ * Whether the value is an exact ReviewFindingKind name.
+ * @see contexts/collaboration/model/agent-run.dt:198
+ */
+export function isReviewFindingKind(value: unknown): value is ReviewFindingKind {
+    return ReviewFindingKindValues.some((name) => name === value);
+}
 
 /**
  * 見直しの付箋
@@ -3718,6 +3774,20 @@ export type SlashCommandKind =
     | 'Guide'; // ガイド（/guide）
 
 /**
+ * Names of SlashCommandKind values in declaration order.
+ * @see contexts/collaboration/model/command.dt:8
+ */
+export const SlashCommandKindValues = ['EsExceptions', 'EsRecap', 'EsLevels', 'EsNames', 'EsGaps', 'Guide'] as const satisfies readonly SlashCommandKind[];
+
+/**
+ * Whether the value is an exact SlashCommandKind name.
+ * @see contexts/collaboration/model/command.dt:8
+ */
+export function isSlashCommandKind(value: unknown): value is SlashCommandKind {
+    return SlashCommandKindValues.some((name) => name === value);
+}
+
+/**
  * 勧めるコマンド
  * ガイドの一手が勧めるコマンド（押すと入力欄にそのコマンドが入る。送るのは人）。
  * @see contexts/collaboration/model/command.dt:18
@@ -3730,6 +3800,20 @@ export type SuggestedCommand =
     | 'EsNames' // 名前を揃える（/es:names）
     | 'EsRecap' // ここまでのまとめ（/es:recap）
     | 'ModelStart'; // モデリングを始める（/model:start）
+
+/**
+ * Names of SuggestedCommand values in declaration order.
+ * @see contexts/collaboration/model/command.dt:18
+ */
+export const SuggestedCommandValues = ['EsStart', 'EsExceptions', 'EsGaps', 'EsLevels', 'EsNames', 'EsRecap', 'ModelStart'] as const satisfies readonly SuggestedCommand[];
+
+/**
+ * Whether the value is an exact SuggestedCommand name.
+ * @see contexts/collaboration/model/command.dt:18
+ */
+export function isSuggestedCommand(value: unknown): value is SuggestedCommand {
+    return SuggestedCommandValues.some((name) => name === value);
+}
 
 /**
  * 次の一手
@@ -5230,6 +5314,20 @@ export type SourceLanguage =
     | 'Dtes'; // イベントストーミング（.dtes）
 
 /**
+ * Names of SourceLanguage values in declaration order.
+ * @see contexts/collaboration/model/context.dt:36
+ */
+export const SourceLanguageValues = ['Dt', 'Dtes'] as const satisfies readonly SourceLanguage[];
+
+/**
+ * Whether the value is an exact SourceLanguage name.
+ * @see contexts/collaboration/model/context.dt:36
+ */
+export function isSourceLanguage(value: unknown): value is SourceLanguage {
+    return SourceLanguageValues.some((name) => name === value);
+}
+
+/**
  * ガイドの区切り
  * ガイドの地図の区切り（`brief`、`events`、`bcSplit` など）。どの区切りがあり、どう済んだと決めるかはコード
  * （`domain/guide.ts`）が決める。
@@ -5334,6 +5432,20 @@ export type GuideWorld =
     | 'Model'; // モデリング
 
 /**
+ * Names of GuideWorld values in declaration order.
+ * @see contexts/collaboration/model/guide.dt:11
+ */
+export const GuideWorldValues = ['None', 'Storming', 'Model'] as const satisfies readonly GuideWorld[];
+
+/**
+ * Whether the value is an exact GuideWorld name.
+ * @see contexts/collaboration/model/guide.dt:11
+ */
+export function isGuideWorld(value: unknown): value is GuideWorld {
+    return GuideWorldValues.some((name) => name === value);
+}
+
+/**
  * モデリングの進め方
  * モデリングの進め方（`/model:start` で選ぶ）。道のりのファイルにも、この英語の名前で書く。
  * @see contexts/collaboration/model/guide.dt:14
@@ -5343,6 +5455,20 @@ export type GuidePattern =
     | 'FromStorming' // ES から
     | 'OneContext' // 1つの BC を深掘り
     | 'Review'; // 既存モデルの見直し
+
+/**
+ * Names of GuidePattern values in declaration order.
+ * @see contexts/collaboration/model/guide.dt:14
+ */
+export const GuidePatternValues = ['Whole', 'FromStorming', 'OneContext', 'Review'] as const satisfies readonly GuidePattern[];
+
+/**
+ * Whether the value is an exact GuidePattern name.
+ * @see contexts/collaboration/model/guide.dt:14
+ */
+export function isGuidePattern(value: unknown): value is GuidePattern {
+    return GuidePatternValues.some((name) => name === value);
+}
 
 /**
  * 区切りの状態
@@ -5356,6 +5482,20 @@ export type GuideStepState =
     | 'Here' // いまここ
     | 'Todo' // これから
     | 'Unconfirmed'; // 未確認
+
+/**
+ * Names of GuideStepState values in declaration order.
+ * @see contexts/collaboration/model/guide.dt:24
+ */
+export const GuideStepStateValues = ['Done', 'Here', 'Todo', 'Unconfirmed'] as const satisfies readonly GuideStepState[];
+
+/**
+ * Whether the value is an exact GuideStepState name.
+ * @see contexts/collaboration/model/guide.dt:24
+ */
+export function isGuideStepState(value: unknown): value is GuideStepState {
+    return GuideStepStateValues.some((name) => name === value);
+}
 
 /**
  * 地図の区切り
@@ -5470,6 +5610,20 @@ export type GuideFindingKind =
     | 'AggregatesWithoutInvariants'; // 不変条件のない集約
 
 /**
+ * Names of GuideFindingKind values in declaration order.
+ * @see contexts/collaboration/model/guide.dt:72
+ */
+export const GuideFindingKindValues = ['StormingWithoutBrief', 'StageWithoutExceptions', 'FlowWithoutExceptions', 'OpenHotspots', 'LongLabels', 'Errors', 'Warnings', 'ContextWithoutAggregates', 'AggregatesWithoutCommands', 'AggregatesWithoutInvariants'] as const satisfies readonly GuideFindingKind[];
+
+/**
+ * Whether the value is an exact GuideFindingKind name.
+ * @see contexts/collaboration/model/guide.dt:72
+ */
+export function isGuideFindingKind(value: unknown): value is GuideFindingKind {
+    return GuideFindingKindValues.some((name) => name === value);
+}
+
+/**
  * すぐ分かること
  * ファイルを見ればすぐ分かること1つ（AI を使わない）。その場へ行く先（選ぶ要素か、開くビュー）があれば添える。
  * @see contexts/collaboration/model/guide.dt:86
@@ -5575,6 +5729,20 @@ export type InterviewCommand =
     | 'Model'; // コンテキストのモデリングを始める（/model:start）
 
 /**
+ * Names of InterviewCommand values in declaration order.
+ * @see contexts/collaboration/model/interview.dt:7
+ */
+export const InterviewCommandValues = ['Es', 'Model'] as const satisfies readonly InterviewCommand[];
+
+/**
+ * Whether the value is an exact InterviewCommand name.
+ * @see contexts/collaboration/model/interview.dt:7
+ */
+export function isInterviewCommand(value: unknown): value is InterviewCommand {
+    return InterviewCommandValues.some((name) => name === value);
+}
+
+/**
  * 画面の言語
  * 画面の言語。聞き取りの問いと要約は、この言語か、人が書いた言語で書く。
  * @see contexts/collaboration/model/interview.dt:13
@@ -5582,6 +5750,20 @@ export type InterviewCommand =
 export type UiLanguage =
     | 'Ja' // 日本語
     | 'En'; // 英語
+
+/**
+ * Names of UiLanguage values in declaration order.
+ * @see contexts/collaboration/model/interview.dt:13
+ */
+export const UiLanguageValues = ['Ja', 'En'] as const satisfies readonly UiLanguage[];
+
+/**
+ * Whether the value is an exact UiLanguage name.
+ * @see contexts/collaboration/model/interview.dt:13
+ */
+export function isUiLanguage(value: unknown): value is UiLanguage {
+    return UiLanguageValues.some((name) => name === value);
+}
 
 /**
  * 要約の行き先
@@ -5915,6 +6097,20 @@ export const makeShortDescription: MakeShortDescription = (value) => {
 export type JourneyUse =
     | 'Align' // 認識をそろえる
     | 'Modeling'; // モデリングへつなげる
+
+/**
+ * Names of JourneyUse values in declaration order.
+ * @see contexts/collaboration/model/interview.dt:39
+ */
+export const JourneyUseValues = ['Align', 'Modeling'] as const satisfies readonly JourneyUse[];
+
+/**
+ * Whether the value is an exact JourneyUse name.
+ * @see contexts/collaboration/model/interview.dt:39
+ */
+export function isJourneyUse(value: unknown): value is JourneyUse {
+    return JourneyUseValues.some((name) => name === value);
+}
 
 /**
  * 道のりの要約
@@ -9602,6 +9798,20 @@ export type JourneyStatus =
     | 'Archived'; // しまった
 
 /**
+ * Names of JourneyStatus values in declaration order.
+ * @see contexts/collaboration/model/record.dt:18
+ */
+export const JourneyStatusValues = ['Active', 'Done', 'Archived'] as const satisfies readonly JourneyStatus[];
+
+/**
+ * Whether the value is an exact JourneyStatus name.
+ * @see contexts/collaboration/model/record.dt:18
+ */
+export function isJourneyStatus(value: unknown): value is JourneyStatus {
+    return JourneyStatusValues.some((name) => name === value);
+}
+
+/**
  * 済みの区切り
  * 済みにした・外した区切り1つ（BC の行ならコンテキストの名前で）。
  * @see contexts/collaboration/model/record.dt:21
@@ -9701,6 +9911,20 @@ export type JourneyRequestOutcome =
     | 'Withdrawn'; // 取り下げ
 
 /**
+ * Names of JourneyRequestOutcome values in declaration order.
+ * @see contexts/collaboration/model/record.dt:48
+ */
+export const JourneyRequestOutcomeValues = ['Approved', 'Denied', 'Withdrawn'] as const satisfies readonly JourneyRequestOutcome[];
+
+/**
+ * Whether the value is an exact JourneyRequestOutcome name.
+ * @see contexts/collaboration/model/record.dt:48
+ */
+export function isJourneyRequestOutcome(value: unknown): value is JourneyRequestOutcome {
+    return JourneyRequestOutcomeValues.some((name) => name === value);
+}
+
+/**
  * 外での変わり方
  * 道のりのファイルが dt の外（git、エディタ）で変わったところの種類。
  * @see contexts/collaboration/model/record.dt:51
@@ -9712,6 +9936,20 @@ export type JourneyFileChangeKind =
     | 'State' // 状態
     | 'Marks' // 済み
     | 'Brief'; // ブリーフ
+
+/**
+ * Names of JourneyFileChangeKind values in declaration order.
+ * @see contexts/collaboration/model/record.dt:51
+ */
+export const JourneyFileChangeKindValues = ['Added', 'Removed', 'Goal', 'State', 'Marks', 'Brief'] as const satisfies readonly JourneyFileChangeKind[];
+
+/**
+ * Whether the value is an exact JourneyFileChangeKind name.
+ * @see contexts/collaboration/model/record.dt:51
+ */
+export function isJourneyFileChangeKind(value: unknown): value is JourneyFileChangeKind {
+    return JourneyFileChangeKindValues.some((name) => name === value);
+}
 
 /**
  * 外で変わったところ
@@ -12523,6 +12761,20 @@ export type ParticipantRole =
     | 'Participant'; // 参加者
 
 /**
+ * Names of ParticipantRole values in declaration order.
+ * @see contexts/collaboration/model/session.dt:12
+ */
+export const ParticipantRoleValues = ['Facilitator', 'Participant'] as const satisfies readonly ParticipantRole[];
+
+/**
+ * Whether the value is an exact ParticipantRole name.
+ * @see contexts/collaboration/model/session.dt:12
+ */
+export function isParticipantRole(value: unknown): value is ParticipantRole {
+    return ParticipantRoleValues.some((name) => name === value);
+}
+
+/**
  * セッションの形
  * セッションの形。ひとり（`dt open`: ファシリテーターだけで、どのメッセージも AI 宛て）か、共同編集（`dt collab`）か。
  * ひとりのセッションは共同編集に切り替えられる（その人がファシリテーターのまま、履歴も残る）。逆はない。
@@ -12531,6 +12783,20 @@ export type ParticipantRole =
 export type SessionMode =
     | 'Solo' // ひとり
     | 'Collab'; // 共同編集
+
+/**
+ * Names of SessionMode values in declaration order.
+ * @see contexts/collaboration/model/session.dt:16
+ */
+export const SessionModeValues = ['Solo', 'Collab'] as const satisfies readonly SessionMode[];
+
+/**
+ * Whether the value is an exact SessionMode name.
+ * @see contexts/collaboration/model/session.dt:16
+ */
+export function isSessionMode(value: unknown): value is SessionMode {
+    return SessionModeValues.some((name) => name === value);
+}
 
 /**
  * 開いているセッション
@@ -14165,6 +14431,20 @@ export type AddressedBy =
     | 'Facilitator'; // ファシリテーターが AI に送った
 
 /**
+ * Names of AddressedBy values in declaration order.
+ * @see contexts/collaboration/model/triage.dt:12
+ */
+export const AddressedByValues = ['Mention', 'Reply', 'Solo', 'Facilitator'] as const satisfies readonly AddressedBy[];
+
+/**
+ * Whether the value is an exact AddressedBy name.
+ * @see contexts/collaboration/model/triage.dt:12
+ */
+export function isAddressedBy(value: unknown): value is AddressedBy {
+    return AddressedByValues.some((name) => name === value);
+}
+
+/**
  * 仕分けの段
  * 仕分けの段。機械的な判定・Clef・軽いモデルが順に仕分け（カスケード）、回答役と実行役が結論を訂正し、ファシリテーターが
  * 「AI 宛てでない」と決まったメッセージを送り直す。
@@ -14179,6 +14459,20 @@ export type TriageStage =
     | 'Facilitator'; // ファシリテーターの送り直し
 
 /**
+ * Names of TriageStage values in declaration order.
+ * @see contexts/collaboration/model/triage.dt:21
+ */
+export const TriageStageValues = ['Mechanical', 'Clef', 'Model', 'Answerer', 'Runner', 'Facilitator'] as const satisfies readonly TriageStage[];
+
+/**
+ * Whether the value is an exact TriageStage name.
+ * @see contexts/collaboration/model/triage.dt:21
+ */
+export function isTriageStage(value: unknown): value is TriageStage {
+    return TriageStageValues.some((name) => name === value);
+}
+
+/**
  * 段の答え
  * 段の答え。わからないときは次の段に回す。
  * @see contexts/collaboration/model/triage.dt:31
@@ -14188,6 +14482,20 @@ export type TriageVerdict =
     | 'ChangeRequest' // 変更依頼
     | 'NotForAi' // AI 宛てでない
     | 'Unknown'; // わからない
+
+/**
+ * Names of TriageVerdict values in declaration order.
+ * @see contexts/collaboration/model/triage.dt:31
+ */
+export const TriageVerdictValues = ['Consultation', 'ChangeRequest', 'NotForAi', 'Unknown'] as const satisfies readonly TriageVerdict[];
+
+/**
+ * Whether the value is an exact TriageVerdict name.
+ * @see contexts/collaboration/model/triage.dt:31
+ */
+export function isTriageVerdict(value: unknown): value is TriageVerdict {
+    return TriageVerdictValues.some((name) => name === value);
+}
 
 /**
  * 段の記録
@@ -15660,6 +15968,20 @@ export type StructureDetail =
     | 'Aggregates'; // 集約だけ
 
 /**
+ * Names of StructureDetail values in declaration order.
+ * @see contexts/collaboration/model/view.dt:15
+ */
+export const StructureDetailValues = ['Detail', 'Overview', 'Aggregates'] as const satisfies readonly StructureDetail[];
+
+/**
+ * Whether the value is an exact StructureDetail name.
+ * @see contexts/collaboration/model/view.dt:15
+ */
+export function isStructureDetail(value: unknown): value is StructureDetail {
+    return StructureDetailValues.some((name) => name === value);
+}
+
+/**
  * ストーミングのレベル
  * ストーミングのレベル。
  * @see contexts/collaboration/model/view.dt:18
@@ -15667,6 +15989,20 @@ export type StructureDetail =
 export type StormingLevel =
     | 'BigPicture' // ビッグピクチャー
     | 'DesignLevel'; // デザインレベル
+
+/**
+ * Names of StormingLevel values in declaration order.
+ * @see contexts/collaboration/model/view.dt:18
+ */
+export const StormingLevelValues = ['BigPicture', 'DesignLevel'] as const satisfies readonly StormingLevel[];
+
+/**
+ * Whether the value is an exact StormingLevel name.
+ * @see contexts/collaboration/model/view.dt:18
+ */
+export function isStormingLevel(value: unknown): value is StormingLevel {
+    return StormingLevelValues.some((name) => name === value);
+}
 
 /**
  * 見ていたビュー

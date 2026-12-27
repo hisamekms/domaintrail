@@ -33,6 +33,20 @@ export function equalModelDiff(a: ModelDiff, b: ModelDiff): boolean {
 export type DependencyKind = 'id' | 'type' | 'event' | 'rule';
 
 /**
+ * Names of DependencyKind values in declaration order.
+ * @see contexts/modeling/model/analysis.dt:13
+ */
+export const DependencyKindValues = ['id', 'type', 'event', 'rule'] as const satisfies readonly DependencyKind[];
+
+/**
+ * Whether the value is an exact DependencyKind name.
+ * @see contexts/modeling/model/analysis.dt:13
+ */
+export function isDependencyKind(value: unknown): value is DependencyKind {
+    return DependencyKindValues.some((name) => name === value);
+}
+
+/**
  * One use of an element of another context.
  * @see contexts/modeling/model/analysis.dt:16
  */
@@ -135,6 +149,20 @@ export function equalAggregateDependency(a: AggregateDependency, b: AggregateDep
 export type ModelingRuleId = 'SYNTAX' | 'M001' | 'M002' | 'M003' | 'M004' | 'M005' | 'M006' | 'M007' | 'M008' | 'M009' | 'M010' | 'M011' | 'M012' | 'M013' | 'M014' | 'M015' | 'M016' | 'M017' | 'M018' | 'M019' | 'M020' | 'M021' | 'M022' | 'M023' | 'M024' | 'M025' | 'M026' | 'M027' | 'M028' | 'M029' | 'M030' | 'M031' | 'M032' | 'M038' | 'M039' | 'M040' | 'M041' | 'M042' | 'M043' | 'M044' | 'M045' | 'M046' | 'M047' | 'M048' | 'M049' | 'M050' | 'M051' | 'M052' | 'M053' | 'M054' | 'M055' | 'M056' | 'M057' | 'M058' | 'M059' | 'M060' | 'L001' | 'L002' | 'L003';
 
 /**
+ * Names of ModelingRuleId values in declaration order.
+ * @see contexts/modeling/model/analysis.dt:62
+ */
+export const ModelingRuleIdValues = ['SYNTAX', 'M001', 'M002', 'M003', 'M004', 'M005', 'M006', 'M007', 'M008', 'M009', 'M010', 'M011', 'M012', 'M013', 'M014', 'M015', 'M016', 'M017', 'M018', 'M019', 'M020', 'M021', 'M022', 'M023', 'M024', 'M025', 'M026', 'M027', 'M028', 'M029', 'M030', 'M031', 'M032', 'M038', 'M039', 'M040', 'M041', 'M042', 'M043', 'M044', 'M045', 'M046', 'M047', 'M048', 'M049', 'M050', 'M051', 'M052', 'M053', 'M054', 'M055', 'M056', 'M057', 'M058', 'M059', 'M060', 'L001', 'L002', 'L003'] as const satisfies readonly ModelingRuleId[];
+
+/**
+ * Whether the value is an exact ModelingRuleId name.
+ * @see contexts/modeling/model/analysis.dt:62
+ */
+export function isModelingRuleId(value: unknown): value is ModelingRuleId {
+    return ModelingRuleIdValues.some((name) => name === value);
+}
+
+/**
  * The stable ID of an element, a state or a command, derived from qualified names so that it survives re-parsing:
  * `Sales.Order` (element), `Sales.Order#Confirmed` (state), `Sales.Order:confirm` (command). Renaming an element
  * changes its ID.
@@ -214,16 +242,58 @@ export interface Described {
 export type BinaryOp = 'implies' | 'or' | 'and' | 'eq' | 'ne' | 'lt' | 'le' | 'gt' | 'ge' | 'coalesce' | 'add' | 'sub' | 'mul' | 'div';
 
 /**
+ * Names of BinaryOp values in declaration order.
+ * @see contexts/modeling/model/expressions.dt:3
+ */
+export const BinaryOpValues = ['implies', 'or', 'and', 'eq', 'ne', 'lt', 'le', 'gt', 'ge', 'coalesce', 'add', 'sub', 'mul', 'div'] as const satisfies readonly BinaryOp[];
+
+/**
+ * Whether the value is an exact BinaryOp name.
+ * @see contexts/modeling/model/expressions.dt:3
+ */
+export function isBinaryOp(value: unknown): value is BinaryOp {
+    return BinaryOpValues.some((name) => name === value);
+}
+
+/**
  * `all(collection, x => body)` and `any(collection, x => body)`.
  * @see contexts/modeling/model/expressions.dt:6
  */
 export type Quantifier = 'all' | 'any';
 
 /**
+ * Names of Quantifier values in declaration order.
+ * @see contexts/modeling/model/expressions.dt:6
+ */
+export const QuantifierValues = ['all', 'any'] as const satisfies readonly Quantifier[];
+
+/**
+ * Whether the value is an exact Quantifier name.
+ * @see contexts/modeling/model/expressions.dt:6
+ */
+export function isQuantifier(value: unknown): value is Quantifier {
+    return QuantifierValues.some((name) => name === value);
+}
+
+/**
  * The list methods with a lambda: `.map(x => e)`, `.filter(x => p)`, `.sum(x => e)` (`.sum()` of numbers).
  * @see contexts/modeling/model/expressions.dt:8
  */
 export type ListMethod = 'map' | 'filter' | 'sum';
+
+/**
+ * Names of ListMethod values in declaration order.
+ * @see contexts/modeling/model/expressions.dt:8
+ */
+export const ListMethodValues = ['map', 'filter', 'sum'] as const satisfies readonly ListMethod[];
+
+/**
+ * Whether the value is an exact ListMethod name.
+ * @see contexts/modeling/model/expressions.dt:8
+ */
+export function isListMethod(value: unknown): value is ListMethod {
+    return ListMethodValues.some((name) => name === value);
+}
 
 /**
  * A case of `match`: its alternatives, the fields it binds by name, and its value.
@@ -615,12 +685,40 @@ export function equalTermModel(a: TermModel, b: TermModel): boolean {
 export type ElementKind = 'id' | 'primitive' | 'verified' | 'enum' | 'valueObject' | 'union' | 'entity' | 'aggregate' | 'event' | 'error' | 'fieldSet' | 'policy' | 'rule' | 'undecided';
 
 /**
+ * Names of ElementKind values in declaration order.
+ * @see contexts/modeling/model/model.dt:40
+ */
+export const ElementKindValues = ['id', 'primitive', 'verified', 'enum', 'valueObject', 'union', 'entity', 'aggregate', 'event', 'error', 'fieldSet', 'policy', 'rule', 'undecided'] as const satisfies readonly ElementKind[];
+
+/**
+ * Whether the value is an exact ElementKind name.
+ * @see contexts/modeling/model/model.dt:40
+ */
+export function isElementKind(value: unknown): value is ElementKind {
+    return ElementKindValues.some((name) => name === value);
+}
+
+/**
  * The primitive types of the language.
  * The built-in types. Date, Time, YearMonth and DateTime are values on a calendar or clock without a time zone;
  * Timestamp is an instant; ZonedDateTime a date and time in a time zone; TimeZone an IANA time zone (ADR 0038).
  * @see contexts/modeling/model/model.dt:60
  */
 export type PrimitiveName = 'String' | 'Int' | 'Decimal' | 'Bool' | 'Timestamp' | 'UUID' | 'Date' | 'Time' | 'YearMonth' | 'DateTime' | 'ZonedDateTime' | 'TimeZone';
+
+/**
+ * Names of PrimitiveName values in declaration order.
+ * @see contexts/modeling/model/model.dt:60
+ */
+export const PrimitiveNameValues = ['String', 'Int', 'Decimal', 'Bool', 'Timestamp', 'UUID', 'Date', 'Time', 'YearMonth', 'DateTime', 'ZonedDateTime', 'TimeZone'] as const satisfies readonly PrimitiveName[];
+
+/**
+ * Whether the value is an exact PrimitiveName name.
+ * @see contexts/modeling/model/model.dt:60
+ */
+export function isPrimitiveName(value: unknown): value is PrimitiveName {
+    return PrimitiveNameValues.some((name) => name === value);
+}
 
 /**
  * An element of a context: each kind has exactly its own parts.
@@ -886,6 +984,20 @@ export function checkElementModel(elementModel: ElementModel): readonly 'integer
 /** @see contexts/modeling/model/model.dt:224 */
 export type UndecidedAspect = 'admission' | 'outcome' | 'followUpFailure' | 'repeatedEffect' | 'equalValue';
 
+/**
+ * Names of UndecidedAspect values in declaration order.
+ * @see contexts/modeling/model/model.dt:224
+ */
+export const UndecidedAspectValues = ['admission', 'outcome', 'followUpFailure', 'repeatedEffect', 'equalValue'] as const satisfies readonly UndecidedAspect[];
+
+/**
+ * Whether the value is an exact UndecidedAspect name.
+ * @see contexts/modeling/model/model.dt:224
+ */
+export function isUndecidedAspect(value: unknown): value is UndecidedAspect {
+    return UndecidedAspectValues.some((name) => name === value);
+}
+
 /** @see contexts/modeling/model/model.dt:226 */
 export interface UndecidedAbout {
     readonly aspect: UndecidedAspect;
@@ -922,6 +1034,20 @@ export function equalUndecidedModel(a: UndecidedModel, b: UndecidedModel): boole
 
 /** @see contexts/modeling/model/model.dt:240 */
 export type RuleForm = 'never' | 'settled' | 'allow';
+
+/**
+ * Names of RuleForm values in declaration order.
+ * @see contexts/modeling/model/model.dt:240
+ */
+export const RuleFormValues = ['never', 'settled', 'allow'] as const satisfies readonly RuleForm[];
+
+/**
+ * Whether the value is an exact RuleForm name.
+ * @see contexts/modeling/model/model.dt:240
+ */
+export function isRuleForm(value: unknown): value is RuleForm {
+    return RuleFormValues.some((name) => name === value);
+}
 
 /** @see contexts/modeling/model/model.dt:242 */
 export interface RuleParticipantModel {
@@ -1054,16 +1180,58 @@ export function checkTypeExpr(typeExpr: TypeExpr): readonly 'integer.scale'[] {
 export type Cardinality = 'one' | 'optional' | 'many' | 'nonEmpty';
 
 /**
+ * Names of Cardinality values in declaration order.
+ * @see contexts/modeling/model/model.dt:288
+ */
+export const CardinalityValues = ['one', 'optional', 'many', 'nonEmpty'] as const satisfies readonly Cardinality[];
+
+/**
+ * Whether the value is an exact Cardinality name.
+ * @see contexts/modeling/model/model.dt:288
+ */
+export function isCardinality(value: unknown): value is Cardinality {
+    return CardinalityValues.some((name) => name === value);
+}
+
+/**
  * What a field is: a plain field, `owns`, `references`, or a command's parameter.
  * @see contexts/modeling/model/model.dt:291
  */
 export type FieldKind = 'field' | 'owns' | 'references' | 'param';
 
 /**
+ * Names of FieldKind values in declaration order.
+ * @see contexts/modeling/model/model.dt:291
+ */
+export const FieldKindValues = ['field', 'owns', 'references', 'param'] as const satisfies readonly FieldKind[];
+
+/**
+ * Whether the value is an exact FieldKind name.
+ * @see contexts/modeling/model/model.dt:291
+ */
+export function isFieldKind(value: unknown): value is FieldKind {
+    return FieldKindValues.some((name) => name === value);
+}
+
+/**
  * Where the Japanese name of a field comes from: written on it, its term, its type.
  * @see contexts/modeling/model/model.dt:294
  */
 export type LabelSource = 'inline' | 'term' | 'type';
+
+/**
+ * Names of LabelSource values in declaration order.
+ * @see contexts/modeling/model/model.dt:294
+ */
+export const LabelSourceValues = ['inline', 'term', 'type'] as const satisfies readonly LabelSource[];
+
+/**
+ * Whether the value is an exact LabelSource name.
+ * @see contexts/modeling/model/model.dt:294
+ */
+export function isLabelSource(value: unknown): value is LabelSource {
+    return LabelSourceValues.some((name) => name === value);
+}
 
 /**
  * A field of an element, state or variant, or a parameter of a command.
@@ -1516,6 +1684,20 @@ export function equalPolicyModel(a: PolicyModel, b: PolicyModel): boolean {
 /** @see contexts/modeling/model/model.dt:504 */
 export type PolicyBindingStatus = 'application' | 'automatic' | 'explicit' | 'fanOut' | 'factory' | 'invalid';
 
+/**
+ * Names of PolicyBindingStatus values in declaration order.
+ * @see contexts/modeling/model/model.dt:504
+ */
+export const PolicyBindingStatusValues = ['application', 'automatic', 'explicit', 'fanOut', 'factory', 'invalid'] as const satisfies readonly PolicyBindingStatus[];
+
+/**
+ * Whether the value is an exact PolicyBindingStatus name.
+ * @see contexts/modeling/model/model.dt:504
+ */
+export function isPolicyBindingStatus(value: unknown): value is PolicyBindingStatus {
+    return PolicyBindingStatusValues.some((name) => name === value);
+}
+
 /** @see contexts/modeling/model/model.dt:506 */
 export interface PolicyBindingModel {
     readonly status: PolicyBindingStatus;
@@ -1642,26 +1824,138 @@ export function equalVerifiedFor(a: VerifiedFor, b: VerifiedFor): boolean {
 /** @see contexts/modeling/model/semantic.dt:2 */
 export type SemanticDeclarationKind = 'id' | 'primitive' | 'verified' | 'enum' | 'valueObject' | 'union' | 'entity' | 'aggregate' | 'event' | 'error' | 'fieldSet' | 'policy' | 'rule' | 'undecided' | 'ruleParticipant' | 'field' | 'invariant' | 'state' | 'command' | 'parameter' | 'requirement' | 'outcome' | 'kind' | 'variant' | 'variantField' | 'enumValue' | 'onCase' | 'function';
 
+/**
+ * Names of SemanticDeclarationKind values in declaration order.
+ * @see contexts/modeling/model/semantic.dt:2
+ */
+export const SemanticDeclarationKindValues = ['id', 'primitive', 'verified', 'enum', 'valueObject', 'union', 'entity', 'aggregate', 'event', 'error', 'fieldSet', 'policy', 'rule', 'undecided', 'ruleParticipant', 'field', 'invariant', 'state', 'command', 'parameter', 'requirement', 'outcome', 'kind', 'variant', 'variantField', 'enumValue', 'onCase', 'function'] as const satisfies readonly SemanticDeclarationKind[];
+
+/**
+ * Whether the value is an exact SemanticDeclarationKind name.
+ * @see contexts/modeling/model/semantic.dt:2
+ */
+export function isSemanticDeclarationKind(value: unknown): value is SemanticDeclarationKind {
+    return SemanticDeclarationKindValues.some((name) => name === value);
+}
+
 /** @see contexts/modeling/model/semantic.dt:34 */
 export type SemanticSymbolKind = 'field' | 'parameter' | 'lambda' | 'value' | 'state' | 'kind' | 'enumValue' | 'type' | 'unionTag' | 'discriminator' | 'context' | 'function' | 'frame';
+
+/**
+ * Names of SemanticSymbolKind values in declaration order.
+ * @see contexts/modeling/model/semantic.dt:34
+ */
+export const SemanticSymbolKindValues = ['field', 'parameter', 'lambda', 'value', 'state', 'kind', 'enumValue', 'type', 'unionTag', 'discriminator', 'context', 'function', 'frame'] as const satisfies readonly SemanticSymbolKind[];
+
+/**
+ * Whether the value is an exact SemanticSymbolKind name.
+ * @see contexts/modeling/model/semantic.dt:34
+ */
+export function isSemanticSymbolKind(value: unknown): value is SemanticSymbolKind {
+    return SemanticSymbolKindValues.some((name) => name === value);
+}
 
 /** @see contexts/modeling/model/semantic.dt:51 */
 export type SemanticCardinality = 'one' | 'optional' | 'many' | 'nonEmpty';
 
+/**
+ * Names of SemanticCardinality values in declaration order.
+ * @see contexts/modeling/model/semantic.dt:51
+ */
+export const SemanticCardinalityValues = ['one', 'optional', 'many', 'nonEmpty'] as const satisfies readonly SemanticCardinality[];
+
+/**
+ * Whether the value is an exact SemanticCardinality name.
+ * @see contexts/modeling/model/semantic.dt:51
+ */
+export function isSemanticCardinality(value: unknown): value is SemanticCardinality {
+    return SemanticCardinalityValues.some((name) => name === value);
+}
+
 /** @see contexts/modeling/model/semantic.dt:52 */
 export type SemanticComparisonKind = 'primitive' | 'domainPrimitive' | 'entityStructural' | 'valueObjectStructural' | 'unionStructural' | 'ordered' | 'enumValue' | 'notComparable';
+
+/**
+ * Names of SemanticComparisonKind values in declaration order.
+ * @see contexts/modeling/model/semantic.dt:52
+ */
+export const SemanticComparisonKindValues = ['primitive', 'domainPrimitive', 'entityStructural', 'valueObjectStructural', 'unionStructural', 'ordered', 'enumValue', 'notComparable'] as const satisfies readonly SemanticComparisonKind[];
+
+/**
+ * Whether the value is an exact SemanticComparisonKind name.
+ * @see contexts/modeling/model/semantic.dt:52
+ */
+export function isSemanticComparisonKind(value: unknown): value is SemanticComparisonKind {
+    return SemanticComparisonKindValues.some((name) => name === value);
+}
 
 /** @see contexts/modeling/model/semantic.dt:62 */
 export type SemanticObligationKind = 'externalCheck' | 'naturalLanguage';
 
+/**
+ * Names of SemanticObligationKind values in declaration order.
+ * @see contexts/modeling/model/semantic.dt:62
+ */
+export const SemanticObligationKindValues = ['externalCheck', 'naturalLanguage'] as const satisfies readonly SemanticObligationKind[];
+
+/**
+ * Whether the value is an exact SemanticObligationKind name.
+ * @see contexts/modeling/model/semantic.dt:62
+ */
+export function isSemanticObligationKind(value: unknown): value is SemanticObligationKind {
+    return SemanticObligationKindValues.some((name) => name === value);
+}
+
 /** @see contexts/modeling/model/semantic.dt:63 */
 export type SemanticUnspecifiedKind = 'createField' | 'targetOnlyField' | 'changesWithoutExpression' | 'expressionFreeRequirement';
+
+/**
+ * Names of SemanticUnspecifiedKind values in declaration order.
+ * @see contexts/modeling/model/semantic.dt:63
+ */
+export const SemanticUnspecifiedKindValues = ['createField', 'targetOnlyField', 'changesWithoutExpression', 'expressionFreeRequirement'] as const satisfies readonly SemanticUnspecifiedKind[];
+
+/**
+ * Whether the value is an exact SemanticUnspecifiedKind name.
+ * @see contexts/modeling/model/semantic.dt:63
+ */
+export function isSemanticUnspecifiedKind(value: unknown): value is SemanticUnspecifiedKind {
+    return SemanticUnspecifiedKindValues.some((name) => name === value);
+}
 
 /** @see contexts/modeling/model/semantic.dt:64 */
 export type SemanticProvenanceKind = 'parameter' | 'explicitAssignment' | 'carried' | 'unspecified' | 'selectedChoice';
 
+/**
+ * Names of SemanticProvenanceKind values in declaration order.
+ * @see contexts/modeling/model/semantic.dt:64
+ */
+export const SemanticProvenanceKindValues = ['parameter', 'explicitAssignment', 'carried', 'unspecified', 'selectedChoice'] as const satisfies readonly SemanticProvenanceKind[];
+
+/**
+ * Whether the value is an exact SemanticProvenanceKind name.
+ * @see contexts/modeling/model/semantic.dt:64
+ */
+export function isSemanticProvenanceKind(value: unknown): value is SemanticProvenanceKind {
+    return SemanticProvenanceKindValues.some((name) => name === value);
+}
+
 /** @see contexts/modeling/model/semantic.dt:65 */
 export type SemanticSelectKind = 'executable' | 'naturalLanguage' | 'externalCheck' | 'absent';
+
+/**
+ * Names of SemanticSelectKind values in declaration order.
+ * @see contexts/modeling/model/semantic.dt:65
+ */
+export const SemanticSelectKindValues = ['executable', 'naturalLanguage', 'externalCheck', 'absent'] as const satisfies readonly SemanticSelectKind[];
+
+/**
+ * Whether the value is an exact SemanticSelectKind name.
+ * @see contexts/modeling/model/semantic.dt:65
+ */
+export function isSemanticSelectKind(value: unknown): value is SemanticSelectKind {
+    return SemanticSelectKindValues.some((name) => name === value);
+}
 
 /**
  * @invariant integer.startLine: startLine contains only integers

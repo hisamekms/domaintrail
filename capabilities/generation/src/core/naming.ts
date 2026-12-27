@@ -220,6 +220,8 @@ export const correlationsName = (ctx: string): string => `${ctx}Correlations`;
 export const makeTypeName = (p: Named): string => `Make${p.name}`;
 /** Error returned when a value violates a domain primitive's invariants, e.g. `InvalidQuantity`. */
 export const invalidTypeName = (p: Named): string => `Invalid${p.name}`;
+export const enumValuesName = (e: Named): string => `${e.name}Values`;
+export const enumGuardName = (e: Named): string => `is${e.name}`;
 /** Runtime type of the `set` of an outcome that gives no field. */
 export const NO_CHANGES_TYPE = 'NoChanges';
 /** Runtime type of the `events` of an outcome that emits none. */
@@ -298,6 +300,9 @@ export function generatedNames(model: SourceModel, ctx: string, hasCorrelations:
                 if (checked) out.push(...checkNames(el.name, declared, at));
             } else if (el.kind === 'verified') {
                 out.push({ name: makeTypeName(el), origin: `the factory of '${el.name}'`, at });
+            } else if (el.kind === 'enum') {
+                out.push({ name: enumValuesName(el), origin: `the value list of enum '${el.name}'`, at });
+                out.push({ name: enumGuardName(el), origin: `the type guard of enum '${el.name}'`, at });
             } else if (el.kind === 'valueObject' || el.kind === 'entity' || el.kind === 'union') {
                 out.push({ name: `equal${el.name}`, origin: `the equality of '${el.name}'`, at });
                 const invs = el.kind === 'union' ? el.variants.flatMap((v) => written.invariantsOf(v.members)) : written.invariantsOf(el.members);
@@ -409,6 +414,14 @@ export function generatedNames(model: SourceModel, ctx: string, hasCorrelations:
             kinds.some((k) => k.cases.some((x) => x.outcomes.some((o) => o.emits.length > 0)))
         ) {
             out.push({ name: aggregateEventTypeName(el), origin: `the union of the events of '${el.name}'`, at });
+        }
+    }
+    for (const fragment of model.fragments.filter(({ name }) => name === ctx)) {
+        for (const fn of fragment.functions) {
+            // Modeling reports duplicate declarations and functions (M032).
+            if (seen.has(fn.name)) continue;
+            seen.add(fn.name);
+            out.push({ name: fn.name, origin: `function '${fn.name}'`, at: fn.nameAt });
         }
     }
     const persistent = elements.find((el) => el.kind === 'event' && el.persistent);

@@ -146,7 +146,9 @@ describe('CLI with a config', () => {
         await writeFile(path.join(dir, 's.dt'), model(added));
         const next = await run('-r', dir, 'generate', 'ts');
         expect(next.code).toBe(0);
-        expect(next.out).toContain(`Exports (S): + ${added.slice(0, 20).join(', ')}; … 12 more added, 3 more removed.`);
+        const shown = added.slice(0, 10).flatMap((name) => [name, `${name}Values`]);
+        // Each enum contributes its type, value list and guard. The guards sort after the types and lists.
+        expect(next.out).toContain(`Exports (S): + ${shown.join(', ')}; … 76 more added, 9 more removed.`);
     });
 
     test('a config two levels below the root blocks implicit generation and warns with an explicit root', async () => {

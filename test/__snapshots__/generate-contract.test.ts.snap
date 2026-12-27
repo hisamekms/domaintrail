@@ -757,6 +757,20 @@ export type Currency =
     | 'USD'; // 米ドル
 
 /**
+ * Names of Currency values in declaration order.
+ * @see common/context.dt:8
+ */
+export const CurrencyValues = ['JPY', 'USD'] as const satisfies readonly Currency[];
+
+/**
+ * Whether the value is an exact Currency name.
+ * @see common/context.dt:8
+ */
+export function isCurrency(value: unknown): value is Currency {
+    return CurrencyValues.some((name) => name === value);
+}
+
+/**
  * 額
  * 通貨を含まない金額の数値部分。返金なども正の額で表し、符号に意味を持たせない。
  * @invariant nonNegative (0以上): value >= 0
@@ -1401,6 +1415,20 @@ export const makeOrderItemId: MakeOrderItemId = (value) => {
 export type CancelReason =
     | 'Requested' // 顧客都合
     | 'Other'; // その他
+
+/**
+ * Names of CancelReason values in declaration order.
+ * @see sales/order.dt:5
+ */
+export const CancelReasonValues = ['Requested', 'Other'] as const satisfies readonly CancelReason[];
+
+/**
+ * Whether the value is an exact CancelReason name.
+ * @see sales/order.dt:5
+ */
+export function isCancelReason(value: unknown): value is CancelReason {
+    return CancelReasonValues.some((name) => name === value);
+}
 
 /**
  * 数量
