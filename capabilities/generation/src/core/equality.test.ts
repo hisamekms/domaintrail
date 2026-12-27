@@ -28,7 +28,7 @@ test('value objects, unions, owned entities and guarded optionals compare by the
     const out = generateFromAnalysis(a).find((f) => f.path === 'Eq.ts')!.content;
     expect(out).toContain(`if (!(equalTag(pair.a, pair.b))) violated.push('sameTag');`);
     expect(out).toContain(`if (!(equalForm(pair.s, pair.t))) violated.push('sameForm');`);
-    expect(out).toContain(`if (pair.o !== undefined && !(equalTag(pair.o, pair.a))) violated.push('optTag');`);
+    expect(out).toContain(`if (pair.o != null && !(equalTag(pair.o, pair.a))) violated.push('optTag');`);
     expect(out).toContain(`if (!(equalPart(agg.p, agg.q))) violated.push('samePart');`);
     // an owned entity by all its fields, nested values and entities by their own equality
     expect(out).toContain('return a.id === b.id && a.n === b.n && sameList(a.pieces, b.pieces, equalPiece);');

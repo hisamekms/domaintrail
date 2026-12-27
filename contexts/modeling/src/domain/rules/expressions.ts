@@ -2064,12 +2064,13 @@ class ExprChecker {
         }
         // a date or time compared with a string literal: the literal is a value of its type (ADR 0038)
         const ordering = op !== '==' && op !== '!=';
-        if (this.temporalLiteral(l, e.right, ordering) || this.temporalLiteral(r, e.left, ordering)) {
+        const [left, right] = ordering ? [l, r] : [l.k === 'opt' ? l.inner : l, r.k === 'opt' ? r.inner : r];
+        if (this.temporalLiteral(left, e.right, ordering) || this.temporalLiteral(right, e.left, ordering)) {
             this.comparisons.set(e, ordering ? 'ordered' : 'primitive');
             return BOOL;
         }
-        const ok = op === '==' || op === '!=' ? equatable(l, r) : ordered(l, r);
-        this.comparisons.set(e, ok ? comparisonKind(l, r, ordering) : 'notComparable');
+        const ok = ordering ? ordered(l, r) : equatable(left, right);
+        this.comparisons.set(e, ok ? comparisonKind(left, right, ordering) : 'notComparable');
         if (!ok) {
             const [lb, rb] = [basePrimitive(l), basePrimitive(r)];
             if (l.k !== 'opt' && r.k !== 'opt' && (isTemporal(lb) || isTemporal(rb)) && lb !== rb) {
@@ -2081,7 +2082,7 @@ class ExprChecker {
                 );
                 return BOOL;
             }
-            const hint = l.k === 'opt' || r.k === 'opt' ? ' Optional values must be compared with null first (x != null && …).' : '';
+            const hint = ordering && (l.k === 'opt' || r.k === 'opt') ? ' Optional values must be compared with null first (x != null && …).' : '';
             this.rules.error('M009', `Operator '${op}' cannot be applied to '${showType(l)}' and '${showType(r)}'.${hint}`, e.at);
         }
         return BOOL;
@@ -2599,10 +2600,6 @@ const baseOf = (t: Ty): Ty => ({ k: 'prim', name: basePrimitive(t)! });
 const MAX_ROUND_SCALE = 30;
 
 /**
- * `==`, `!=`, `unique` and `contains` compare by this rule: value objects and owned entities by all their fields
- * (ADR 0042), unions by discriminator and fields. Lists and optionals cannot be compared.
- */
-/**
  * Whether a value of type `got` can be passed where `want` is declared (an argument, a function's result); `scaled`
  * false leaves scale fit out (the cases of `match`, which agree by type and join their scales).
  */
@@ -2670,6 +2667,11 @@ function joinScale(a: Ty, b: Ty): Ty {
     return { k: 'prim', name: 'Decimal', computed: true, ...(scale !== undefined && { scale }) };
 }
 
+/**
+ * Value objects and owned entities compare by all their fields (ADR 0042), and unions by discriminator and fields.
+ * Binary equality checks the types of the present values for optional operands. List elements and keys use this
+ * rule directly.
+ */
 function equatable(l: Ty, r: Ty): boolean {
     if (l.k === 'list' || r.k === 'list' || l.k === 'opt' || r.k === 'opt') return false;
     return comparable(l, r, (a, b) => (isNumeric(a) && isNumeric(b)) || sameType(a, b));

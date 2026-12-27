@@ -450,7 +450,7 @@ export class ExprCompiler {
     /** `a == b` by the equality of ADR 0016, for two values of type `t` (and `u` on the right, for numbers). */
     equal(t: Ty, a: string, b: string, u: Ty = t): string {
         const s = strip(t);
-        if (t.k === 'opt') return `sameOptional(${a}, ${b}, ${this.equalFn(t.inner)})`;
+        if (t.k === 'opt' || u.k === 'opt') return `sameOptional(${a}, ${b}, ${this.equalFn(s, strip(u))})`;
         if (t.k === 'list') return `sameList(${a}, ${b}, ${this.equalFn(t.elem)})`;
         if (s.k === 'struct' || s.k === 'union') return `${this.env.valueRef(s.el.id, equalName(s.el))}(${a}, ${b})`;
         const pa = primOf(s);
@@ -469,10 +469,10 @@ export class ExprCompiler {
     }
 
     /** A function `(x, y) => boolean` for the equality of type `t`. */
-    equalFn(t: Ty): string {
+    equalFn(t: Ty, u: Ty = t): string {
         if (t.k === 'struct' || t.k === 'union') return this.env.valueRef(t.el.id, equalName(t.el));
         const [x, y] = [`$${this.temp++}`, `$${this.temp++}`];
-        return `(${x}: ${this.tsType(t)}, ${y}: ${this.tsType(t)}) => ${this.equal(t, x, y)}`;
+        return `(${x}: ${this.tsType(t)}, ${y}: ${this.tsType(u)}) => ${this.equal(t, x, y, u)}`;
     }
 
     private tsType(t: Ty): string {
@@ -532,7 +532,7 @@ export class ExprCompiler {
             case 'not':
                 return bool(negate(this.compile(e.operand, scope)));
             case 'exists':
-                return wrapped(`${this.compile(e.operand, scope).js} !== undefined`);
+                return wrapped(`${this.compile(e.operand, scope).js} != null`);
             case 'count':
             case 'length': {
                 const value = this.compile(e.k === 'count' ? e.collection : e.operand, scope);
@@ -753,12 +753,13 @@ export class ExprCompiler {
 
     /**
      * `l == r` by the IR's comparison fact (ADR 0016): structural comparisons (value objects, owned entities, unions)
-     * call the element's equality function, the others compare scalars. Optionality is stripped as before: M009 rejects
-     * an unguarded optional, and the IR types a guarded one as present. Lists keep `equal()`'s `sameList` form.
+     * call the element's equality function, the others compare scalars. Optional operands compare by presence first.
+     * The IR types a guarded operand as present. Lists keep `equal()`'s `sameList` form.
      */
     private comparisonEqual(e: Extract<ExprModel, { k: 'binary' }>, l: TypedBinding, r: TypedBinding): string {
         const comparison = this.irNode(e)?.comparison;
         if (!comparison || comparison === 'notComparable') throw new Error(`'${this.irNode(e)?.source ?? '=='}' has no comparable IR fact`);
+        if (l.ty.k === 'opt' || r.ty.k === 'opt') return this.equal(l.ty, scalar(l, r), scalar(r, l), r.ty);
         const [t, u] = [strip(l.ty), strip(r.ty)];
         const structural = comparison === 'valueObjectStructural' || comparison === 'unionStructural' || comparison === 'entityStructural';
         if (structural && t.k !== 'list') {
@@ -983,7 +984,7 @@ export function integerFields(
             field.cardinality === 'one'
                 ? `!Number.isInteger(${value})`
                 : field.cardinality === 'optional'
-                  ? `${value} !== undefined && !Number.isInteger(${value})`
+                  ? `${value} != null && !Number.isInteger(${value})`
                   : `!${value}.every(Number.isInteger)`;
         return { name, field: field.name, source, violated, ...(guard && { guard }) };
     });
@@ -1223,19 +1224,15 @@ function emitterChecks(model: DomainModel, agg: AggregateModel, branch: EnsuresB
 
 /**
  * Whether two values of type `t` (and `u`) are equal exactly when they are `===`: scalars other than Decimals (whose
- * text may differ in trailing zeros), present or absent.
+ * text may differ in trailing zeros), without optional operands.
  */
 const scalarEquality = (t: Ty, u: Ty = t): boolean => {
-    const [a, b] = [strip(t), strip(u)];
-    const scalar = (x: Ty): boolean => x.k !== 'list' && x.k !== 'struct' && x.k !== 'union' && primOf(x) !== 'Decimal';
-    return scalar(a) && scalar(b);
+    const scalar = (x: Ty): boolean => x.k !== 'opt' && x.k !== 'list' && x.k !== 'struct' && x.k !== 'union' && primOf(x) !== 'Decimal';
+    return scalar(t) && scalar(u);
 };
 
 /** Values safe to use as identity-preserving Set keys; Decimal uses value equality, not text identity. */
-const scalarSetType = (t: Ty): boolean => {
-    const x = strip(t);
-    return x.k === 'dp' || x.k === 'prim' || x.k === 'enum';
-};
+const scalarSetType = (t: Ty): boolean => t.k === 'dp' || t.k === 'prim' || t.k === 'enum';
 const scalarSetKey = (t: Ty, js: string): string => (primOf(strip(t)) === 'Decimal' ? `decimalKey(String(${js}))` : js);
 const memberPath = (e: ExprModel): string[] | undefined => {
     if (e.k === 'name') return [e.name];
@@ -1497,7 +1494,7 @@ export class CheckWriter {
                 const differs = compiler.differs(t, x, e.js, e.ty);
                 if (scalarEquality(t, e.ty)) {
                     const declared = this.env.fieldType(f);
-                    narrowed.set(x, f.cardinality === 'optional' ? `${declared} | undefined` : declared);
+                    narrowed.set(x, declared);
                 }
                 entries.push(`if (${differs}) ${violation(changeId(b.contractId, f.name), 'changes', `${f.name} = ${a.source}`, f.name)}`);
             }
@@ -1513,7 +1510,7 @@ export class CheckWriter {
             for (const f of set)
                 if (f.cardinality === 'optional' && !listed.has(f.name))
                     entries.push(
-                        `if (${after}.${f.name} !== undefined) ${violation(unchangedId(b.outcomeId, f.name), 'unchanged', `after.${f.name} == null`, f.name)}`,
+                        `if (${after}.${f.name} != null) ${violation(unchangedId(b.outcomeId, f.name), 'unchanged', `after.${f.name} == null`, f.name)}`,
                     );
             // (3) the relations of `ensures`, one conjunct at a time
             if (o.ensures)
@@ -1546,9 +1543,9 @@ export class CheckWriter {
                 const singleton = emit.upper === 1 && !agg.kinds.length;
                 const actual = `${singleton ? payload : '$event'}.${field.name}`;
                 const comparison = compiler.differs(fieldTy(model, field), actual, expected);
-                const mismatch = `${actual} === undefined || ${expected} === undefined || ${comparison}`;
+                const mismatch = `${actual} == null || ${expected} == null || ${comparison}`;
                 const differs = singleton
-                    ? `${payload} !== undefined && (${mismatch})`
+                    ? `${payload} != null && (${mismatch})`
                     : agg.kinds.length
                       ? `eventList({ payload: ${payload} }).some(($event) => ${mismatch})`
                       : `${payload}?.some(($event) => ${mismatch})`;

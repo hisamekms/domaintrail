@@ -60,8 +60,8 @@ describe('postconditions in the generated TypeScript', () => {
                 "        if (value.finished.aggregate.doneAt !== params.at) return { id: 'Tasks.Work:finish->finished.changes.doneAt', outcome: 'finished', kind: 'changes', field: 'doneAt', source: 'doneAt = at' };",
                 "        if (value.finished.aggregate.id !== work.id) return { id: 'Tasks.Work:finish->finished.unchanged.id', outcome: 'finished', kind: 'unchanged', field: 'id', source: 'after.id == before.id' };",
                 "        if (value.finished.aggregate.title !== work.title) return { id: 'Tasks.Work:finish->finished.unchanged.title', outcome: 'finished', kind: 'unchanged', field: 'title', source: 'after.title == before.title' };",
-                "        if (value.finished.aggregate.note !== work.note) return { id: 'Tasks.Work:finish->finished.unchanged.note', outcome: 'finished', kind: 'unchanged', field: 'note', source: 'after.note == before.note' };",
-                "        if (value.finished.aggregate.by !== undefined) return { id: 'Tasks.Work:finish->finished.unchanged.by', outcome: 'finished', kind: 'unchanged', field: 'by', source: 'after.by == null' };",
+                "        if (value.finished.aggregate.note !== work.note && !sameOptional(value.finished.aggregate.note, work.note, ($2: string, $3: string) => $2 === $3)) return { id: 'Tasks.Work:finish->finished.unchanged.note', outcome: 'finished', kind: 'unchanged', field: 'note', source: 'after.note == before.note' };",
+                "        if (value.finished.aggregate.by != null) return { id: 'Tasks.Work:finish->finished.unchanged.by', outcome: 'finished', kind: 'unchanged', field: 'by', source: 'after.by == null' };",
                 "        if (!(value.finished.aggregate.tags.every((t) => !(t === '')))) return { id: 'Tasks.Work:finish->finished.ensures', outcome: 'finished', kind: 'ensures', source: 'after.tags.every(t => t != \"\")' };",
                 "        if (!(work.tags.length <= value.finished.aggregate.tags.length)) return { id: 'Tasks.Work:finish->finished.ensures', outcome: 'finished', kind: 'ensures', source: 'before.tags.length <= after.tags.length' };",
                 '    }',
@@ -79,7 +79,7 @@ describe('postconditions in the generated TypeScript', () => {
         expect(open).toContain(
             "if (!sameList(value.opened.aggregate.tags, [], ($0: string, $1: string) => $0 === $1)) return { id: 'Tasks.Work:open->opened.changes.tags'",
         );
-        expect(open).toContain("if (value.opened.aggregate.note !== undefined) return { id: 'Tasks.Work:open->opened.unchanged.note'");
+        expect(open).toContain("if (value.opened.aggregate.note != null) return { id: 'Tasks.Work:open->opened.unchanged.note'");
         // bare `changes` everywhere and no optional field left out: nothing to check, no function
         expect(code).not.toContain('checkRawWorkEnsures');
         // the value is `result` when the aggregate's parameter takes `value`
@@ -110,7 +110,7 @@ describe('postconditions in the generated TypeScript', () => {
         expect(done).toContain(
             "if (value.Done.aggregate.doneAt !== params.at) return { id: 'Tasks.Work:retitle.changes.doneAt', outcome: 'Done', kind: 'changes', field: 'doneAt', source: 'doneAt = at' };",
         );
-        expect(done).toContain("if (value.Done.aggregate.by !== undefined) return { id: 'Tasks.Work:retitle->Done.unchanged.by'");
+        expect(done).toContain("if (value.Done.aggregate.by != null) return { id: 'Tasks.Work:retitle->Done.unchanged.by'");
     });
 
     test('an emitted event field compiles from the selected success outcome event map', async () => {

@@ -976,8 +976,8 @@ export function equalElementModel(a: ElementModel, b: ElementModel): boolean {
  */
 export function checkElementModel(elementModel: ElementModel): readonly 'integer.scale'[] {
     const violated: 'integer.scale'[] = [];
-    if (elementModel.kind === 'id' && elementModel.scale !== undefined && !Number.isInteger(elementModel.scale)) violated.push('integer.scale');
-    if (elementModel.kind === 'primitive' && elementModel.scale !== undefined && !Number.isInteger(elementModel.scale)) violated.push('integer.scale');
+    if (elementModel.kind === 'id' && elementModel.scale != null && !Number.isInteger(elementModel.scale)) violated.push('integer.scale');
+    if (elementModel.kind === 'primitive' && elementModel.scale != null && !Number.isInteger(elementModel.scale)) violated.push('integer.scale');
     return violated;
 }
 
@@ -1169,7 +1169,7 @@ export function equalTypeExpr(a: TypeExpr, b: TypeExpr): boolean {
  */
 export function checkTypeExpr(typeExpr: TypeExpr): readonly 'integer.scale'[] {
     const violated: 'integer.scale'[] = [];
-    if (typeExpr.kind === 'primitive' && typeExpr.scale !== undefined && !Number.isInteger(typeExpr.scale)) violated.push('integer.scale');
+    if (typeExpr.kind === 'primitive' && typeExpr.scale != null && !Number.isInteger(typeExpr.scale)) violated.push('integer.scale');
     return violated;
 }
 
@@ -1606,7 +1606,7 @@ export function equalEmitModel(a: EmitModel, b: EmitModel): boolean {
 export function checkEmitModel(emitModel: EmitModel): readonly ('integer.lower' | 'integer.upper')[] {
     const violated: ('integer.lower' | 'integer.upper')[] = [];
     if (!Number.isInteger(emitModel.lower)) violated.push('integer.lower');
-    if (emitModel.upper !== undefined && !Number.isInteger(emitModel.upper)) violated.push('integer.upper');
+    if (emitModel.upper != null && !Number.isInteger(emitModel.upper)) violated.push('integer.upper');
     return violated;
 }
 
@@ -2021,7 +2021,7 @@ export function equalSemanticType(a: SemanticType, b: SemanticType): boolean {
  */
 export function checkSemanticType(semanticType: SemanticType): readonly 'integer.scale'[] {
     const violated: 'integer.scale'[] = [];
-    if (semanticType.scale !== undefined && !Number.isInteger(semanticType.scale)) violated.push('integer.scale');
+    if (semanticType.scale != null && !Number.isInteger(semanticType.scale)) violated.push('integer.scale');
     return violated;
 }
 

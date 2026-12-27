@@ -86,6 +86,11 @@ state or kind outside that set. The error identifies the matched type and abbrev
 discriminator. An aggregate match with one possible state or kind may compile to its case body alone. To handle
 unknown external inputs within the model, declare a case such as `Unknown` and map those inputs to it at the boundary.
 
+Amended (2026-12-27): `null` spells absence in `.dt`. Generated TypeScript represents `T?` as `T | undefined`
+and reads a runtime `null` as absent too. Equality treats both representations of absence alike, and generated
+checks preserve the records they receive. Callers still validate other malformed input at the boundary, such as
+a string in an `Int` field, `NaN` or an unsafe integer.
+
 ## Rejected alternatives
 
 - Freeze syntax before the AI trial, which would preempt evidence on the still-open `match` form and quantifier names.

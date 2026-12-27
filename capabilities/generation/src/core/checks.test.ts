@@ -347,7 +347,7 @@ describe('readable expressions (ADR 0028)', async () => {
         has(`if (flags.a && !(flags.b)) violated.push('implied');`);
         has(`if ((flags.a || flags.b) && !(flags.c)) violated.push('looseLeft');`);
         has(`if (!((!(flags.a) || flags.b) && flags.c)) violated.push('nested');`);
-        has(`if (params.item2 !== undefined && !(params.item2.count > 0)) return 'counted';`);
+        has(`if (params.item2 != null && !(params.item2.count > 0)) return 'counted';`);
         for (const a of [false, true])
             for (const b of [false, true])
                 for (const c of [false, true]) {

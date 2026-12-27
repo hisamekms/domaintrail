@@ -354,7 +354,7 @@ export function usesRuleTags(expr: ExprModel): boolean {
 export const ruleTagGuard = [
     'type $RuleTagged<T, K extends string, V> = T extends { [P in K]: V } ? T : never;',
     'function $ruleTag<K extends string, T extends { [P in K]: string }, V extends T[K]>(record: T | undefined, key: K, ...values: readonly V[]): record is $RuleTagged<T, K, V> {',
-    '    return record !== undefined && values.some((value) => value === record[key]);',
+    '    return record != null && values.some((value) => value === record[key]);',
     '}',
 ];
 
@@ -490,16 +490,18 @@ export function emitRule(env: CheckEnv, element: Rule, clause: RuleClauseModel, 
     const stepChecks: string[] = [];
     if (step && moving) {
         const before = moving.js;
+        const absent = moving.optional ? `${before} == null` : `${before} === undefined`;
+        const present = moving.optional ? `${before} != null` : `${before} !== undefined`;
         const inCreation =
             step.k === 'ruleChange'
                 ? 'false'
                 : !moving.optional
                   ? creationCondition(condition, step, selects(step, after, moving.type), readsMoving, compile)
                   : undefined;
-        if (inCreation !== undefined) stepChecks.push(`    if (${before} === undefined) return ${inCreation === 'false' ? 'true' : `!(${inCreation})`};`);
+        if (inCreation !== undefined) stepChecks.push(`    if (${absent}) return ${inCreation === 'false' ? 'true' : `!(${inCreation})`};`);
         const id = moving.model.fields.find(({ name }) => name === 'id')!;
         const differs = compiler.differs(fieldTy(env.model, id), `${before}.id`, `${after}.id`);
-        stepChecks.push(`    if (${inCreation === undefined ? `${before} !== undefined && ` : ''}${differs}) return true;`);
+        stepChecks.push(`    if (${inCreation === undefined ? `${present} && ` : ''}${differs}) return true;`);
     }
     const ids = new Set(
         items.flatMap(({ first, second, targetCommand, pathCommands, repeatedEffect }) => [

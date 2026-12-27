@@ -20,7 +20,7 @@ test("`?.` and `??` compile to TypeScript's `?.` and `??`", async () => {
     const ts = generateFromAnalysis(a).find((f) => f.path === 'N.ts')!.content;
     expect(ts).toContain("if (!(!((v.address?.city ?? '') === 'x'))) violated.push('a');");
     expect(ts).toContain('Array.from((v.note ?? v.fallback)).length > 0');
-    expect(ts).toContain('v.address?.zip !== undefined && !(Array.from(v.address.zip).length === 5)');
+    expect(ts).toContain('v.address?.zip != null && !(Array.from(v.address.zip).length === 5)');
 });
 
 test('`? :` compiles to the same conditional', async () => {
@@ -38,5 +38,5 @@ test('`? :` compiles to the same conditional', async () => {
     expect(a.diagnostics).toEqual([]);
     const ts = generateFromAnalysis(a).find((f) => f.path === 'C.ts')!.content;
     expect(ts).toContain('v.days <= (v.express ? 2 : 5)');
-    expect(ts).toContain('(v.note !== undefined) ? (Array.from(v.note).length > 0) : (v.days > 0)');
+    expect(ts).toContain('(v.note != null) ? (Array.from(v.note).length > 0) : (v.days > 0)');
 });
