@@ -16,6 +16,29 @@ const ORDER = `
 `;
 
 describe('generated TypeScript names (M011)', () => {
+    test('enum value lists and guards collide with model elements and generated functions', async () => {
+        const a = await checkSales('enum Action { A } value ActionValues function isAction(): Bool { true }');
+        expect(only(a, 'M011').map((d) => d.message)).toEqual([
+            "Generated TypeScript name 'ActionValues' for value object 'ActionValues' collides with the value list of enum 'Action'.",
+            "Generated TypeScript name 'isAction' for function 'isAction' collides with the type guard of enum 'Action'.",
+        ]);
+    });
+
+    test('an enum guard collides with an aggregate kind guard', async () => {
+        const a = await checkSales(`
+            enum StoreSite { A }
+            id SiteId: UUID
+            aggregate Site {
+                id: SiteId
+                state Open
+                kind Store { initial Open capacity: Int }
+            }
+        `);
+        expect(only(a, 'M011').map((d) => d.message)).toContain(
+            "Generated TypeScript name 'isStoreSite' for the guard of kind 'Site.Store' collides with the type guard of enum 'StoreSite'.",
+        );
+    });
+
     test('collision with the command error catalog', async () => {
         const a = await checkSales(`${ORDER} value commandErrors`);
         expect(only(a, 'M011').map((d) => d.message)).toEqual([

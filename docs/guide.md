@@ -1082,8 +1082,10 @@ match. Compare an optional enum subject with `null` first, for example `action !
 ```dt
 // review/action.dt
 context Review {
-  enum Action { Approve Revise Withdraw Resume }
-  function blocked(action: Action): Bool { match (action) { Withdraw | Resume => false, Approve | Revise => true } }
+  enum Action { Approve Revise Withdraw Resume MergeQueue }
+  function blocked(action: Action): Bool {
+    match (action) { Withdraw | Resume | MergeQueue => false, Approve | Revise => true }
+  }
 }
 ```
 
@@ -1095,8 +1097,32 @@ for example `before.x` or `o.x`.
 
 Generated TypeScript throws an `Error` if an evaluated match receives an undeclared enum value or union variant.
 A match over multiple possible aggregate states or kinds also throws for an unexpected state or kind. The error
-names the matched type and gives the unexpected value or discriminator in abbreviated form. If unknown inputs
-need a result in the model, declare a case such as `Unknown` and map external inputs to it at the boundary.
+names the matched type and gives the unexpected value or discriminator in abbreviated form.
+
+Check stored text at the boundary with the generated `isAction` before calling `blocked`. If an invalid value
+gets through to the match, it throws.
+
+```ts
+import { Review } from './generated/domain/index.js';
+
+function blockedFromStorage(stored: string): boolean {
+    if (!Review.isAction(stored)) throw new Error(`Unknown stored action: ${stored}`);
+    return Review.blocked(stored);
+}
+```
+
+When storage uses a different spelling, map it explicitly before checking the value:
+
+```ts
+const storedActionNames = new Map<string, Review.Action>([['merge-queue', 'MergeQueue']]);
+
+function blockedFromLegacyStorage(stored: string): boolean {
+    return blockedFromStorage(storedActionNames.get(stored) ?? stored);
+}
+```
+
+If unknown inputs need a result in the model, declare a case such as `Unknown` and map external inputs to it
+at the boundary.
 
 <!-- topic: requires -->
 ### Command requirements
@@ -2330,6 +2356,11 @@ aggregate for its generated constructors (see [Bound command constructors](#boun
 generated error's `type` is qualified by its context (`Sales.EmptyOrder`, `Sales.InvalidOrderId`), so equal names in
 different contexts remain distinct when their results are combined. Its TypeScript interface keeps the simple name
 inside the context module (`Sales.EmptyOrder`).
+
+Each enum `<Name>` also exports `<Name>Values`, a readonly tuple of literal names in declaration order, and
+`is<Name>(value: unknown): value is <Name>`, which checks exact, case-sensitive membership. Value labels remain
+comments on the type. An empty enum has an empty tuple and its guard always returns false. For example, import
+`Review` from the generated index to use `Review.ActionValues` and `Review.isAction`.
 
 Generated contexts expose `commandRuleRefusals`, the set of `never` rule IDs that can refuse each command,
 and a typed `ruleRefused(command, rule, root)` constructor. It takes a local `Aggregate.command` key and returns

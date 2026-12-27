@@ -13,6 +13,8 @@ export {
     equalLocation,
     equalPosition,
     equalSourceFile,
+    isSeverity,
+    SeverityValues,
     type Candidate,
     type Diagnostic,
     type JsonDiagnostic,
