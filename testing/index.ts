@@ -96,6 +96,11 @@ export function fail(message: string): never {
     throw new ContractError(message);
 }
 
+/** The generated runtime marks match failures so validation can report them across generated modules. */
+function isUnexpectedMatch(error: unknown): error is Error {
+    return error instanceof Error && error.cause === Symbol.for('domaintrail.unexpectedMatch');
+}
+
 export const show = (v: unknown): string => fc.stringify(v);
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1756,12 +1761,20 @@ export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
     const checkOf = <F>(f: unknown, names: readonly string[], given: Partial<Record<string, unknown>> | undefined, reached?: string[]): F =>
         (f as (c: unknown) => F)(declared(names, given, reached));
     const describe = (args: readonly unknown[]): string => `${s.name}(${args.map(show).join(', ')})`;
+    const invariantProblem = (aggregate: unknown): string | undefined => {
+        try {
+            const violations = checkOf<(a: unknown) => readonly string[]>(s.invariants, s.declaredInvariants, s.givenInvariants)(aggregate);
+            return violations.length ? `violates ${violations.map((name) => `'${name}'`).join(', ')}` : undefined;
+        } catch (error) {
+            if (!isUnexpectedMatch(error)) throw error;
+            return `has an invalid match value (${error.message})`;
+        }
+    };
     const validate = (): void => {
         if (s.factory || !s.invariants) return;
         s.examples.forEach((args, i) => {
-            const v = checkOf<(a: unknown) => readonly string[]>(s.invariants, s.declaredInvariants, s.givenInvariants)(args[0]);
-            if (v.length)
-                fail(`Example ${i + 1} of ${s.name}: the aggregate violates ${v.map((n) => `'${n}'`).join(', ')}; examples must hold their invariants.`);
+            const problem = invariantProblem(args[0]);
+            if (problem) fail(`Example ${i + 1} of ${s.name}: the aggregate ${problem}; examples must hold their invariants.`);
         });
     };
     const prop = (predicate: (args: readonly unknown[]) => void) => (): void => {
@@ -1858,8 +1871,8 @@ export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
                 const [to, o] = theOutcome(s.name, r);
                 if (s.stateful && o.aggregate.state !== (s.outcomes?.find((x) => x.name === to)?.to ?? to))
                     fail(`${describe(args)} returned the outcome '${to}' with an aggregate in state ${show(o.aggregate.state)}.`);
-                const v = checkOf<(a: unknown) => readonly string[]>(s.invariants, s.declaredInvariants, s.givenInvariants)(o.aggregate);
-                if (v.length) fail(`${describe(args)} made an aggregate that violates ${v.map((n) => `'${n}'`).join(', ')}: ${show(o.aggregate)}`);
+                const problem = invariantProblem(o.aggregate);
+                if (problem) fail(`${describe(args)} made an aggregate that ${problem}: ${show(o.aggregate)}`);
             }),
         });
     }
@@ -1983,20 +1996,28 @@ export async function asyncProperty<A>(arb: fc.Arbitrary<A>, options: RunOptions
 /** The first field of `fields` that `v` (an object) does not hold validly, and why; `undefined` when all are valid. */
 export function invalidField(v: Record<string, unknown>, fields: readonly InputFieldSpec[]): string | undefined {
     for (const f of fields) {
+        const valid = (value: unknown): boolean => {
+            try {
+                return f.valid(value);
+            } catch (error) {
+                if (!isUnexpectedMatch(error)) throw error;
+                return false;
+            }
+        };
         const x = v[f.name];
         if (x === undefined) {
             if (f.optional) continue;
             return `'${f.name}' is missing`;
         }
         if (!f.many) {
-            if (!f.valid(x)) return `'${f.name}' is not a valid value of its type: ${show(x)}`;
+            if (!valid(x)) return `'${f.name}' is not a valid value of its type: ${show(x)}`;
             continue;
         }
         if (!Array.isArray(x)) return `'${f.name}' is not a list: ${show(x)}`;
         if (x.length < (f.lower ?? 0) || (f.upper !== undefined && x.length > f.upper))
             return `'${f.name}' has ${x.length} elements; declared [${f.lower ?? 0}..${f.upper ?? '*'}]`;
-        const bad = x.find((e) => !f.valid(e));
-        if (bad !== undefined) return `'${f.name}' holds an invalid value: ${show(bad)}`;
+        const bad = x.findIndex((e) => !valid(e));
+        if (bad !== -1) return `'${f.name}' holds an invalid value: ${show(x[bad])}`;
     }
     return undefined;
 }

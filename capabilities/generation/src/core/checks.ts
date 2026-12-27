@@ -549,23 +549,26 @@ export class ExprCompiler {
                 const s = this.compile(e.subject, scope);
                 if (s.aggregate) return this.matchAggregate(e, s, s.aggregate, scope);
                 const u = strip(s.ty);
+                const subject = `$${this.temp++}`;
                 if (u.k === 'enum') {
                     // Use the declared enum even when TypeScript knows the subject is a particular literal.
-                    const type = this.env.typeRef(this.irNode(e.subject)!.type!.name);
+                    const declared = this.irNode(e.subject)!.type!.name;
+                    const type = this.env.typeRef(declared);
                     const cases = e.cases.map((c) => `${c.names.map((name) => `case '${name}':`).join(' ')} return ${this.compile(c.body, scope).js};`);
-                    return { js: `(() => { switch (${s.js} as ${type}) { ${cases.join(' ')} } })()` };
+                    return {
+                        js: `(() => { const ${subject} = ${s.js} as ${type}; switch (${subject}) { ${cases.join(' ')} default: return $unexpectedMatch(${quote(declared)}, ${subject}); } })()`,
+                    };
                 }
+                if (u.k !== 'union') throw new Error('Expected a union match subject.');
                 // Nested conditionals narrow the discriminator in TypeScript and let bindings read variant fields.
-                const tag = u.k === 'union' ? u.el.discriminator : 'kind';
+                const tag = u.el.discriminator;
                 const arms = e.cases.map((c) => {
-                    const inner: Scope = new Map([...scope, ...c.bindings.map((b): [string, Binding] => [b, { js: `${s.js}.${b}` }])]);
-                    return { test: c.names.map((name) => `${s.js}.${tag} === '${name}'`).join(' || '), js: this.compile(c.body, inner).js };
+                    const inner: Scope = new Map([...scope, ...c.bindings.map((b): [string, Binding] => [b, { js: `${subject}.${b}` }])]);
+                    return { test: c.names.map((name) => `${subject}?.${tag} === '${name}'`).join(' || '), js: this.compile(c.body, inner).js };
                 });
-                const last = arms.at(-1)!;
-                return wrapped(
-                    arms.slice(0, -1).reduceRight((rest, a) => `${a.test} ? ${a.js} : ${rest}`, last.js),
-                    true,
-                );
+                const fallback = `$unexpectedMatch(${quote(u.el.id)}, ${subject}, ${quote(tag)})`;
+                const js = arms.reduceRight((rest, a) => `${a.test} ? ${a.js} : ${rest}`, fallback);
+                return { js: `(() => { const ${subject} = ${s.js}; return ${js}; })()` };
             }
             case 'call': {
                 // a function of this context by its name, of a shared context through that context
@@ -695,6 +698,7 @@ export class ExprCompiler {
         const { agg, side } = tags;
         const isState = (n: string): boolean => agg.states.some((x) => x.name === n);
         const byKind = e.cases.every((c) => !c.names.some(isState));
+        const tag = byKind ? KIND_TAG : STATE_TAG;
         const tagOf = (p: PairTag): string | undefined => (byKind ? p.kind : p[side]);
         const possible = new Set(tags.pairs.map(tagOf));
         const cases = e.cases.flatMap((c) => {
@@ -711,12 +715,11 @@ export class ExprCompiler {
                 ),
                 ...c.bindings.map((b): [string, Binding] => [b, { js: `${s.js}.${b}` }]),
             ]);
-            const tag = byKind ? KIND_TAG : STATE_TAG;
             return { test: c.names.map((name) => `${s.js}.${tag} === '${name}'`).join(' || '), body: this.compile(c.body, inner) };
         });
-        if (arms.length === 1) return arms[0]!.body;
-        const last = arms.at(-1)!;
-        const js = arms.slice(0, -1).reduceRight((rest, a) => `${a.test} ? ${a.body.js} : ${rest}`, last.body.js);
+        if (possible.size === 1) return arms[0]!.body;
+        const fallback = `$unexpectedMatch(${quote(agg.id)}, ${s.js}, ${quote(tag)})`;
+        const js = arms.reduceRight((rest, a) => `${a.test} ? ${a.body.js} : ${rest}`, fallback);
         return { js: `(${js})`, wrapped: true, inner: js, tight: false };
     }
 

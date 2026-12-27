@@ -44,6 +44,8 @@ export const RUNTIME_NAMES = [
     'sameOptional',
     'sameList',
     'distinct',
+    'isUnexpectedMatch',
+    'unexpectedMatch',
     'parseDecimal',
     'decimalCompare',
     'decimalKey',
@@ -60,7 +62,7 @@ export const RUNTIME_NAMES = [
     'fromAnyState',
 ] as const;
 
-/** Runtime helpers used only by generated command constructors; never re-export them from generated indexes. */
+/** Runtime helpers used internally by generated code; never re-export them from generated indexes. */
 export const INTERNAL_RUNTIME_NAMES = [
     'decide',
     'decideNamed',
@@ -71,6 +73,8 @@ export const INTERNAL_RUNTIME_NAMES = [
     'Verify',
     'ChoiceVerifier',
     'bindDecision',
+    'isUnexpectedMatch',
+    'unexpectedMatch',
 ] as const;
 
 /** Public runtime type exports, including public types not needed for model-name collision checks. */

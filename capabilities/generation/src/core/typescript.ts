@@ -152,6 +152,25 @@ export interface Err<E> {
     readonly error: E;
 }
 
+const matchFailure = Symbol.for('domaintrail.unexpectedMatch');
+
+/** Identifies a failed match when a validation oracle needs to report it. */
+export function isUnexpectedMatch(error: unknown): error is Error {
+    return error instanceof Error && error.cause === matchFailure;
+}
+
+/** Reports the value left over after all declared match cases. */
+export function unexpectedMatch(type: string, subject: unknown, tag?: string): never {
+    const isObject = (value: unknown): value is object => value !== null && (typeof value === 'object' || typeof value === 'function');
+    const value: unknown = tag === undefined ? subject : isObject(subject) ? Reflect.get(subject, tag) : undefined;
+    const text = isObject(value) ? '<' + typeof value + '>' : String(value);
+    const shortened = text.length > 80 ? text.slice(0, 80) + '…' : text;
+    const received = typeof value === 'string' ? JSON.stringify(shortened) : shortened;
+    throw new Error('DomainTrail match over ' + (tag === undefined ? type : type + '.' + tag) + ' received ' + received, {
+        cause: matchFailure,
+    });
+}
+
 /** One independently observed contract violation in a model-based transition check. */
 export interface TransitionViolation {
     readonly id: string;
@@ -1200,6 +1219,8 @@ class ContextEmitter {
             'zonedCompare',
         ].filter((n) => new RegExp(`(^|[^\\w$.])${n}(?:<[^>]*>)?\\(`, 'm').test(code));
         if (code.includes('bindDecision<') && !values.includes('bindDecision')) values.push('bindDecision');
+        if (code.includes('$isUnexpectedMatch(')) values.push('isUnexpectedMatch as $isUnexpectedMatch');
+        if (code.includes('$unexpectedMatch(')) values.push('unexpectedMatch as $unexpectedMatch');
         const imports = [
             ...(this.ruleData.length ? [`import * as $ruleDescriptors from './${this.ctx}.rules.js';`] : []),
             ...(runtime.length ? [`import type { ${runtime.join(', ')} } from './_runtime.js';`] : []),
@@ -1774,13 +1795,7 @@ class ContextEmitter {
                 });
             }
             if (hasInvariants) {
-                success.push(`{ const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) {`);
-                const fn = declaredInvariants ? `check${agg.name}With(checks.invariants)(made.aggregate)` : `check${agg.name}(made.aggregate)`;
-                success.push(`  const invariantFailures = ${fn};`);
-                success.push(
-                    `  if (invariantFailures.length) for (const id of invariantFailures) invalid('invariant', ${quote(`${agg.id}:invariant:`)} + id, 'invariant holds', id, invariantSources[id] ?? id);`,
-                );
-                success.push('} }');
+                success.push(`{ const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }`);
             }
             const eventOutcomes = c.legacy
                 ? outcomesOfCommand(c, true).map((o) => ({ name: o.to, from: o.from, emits: o.emits, kind: c.kind, declarationId: undefined }))
@@ -1914,6 +1929,19 @@ class ContextEmitter {
         this.line(
             `    const invalid = (kind: TransitionViolation['kind'], id: string, expected: string, actual: unknown, source = id): void => { violations.push({ kind, id, source, expected, actual, site: commandSites[t.command] }); };`,
         );
+        if (hasInvariants) {
+            const check = declaredInvariants ? `check${agg.name}With(checks.invariants)(aggregate)` : `check${agg.name}(aggregate)`;
+            this.push([
+                `    const checkInvariants = (aggregate: ${agg.name}): void => {`,
+                `        try {`,
+                `            for (const id of ${check}) invalid('invariant', ${quote(`${agg.id}:invariant:`)} + id, 'invariant holds', id, invariantSources[id] ?? id);`,
+                `        } catch (error) {`,
+                `            if (!$isUnexpectedMatch(error)) throw error;`,
+                `            invalid('invariant', ${quote(`${agg.id}:invariant`)}, 'invariant holds', error.message);`,
+                `        }`,
+                `    };`,
+            ]);
+        }
         this.line(`    const result = (): TransitionValidation => violations.length ? { ok: false, violations } : { ok: true };`);
         if (agg.commands.some((c) => !c.factory) && (agg.states.length || agg.kinds.length))
             this.line(

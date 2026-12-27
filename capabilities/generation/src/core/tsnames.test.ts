@@ -61,6 +61,13 @@ describe('generated TypeScript names (M011)', () => {
         expect(only(a, 'M011')).toEqual([]);
     });
 
+    test('the internal match failure helper is a reserved runtime name', async () => {
+        const a = await checkSales('value unexpectedMatch');
+        expect(only(a, 'M011').map((d) => d.message)).toEqual([
+            "Generated TypeScript name 'unexpectedMatch' for value object 'unexpectedMatch' collides with the domaintrail runtime.",
+        ]);
+    });
+
     test('a command may share its name with a state and with a kind', async () => {
         // `draft` → `DraftRotation` (the stem) is the state type, `pilot` → `PilotRotation` the kind type
         const a = await checkSales(`

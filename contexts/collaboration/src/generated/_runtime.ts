@@ -11,6 +11,25 @@ export interface Err<E> {
     readonly error: E;
 }
 
+const matchFailure = Symbol.for('domaintrail.unexpectedMatch');
+
+/** Identifies a failed match when a validation oracle needs to report it. */
+export function isUnexpectedMatch(error: unknown): error is Error {
+    return error instanceof Error && error.cause === matchFailure;
+}
+
+/** Reports the value left over after all declared match cases. */
+export function unexpectedMatch(type: string, subject: unknown, tag?: string): never {
+    const isObject = (value: unknown): value is object => value !== null && (typeof value === 'object' || typeof value === 'function');
+    const value: unknown = tag === undefined ? subject : isObject(subject) ? Reflect.get(subject, tag) : undefined;
+    const text = isObject(value) ? '<' + typeof value + '>' : String(value);
+    const shortened = text.length > 80 ? text.slice(0, 80) + '…' : text;
+    const received = typeof value === 'string' ? JSON.stringify(shortened) : shortened;
+    throw new Error('DomainTrail match over ' + (tag === undefined ? type : type + '.' + tag) + ' received ' + received, {
+        cause: matchFailure,
+    });
+}
+
 /** One independently observed contract violation in a model-based transition check. */
 export interface TransitionViolation {
     readonly id: string;
