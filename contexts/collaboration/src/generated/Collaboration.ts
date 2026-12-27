@@ -257,7 +257,7 @@ export function equalRunInput(a: RunInput, b: RunInput): boolean {
 export function checkRunInput(runInput: RunInput): readonly ('distinctRequests' | 'proposalsOfRequests')[] {
     const violated: ('distinctRequests' | 'proposalsOfRequests')[] = [];
     if (!(new Set(runInput.requests.map((r) => r.request)).size === runInput.requests.length)) violated.push('distinctRequests');
-    if (runInput.proposals !== undefined && !(runInput.proposals.approved.every((p) => runInput.requests.some((r) => r.request === p.request)))) violated.push('proposalsOfRequests');
+    if (runInput.proposals != null && !(runInput.proposals.approved.every((p) => runInput.requests.some((r) => r.request === p.request)))) violated.push('proposalsOfRequests');
     return violated;
 }
 
@@ -363,7 +363,7 @@ export function equalRequestReply(a: RequestReply, b: RequestReply): boolean {
  */
 export function checkRequestReply(requestReply: RequestReply): readonly 'noteExplains'[] {
     const violated: 'noteExplains'[] = [];
-    if (((requestReply.status === 'Partial') || (requestReply.status === 'Skipped')) && !(requestReply.note !== undefined)) violated.push('noteExplains');
+    if (((requestReply.status === 'Partial') || (requestReply.status === 'Skipped')) && !(requestReply.note != null)) violated.push('noteExplains');
     return violated;
 }
 
@@ -524,7 +524,7 @@ export function checkAgentReply(agentReply: AgentReply): readonly ('distinctRequ
     const violated: ('distinctRequests' | 'distinctQuestions' | 'answeredHasAnswer')[] = [];
     if (!(new Set(agentReply.requests.map((r) => r.request)).size === agentReply.requests.length)) violated.push('distinctRequests');
     if (!(new Set(agentReply.questions.map((q) => q.id)).size === agentReply.questions.length)) violated.push('distinctQuestions');
-    if (agentReply.requests.some((r) => r.status === 'Answered') && !(agentReply.answer !== undefined)) violated.push('answeredHasAnswer');
+    if (agentReply.requests.some((r) => r.status === 'Answered') && !(agentReply.answer != null)) violated.push('answeredHasAnswer');
     return violated;
 }
 
@@ -561,7 +561,7 @@ export function equalAnsweredQuestion(a: AnsweredQuestion, b: AnsweredQuestion):
  */
 export function checkAnsweredQuestion(answeredQuestion: AnsweredQuestion): readonly ('answered' | 'distinctChosen')[] {
     const violated: ('answered' | 'distinctChosen')[] = [];
-    if (!((answeredQuestion.chosen.length >= 1) || (answeredQuestion.freeText !== undefined))) violated.push('answered');
+    if (!((answeredQuestion.chosen.length >= 1) || (answeredQuestion.freeText != null))) violated.push('answered');
     if (!(new Set(answeredQuestion.chosen.map((o) => o.id)).size === answeredQuestion.chosen.length)) violated.push('distinctChosen');
     return violated;
 }
@@ -1071,8 +1071,8 @@ export function checkCompletedAgentRun(agentRun: CompletedAgentRun): readonly ('
     const violated: ('succeeded' | 'unchangedKeepsBase' | 'completedAsksNothing' | 'completedReplyAboutInput')[] = [...checkAgentRunCommon(agentRun)];
     if (!((((((agentRun.report.exitCode === 0) && (agentRun.report.newDtErrors === 0)) && (agentRun.report.unparsedDtes === 0)) && !(agentRun.report.formatted === 'Failed')) && !(agentRun.report.checked === 'Failed')) && (!(agentRun.changed === true) || ((agentRun.report.formatted === 'Ran') && (agentRun.report.checked === 'Ran'))))) violated.push('succeeded');
     if (!((!(agentRun.changed === true) || !(agentRun.resultRevision === agentRun.baseRevision)) && (!(agentRun.changed === false) || (agentRun.resultRevision === agentRun.baseRevision)))) violated.push('unchangedKeepsBase');
-    if (agentRun.reply !== undefined && !(agentRun.reply.questions.length === 0)) violated.push('completedAsksNothing');
-    if (agentRun.reply !== undefined && !((agentRun.reply.requests.every((r) => agentRun.input.requests.some((i) => i.request === r.request)) && agentRun.reply.questions.every((q) => q.requests.every((x) => agentRun.input.requests.some((i) => i.request === x)))) && agentRun.reply.assumptions.every((a) => a.requests.every((x) => agentRun.input.requests.some((i) => i.request === x))))) violated.push('completedReplyAboutInput');
+    if (agentRun.reply != null && !(agentRun.reply.questions.length === 0)) violated.push('completedAsksNothing');
+    if (agentRun.reply != null && !((agentRun.reply.requests.every((r) => agentRun.input.requests.some((i) => i.request === r.request)) && agentRun.reply.questions.every((q) => q.requests.every((x) => agentRun.input.requests.some((i) => i.request === x)))) && agentRun.reply.assumptions.every((a) => a.requests.every((x) => agentRun.input.requests.some((i) => i.request === x))))) violated.push('completedReplyAboutInput');
     return violated;
 }
 
@@ -1082,8 +1082,8 @@ export function checkCompletedAgentRun(agentRun: CompletedAgentRun): readonly ('
  */
 export function checkNeedsClarificationAgentRun(agentRun: NeedsClarificationAgentRun): readonly ('clarificationAsks' | 'clarificationReplyAboutInput')[] {
     const violated: ('clarificationAsks' | 'clarificationReplyAboutInput')[] = [...checkAgentRunCommon(agentRun)];
-    if (agentRun.reply !== undefined && !(agentRun.reply.questions.length >= 1)) violated.push('clarificationAsks');
-    if (agentRun.reply !== undefined && !((agentRun.reply.requests.every((r) => agentRun.input.requests.some((i) => i.request === r.request)) && agentRun.reply.questions.every((q) => q.requests.every((x) => agentRun.input.requests.some((i) => i.request === x)))) && agentRun.reply.assumptions.every((a) => a.requests.every((x) => agentRun.input.requests.some((i) => i.request === x))))) violated.push('clarificationReplyAboutInput');
+    if (agentRun.reply != null && !(agentRun.reply.questions.length >= 1)) violated.push('clarificationAsks');
+    if (agentRun.reply != null && !((agentRun.reply.requests.every((r) => agentRun.input.requests.some((i) => i.request === r.request)) && agentRun.reply.questions.every((q) => q.requests.every((x) => agentRun.input.requests.some((i) => i.request === x)))) && agentRun.reply.assumptions.every((a) => a.requests.every((x) => agentRun.input.requests.some((i) => i.request === x))))) violated.push('clarificationReplyAboutInput');
     return violated;
 }
 
@@ -1104,7 +1104,7 @@ export function checkDeclinedAgentRun(agentRun: DeclinedAgentRun): readonly ('de
  */
 export function checkFailedAgentRun(agentRun: FailedAgentRun): readonly 'ruleNotMetReported'[] {
     const violated: 'ruleNotMetReported'[] = [...checkAgentRunCommon(agentRun)];
-    if (agentRun.reason === 'RuleNotMet' && !(((agentRun.report !== undefined) && (agentRun.resultRevision !== undefined)) && !((((((agentRun.report.exitCode === 0) && (agentRun.report.newDtErrors === 0)) && (agentRun.report.unparsedDtes === 0)) && !(agentRun.report.formatted === 'Failed')) && !(agentRun.report.checked === 'Failed')) && (!(!(agentRun.resultRevision === agentRun.baseRevision)) || ((agentRun.report.formatted === 'Ran') && (agentRun.report.checked === 'Ran')))))) violated.push('ruleNotMetReported');
+    if (agentRun.reason === 'RuleNotMet' && !(((agentRun.report != null) && (agentRun.resultRevision != null)) && !((((((agentRun.report.exitCode === 0) && (agentRun.report.newDtErrors === 0)) && (agentRun.report.unparsedDtes === 0)) && !(agentRun.report.formatted === 'Failed')) && !(agentRun.report.checked === 'Failed')) && (!(!(agentRun.resultRevision === agentRun.baseRevision)) || ((agentRun.report.formatted === 'Ran') && (agentRun.report.checked === 'Ran')))))) violated.push('ruleNotMetReported');
     return violated;
 }
 
@@ -1123,7 +1123,7 @@ export function checkCancelledAgentRun(agentRun: CancelledAgentRun): readonly ne
 export function checkRevertedAgentRun(agentRun: RevertedAgentRun): readonly ('revertKeepsBaseUnchanged' | 'revertsRevertRequests')[] {
     const violated: ('revertKeepsBaseUnchanged' | 'revertsRevertRequests')[] = [...checkAgentRunCommon(agentRun)];
     if (!((!(agentRun.changed === true) || !(agentRun.resultRevision === agentRun.baseRevision)) && (!(agentRun.changed === false) || (agentRun.resultRevision === agentRun.baseRevision)))) violated.push('revertKeepsBaseUnchanged');
-    if (!(agentRun.input.requests.every((r) => r.reverts !== undefined))) violated.push('revertsRevertRequests');
+    if (!(agentRun.input.requests.every((r) => r.reverts != null))) violated.push('revertsRevertRequests');
     return violated;
 }
 
@@ -1134,7 +1134,7 @@ export function checkRevertedAgentRun(agentRun: RevertedAgentRun): readonly ('re
 export function checkEditedAgentRun(agentRun: EditedAgentRun): readonly ('editChanges' | 'editsEditRequests')[] {
     const violated: ('editChanges' | 'editsEditRequests')[] = [...checkAgentRunCommon(agentRun)];
     if (!(!(agentRun.resultRevision === agentRun.baseRevision))) violated.push('editChanges');
-    if (!(agentRun.input.requests.every((r) => r.edit !== undefined))) violated.push('editsEditRequests');
+    if (!(agentRun.input.requests.every((r) => r.edit != null))) violated.push('editsEditRequests');
     return violated;
 }
 
@@ -1237,7 +1237,7 @@ export function checkQueueAgentRunEnsures(params: QueueAgentRunParams, value: Su
         if (!equalRunInput(value.Queued.aggregate.input, params.input)) return { id: 'Collaboration.AgentRun:queue.changes.input', outcome: 'Queued', kind: 'changes', field: 'input', source: 'input = input' };
         if (value.Queued.aggregate.queuedBy !== params.queuedBy) return { id: 'Collaboration.AgentRun:queue.changes.queuedBy', outcome: 'Queued', kind: 'changes', field: 'queuedBy', source: 'queuedBy = queuedBy' };
         if (value.Queued.aggregate.queuedAt !== params.queuedAt) return { id: 'Collaboration.AgentRun:queue.changes.queuedAt', outcome: 'Queued', kind: 'changes', field: 'queuedAt', source: 'queuedAt = queuedAt' };
-        if (value.Queued.aggregate.revertObstacle !== undefined) return { id: 'Collaboration.AgentRun:queue->Queued.unchanged.revertObstacle', outcome: 'Queued', kind: 'unchanged', field: 'revertObstacle', source: 'after.revertObstacle == null' };
+        if (value.Queued.aggregate.revertObstacle != null) return { id: 'Collaboration.AgentRun:queue->Queued.unchanged.revertObstacle', outcome: 'Queued', kind: 'unchanged', field: 'revertObstacle', source: 'after.revertObstacle == null' };
     }
     return undefined;
 }
@@ -1341,7 +1341,7 @@ export type RecordEditAgentRunDecision = (
  * @see contexts/collaboration/model/agent-run.dt:395
  */
 export function checkRecordEditAgentRunRequires(params: RecordEditAgentRunParams): 'inputEdits' | 'editInputCoversRequests' | 'editChanges' | undefined {
-    if (!(params.input.requests.every((r) => r.edit !== undefined))) return 'inputEdits';
+    if (!(params.input.requests.every((r) => r.edit != null))) return 'inputEdits';
     if (!((params.input.requests.length === params.requests.length) && params.requests.every((r) => params.input.requests.some((i) => i.request === r)))) return 'editInputCoversRequests';
     if (!(!(params.resultRevision === params.baseRevision))) return 'editChanges';
     return undefined;
@@ -1361,10 +1361,10 @@ export function checkRecordEditAgentRunEnsures(params: RecordEditAgentRunParams,
         if (value.Edited.aggregate.queuedAt !== params.queuedAt) return { id: 'Collaboration.AgentRun:recordEdit.changes.queuedAt', outcome: 'Edited', kind: 'changes', field: 'queuedAt', source: 'queuedAt = queuedAt' };
         if (value.Edited.aggregate.baseRevision !== params.baseRevision) return { id: 'Collaboration.AgentRun:recordEdit.changes.baseRevision', outcome: 'Edited', kind: 'changes', field: 'baseRevision', source: 'baseRevision = baseRevision' };
         if (value.Edited.aggregate.resultRevision !== params.resultRevision) return { id: 'Collaboration.AgentRun:recordEdit.changes.resultRevision', outcome: 'Edited', kind: 'changes', field: 'resultRevision', source: 'resultRevision = resultRevision' };
-        if (value.Edited.aggregate.reapplies !== params.reapplies) return { id: 'Collaboration.AgentRun:recordEdit.changes.reapplies', outcome: 'Edited', kind: 'changes', field: 'reapplies', source: 'reapplies = reapplies' };
+        if (!sameOptional(value.Edited.aggregate.reapplies, params.reapplies, ($30: AgentRunId, $31: AgentRunId) => $30 === $31)) return { id: 'Collaboration.AgentRun:recordEdit.changes.reapplies', outcome: 'Edited', kind: 'changes', field: 'reapplies', source: 'reapplies = reapplies' };
         if (value.Edited.aggregate.finishedAt !== params.finishedAt) return { id: 'Collaboration.AgentRun:recordEdit.changes.finishedAt', outcome: 'Edited', kind: 'changes', field: 'finishedAt', source: 'finishedAt = finishedAt' };
-        if (value.Edited.aggregate.conflict !== undefined) return { id: 'Collaboration.AgentRun:recordEdit->Edited.unchanged.conflict', outcome: 'Edited', kind: 'unchanged', field: 'conflict', source: 'after.conflict == null' };
-        if (value.Edited.aggregate.hotspotName !== undefined) return { id: 'Collaboration.AgentRun:recordEdit->Edited.unchanged.hotspotName', outcome: 'Edited', kind: 'unchanged', field: 'hotspotName', source: 'after.hotspotName == null' };
+        if (value.Edited.aggregate.conflict != null) return { id: 'Collaboration.AgentRun:recordEdit->Edited.unchanged.conflict', outcome: 'Edited', kind: 'unchanged', field: 'conflict', source: 'after.conflict == null' };
+        if (value.Edited.aggregate.hotspotName != null) return { id: 'Collaboration.AgentRun:recordEdit->Edited.unchanged.hotspotName', outcome: 'Edited', kind: 'unchanged', field: 'hotspotName', source: 'after.hotspotName == null' };
     }
     return undefined;
 }
@@ -1472,7 +1472,7 @@ export function checkNameHotspotAgentRunEnsures(agentRun: EditedAgentRun, _param
         if (value.Edited.aggregate.queuedAt !== agentRun.queuedAt) return { id: 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.queuedAt', outcome: 'Edited', kind: 'unchanged', field: 'queuedAt', source: 'after.queuedAt == before.queuedAt' };
         if (value.Edited.aggregate.baseRevision !== agentRun.baseRevision) return { id: 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.baseRevision', outcome: 'Edited', kind: 'unchanged', field: 'baseRevision', source: 'after.baseRevision == before.baseRevision' };
         if (value.Edited.aggregate.finishedAt !== agentRun.finishedAt) return { id: 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.finishedAt', outcome: 'Edited', kind: 'unchanged', field: 'finishedAt', source: 'after.finishedAt == before.finishedAt' };
-        if (value.Edited.aggregate.reapplies !== agentRun.reapplies) return { id: 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.reapplies', outcome: 'Edited', kind: 'unchanged', field: 'reapplies', source: 'after.reapplies == before.reapplies' };
+        if (value.Edited.aggregate.reapplies !== agentRun.reapplies && !sameOptional(value.Edited.aggregate.reapplies, agentRun.reapplies, ($32: AgentRunId, $33: AgentRunId) => $32 === $33)) return { id: 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.reapplies', outcome: 'Edited', kind: 'unchanged', field: 'reapplies', source: 'after.reapplies == before.reapplies' };
         if (value.Edited.aggregate.conflict !== agentRun.conflict && !sameOptional(value.Edited.aggregate.conflict, agentRun.conflict, equalEditConflict)) return { id: 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.conflict', outcome: 'Edited', kind: 'unchanged', field: 'conflict', source: 'after.conflict == before.conflict' };
     }
     return undefined;
@@ -1564,8 +1564,8 @@ export function checkNoteConflictAgentRunEnsures(agentRun: EditedAgentRun, _para
         if (value.Edited.aggregate.baseRevision !== agentRun.baseRevision) return { id: 'Collaboration.AgentRun:noteConflict->Edited.unchanged.baseRevision', outcome: 'Edited', kind: 'unchanged', field: 'baseRevision', source: 'after.baseRevision == before.baseRevision' };
         if (value.Edited.aggregate.resultRevision !== agentRun.resultRevision) return { id: 'Collaboration.AgentRun:noteConflict->Edited.unchanged.resultRevision', outcome: 'Edited', kind: 'unchanged', field: 'resultRevision', source: 'after.resultRevision == before.resultRevision' };
         if (value.Edited.aggregate.finishedAt !== agentRun.finishedAt) return { id: 'Collaboration.AgentRun:noteConflict->Edited.unchanged.finishedAt', outcome: 'Edited', kind: 'unchanged', field: 'finishedAt', source: 'after.finishedAt == before.finishedAt' };
-        if (value.Edited.aggregate.reapplies !== agentRun.reapplies) return { id: 'Collaboration.AgentRun:noteConflict->Edited.unchanged.reapplies', outcome: 'Edited', kind: 'unchanged', field: 'reapplies', source: 'after.reapplies == before.reapplies' };
-        if (value.Edited.aggregate.hotspotName !== agentRun.hotspotName) return { id: 'Collaboration.AgentRun:noteConflict->Edited.unchanged.hotspotName', outcome: 'Edited', kind: 'unchanged', field: 'hotspotName', source: 'after.hotspotName == before.hotspotName' };
+        if (value.Edited.aggregate.reapplies !== agentRun.reapplies && !sameOptional(value.Edited.aggregate.reapplies, agentRun.reapplies, ($34: AgentRunId, $35: AgentRunId) => $34 === $35)) return { id: 'Collaboration.AgentRun:noteConflict->Edited.unchanged.reapplies', outcome: 'Edited', kind: 'unchanged', field: 'reapplies', source: 'after.reapplies == before.reapplies' };
+        if (value.Edited.aggregate.hotspotName !== agentRun.hotspotName && !sameOptional(value.Edited.aggregate.hotspotName, agentRun.hotspotName, ($36: StormingLocalName, $37: StormingLocalName) => $36 === $37)) return { id: 'Collaboration.AgentRun:noteConflict->Edited.unchanged.hotspotName', outcome: 'Edited', kind: 'unchanged', field: 'hotspotName', source: 'after.hotspotName == before.hotspotName' };
     }
     return undefined;
 }
@@ -1645,7 +1645,7 @@ export type RevertAgentRunDecision = {
  * @see contexts/collaboration/model/agent-run.dt:420
  */
 export function checkRevertAgentRunRequires(agentRun: QueuedAgentRun, params: RevertAgentRunParams): 'inputReverts' | 'changedMatchesResult' | undefined {
-    if (!(agentRun.input.requests.every((r) => r.reverts !== undefined))) return 'inputReverts';
+    if (!(agentRun.input.requests.every((r) => r.reverts != null))) return 'inputReverts';
     if (!((!(params.changed === true) || !(params.resultRevision === params.baseRevision)) && (!(params.changed === false) || (params.resultRevision === params.baseRevision)))) return 'changedMatchesResult';
     return undefined;
 }
@@ -1750,7 +1750,7 @@ export type LeaveToAgentAgentRunDecision = {
  * @see contexts/collaboration/model/agent-run.dt:430
  */
 export function checkLeaveToAgentAgentRunRequires(agentRun: QueuedAgentRun, _params: LeaveToAgentAgentRunParams): 'inputReverts' | undefined {
-    if (!(agentRun.input.requests.every((r) => r.reverts !== undefined))) return 'inputReverts';
+    if (!(agentRun.input.requests.every((r) => r.reverts != null))) return 'inputReverts';
     return undefined;
 }
 
@@ -1956,8 +1956,8 @@ export type FinishAgentRunDecision = (
 
 export function checkFinishAgentRunRequires(agentRun: RunningAgentRun, params: FinishAgentRunParams): 'changedMatchesResult' | 'replyAsksNothing' | 'replyAboutInput' | undefined {
     if (!(((!(params.changed === true) || !(params.resultRevision === agentRun.baseRevision)) && (!(params.changed === false) || (params.resultRevision === agentRun.baseRevision))))) return 'changedMatchesResult';
-    if (!((!(params.reply !== undefined) || (params.reply.questions.length === 0)))) return 'replyAsksNothing';
-    if (!((!(params.reply !== undefined) || ((params.reply.requests.every((r) => agentRun.input.requests.some((i) => i.request === r.request)) && params.reply.questions.every((q) => q.requests.every((x) => agentRun.input.requests.some((i) => i.request === x)))) && params.reply.assumptions.every((a) => a.requests.every((x) => agentRun.input.requests.some((i) => i.request === x))))))) return 'replyAboutInput';
+    if (!((!(params.reply != null) || (params.reply.questions.length === 0)))) return 'replyAsksNothing';
+    if (!((!(params.reply != null) || ((params.reply.requests.every((r) => agentRun.input.requests.some((i) => i.request === r.request)) && params.reply.questions.every((q) => q.requests.every((x) => agentRun.input.requests.some((i) => i.request === x)))) && params.reply.assumptions.every((a) => a.requests.every((x) => agentRun.input.requests.some((i) => i.request === x))))))) return 'replyAboutInput';
     return undefined;
 }
 
@@ -1991,7 +1991,7 @@ export function checkFinishAgentRunEnsures(agentRun: RunningAgentRun, params: Fi
     if ('Failed' in value && value.Failed !== undefined && agentRun.state === 'Running') {
         if (value.Failed.aggregate.reason !== 'RuleNotMet') return { id: 'Collaboration.AgentRun:finish->Failed.changes.reason', outcome: 'Failed', kind: 'changes', field: 'reason', source: 'reason = FailureReason.RuleNotMet' };
         if (!sameOptional(value.Failed.aggregate.report, params.report, equalRunReport)) return { id: 'Collaboration.AgentRun:finish->Failed.changes.report', outcome: 'Failed', kind: 'changes', field: 'report', source: 'report = report' };
-        if (value.Failed.aggregate.resultRevision !== params.resultRevision) return { id: 'Collaboration.AgentRun:finish->Failed.changes.resultRevision', outcome: 'Failed', kind: 'changes', field: 'resultRevision', source: 'resultRevision = resultRevision' };
+        if (!sameOptional(value.Failed.aggregate.resultRevision, params.resultRevision, ($38: RevisionId, $39: RevisionId) => $38 === $39)) return { id: 'Collaboration.AgentRun:finish->Failed.changes.resultRevision', outcome: 'Failed', kind: 'changes', field: 'resultRevision', source: 'resultRevision = resultRevision' };
         if (value.Failed.aggregate.finishedAt !== params.finishedAt) return { id: 'Collaboration.AgentRun:finish->Failed.changes.finishedAt', outcome: 'Failed', kind: 'changes', field: 'finishedAt', source: 'finishedAt = finishedAt' };
         if (value.Failed.aggregate.id !== agentRun.id) return { id: 'Collaboration.AgentRun:finish->Failed.unchanged.id', outcome: 'Failed', kind: 'unchanged', field: 'id', source: 'after.id == before.id' };
         if (value.Failed.aggregate.session !== agentRun.session) return { id: 'Collaboration.AgentRun:finish->Failed.unchanged.session', outcome: 'Failed', kind: 'unchanged', field: 'session', source: 'after.session == before.session' };
@@ -2095,8 +2095,8 @@ export type AskClarificationAgentRunDecision = {
  * @see contexts/collaboration/model/agent-run.dt:469
  */
 export function checkAskClarificationAgentRunRequires(agentRun: RunningAgentRun, params: AskClarificationAgentRunParams): 'replyAsks' | 'replyAboutInput' | undefined {
-    if (params.reply !== undefined && !(params.reply.questions.length >= 1)) return 'replyAsks';
-    if (params.reply !== undefined && !((params.reply.requests.every((r) => agentRun.input.requests.some((i) => i.request === r.request)) && params.reply.questions.every((q) => q.requests.every((x) => agentRun.input.requests.some((i) => i.request === x)))) && params.reply.assumptions.every((a) => a.requests.every((x) => agentRun.input.requests.some((i) => i.request === x))))) return 'replyAboutInput';
+    if (params.reply != null && !(params.reply.questions.length >= 1)) return 'replyAsks';
+    if (params.reply != null && !((params.reply.requests.every((r) => agentRun.input.requests.some((i) => i.request === r.request)) && params.reply.questions.every((q) => q.requests.every((x) => agentRun.input.requests.some((i) => i.request === x)))) && params.reply.assumptions.every((a) => a.requests.every((x) => agentRun.input.requests.some((i) => i.request === x))))) return 'replyAboutInput';
     return undefined;
 }
 
@@ -2334,8 +2334,8 @@ export function checkFailAgentRunEnsures(agentRun: RunningAgentRun, params: Fail
         if (value.Failed.aggregate.queuedAt !== agentRun.queuedAt) return { id: 'Collaboration.AgentRun:fail->Failed.unchanged.queuedAt', outcome: 'Failed', kind: 'unchanged', field: 'queuedAt', source: 'after.queuedAt == before.queuedAt' };
         if (value.Failed.aggregate.baseRevision !== agentRun.baseRevision) return { id: 'Collaboration.AgentRun:fail->Failed.unchanged.baseRevision', outcome: 'Failed', kind: 'unchanged', field: 'baseRevision', source: 'after.baseRevision == before.baseRevision' };
         if (value.Failed.aggregate.startedAt !== agentRun.startedAt) return { id: 'Collaboration.AgentRun:fail->Failed.unchanged.startedAt', outcome: 'Failed', kind: 'unchanged', field: 'startedAt', source: 'after.startedAt == before.startedAt' };
-        if (value.Failed.aggregate.report !== undefined) return { id: 'Collaboration.AgentRun:fail->Failed.unchanged.report', outcome: 'Failed', kind: 'unchanged', field: 'report', source: 'after.report == null' };
-        if (value.Failed.aggregate.resultRevision !== undefined) return { id: 'Collaboration.AgentRun:fail->Failed.unchanged.resultRevision', outcome: 'Failed', kind: 'unchanged', field: 'resultRevision', source: 'after.resultRevision == null' };
+        if (value.Failed.aggregate.report != null) return { id: 'Collaboration.AgentRun:fail->Failed.unchanged.report', outcome: 'Failed', kind: 'unchanged', field: 'report', source: 'after.report == null' };
+        if (value.Failed.aggregate.resultRevision != null) return { id: 'Collaboration.AgentRun:fail->Failed.unchanged.resultRevision', outcome: 'Failed', kind: 'unchanged', field: 'resultRevision', source: 'after.resultRevision == null' };
     }
     return undefined;
 }
@@ -2456,10 +2456,10 @@ export function checkCancelAgentRunEnsures(agentRun: QueuedAgentRun | RunningAge
         if (value.QueuedCancelled.aggregate.input !== agentRun.input && !equalRunInput(value.QueuedCancelled.aggregate.input, agentRun.input)) return { id: 'Collaboration.AgentRun:cancel->QueuedCancelled.unchanged.input', outcome: 'QueuedCancelled', kind: 'unchanged', field: 'input', source: 'after.input == before.input' };
         if (value.QueuedCancelled.aggregate.queuedBy !== agentRun.queuedBy) return { id: 'Collaboration.AgentRun:cancel->QueuedCancelled.unchanged.queuedBy', outcome: 'QueuedCancelled', kind: 'unchanged', field: 'queuedBy', source: 'after.queuedBy == before.queuedBy' };
         if (value.QueuedCancelled.aggregate.queuedAt !== agentRun.queuedAt) return { id: 'Collaboration.AgentRun:cancel->QueuedCancelled.unchanged.queuedAt', outcome: 'QueuedCancelled', kind: 'unchanged', field: 'queuedAt', source: 'after.queuedAt == before.queuedAt' };
-        if (value.QueuedCancelled.aggregate.baseRevision !== undefined) return { id: 'Collaboration.AgentRun:cancel->QueuedCancelled.unchanged.baseRevision', outcome: 'QueuedCancelled', kind: 'unchanged', field: 'baseRevision', source: 'after.baseRevision == null' };
+        if (value.QueuedCancelled.aggregate.baseRevision != null) return { id: 'Collaboration.AgentRun:cancel->QueuedCancelled.unchanged.baseRevision', outcome: 'QueuedCancelled', kind: 'unchanged', field: 'baseRevision', source: 'after.baseRevision == null' };
     }
     if ('RunningCancelled' in value && value.RunningCancelled !== undefined && agentRun.state === 'Running') {
-        if (value.RunningCancelled.aggregate.baseRevision !== agentRun.baseRevision) return { id: 'Collaboration.AgentRun:cancel->RunningCancelled.changes.baseRevision', outcome: 'RunningCancelled', kind: 'changes', field: 'baseRevision', source: 'baseRevision = before.baseRevision' };
+        if (!sameOptional(value.RunningCancelled.aggregate.baseRevision, agentRun.baseRevision, ($40: RevisionId, $41: RevisionId) => $40 === $41)) return { id: 'Collaboration.AgentRun:cancel->RunningCancelled.changes.baseRevision', outcome: 'RunningCancelled', kind: 'changes', field: 'baseRevision', source: 'baseRevision = before.baseRevision' };
         if (value.RunningCancelled.aggregate.cancelledBy !== params.cancelledBy) return { id: 'Collaboration.AgentRun:cancel->RunningCancelled.changes.cancelledBy', outcome: 'RunningCancelled', kind: 'changes', field: 'cancelledBy', source: 'cancelledBy = cancelledBy' };
         if (value.RunningCancelled.aggregate.cancelledAt !== params.cancelledAt) return { id: 'Collaboration.AgentRun:cancel->RunningCancelled.changes.cancelledAt', outcome: 'RunningCancelled', kind: 'changes', field: 'cancelledAt', source: 'cancelledAt = cancelledAt' };
         if (value.RunningCancelled.aggregate.id !== agentRun.id) return { id: 'Collaboration.AgentRun:cancel->RunningCancelled.unchanged.id', outcome: 'RunningCancelled', kind: 'unchanged', field: 'id', source: 'after.id == before.id' };
@@ -3840,7 +3840,7 @@ export interface NextStep {
  */
 export function equalNextStep(a: NextStep, b: NextStep): boolean {
     if (a === b) return true;
-    return a.text === b.text && a.reason === b.reason && sameOptional(a.command, b.command, ($30: string, $31: string) => $30 === $31) && sameList(a.targets, b.targets, equalModelTarget) && sameOptional(a.ask, b.ask, ($32: ProposalText, $33: ProposalText) => $32 === $33);
+    return a.text === b.text && a.reason === b.reason && sameOptional(a.command, b.command, ($42: string, $43: string) => $42 === $43) && sameList(a.targets, b.targets, equalModelTarget) && sameOptional(a.ask, b.ask, ($44: ProposalText, $45: ProposalText) => $44 === $45);
 }
 
 /**
@@ -3980,7 +3980,7 @@ export interface CommandCandidate {
  */
 export function equalCommandCandidate(a: CommandCandidate, b: CommandCandidate): boolean {
     if (a === b) return true;
-    return a.label === b.label && sameList(a.targets, b.targets, equalModelTarget) && a.how === b.how && sameOptional(a.reason, b.reason, ($34: ProposalText, $35: ProposalText) => $34 === $35);
+    return a.label === b.label && sameList(a.targets, b.targets, equalModelTarget) && a.how === b.how && sameOptional(a.reason, b.reason, ($46: ProposalText, $47: ProposalText) => $46 === $47);
 }
 
 /**
@@ -4005,7 +4005,7 @@ export interface CandidatesInstruction {
  */
 export function equalCandidatesInstruction(a: CandidatesInstruction, b: CandidatesInstruction): boolean {
     if (a === b) return true;
-    return a.command === b.command && a.kind === b.kind && sameOptional(a.scope, b.scope, ($36: StormingName, $37: StormingName) => $36 === $37) && sameList(a.chosen, b.chosen, equalCommandCandidate);
+    return a.command === b.command && a.kind === b.kind && sameOptional(a.scope, b.scope, ($48: StormingName, $49: StormingName) => $48 === $49) && sameList(a.chosen, b.chosen, equalCommandCandidate);
 }
 
 /**
@@ -4210,7 +4210,7 @@ export function checkStartSlashCommandEnsures(params: StartSlashCommandParams, v
         if (value.Working.aggregate.kind !== params.kind) return { id: 'Collaboration.SlashCommand:start.changes.kind', outcome: 'Working', kind: 'changes', field: 'kind', source: 'kind = kind' };
         if (value.Working.aggregate.startedBy !== params.startedBy) return { id: 'Collaboration.SlashCommand:start.changes.startedBy', outcome: 'Working', kind: 'changes', field: 'startedBy', source: 'startedBy = startedBy' };
         if (value.Working.aggregate.opening !== params.opening) return { id: 'Collaboration.SlashCommand:start.changes.opening', outcome: 'Working', kind: 'changes', field: 'opening', source: 'opening = opening' };
-        if (value.Working.aggregate.scope !== params.scope) return { id: 'Collaboration.SlashCommand:start.changes.scope', outcome: 'Working', kind: 'changes', field: 'scope', source: 'scope = scope' };
+        if (!sameOptional(value.Working.aggregate.scope, params.scope, ($50: StormingName, $51: StormingName) => $50 === $51)) return { id: 'Collaboration.SlashCommand:start.changes.scope', outcome: 'Working', kind: 'changes', field: 'scope', source: 'scope = scope' };
         if (value.Working.aggregate.language !== params.language) return { id: 'Collaboration.SlashCommand:start.changes.language', outcome: 'Working', kind: 'changes', field: 'language', source: 'language = language' };
         if (value.Working.aggregate.startedAt !== params.startedAt) return { id: 'Collaboration.SlashCommand:start.changes.startedAt', outcome: 'Working', kind: 'changes', field: 'startedAt', source: 'startedAt = startedAt' };
         if (!sameOptional(value.Working.aggregate.guide, params.guide, equalGuideSnapshot)) return { id: 'Collaboration.SlashCommand:start.changes.guide', outcome: 'Working', kind: 'changes', field: 'guide', source: 'guide = guide' };
@@ -4294,7 +4294,7 @@ export function checkListSlashCommandEnsures(slashCommand: WorkingSlashCommand, 
         if (value.Listed.aggregate.kind !== slashCommand.kind) return { id: 'Collaboration.SlashCommand:list->Listed.unchanged.kind', outcome: 'Listed', kind: 'unchanged', field: 'kind', source: 'after.kind == before.kind' };
         if (value.Listed.aggregate.startedBy !== slashCommand.startedBy) return { id: 'Collaboration.SlashCommand:list->Listed.unchanged.startedBy', outcome: 'Listed', kind: 'unchanged', field: 'startedBy', source: 'after.startedBy == before.startedBy' };
         if (value.Listed.aggregate.opening !== slashCommand.opening) return { id: 'Collaboration.SlashCommand:list->Listed.unchanged.opening', outcome: 'Listed', kind: 'unchanged', field: 'opening', source: 'after.opening == before.opening' };
-        if (value.Listed.aggregate.scope !== slashCommand.scope) return { id: 'Collaboration.SlashCommand:list->Listed.unchanged.scope', outcome: 'Listed', kind: 'unchanged', field: 'scope', source: 'after.scope == before.scope' };
+        if (value.Listed.aggregate.scope !== slashCommand.scope && !sameOptional(value.Listed.aggregate.scope, slashCommand.scope, ($52: StormingName, $53: StormingName) => $52 === $53)) return { id: 'Collaboration.SlashCommand:list->Listed.unchanged.scope', outcome: 'Listed', kind: 'unchanged', field: 'scope', source: 'after.scope == before.scope' };
         if (value.Listed.aggregate.language !== slashCommand.language) return { id: 'Collaboration.SlashCommand:list->Listed.unchanged.language', outcome: 'Listed', kind: 'unchanged', field: 'language', source: 'after.language == before.language' };
         if (value.Listed.aggregate.startedAt !== slashCommand.startedAt) return { id: 'Collaboration.SlashCommand:list->Listed.unchanged.startedAt', outcome: 'Listed', kind: 'unchanged', field: 'startedAt', source: 'after.startedAt == before.startedAt' };
         if (value.Listed.aggregate.guide !== slashCommand.guide && !sameOptional(value.Listed.aggregate.guide, slashCommand.guide, equalGuideSnapshot)) return { id: 'Collaboration.SlashCommand:list->Listed.unchanged.guide', outcome: 'Listed', kind: 'unchanged', field: 'guide', source: 'after.guide == before.guide' };
@@ -4381,7 +4381,7 @@ export function checkAnswerSlashCommandEnsures(slashCommand: WorkingSlashCommand
         if (value.Answered.aggregate.kind !== slashCommand.kind) return { id: 'Collaboration.SlashCommand:answer->Answered.unchanged.kind', outcome: 'Answered', kind: 'unchanged', field: 'kind', source: 'after.kind == before.kind' };
         if (value.Answered.aggregate.startedBy !== slashCommand.startedBy) return { id: 'Collaboration.SlashCommand:answer->Answered.unchanged.startedBy', outcome: 'Answered', kind: 'unchanged', field: 'startedBy', source: 'after.startedBy == before.startedBy' };
         if (value.Answered.aggregate.opening !== slashCommand.opening) return { id: 'Collaboration.SlashCommand:answer->Answered.unchanged.opening', outcome: 'Answered', kind: 'unchanged', field: 'opening', source: 'after.opening == before.opening' };
-        if (value.Answered.aggregate.scope !== slashCommand.scope) return { id: 'Collaboration.SlashCommand:answer->Answered.unchanged.scope', outcome: 'Answered', kind: 'unchanged', field: 'scope', source: 'after.scope == before.scope' };
+        if (value.Answered.aggregate.scope !== slashCommand.scope && !sameOptional(value.Answered.aggregate.scope, slashCommand.scope, ($54: StormingName, $55: StormingName) => $54 === $55)) return { id: 'Collaboration.SlashCommand:answer->Answered.unchanged.scope', outcome: 'Answered', kind: 'unchanged', field: 'scope', source: 'after.scope == before.scope' };
         if (value.Answered.aggregate.language !== slashCommand.language) return { id: 'Collaboration.SlashCommand:answer->Answered.unchanged.language', outcome: 'Answered', kind: 'unchanged', field: 'language', source: 'after.language == before.language' };
         if (value.Answered.aggregate.startedAt !== slashCommand.startedAt) return { id: 'Collaboration.SlashCommand:answer->Answered.unchanged.startedAt', outcome: 'Answered', kind: 'unchanged', field: 'startedAt', source: 'after.startedAt == before.startedAt' };
         if (value.Answered.aggregate.guide !== slashCommand.guide && !sameOptional(value.Answered.aggregate.guide, slashCommand.guide, equalGuideSnapshot)) return { id: 'Collaboration.SlashCommand:answer->Answered.unchanged.guide', outcome: 'Answered', kind: 'unchanged', field: 'guide', source: 'after.guide == before.guide' };
@@ -4479,8 +4479,8 @@ export function checkApplySlashCommandRequires(slashCommand: ListedSlashCommand,
  */
 export function checkApplySlashCommandEnsures(slashCommand: ListedSlashCommand, params: ApplySlashCommandParams, value: SuccessOf<ApplySlashCommandCommand>): Postcondition<'Collaboration.SlashCommand:apply.changes.chosen' | 'Collaboration.SlashCommand:apply.changes.appliedBy' | 'Collaboration.SlashCommand:apply.changes.appliedAt' | 'Collaboration.SlashCommand:apply.changes.run' | 'Collaboration.SlashCommand:apply->Applied.unchanged.id' | 'Collaboration.SlashCommand:apply->Applied.unchanged.session' | 'Collaboration.SlashCommand:apply->Applied.unchanged.kind' | 'Collaboration.SlashCommand:apply->Applied.unchanged.startedBy' | 'Collaboration.SlashCommand:apply->Applied.unchanged.opening' | 'Collaboration.SlashCommand:apply->Applied.unchanged.scope' | 'Collaboration.SlashCommand:apply->Applied.unchanged.language' | 'Collaboration.SlashCommand:apply->Applied.unchanged.startedAt' | 'Collaboration.SlashCommand:apply->Applied.unchanged.guide' | 'Collaboration.SlashCommand:apply->Applied.unchanged.candidates'> | undefined {
     if ('Applied' in value && value.Applied !== undefined && slashCommand.state === 'Listed') {
-        if (!sameList(value.Applied.aggregate.chosen, params.chosen, ($38: CandidateIndex, $39: CandidateIndex) => $38 === $39)) return { id: 'Collaboration.SlashCommand:apply.changes.chosen', outcome: 'Applied', kind: 'changes', field: 'chosen', source: 'chosen = chosen' };
-        if (value.Applied.aggregate.appliedBy !== params.appliedBy) return { id: 'Collaboration.SlashCommand:apply.changes.appliedBy', outcome: 'Applied', kind: 'changes', field: 'appliedBy', source: 'appliedBy = appliedBy' };
+        if (!sameList(value.Applied.aggregate.chosen, params.chosen, ($56: CandidateIndex, $57: CandidateIndex) => $56 === $57)) return { id: 'Collaboration.SlashCommand:apply.changes.chosen', outcome: 'Applied', kind: 'changes', field: 'chosen', source: 'chosen = chosen' };
+        if (!sameOptional(value.Applied.aggregate.appliedBy, params.appliedBy, ($58: ParticipantId, $59: ParticipantId) => $58 === $59)) return { id: 'Collaboration.SlashCommand:apply.changes.appliedBy', outcome: 'Applied', kind: 'changes', field: 'appliedBy', source: 'appliedBy = appliedBy' };
         if (value.Applied.aggregate.appliedAt !== params.appliedAt) return { id: 'Collaboration.SlashCommand:apply.changes.appliedAt', outcome: 'Applied', kind: 'changes', field: 'appliedAt', source: 'appliedAt = appliedAt' };
         if (value.Applied.aggregate.run !== params.run) return { id: 'Collaboration.SlashCommand:apply.changes.run', outcome: 'Applied', kind: 'changes', field: 'run', source: 'run = run' };
         if (value.Applied.aggregate.id !== slashCommand.id) return { id: 'Collaboration.SlashCommand:apply->Applied.unchanged.id', outcome: 'Applied', kind: 'unchanged', field: 'id', source: 'after.id == before.id' };
@@ -4488,7 +4488,7 @@ export function checkApplySlashCommandEnsures(slashCommand: ListedSlashCommand, 
         if (value.Applied.aggregate.kind !== slashCommand.kind) return { id: 'Collaboration.SlashCommand:apply->Applied.unchanged.kind', outcome: 'Applied', kind: 'unchanged', field: 'kind', source: 'after.kind == before.kind' };
         if (value.Applied.aggregate.startedBy !== slashCommand.startedBy) return { id: 'Collaboration.SlashCommand:apply->Applied.unchanged.startedBy', outcome: 'Applied', kind: 'unchanged', field: 'startedBy', source: 'after.startedBy == before.startedBy' };
         if (value.Applied.aggregate.opening !== slashCommand.opening) return { id: 'Collaboration.SlashCommand:apply->Applied.unchanged.opening', outcome: 'Applied', kind: 'unchanged', field: 'opening', source: 'after.opening == before.opening' };
-        if (value.Applied.aggregate.scope !== slashCommand.scope) return { id: 'Collaboration.SlashCommand:apply->Applied.unchanged.scope', outcome: 'Applied', kind: 'unchanged', field: 'scope', source: 'after.scope == before.scope' };
+        if (value.Applied.aggregate.scope !== slashCommand.scope && !sameOptional(value.Applied.aggregate.scope, slashCommand.scope, ($60: StormingName, $61: StormingName) => $60 === $61)) return { id: 'Collaboration.SlashCommand:apply->Applied.unchanged.scope', outcome: 'Applied', kind: 'unchanged', field: 'scope', source: 'after.scope == before.scope' };
         if (value.Applied.aggregate.language !== slashCommand.language) return { id: 'Collaboration.SlashCommand:apply->Applied.unchanged.language', outcome: 'Applied', kind: 'unchanged', field: 'language', source: 'after.language == before.language' };
         if (value.Applied.aggregate.startedAt !== slashCommand.startedAt) return { id: 'Collaboration.SlashCommand:apply->Applied.unchanged.startedAt', outcome: 'Applied', kind: 'unchanged', field: 'startedAt', source: 'after.startedAt == before.startedAt' };
         if (value.Applied.aggregate.guide !== slashCommand.guide && !sameOptional(value.Applied.aggregate.guide, slashCommand.guide, equalGuideSnapshot)) return { id: 'Collaboration.SlashCommand:apply->Applied.unchanged.guide', outcome: 'Applied', kind: 'unchanged', field: 'guide', source: 'after.guide == before.guide' };
@@ -4606,7 +4606,7 @@ export function checkStopSlashCommandEnsures(slashCommand: WorkingSlashCommand |
         if (value.Stopped.aggregate.kind !== slashCommand.kind) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.kind', outcome: 'Stopped', kind: 'unchanged', field: 'kind', source: 'after.kind == before.kind' };
         if (value.Stopped.aggregate.startedBy !== slashCommand.startedBy) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.startedBy', outcome: 'Stopped', kind: 'unchanged', field: 'startedBy', source: 'after.startedBy == before.startedBy' };
         if (value.Stopped.aggregate.opening !== slashCommand.opening) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.opening', outcome: 'Stopped', kind: 'unchanged', field: 'opening', source: 'after.opening == before.opening' };
-        if (value.Stopped.aggregate.scope !== slashCommand.scope) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.scope', outcome: 'Stopped', kind: 'unchanged', field: 'scope', source: 'after.scope == before.scope' };
+        if (value.Stopped.aggregate.scope !== slashCommand.scope && !sameOptional(value.Stopped.aggregate.scope, slashCommand.scope, ($62: StormingName, $63: StormingName) => $62 === $63)) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.scope', outcome: 'Stopped', kind: 'unchanged', field: 'scope', source: 'after.scope == before.scope' };
         if (value.Stopped.aggregate.language !== slashCommand.language) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.language', outcome: 'Stopped', kind: 'unchanged', field: 'language', source: 'after.language == before.language' };
         if (value.Stopped.aggregate.startedAt !== slashCommand.startedAt) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.startedAt', outcome: 'Stopped', kind: 'unchanged', field: 'startedAt', source: 'after.startedAt == before.startedAt' };
         if (value.Stopped.aggregate.guide !== slashCommand.guide && !sameOptional(value.Stopped.aggregate.guide, slashCommand.guide, equalGuideSnapshot)) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.guide', outcome: 'Stopped', kind: 'unchanged', field: 'guide', source: 'after.guide == before.guide' };
@@ -4619,7 +4619,7 @@ export function checkStopSlashCommandEnsures(slashCommand: WorkingSlashCommand |
         if (value.Stopped.aggregate.kind !== slashCommand.kind) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.kind', outcome: 'Stopped', kind: 'unchanged', field: 'kind', source: 'after.kind == before.kind' };
         if (value.Stopped.aggregate.startedBy !== slashCommand.startedBy) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.startedBy', outcome: 'Stopped', kind: 'unchanged', field: 'startedBy', source: 'after.startedBy == before.startedBy' };
         if (value.Stopped.aggregate.opening !== slashCommand.opening) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.opening', outcome: 'Stopped', kind: 'unchanged', field: 'opening', source: 'after.opening == before.opening' };
-        if (value.Stopped.aggregate.scope !== slashCommand.scope) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.scope', outcome: 'Stopped', kind: 'unchanged', field: 'scope', source: 'after.scope == before.scope' };
+        if (value.Stopped.aggregate.scope !== slashCommand.scope && !sameOptional(value.Stopped.aggregate.scope, slashCommand.scope, ($64: StormingName, $65: StormingName) => $64 === $65)) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.scope', outcome: 'Stopped', kind: 'unchanged', field: 'scope', source: 'after.scope == before.scope' };
         if (value.Stopped.aggregate.language !== slashCommand.language) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.language', outcome: 'Stopped', kind: 'unchanged', field: 'language', source: 'after.language == before.language' };
         if (value.Stopped.aggregate.startedAt !== slashCommand.startedAt) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.startedAt', outcome: 'Stopped', kind: 'unchanged', field: 'startedAt', source: 'after.startedAt == before.startedAt' };
         if (value.Stopped.aggregate.guide !== slashCommand.guide && !sameOptional(value.Stopped.aggregate.guide, slashCommand.guide, equalGuideSnapshot)) return { id: 'Collaboration.SlashCommand:stop->Stopped.unchanged.guide', outcome: 'Stopped', kind: 'unchanged', field: 'guide', source: 'after.guide == before.guide' };
@@ -5589,7 +5589,7 @@ export interface GuideMap {
  */
 export function equalGuideMap(a: GuideMap, b: GuideMap): boolean {
     if (a === b) return true;
-    return a.world === b.world && sameOptional(a.journey, b.journey, ($40: GuideJourneyKey, $41: GuideJourneyKey) => $40 === $41) && sameOptional(a.journeyName, b.journeyName, ($42: string, $43: string) => $42 === $43) && sameOptional(a.pattern, b.pattern, ($44: string, $45: string) => $44 === $45) && sameOptional(a.storming, b.storming, ($46: StormingName, $47: StormingName) => $46 === $47) && sameList(a.steps, b.steps, equalGuideStep) && sameList(a.contexts, b.contexts, equalGuideContextRow) && sameOptional(a.contextsAt, b.contextsAt, ($48: GuideStepKey, $49: GuideStepKey) => $48 === $49) && sameOptional(a.missing, b.missing, ($50: boolean, $51: boolean) => $50 === $51);
+    return a.world === b.world && sameOptional(a.journey, b.journey, ($66: GuideJourneyKey, $67: GuideJourneyKey) => $66 === $67) && sameOptional(a.journeyName, b.journeyName, ($68: string, $69: string) => $68 === $69) && sameOptional(a.pattern, b.pattern, ($70: string, $71: string) => $70 === $71) && sameOptional(a.storming, b.storming, ($72: StormingName, $73: StormingName) => $72 === $73) && sameList(a.steps, b.steps, equalGuideStep) && sameList(a.contexts, b.contexts, equalGuideContextRow) && sameOptional(a.contextsAt, b.contextsAt, ($74: GuideStepKey, $75: GuideStepKey) => $74 === $75) && sameOptional(a.missing, b.missing, ($76: boolean, $77: boolean) => $76 === $77);
 }
 
 /**
@@ -5647,7 +5647,7 @@ export interface GuideFinding {
  */
 export function equalGuideFinding(a: GuideFinding, b: GuideFinding): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && a.count === b.count && sameOptional(a.subject, b.subject, ($52: string, $53: string) => $52 === $53) && sameOptional(a.target, b.target, equalModelTarget) && sameOptional(a.view, b.view, equalViewShown);
+    return a.kind === b.kind && a.count === b.count && sameOptional(a.subject, b.subject, ($78: string, $79: string) => $78 === $79) && sameOptional(a.target, b.target, equalModelTarget) && sameOptional(a.view, b.view, equalViewShown);
 }
 
 /**
@@ -6151,7 +6151,7 @@ export interface JourneyBrief {
  */
 export function equalJourneyBrief(a: JourneyBrief, b: JourneyBrief): boolean {
     if (a === b) return true;
-    return a.purpose === b.purpose && sameOptional(a.scope, b.scope, ($54: BriefField, $55: BriefField) => $54 === $55) && sameOptional(a.constraints, b.constraints, ($56: BriefField, $57: BriefField) => $56 === $57) && sameList(a.participants, b.participants, ($58: RoleName, $59: RoleName) => $58 === $59) && sameOptional(a.use, b.use, ($60: string, $61: string) => $60 === $61) && sameOptional(a.level, b.level, ($62: string, $63: string) => $62 === $63) && sameOptional(a.pattern, b.pattern, ($64: string, $65: string) => $64 === $65) && sameOptional(a.goal, b.goal, ($66: GuideStepKey, $67: GuideStepKey) => $66 === $67) && sameList(a.stormings, b.stormings, ($68: StormingName, $69: StormingName) => $68 === $69) && sameOptional(a.context, b.context, ($70: ContextName, $71: ContextName) => $70 === $71) && sameOptional(a.journeyName, b.journeyName, ($72: JourneyName, $73: JourneyName) => $72 === $73) && a.continues === b.continues;
+    return a.purpose === b.purpose && sameOptional(a.scope, b.scope, ($80: BriefField, $81: BriefField) => $80 === $81) && sameOptional(a.constraints, b.constraints, ($82: BriefField, $83: BriefField) => $82 === $83) && sameList(a.participants, b.participants, ($84: RoleName, $85: RoleName) => $84 === $85) && sameOptional(a.use, b.use, ($86: string, $87: string) => $86 === $87) && sameOptional(a.level, b.level, ($88: string, $89: string) => $88 === $89) && sameOptional(a.pattern, b.pattern, ($90: string, $91: string) => $90 === $91) && sameOptional(a.goal, b.goal, ($92: GuideStepKey, $93: GuideStepKey) => $92 === $93) && sameList(a.stormings, b.stormings, ($94: StormingName, $95: StormingName) => $94 === $95) && sameOptional(a.context, b.context, ($96: ContextName, $97: ContextName) => $96 === $97) && sameOptional(a.journeyName, b.journeyName, ($98: JourneyName, $99: JourneyName) => $98 === $99) && a.continues === b.continues;
 }
 
 /**
@@ -6183,7 +6183,7 @@ export interface InterviewBrief {
  */
 export function equalInterviewBrief(a: InterviewBrief, b: InterviewBrief): boolean {
     if (a === b) return true;
-    return a.name === b.name && sameOptional(a.label, b.label, ($74: BriefLabel, $75: BriefLabel) => $74 === $75) && a.isNew === b.isNew && a.replaces === b.replaces && a.text === b.text && sameOptional(a.journey, b.journey, equalJourneyBrief) && sameOptional(a.description, b.description, ($76: ShortDescription, $77: ShortDescription) => $76 === $77);
+    return a.name === b.name && sameOptional(a.label, b.label, ($100: BriefLabel, $101: BriefLabel) => $100 === $101) && a.isNew === b.isNew && a.replaces === b.replaces && a.text === b.text && sameOptional(a.journey, b.journey, equalJourneyBrief) && sameOptional(a.description, b.description, ($102: ShortDescription, $103: ShortDescription) => $102 === $103);
 }
 
 /**
@@ -6255,7 +6255,7 @@ export interface AskedQuestion {
  */
 export function equalAskedQuestion(a: AskedQuestion, b: AskedQuestion): boolean {
     if (a === b) return true;
-    return a.question === b.question && sameList(a.choices, b.choices, ($78: AnswerChoice, $79: AnswerChoice) => $78 === $79) && a.multiple === b.multiple;
+    return a.question === b.question && sameList(a.choices, b.choices, ($104: AnswerChoice, $105: AnswerChoice) => $104 === $105) && a.multiple === b.multiple;
 }
 
 /**
@@ -6499,8 +6499,8 @@ export function checkStartInterviewEnsures(params: StartInterviewParams, value: 
         if (!sameOptional(value.Asking.aggregate.focus, params.focus, equalModelTarget)) return { id: 'Collaboration.Interview:start.changes.focus', outcome: 'Asking', kind: 'changes', field: 'focus', source: 'focus = focus' };
         if (value.Asking.aggregate.language !== params.language) return { id: 'Collaboration.Interview:start.changes.language', outcome: 'Asking', kind: 'changes', field: 'language', source: 'language = language' };
         if (value.Asking.aggregate.startedAt !== params.startedAt) return { id: 'Collaboration.Interview:start.changes.startedAt', outcome: 'Asking', kind: 'changes', field: 'startedAt', source: 'startedAt = startedAt' };
-        if (value.Asking.aggregate.awaiting !== params.opening) return { id: 'Collaboration.Interview:start.changes.awaiting', outcome: 'Asking', kind: 'changes', field: 'awaiting', source: 'awaiting = opening' };
-        if (value.Asking.aggregate.asked !== undefined) return { id: 'Collaboration.Interview:start->Asking.unchanged.asked', outcome: 'Asking', kind: 'unchanged', field: 'asked', source: 'after.asked == null' };
+        if (!sameOptional(value.Asking.aggregate.awaiting, params.opening, ($106: RequestId, $107: RequestId) => $106 === $107)) return { id: 'Collaboration.Interview:start.changes.awaiting', outcome: 'Asking', kind: 'changes', field: 'awaiting', source: 'awaiting = opening' };
+        if (value.Asking.aggregate.asked != null) return { id: 'Collaboration.Interview:start->Asking.unchanged.asked', outcome: 'Asking', kind: 'unchanged', field: 'asked', source: 'after.asked == null' };
     }
     return undefined;
 }
@@ -6675,7 +6675,7 @@ export type AskInterviewDecision = {
  * @see contexts/collaboration/model/interview.dt:169
  */
 export function checkAskInterviewRequires(interview: AskingInterview, params: AskInterviewParams): 'stillAwaited' | undefined {
-    if (!((interview.awaiting !== undefined) && (interview.awaiting === params.answered))) return 'stillAwaited';
+    if (!((interview.awaiting != null) && (interview.awaiting === params.answered))) return 'stillAwaited';
     return undefined;
 }
 
@@ -6779,7 +6779,7 @@ export type SummarizeInterviewDecision = {
  * @see contexts/collaboration/model/interview.dt:178
  */
 export function checkSummarizeInterviewRequires(interview: AskingInterview, params: SummarizeInterviewParams): 'stillAwaited' | undefined {
-    if (!((interview.awaiting !== undefined) && (interview.awaiting === params.answered))) return 'stillAwaited';
+    if (!((interview.awaiting != null) && (interview.awaiting === params.answered))) return 'stillAwaited';
     return undefined;
 }
 
@@ -6903,9 +6903,9 @@ export function checkConfirmInterviewRequires(_interview: BriefedInterview, para
 export function checkConfirmInterviewEnsures(interview: BriefedInterview, params: ConfirmInterviewParams, value: SuccessOf<ConfirmInterviewCommand>): Postcondition<'Collaboration.Interview:confirm.changes.edited' | 'Collaboration.Interview:confirm.changes.confirmedBy' | 'Collaboration.Interview:confirm.changes.confirmedAt' | 'Collaboration.Interview:confirm.changes.run' | 'Collaboration.Interview:confirm->Confirmed.unchanged.id' | 'Collaboration.Interview:confirm->Confirmed.unchanged.session' | 'Collaboration.Interview:confirm->Confirmed.unchanged.command' | 'Collaboration.Interview:confirm->Confirmed.unchanged.startedBy' | 'Collaboration.Interview:confirm->Confirmed.unchanged.opening' | 'Collaboration.Interview:confirm->Confirmed.unchanged.focus' | 'Collaboration.Interview:confirm->Confirmed.unchanged.language' | 'Collaboration.Interview:confirm->Confirmed.unchanged.startedAt'> | undefined {
     if ('Confirmed' in value && value.Confirmed !== undefined && interview.state === 'Briefed') {
         if (value.Confirmed.aggregate.edited !== params.edited) return { id: 'Collaboration.Interview:confirm.changes.edited', outcome: 'Confirmed', kind: 'changes', field: 'edited', source: 'edited = edited' };
-        if (value.Confirmed.aggregate.confirmedBy !== params.confirmedBy) return { id: 'Collaboration.Interview:confirm.changes.confirmedBy', outcome: 'Confirmed', kind: 'changes', field: 'confirmedBy', source: 'confirmedBy = confirmedBy' };
+        if (!sameOptional(value.Confirmed.aggregate.confirmedBy, params.confirmedBy, ($108: ParticipantId, $109: ParticipantId) => $108 === $109)) return { id: 'Collaboration.Interview:confirm.changes.confirmedBy', outcome: 'Confirmed', kind: 'changes', field: 'confirmedBy', source: 'confirmedBy = confirmedBy' };
         if (value.Confirmed.aggregate.confirmedAt !== params.confirmedAt) return { id: 'Collaboration.Interview:confirm.changes.confirmedAt', outcome: 'Confirmed', kind: 'changes', field: 'confirmedAt', source: 'confirmedAt = confirmedAt' };
-        if (value.Confirmed.aggregate.run !== params.run) return { id: 'Collaboration.Interview:confirm.changes.run', outcome: 'Confirmed', kind: 'changes', field: 'run', source: 'run = run' };
+        if (!sameOptional(value.Confirmed.aggregate.run, params.run, ($110: AgentRunId, $111: AgentRunId) => $110 === $111)) return { id: 'Collaboration.Interview:confirm.changes.run', outcome: 'Confirmed', kind: 'changes', field: 'run', source: 'run = run' };
         if (value.Confirmed.aggregate.id !== interview.id) return { id: 'Collaboration.Interview:confirm->Confirmed.unchanged.id', outcome: 'Confirmed', kind: 'unchanged', field: 'id', source: 'after.id == before.id' };
         if (value.Confirmed.aggregate.session !== interview.session) return { id: 'Collaboration.Interview:confirm->Confirmed.unchanged.session', outcome: 'Confirmed', kind: 'unchanged', field: 'session', source: 'after.session == before.session' };
         if (value.Confirmed.aggregate.command !== interview.command) return { id: 'Collaboration.Interview:confirm->Confirmed.unchanged.command', outcome: 'Confirmed', kind: 'unchanged', field: 'command', source: 'after.command == before.command' };
@@ -7013,7 +7013,7 @@ export function checkRejectInterviewRequires(_interview: BriefedInterview, param
 export function checkRejectInterviewEnsures(interview: BriefedInterview, params: RejectInterviewParams, value: SuccessOf<RejectInterviewCommand>): Postcondition<'Collaboration.Interview:reject.changes.rejectedBy' | 'Collaboration.Interview:reject.changes.note' | 'Collaboration.Interview:reject.changes.rejectedAt' | 'Collaboration.Interview:reject->Rejected.unchanged.id' | 'Collaboration.Interview:reject->Rejected.unchanged.session' | 'Collaboration.Interview:reject->Rejected.unchanged.command' | 'Collaboration.Interview:reject->Rejected.unchanged.startedBy' | 'Collaboration.Interview:reject->Rejected.unchanged.opening' | 'Collaboration.Interview:reject->Rejected.unchanged.focus' | 'Collaboration.Interview:reject->Rejected.unchanged.language' | 'Collaboration.Interview:reject->Rejected.unchanged.startedAt' | 'Collaboration.Interview:reject->Rejected.unchanged.brief'> | undefined {
     if ('Rejected' in value && value.Rejected !== undefined && interview.state === 'Briefed') {
         if (value.Rejected.aggregate.rejectedBy !== params.rejectedBy) return { id: 'Collaboration.Interview:reject.changes.rejectedBy', outcome: 'Rejected', kind: 'changes', field: 'rejectedBy', source: 'rejectedBy = rejectedBy' };
-        if (value.Rejected.aggregate.note !== params.note) return { id: 'Collaboration.Interview:reject.changes.note', outcome: 'Rejected', kind: 'changes', field: 'note', source: 'note = note' };
+        if (!sameOptional(value.Rejected.aggregate.note, params.note, ($112: Text, $113: Text) => $112 === $113)) return { id: 'Collaboration.Interview:reject.changes.note', outcome: 'Rejected', kind: 'changes', field: 'note', source: 'note = note' };
         if (value.Rejected.aggregate.rejectedAt !== params.rejectedAt) return { id: 'Collaboration.Interview:reject.changes.rejectedAt', outcome: 'Rejected', kind: 'changes', field: 'rejectedAt', source: 'rejectedAt = rejectedAt' };
         if (value.Rejected.aggregate.id !== interview.id) return { id: 'Collaboration.Interview:reject->Rejected.unchanged.id', outcome: 'Rejected', kind: 'unchanged', field: 'id', source: 'after.id == before.id' };
         if (value.Rejected.aggregate.session !== interview.session) return { id: 'Collaboration.Interview:reject->Rejected.unchanged.session', outcome: 'Rejected', kind: 'unchanged', field: 'session', source: 'after.session == before.session' };
@@ -7913,11 +7913,11 @@ export function equalMarkTarget(a: MarkTarget, b: MarkTarget): boolean {
     }
     if (a.kind === 'AssumptionChoice') {
         const y = b as Extract<MarkTarget, { readonly kind: 'AssumptionChoice' }>;
-        return a.run === y.run && a.assumption === y.assumption && sameOptional(a.alternative, y.alternative, ($80: ReplyKey, $81: ReplyKey) => $80 === $81);
+        return a.run === y.run && a.assumption === y.assumption && sameOptional(a.alternative, y.alternative, ($114: ReplyKey, $115: ReplyKey) => $114 === $115);
     }
     if (a.kind === 'GuideStep') {
         const y = b as Extract<MarkTarget, { readonly kind: 'GuideStep' }>;
-        return a.journey === y.journey && a.step === y.step && sameOptional(a.context, y.context, ($82: ContextName, $83: ContextName) => $82 === $83);
+        return a.journey === y.journey && a.step === y.step && sameOptional(a.context, y.context, ($116: ContextName, $117: ContextName) => $116 === $117);
     }
     return true;
 }
@@ -8667,7 +8667,7 @@ export interface ProposalOption {
  */
 export function equalProposalOption(a: ProposalOption, b: ProposalOption): boolean {
     if (a === b) return true;
-    return a.label === b.label && sameList(a.targets, b.targets, equalModelTarget) && sameOptional(a.how, b.how, ($84: ProposalText, $85: ProposalText) => $84 === $85) && a.recommended === b.recommended;
+    return a.label === b.label && sameList(a.targets, b.targets, equalModelTarget) && sameOptional(a.how, b.how, ($118: ProposalText, $119: ProposalText) => $118 === $119) && a.recommended === b.recommended;
 }
 
 /**
@@ -8736,7 +8736,7 @@ export interface ProposalInstruction {
  */
 export function equalProposalInstruction(a: ProposalInstruction, b: ProposalInstruction): boolean {
     if (a === b) return true;
-    return sameOptional(a.label, b.label, ($86: ProposalLabel, $87: ProposalLabel) => $86 === $87) && sameList(a.targets, b.targets, equalModelTarget) && a.how === b.how;
+    return sameOptional(a.label, b.label, ($120: ProposalLabel, $121: ProposalLabel) => $120 === $121) && sameList(a.targets, b.targets, equalModelTarget) && a.how === b.how;
 }
 
 /**
@@ -9059,7 +9059,7 @@ export type ApproveChangeProposalDecision = {
  */
 export function checkApproveChangeProposalRequires(changeProposal: OpenChangeProposal, params: ApproveChangeProposalParams): 'facilitatorApproves' | 'optionOfProposal' | undefined {
     if (!(params.approvedByRole === 'Facilitator')) return 'facilitatorApproves';
-    if (!((!(changeProposal.content.options.length === 0) || !(params.option !== undefined)) && (!(changeProposal.content.options.length >= 1) || ((params.option !== undefined) && (params.option < changeProposal.content.options.length))))) return 'optionOfProposal';
+    if (!((!(changeProposal.content.options.length === 0) || !(params.option != null)) && (!(changeProposal.content.options.length >= 1) || ((params.option != null) && (params.option < changeProposal.content.options.length))))) return 'optionOfProposal';
     return undefined;
 }
 
@@ -9072,8 +9072,8 @@ export function checkApproveChangeProposalEnsures(changeProposal: OpenChangeProp
     if ('Approved' in value && value.Approved !== undefined && changeProposal.state === 'Open') {
         if (value.Approved.aggregate.approvedBy !== params.approvedBy) return { id: 'Collaboration.ChangeProposal:approve.changes.approvedBy', outcome: 'Approved', kind: 'changes', field: 'approvedBy', source: 'approvedBy = approvedBy' };
         if (value.Approved.aggregate.approvedAt !== params.approvedAt) return { id: 'Collaboration.ChangeProposal:approve.changes.approvedAt', outcome: 'Approved', kind: 'changes', field: 'approvedAt', source: 'approvedAt = approvedAt' };
-        if (value.Approved.aggregate.option !== params.option) return { id: 'Collaboration.ChangeProposal:approve.changes.option', outcome: 'Approved', kind: 'changes', field: 'option', source: 'option = option' };
-        if (value.Approved.aggregate.editedHow !== params.editedHow) return { id: 'Collaboration.ChangeProposal:approve.changes.editedHow', outcome: 'Approved', kind: 'changes', field: 'editedHow', source: 'editedHow = editedHow' };
+        if (!sameOptional(value.Approved.aggregate.option, params.option, ($122: ProposalOptionIndex, $123: ProposalOptionIndex) => $122 === $123)) return { id: 'Collaboration.ChangeProposal:approve.changes.option', outcome: 'Approved', kind: 'changes', field: 'option', source: 'option = option' };
+        if (!sameOptional(value.Approved.aggregate.editedHow, params.editedHow, ($124: ProposalText, $125: ProposalText) => $124 === $125)) return { id: 'Collaboration.ChangeProposal:approve.changes.editedHow', outcome: 'Approved', kind: 'changes', field: 'editedHow', source: 'editedHow = editedHow' };
         if (value.Approved.aggregate.run !== params.run) return { id: 'Collaboration.ChangeProposal:approve.changes.run', outcome: 'Approved', kind: 'changes', field: 'run', source: 'run = run' };
         if (value.Approved.aggregate.id !== changeProposal.id) return { id: 'Collaboration.ChangeProposal:approve->Approved.unchanged.id', outcome: 'Approved', kind: 'unchanged', field: 'id', source: 'after.id == before.id' };
         if (value.Approved.aggregate.session !== changeProposal.session) return { id: 'Collaboration.ChangeProposal:approve->Approved.unchanged.session', outcome: 'Approved', kind: 'unchanged', field: 'session', source: 'after.session == before.session' };
@@ -9184,7 +9184,7 @@ export function checkRejectChangeProposalEnsures(changeProposal: OpenChangePropo
     if ('Rejected' in value && value.Rejected !== undefined && changeProposal.state === 'Open') {
         if (value.Rejected.aggregate.rejectedBy !== params.rejectedBy) return { id: 'Collaboration.ChangeProposal:reject.changes.rejectedBy', outcome: 'Rejected', kind: 'changes', field: 'rejectedBy', source: 'rejectedBy = rejectedBy' };
         if (value.Rejected.aggregate.rejectedAt !== params.rejectedAt) return { id: 'Collaboration.ChangeProposal:reject.changes.rejectedAt', outcome: 'Rejected', kind: 'changes', field: 'rejectedAt', source: 'rejectedAt = rejectedAt' };
-        if (value.Rejected.aggregate.note !== params.note) return { id: 'Collaboration.ChangeProposal:reject.changes.note', outcome: 'Rejected', kind: 'changes', field: 'note', source: 'note = note' };
+        if (!sameOptional(value.Rejected.aggregate.note, params.note, ($126: Text, $127: Text) => $126 === $127)) return { id: 'Collaboration.ChangeProposal:reject.changes.note', outcome: 'Rejected', kind: 'changes', field: 'note', source: 'note = note' };
         if (value.Rejected.aggregate.id !== changeProposal.id) return { id: 'Collaboration.ChangeProposal:reject->Rejected.unchanged.id', outcome: 'Rejected', kind: 'unchanged', field: 'id', source: 'after.id == before.id' };
         if (value.Rejected.aggregate.session !== changeProposal.session) return { id: 'Collaboration.ChangeProposal:reject->Rejected.unchanged.session', outcome: 'Rejected', kind: 'unchanged', field: 'session', source: 'after.session == before.session' };
         if (value.Rejected.aggregate.triage !== changeProposal.triage) return { id: 'Collaboration.ChangeProposal:reject->Rejected.unchanged.triage', outcome: 'Rejected', kind: 'unchanged', field: 'triage', source: 'after.triage == before.triage' };
@@ -9829,7 +9829,7 @@ export interface RecordedMark {
  */
 export function equalRecordedMark(a: RecordedMark, b: RecordedMark): boolean {
     if (a === b) return true;
-    return a.step === b.step && sameOptional(a.context, b.context, ($88: ContextName, $89: ContextName) => $88 === $89);
+    return a.step === b.step && sameOptional(a.context, b.context, ($128: ContextName, $129: ContextName) => $128 === $129);
 }
 
 /**
@@ -9973,7 +9973,7 @@ export interface JourneyFileChange {
  */
 export function equalJourneyFileChange(a: JourneyFileChange, b: JourneyFileChange): boolean {
     if (a === b) return true;
-    return a.kind === b.kind && equalRecordedJourney(a.journey, b.journey) && sameOptional(a.from, b.from, ($90: string, $91: string) => $90 === $91) && sameOptional(a.to, b.to, ($92: string, $93: string) => $92 === $93);
+    return a.kind === b.kind && equalRecordedJourney(a.journey, b.journey) && sameOptional(a.from, b.from, ($130: string, $131: string) => $130 === $131) && sameOptional(a.to, b.to, ($132: string, $133: string) => $132 === $133);
 }
 
 /**
@@ -10112,7 +10112,7 @@ export function equalRecordFact(a: RecordFact, b: RecordFact): boolean {
     }
     if (a.kind === 'JourneyRequested') {
         const y = b as Extract<RecordFact, { readonly kind: 'JourneyRequested' }>;
-        return a.request === y.request && equalRequestedJourneyAct(a.act, y.act) && sameOptional(a.outcome, y.outcome, ($94: string, $95: string) => $94 === $95) && sameOptional(a.decidedBy, y.decidedBy, ($96: ParticipantId, $97: ParticipantId) => $96 === $97);
+        return a.request === y.request && equalRequestedJourneyAct(a.act, y.act) && sameOptional(a.outcome, y.outcome, ($134: string, $135: string) => $134 === $135) && sameOptional(a.decidedBy, y.decidedBy, ($136: ParticipantId, $137: ParticipantId) => $136 === $137);
     }
     if (a.kind === 'InterviewStopped') {
         const y = b as Extract<RecordFact, { readonly kind: 'InterviewStopped' }>;
@@ -10120,7 +10120,7 @@ export function equalRecordFact(a: RecordFact, b: RecordFact): boolean {
     }
     if (a.kind === 'BriefRejected') {
         const y = b as Extract<RecordFact, { readonly kind: 'BriefRejected' }>;
-        return a.interview === y.interview && sameOptional(a.note, y.note, ($98: Text, $99: Text) => $98 === $99);
+        return a.interview === y.interview && sameOptional(a.note, y.note, ($138: Text, $139: Text) => $138 === $139);
     }
     if (a.kind === 'FileChangedOutside') {
         const y = b as Extract<RecordFact, { readonly kind: 'FileChangedOutside' }>;
@@ -10255,11 +10255,11 @@ export function checkWriteSessionRecordEnsures(params: WriteSessionRecordParams,
     if ('Written' in value && value.Written !== undefined) {
         if (value.Written.aggregate.id !== params.id) return { id: 'Collaboration.SessionRecord:write.changes.id', outcome: 'Written', kind: 'changes', field: 'id', source: 'id = id' };
         if (value.Written.aggregate.session !== params.session) return { id: 'Collaboration.SessionRecord:write.changes.session', outcome: 'Written', kind: 'changes', field: 'session', source: 'session = session' };
-        if (value.Written.aggregate.by !== params.by) return { id: 'Collaboration.SessionRecord:write.changes.by', outcome: 'Written', kind: 'changes', field: 'by', source: 'by = by' };
+        if (!sameOptional(value.Written.aggregate.by, params.by, ($140: ParticipantId, $141: ParticipantId) => $140 === $141)) return { id: 'Collaboration.SessionRecord:write.changes.by', outcome: 'Written', kind: 'changes', field: 'by', source: 'by = by' };
         if (!equalRecordFact(value.Written.aggregate.fact, params.fact)) return { id: 'Collaboration.SessionRecord:write.changes.fact', outcome: 'Written', kind: 'changes', field: 'fact', source: 'fact = fact' };
-        if (value.Written.aggregate.replyTo !== params.replyTo) return { id: 'Collaboration.SessionRecord:write.changes.replyTo', outcome: 'Written', kind: 'changes', field: 'replyTo', source: 'replyTo = replyTo' };
+        if (!sameOptional(value.Written.aggregate.replyTo, params.replyTo, ($142: RequestId, $143: RequestId) => $142 === $143)) return { id: 'Collaboration.SessionRecord:write.changes.replyTo', outcome: 'Written', kind: 'changes', field: 'replyTo', source: 'replyTo = replyTo' };
         if (value.Written.aggregate.at !== params.at) return { id: 'Collaboration.SessionRecord:write.changes.at', outcome: 'Written', kind: 'changes', field: 'at', source: 'at = at' };
-        if (value.Written.aggregate.revisedAt !== undefined) return { id: 'Collaboration.SessionRecord:write->Written.unchanged.revisedAt', outcome: 'Written', kind: 'unchanged', field: 'revisedAt', source: 'after.revisedAt == null' };
+        if (value.Written.aggregate.revisedAt != null) return { id: 'Collaboration.SessionRecord:write->Written.unchanged.revisedAt', outcome: 'Written', kind: 'unchanged', field: 'revisedAt', source: 'after.revisedAt == null' };
     }
     return undefined;
 }
@@ -10335,8 +10335,8 @@ export function checkReviseSessionRecordEnsures(sessionRecord: WrittenSessionRec
     if ('Written' in value && value.Written !== undefined && sessionRecord.state === 'Written') {
         if (value.Written.aggregate.id !== sessionRecord.id) return { id: 'Collaboration.SessionRecord:revise->Written.unchanged.id', outcome: 'Written', kind: 'unchanged', field: 'id', source: 'after.id == before.id' };
         if (value.Written.aggregate.session !== sessionRecord.session) return { id: 'Collaboration.SessionRecord:revise->Written.unchanged.session', outcome: 'Written', kind: 'unchanged', field: 'session', source: 'after.session == before.session' };
-        if (value.Written.aggregate.by !== sessionRecord.by) return { id: 'Collaboration.SessionRecord:revise->Written.unchanged.by', outcome: 'Written', kind: 'unchanged', field: 'by', source: 'after.by == before.by' };
-        if (value.Written.aggregate.replyTo !== sessionRecord.replyTo) return { id: 'Collaboration.SessionRecord:revise->Written.unchanged.replyTo', outcome: 'Written', kind: 'unchanged', field: 'replyTo', source: 'after.replyTo == before.replyTo' };
+        if (value.Written.aggregate.by !== sessionRecord.by && !sameOptional(value.Written.aggregate.by, sessionRecord.by, ($144: ParticipantId, $145: ParticipantId) => $144 === $145)) return { id: 'Collaboration.SessionRecord:revise->Written.unchanged.by', outcome: 'Written', kind: 'unchanged', field: 'by', source: 'after.by == before.by' };
+        if (value.Written.aggregate.replyTo !== sessionRecord.replyTo && !sameOptional(value.Written.aggregate.replyTo, sessionRecord.replyTo, ($146: RequestId, $147: RequestId) => $146 === $147)) return { id: 'Collaboration.SessionRecord:revise->Written.unchanged.replyTo', outcome: 'Written', kind: 'unchanged', field: 'replyTo', source: 'after.replyTo == before.replyTo' };
         if (value.Written.aggregate.at !== sessionRecord.at) return { id: 'Collaboration.SessionRecord:revise->Written.unchanged.at', outcome: 'Written', kind: 'unchanged', field: 'at', source: 'after.at == before.at' };
     }
     return undefined;
@@ -10677,7 +10677,7 @@ export interface JourneyNote {
  */
 export function equalJourneyNote(a: JourneyNote, b: JourneyNote): boolean {
     if (a === b) return true;
-    return a.journey === b.journey && sameOptional(a.command, b.command, ($100: string, $101: string) => $100 === $101) && sameList(a.targets, b.targets, equalModelTarget) && sameOptional(a.invitation, b.invitation, ($102: boolean, $103: boolean) => $102 === $103);
+    return a.journey === b.journey && sameOptional(a.command, b.command, ($148: string, $149: string) => $148 === $149) && sameList(a.targets, b.targets, equalModelTarget) && sameOptional(a.invitation, b.invitation, ($150: boolean, $151: boolean) => $150 === $151);
 }
 
 /**
@@ -10770,7 +10770,7 @@ export function equalStickyEdit(a: StickyEdit, b: StickyEdit): boolean {
     if (a.kind !== b.kind) return false;
     if (a.kind === 'Wording') {
         const y = b as Extract<StickyEdit, { readonly kind: 'Wording' }>;
-        return a.storming === y.storming && a.path === y.path && a.nameBefore === y.nameBefore && a.nameAfter === y.nameAfter && sameOptional(a.labelBefore, y.labelBefore, ($104: Text, $105: Text) => $104 === $105) && sameOptional(a.labelAfter, y.labelAfter, ($106: Text, $107: Text) => $106 === $107) && a.references === y.references;
+        return a.storming === y.storming && a.path === y.path && a.nameBefore === y.nameBefore && a.nameAfter === y.nameAfter && sameOptional(a.labelBefore, y.labelBefore, ($152: Text, $153: Text) => $152 === $153) && sameOptional(a.labelAfter, y.labelAfter, ($154: Text, $155: Text) => $154 === $155) && a.references === y.references;
     }
     if (a.kind === 'HotspotAdded') {
         const y = b as Extract<StickyEdit, { readonly kind: 'HotspotAdded' }>;
@@ -10778,7 +10778,7 @@ export function equalStickyEdit(a: StickyEdit, b: StickyEdit): boolean {
     }
     if (a.kind === 'HotspotEdited') {
         const y = b as Extract<StickyEdit, { readonly kind: 'HotspotEdited' }>;
-        return a.storming === y.storming && a.path === y.path && a.hotspot === y.hotspot && sameOptional(a.questionBefore, y.questionBefore, ($108: Text, $109: Text) => $108 === $109) && sameOptional(a.questionAfter, y.questionAfter, ($110: Text, $111: Text) => $110 === $111) && sameOptional(a.resolutionBefore, y.resolutionBefore, ($112: Text, $113: Text) => $112 === $113) && sameOptional(a.resolutionAfter, y.resolutionAfter, ($114: Text, $115: Text) => $114 === $115);
+        return a.storming === y.storming && a.path === y.path && a.hotspot === y.hotspot && sameOptional(a.questionBefore, y.questionBefore, ($156: Text, $157: Text) => $156 === $157) && sameOptional(a.questionAfter, y.questionAfter, ($158: Text, $159: Text) => $158 === $159) && sameOptional(a.resolutionBefore, y.resolutionBefore, ($160: Text, $161: Text) => $160 === $161) && sameOptional(a.resolutionAfter, y.resolutionAfter, ($162: Text, $163: Text) => $162 === $163);
     }
     if (a.kind === 'HotspotResolved') {
         const y = b as Extract<StickyEdit, { readonly kind: 'HotspotResolved' }>;
@@ -11028,12 +11028,12 @@ export function checkSendRequestEnsures(params: SendRequestParams, value: Succes
         if (value.Sent.aggregate.body !== params.body) return { id: 'Collaboration.Request:send.changes.body', outcome: 'Sent', kind: 'changes', field: 'body', source: 'body = body' };
         if (value.Sent.aggregate.sentAt !== params.sentAt) return { id: 'Collaboration.Request:send.changes.sentAt', outcome: 'Sent', kind: 'changes', field: 'sentAt', source: 'sentAt = sentAt' };
         if (!sameOptional(value.Sent.aggregate.replyTo, params.replyTo, equalReplyTarget)) return { id: 'Collaboration.Request:send.changes.replyTo', outcome: 'Sent', kind: 'changes', field: 'replyTo', source: 'replyTo = replyTo' };
-        if (!sameList(value.Sent.aggregate.mentions, params.mentions, ($116: ParticipantId, $117: ParticipantId) => $116 === $117)) return { id: 'Collaboration.Request:send.changes.mentions', outcome: 'Sent', kind: 'changes', field: 'mentions', source: 'mentions = mentions' };
+        if (!sameList(value.Sent.aggregate.mentions, params.mentions, ($164: ParticipantId, $165: ParticipantId) => $164 === $165)) return { id: 'Collaboration.Request:send.changes.mentions', outcome: 'Sent', kind: 'changes', field: 'mentions', source: 'mentions = mentions' };
         if (!sameOptional(value.Sent.aggregate.viewedAt, params.viewedAt, equalViewedAt)) return { id: 'Collaboration.Request:send.changes.viewedAt', outcome: 'Sent', kind: 'changes', field: 'viewedAt', source: 'viewedAt = viewedAt' };
-        if (value.Sent.aggregate.reverts !== undefined) return { id: 'Collaboration.Request:send->Sent.unchanged.reverts', outcome: 'Sent', kind: 'unchanged', field: 'reverts', source: 'after.reverts == null' };
-        if (value.Sent.aggregate.journeyNote !== undefined) return { id: 'Collaboration.Request:send->Sent.unchanged.journeyNote', outcome: 'Sent', kind: 'unchanged', field: 'journeyNote', source: 'after.journeyNote == null' };
-        if (value.Sent.aggregate.edit !== undefined) return { id: 'Collaboration.Request:send->Sent.unchanged.edit', outcome: 'Sent', kind: 'unchanged', field: 'edit', source: 'after.edit == null' };
-        if (value.Sent.aggregate.redactedAt !== undefined) return { id: 'Collaboration.Request:send->Sent.unchanged.redactedAt', outcome: 'Sent', kind: 'unchanged', field: 'redactedAt', source: 'after.redactedAt == null' };
+        if (value.Sent.aggregate.reverts != null) return { id: 'Collaboration.Request:send->Sent.unchanged.reverts', outcome: 'Sent', kind: 'unchanged', field: 'reverts', source: 'after.reverts == null' };
+        if (value.Sent.aggregate.journeyNote != null) return { id: 'Collaboration.Request:send->Sent.unchanged.journeyNote', outcome: 'Sent', kind: 'unchanged', field: 'journeyNote', source: 'after.journeyNote == null' };
+        if (value.Sent.aggregate.edit != null) return { id: 'Collaboration.Request:send->Sent.unchanged.edit', outcome: 'Sent', kind: 'unchanged', field: 'edit', source: 'after.edit == null' };
+        if (value.Sent.aggregate.redactedAt != null) return { id: 'Collaboration.Request:send->Sent.unchanged.redactedAt', outcome: 'Sent', kind: 'unchanged', field: 'redactedAt', source: 'after.redactedAt == null' };
     }
     return undefined;
 }
@@ -11148,12 +11148,12 @@ export function checkRequestRevertRequestEnsures(params: RequestRevertRequestPar
         if (value.Sent.aggregate.author !== params.author) return { id: 'Collaboration.Request:requestRevert.changes.author', outcome: 'Sent', kind: 'changes', field: 'author', source: 'author = author' };
         if (value.Sent.aggregate.body !== params.body) return { id: 'Collaboration.Request:requestRevert.changes.body', outcome: 'Sent', kind: 'changes', field: 'body', source: 'body = body' };
         if (value.Sent.aggregate.sentAt !== params.sentAt) return { id: 'Collaboration.Request:requestRevert.changes.sentAt', outcome: 'Sent', kind: 'changes', field: 'sentAt', source: 'sentAt = sentAt' };
-        if (value.Sent.aggregate.reverts !== params.reverts) return { id: 'Collaboration.Request:requestRevert.changes.reverts', outcome: 'Sent', kind: 'changes', field: 'reverts', source: 'reverts = reverts' };
-        if (value.Sent.aggregate.replyTo !== undefined) return { id: 'Collaboration.Request:requestRevert->Sent.unchanged.replyTo', outcome: 'Sent', kind: 'unchanged', field: 'replyTo', source: 'after.replyTo == null' };
-        if (value.Sent.aggregate.viewedAt !== undefined) return { id: 'Collaboration.Request:requestRevert->Sent.unchanged.viewedAt', outcome: 'Sent', kind: 'unchanged', field: 'viewedAt', source: 'after.viewedAt == null' };
-        if (value.Sent.aggregate.journeyNote !== undefined) return { id: 'Collaboration.Request:requestRevert->Sent.unchanged.journeyNote', outcome: 'Sent', kind: 'unchanged', field: 'journeyNote', source: 'after.journeyNote == null' };
-        if (value.Sent.aggregate.edit !== undefined) return { id: 'Collaboration.Request:requestRevert->Sent.unchanged.edit', outcome: 'Sent', kind: 'unchanged', field: 'edit', source: 'after.edit == null' };
-        if (value.Sent.aggregate.redactedAt !== undefined) return { id: 'Collaboration.Request:requestRevert->Sent.unchanged.redactedAt', outcome: 'Sent', kind: 'unchanged', field: 'redactedAt', source: 'after.redactedAt == null' };
+        if (!sameOptional(value.Sent.aggregate.reverts, params.reverts, ($166: AgentRunId, $167: AgentRunId) => $166 === $167)) return { id: 'Collaboration.Request:requestRevert.changes.reverts', outcome: 'Sent', kind: 'changes', field: 'reverts', source: 'reverts = reverts' };
+        if (value.Sent.aggregate.replyTo != null) return { id: 'Collaboration.Request:requestRevert->Sent.unchanged.replyTo', outcome: 'Sent', kind: 'unchanged', field: 'replyTo', source: 'after.replyTo == null' };
+        if (value.Sent.aggregate.viewedAt != null) return { id: 'Collaboration.Request:requestRevert->Sent.unchanged.viewedAt', outcome: 'Sent', kind: 'unchanged', field: 'viewedAt', source: 'after.viewedAt == null' };
+        if (value.Sent.aggregate.journeyNote != null) return { id: 'Collaboration.Request:requestRevert->Sent.unchanged.journeyNote', outcome: 'Sent', kind: 'unchanged', field: 'journeyNote', source: 'after.journeyNote == null' };
+        if (value.Sent.aggregate.edit != null) return { id: 'Collaboration.Request:requestRevert->Sent.unchanged.edit', outcome: 'Sent', kind: 'unchanged', field: 'edit', source: 'after.edit == null' };
+        if (value.Sent.aggregate.redactedAt != null) return { id: 'Collaboration.Request:requestRevert->Sent.unchanged.redactedAt', outcome: 'Sent', kind: 'unchanged', field: 'redactedAt', source: 'after.redactedAt == null' };
     }
     return undefined;
 }
@@ -11248,11 +11248,11 @@ export function checkRecordEditRequestEnsures(params: RecordEditRequestParams, v
         if (value.Sent.aggregate.body !== params.body) return { id: 'Collaboration.Request:recordEdit.changes.body', outcome: 'Sent', kind: 'changes', field: 'body', source: 'body = body' };
         if (value.Sent.aggregate.sentAt !== params.sentAt) return { id: 'Collaboration.Request:recordEdit.changes.sentAt', outcome: 'Sent', kind: 'changes', field: 'sentAt', source: 'sentAt = sentAt' };
         if (!sameOptional(value.Sent.aggregate.edit, params.edit, equalStickyEdit)) return { id: 'Collaboration.Request:recordEdit.changes.edit', outcome: 'Sent', kind: 'changes', field: 'edit', source: 'edit = edit' };
-        if (value.Sent.aggregate.replyTo !== undefined) return { id: 'Collaboration.Request:recordEdit->Sent.unchanged.replyTo', outcome: 'Sent', kind: 'unchanged', field: 'replyTo', source: 'after.replyTo == null' };
-        if (value.Sent.aggregate.reverts !== undefined) return { id: 'Collaboration.Request:recordEdit->Sent.unchanged.reverts', outcome: 'Sent', kind: 'unchanged', field: 'reverts', source: 'after.reverts == null' };
-        if (value.Sent.aggregate.viewedAt !== undefined) return { id: 'Collaboration.Request:recordEdit->Sent.unchanged.viewedAt', outcome: 'Sent', kind: 'unchanged', field: 'viewedAt', source: 'after.viewedAt == null' };
-        if (value.Sent.aggregate.journeyNote !== undefined) return { id: 'Collaboration.Request:recordEdit->Sent.unchanged.journeyNote', outcome: 'Sent', kind: 'unchanged', field: 'journeyNote', source: 'after.journeyNote == null' };
-        if (value.Sent.aggregate.redactedAt !== undefined) return { id: 'Collaboration.Request:recordEdit->Sent.unchanged.redactedAt', outcome: 'Sent', kind: 'unchanged', field: 'redactedAt', source: 'after.redactedAt == null' };
+        if (value.Sent.aggregate.replyTo != null) return { id: 'Collaboration.Request:recordEdit->Sent.unchanged.replyTo', outcome: 'Sent', kind: 'unchanged', field: 'replyTo', source: 'after.replyTo == null' };
+        if (value.Sent.aggregate.reverts != null) return { id: 'Collaboration.Request:recordEdit->Sent.unchanged.reverts', outcome: 'Sent', kind: 'unchanged', field: 'reverts', source: 'after.reverts == null' };
+        if (value.Sent.aggregate.viewedAt != null) return { id: 'Collaboration.Request:recordEdit->Sent.unchanged.viewedAt', outcome: 'Sent', kind: 'unchanged', field: 'viewedAt', source: 'after.viewedAt == null' };
+        if (value.Sent.aggregate.journeyNote != null) return { id: 'Collaboration.Request:recordEdit->Sent.unchanged.journeyNote', outcome: 'Sent', kind: 'unchanged', field: 'journeyNote', source: 'after.journeyNote == null' };
+        if (value.Sent.aggregate.redactedAt != null) return { id: 'Collaboration.Request:recordEdit->Sent.unchanged.redactedAt', outcome: 'Sent', kind: 'unchanged', field: 'redactedAt', source: 'after.redactedAt == null' };
     }
     return undefined;
 }
@@ -11338,10 +11338,10 @@ export function checkAnswerRequestEnsures(params: AnswerRequestParams, value: Su
         if (value.Sent.aggregate.body !== params.body) return { id: 'Collaboration.Request:answer.changes.body', outcome: 'Sent', kind: 'changes', field: 'body', source: 'body = body' };
         if (value.Sent.aggregate.sentAt !== params.sentAt) return { id: 'Collaboration.Request:answer.changes.sentAt', outcome: 'Sent', kind: 'changes', field: 'sentAt', source: 'sentAt = sentAt' };
         if (!sameOptional(value.Sent.aggregate.journeyNote, params.journeyNote, equalJourneyNote)) return { id: 'Collaboration.Request:answer.changes.journeyNote', outcome: 'Sent', kind: 'changes', field: 'journeyNote', source: 'journeyNote = journeyNote' };
-        if (value.Sent.aggregate.reverts !== undefined) return { id: 'Collaboration.Request:answer->Sent.unchanged.reverts', outcome: 'Sent', kind: 'unchanged', field: 'reverts', source: 'after.reverts == null' };
-        if (value.Sent.aggregate.viewedAt !== undefined) return { id: 'Collaboration.Request:answer->Sent.unchanged.viewedAt', outcome: 'Sent', kind: 'unchanged', field: 'viewedAt', source: 'after.viewedAt == null' };
-        if (value.Sent.aggregate.edit !== undefined) return { id: 'Collaboration.Request:answer->Sent.unchanged.edit', outcome: 'Sent', kind: 'unchanged', field: 'edit', source: 'after.edit == null' };
-        if (value.Sent.aggregate.redactedAt !== undefined) return { id: 'Collaboration.Request:answer->Sent.unchanged.redactedAt', outcome: 'Sent', kind: 'unchanged', field: 'redactedAt', source: 'after.redactedAt == null' };
+        if (value.Sent.aggregate.reverts != null) return { id: 'Collaboration.Request:answer->Sent.unchanged.reverts', outcome: 'Sent', kind: 'unchanged', field: 'reverts', source: 'after.reverts == null' };
+        if (value.Sent.aggregate.viewedAt != null) return { id: 'Collaboration.Request:answer->Sent.unchanged.viewedAt', outcome: 'Sent', kind: 'unchanged', field: 'viewedAt', source: 'after.viewedAt == null' };
+        if (value.Sent.aggregate.edit != null) return { id: 'Collaboration.Request:answer->Sent.unchanged.edit', outcome: 'Sent', kind: 'unchanged', field: 'edit', source: 'after.edit == null' };
+        if (value.Sent.aggregate.redactedAt != null) return { id: 'Collaboration.Request:answer->Sent.unchanged.redactedAt', outcome: 'Sent', kind: 'unchanged', field: 'redactedAt', source: 'after.redactedAt == null' };
     }
     return undefined;
 }
@@ -11440,8 +11440,8 @@ export function checkRedactRequestEnsures(request: SentRequest | DismissedReques
         if (value.Sent.aggregate.targets !== request.targets && !sameList(value.Sent.aggregate.targets, request.targets, equalTargetSnapshot)) return { id: 'Collaboration.Request:redact->Sent.unchanged.targets', outcome: 'Sent', kind: 'unchanged', field: 'targets', source: 'after.targets == before.targets' };
         if (value.Sent.aggregate.sentAt !== request.sentAt) return { id: 'Collaboration.Request:redact->Sent.unchanged.sentAt', outcome: 'Sent', kind: 'unchanged', field: 'sentAt', source: 'after.sentAt == before.sentAt' };
         if (value.Sent.aggregate.replyTo !== request.replyTo && !sameOptional(value.Sent.aggregate.replyTo, request.replyTo, equalReplyTarget)) return { id: 'Collaboration.Request:redact->Sent.unchanged.replyTo', outcome: 'Sent', kind: 'unchanged', field: 'replyTo', source: 'after.replyTo == before.replyTo' };
-        if (value.Sent.aggregate.mentions !== request.mentions && !sameList(value.Sent.aggregate.mentions, request.mentions, ($118: ParticipantId, $119: ParticipantId) => $118 === $119)) return { id: 'Collaboration.Request:redact->Sent.unchanged.mentions', outcome: 'Sent', kind: 'unchanged', field: 'mentions', source: 'after.mentions == before.mentions' };
-        if (value.Sent.aggregate.reverts !== request.reverts) return { id: 'Collaboration.Request:redact->Sent.unchanged.reverts', outcome: 'Sent', kind: 'unchanged', field: 'reverts', source: 'after.reverts == before.reverts' };
+        if (value.Sent.aggregate.mentions !== request.mentions && !sameList(value.Sent.aggregate.mentions, request.mentions, ($168: ParticipantId, $169: ParticipantId) => $168 === $169)) return { id: 'Collaboration.Request:redact->Sent.unchanged.mentions', outcome: 'Sent', kind: 'unchanged', field: 'mentions', source: 'after.mentions == before.mentions' };
+        if (value.Sent.aggregate.reverts !== request.reverts && !sameOptional(value.Sent.aggregate.reverts, request.reverts, ($170: AgentRunId, $171: AgentRunId) => $170 === $171)) return { id: 'Collaboration.Request:redact->Sent.unchanged.reverts', outcome: 'Sent', kind: 'unchanged', field: 'reverts', source: 'after.reverts == before.reverts' };
         if (value.Sent.aggregate.viewedAt !== request.viewedAt && !sameOptional(value.Sent.aggregate.viewedAt, request.viewedAt, equalViewedAt)) return { id: 'Collaboration.Request:redact->Sent.unchanged.viewedAt', outcome: 'Sent', kind: 'unchanged', field: 'viewedAt', source: 'after.viewedAt == before.viewedAt' };
         if (value.Sent.aggregate.journeyNote !== request.journeyNote && !sameOptional(value.Sent.aggregate.journeyNote, request.journeyNote, equalJourneyNote)) return { id: 'Collaboration.Request:redact->Sent.unchanged.journeyNote', outcome: 'Sent', kind: 'unchanged', field: 'journeyNote', source: 'after.journeyNote == before.journeyNote' };
         if (value.Sent.aggregate.edit !== request.edit && !sameOptional(value.Sent.aggregate.edit, request.edit, equalStickyEdit)) return { id: 'Collaboration.Request:redact->Sent.unchanged.edit', outcome: 'Sent', kind: 'unchanged', field: 'edit', source: 'after.edit == before.edit' };
@@ -11453,8 +11453,8 @@ export function checkRedactRequestEnsures(request: SentRequest | DismissedReques
         if (value.Dismissed.aggregate.targets !== request.targets && !sameList(value.Dismissed.aggregate.targets, request.targets, equalTargetSnapshot)) return { id: 'Collaboration.Request:redact->Dismissed.unchanged.targets', outcome: 'Dismissed', kind: 'unchanged', field: 'targets', source: 'after.targets == before.targets' };
         if (value.Dismissed.aggregate.sentAt !== request.sentAt) return { id: 'Collaboration.Request:redact->Dismissed.unchanged.sentAt', outcome: 'Dismissed', kind: 'unchanged', field: 'sentAt', source: 'after.sentAt == before.sentAt' };
         if (value.Dismissed.aggregate.replyTo !== request.replyTo && !sameOptional(value.Dismissed.aggregate.replyTo, request.replyTo, equalReplyTarget)) return { id: 'Collaboration.Request:redact->Dismissed.unchanged.replyTo', outcome: 'Dismissed', kind: 'unchanged', field: 'replyTo', source: 'after.replyTo == before.replyTo' };
-        if (value.Dismissed.aggregate.mentions !== request.mentions && !sameList(value.Dismissed.aggregate.mentions, request.mentions, ($120: ParticipantId, $121: ParticipantId) => $120 === $121)) return { id: 'Collaboration.Request:redact->Dismissed.unchanged.mentions', outcome: 'Dismissed', kind: 'unchanged', field: 'mentions', source: 'after.mentions == before.mentions' };
-        if (value.Dismissed.aggregate.reverts !== request.reverts) return { id: 'Collaboration.Request:redact->Dismissed.unchanged.reverts', outcome: 'Dismissed', kind: 'unchanged', field: 'reverts', source: 'after.reverts == before.reverts' };
+        if (value.Dismissed.aggregate.mentions !== request.mentions && !sameList(value.Dismissed.aggregate.mentions, request.mentions, ($172: ParticipantId, $173: ParticipantId) => $172 === $173)) return { id: 'Collaboration.Request:redact->Dismissed.unchanged.mentions', outcome: 'Dismissed', kind: 'unchanged', field: 'mentions', source: 'after.mentions == before.mentions' };
+        if (value.Dismissed.aggregate.reverts !== request.reverts && !sameOptional(value.Dismissed.aggregate.reverts, request.reverts, ($174: AgentRunId, $175: AgentRunId) => $174 === $175)) return { id: 'Collaboration.Request:redact->Dismissed.unchanged.reverts', outcome: 'Dismissed', kind: 'unchanged', field: 'reverts', source: 'after.reverts == before.reverts' };
         if (value.Dismissed.aggregate.viewedAt !== request.viewedAt && !sameOptional(value.Dismissed.aggregate.viewedAt, request.viewedAt, equalViewedAt)) return { id: 'Collaboration.Request:redact->Dismissed.unchanged.viewedAt', outcome: 'Dismissed', kind: 'unchanged', field: 'viewedAt', source: 'after.viewedAt == before.viewedAt' };
         if (value.Dismissed.aggregate.journeyNote !== request.journeyNote && !sameOptional(value.Dismissed.aggregate.journeyNote, request.journeyNote, equalJourneyNote)) return { id: 'Collaboration.Request:redact->Dismissed.unchanged.journeyNote', outcome: 'Dismissed', kind: 'unchanged', field: 'journeyNote', source: 'after.journeyNote == before.journeyNote' };
         if (value.Dismissed.aggregate.edit !== request.edit && !sameOptional(value.Dismissed.aggregate.edit, request.edit, equalStickyEdit)) return { id: 'Collaboration.Request:redact->Dismissed.unchanged.edit', outcome: 'Dismissed', kind: 'unchanged', field: 'edit', source: 'after.edit == before.edit' };
@@ -12975,7 +12975,7 @@ export function checkStartSessionEnsures(params: StartSessionParams, value: Succ
         if (value.Open.aggregate.facilitator !== params.facilitator) return { id: 'Collaboration.Session:start.changes.facilitator', outcome: 'Open', kind: 'changes', field: 'facilitator', source: 'facilitator = facilitator' };
         if (value.Open.aggregate.mode !== params.mode) return { id: 'Collaboration.Session:start.changes.mode', outcome: 'Open', kind: 'changes', field: 'mode', source: 'mode = mode' };
         if (value.Open.aggregate.startedAt !== params.startedAt) return { id: 'Collaboration.Session:start.changes.startedAt', outcome: 'Open', kind: 'changes', field: 'startedAt', source: 'startedAt = startedAt' };
-        if (value.Open.aggregate.currentJourney !== undefined) return { id: 'Collaboration.Session:start->Open.unchanged.currentJourney', outcome: 'Open', kind: 'unchanged', field: 'currentJourney', source: 'after.currentJourney == null' };
+        if (value.Open.aggregate.currentJourney != null) return { id: 'Collaboration.Session:start->Open.unchanged.currentJourney', outcome: 'Open', kind: 'unchanged', field: 'currentJourney', source: 'after.currentJourney == null' };
     }
     return undefined;
 }
@@ -13069,7 +13069,7 @@ export function checkJoinSessionEnsures(session: OpenSession, _params: JoinSessi
         if (value.Open.aggregate.facilitator !== session.facilitator) return { id: 'Collaboration.Session:join->Open.unchanged.facilitator', outcome: 'Open', kind: 'unchanged', field: 'facilitator', source: 'after.facilitator == before.facilitator' };
         if (value.Open.aggregate.mode !== session.mode) return { id: 'Collaboration.Session:join->Open.unchanged.mode', outcome: 'Open', kind: 'unchanged', field: 'mode', source: 'after.mode == before.mode' };
         if (value.Open.aggregate.startedAt !== session.startedAt) return { id: 'Collaboration.Session:join->Open.unchanged.startedAt', outcome: 'Open', kind: 'unchanged', field: 'startedAt', source: 'after.startedAt == before.startedAt' };
-        if (value.Open.aggregate.currentJourney !== session.currentJourney) return { id: 'Collaboration.Session:join->Open.unchanged.currentJourney', outcome: 'Open', kind: 'unchanged', field: 'currentJourney', source: 'after.currentJourney == before.currentJourney' };
+        if (value.Open.aggregate.currentJourney !== session.currentJourney && !sameOptional(value.Open.aggregate.currentJourney, session.currentJourney, ($176: GuideJourneyKey, $177: GuideJourneyKey) => $176 === $177)) return { id: 'Collaboration.Session:join->Open.unchanged.currentJourney', outcome: 'Open', kind: 'unchanged', field: 'currentJourney', source: 'after.currentJourney == before.currentJourney' };
     }
     return undefined;
 }
@@ -13168,7 +13168,7 @@ export function checkCollaborateSessionEnsures(session: OpenSession, _params: Co
         if (value.Open.aggregate.facilitator !== session.facilitator) return { id: 'Collaboration.Session:collaborate->Open.unchanged.facilitator', outcome: 'Open', kind: 'unchanged', field: 'facilitator', source: 'after.facilitator == before.facilitator' };
         if (value.Open.aggregate.participants !== session.participants && !sameList(value.Open.aggregate.participants, session.participants, equalParticipant)) return { id: 'Collaboration.Session:collaborate->Open.unchanged.participants', outcome: 'Open', kind: 'unchanged', field: 'participants', source: 'after.participants == before.participants' };
         if (value.Open.aggregate.startedAt !== session.startedAt) return { id: 'Collaboration.Session:collaborate->Open.unchanged.startedAt', outcome: 'Open', kind: 'unchanged', field: 'startedAt', source: 'after.startedAt == before.startedAt' };
-        if (value.Open.aggregate.currentJourney !== session.currentJourney) return { id: 'Collaboration.Session:collaborate->Open.unchanged.currentJourney', outcome: 'Open', kind: 'unchanged', field: 'currentJourney', source: 'after.currentJourney == before.currentJourney' };
+        if (value.Open.aggregate.currentJourney !== session.currentJourney && !sameOptional(value.Open.aggregate.currentJourney, session.currentJourney, ($178: GuideJourneyKey, $179: GuideJourneyKey) => $178 === $179)) return { id: 'Collaboration.Session:collaborate->Open.unchanged.currentJourney', outcome: 'Open', kind: 'unchanged', field: 'currentJourney', source: 'after.currentJourney == before.currentJourney' };
     }
     return undefined;
 }
@@ -13371,7 +13371,7 @@ export function checkCloseSessionEnsures(session: OpenSession, params: CloseSess
         if (value.Closed.aggregate.mode !== session.mode) return { id: 'Collaboration.Session:close->Closed.unchanged.mode', outcome: 'Closed', kind: 'unchanged', field: 'mode', source: 'after.mode == before.mode' };
         if (value.Closed.aggregate.participants !== session.participants && !sameList(value.Closed.aggregate.participants, session.participants, equalParticipant)) return { id: 'Collaboration.Session:close->Closed.unchanged.participants', outcome: 'Closed', kind: 'unchanged', field: 'participants', source: 'after.participants == before.participants' };
         if (value.Closed.aggregate.startedAt !== session.startedAt) return { id: 'Collaboration.Session:close->Closed.unchanged.startedAt', outcome: 'Closed', kind: 'unchanged', field: 'startedAt', source: 'after.startedAt == before.startedAt' };
-        if (value.Closed.aggregate.currentJourney !== session.currentJourney) return { id: 'Collaboration.Session:close->Closed.unchanged.currentJourney', outcome: 'Closed', kind: 'unchanged', field: 'currentJourney', source: 'after.currentJourney == before.currentJourney' };
+        if (value.Closed.aggregate.currentJourney !== session.currentJourney && !sameOptional(value.Closed.aggregate.currentJourney, session.currentJourney, ($180: GuideJourneyKey, $181: GuideJourneyKey) => $180 === $181)) return { id: 'Collaboration.Session:close->Closed.unchanged.currentJourney', outcome: 'Closed', kind: 'unchanged', field: 'currentJourney', source: 'after.currentJourney == before.currentJourney' };
     }
     return undefined;
 }
@@ -14184,7 +14184,7 @@ export function equalModelTarget(a: ModelTarget, b: ModelTarget): boolean {
     if (a.kind !== b.kind) return false;
     if (a.kind === 'Workspace') {
         const y = b as Extract<ModelTarget, { readonly kind: 'Workspace' }>;
-        return sameOptional(a.scope, y.scope, ($122: string, $123: string) => $122 === $123);
+        return sameOptional(a.scope, y.scope, ($182: string, $183: string) => $182 === $183);
     }
     if (a.kind === 'DtElement') {
         const y = b as Extract<ModelTarget, { readonly kind: 'DtElement' }>;
@@ -14266,7 +14266,7 @@ export interface TargetSnapshot {
  */
 export function equalTargetSnapshot(a: TargetSnapshot, b: TargetSnapshot): boolean {
     if (a === b) return true;
-    return equalModelTarget(a.target, b.target) && a.sourceRevision === b.sourceRevision && sameOptional(a.label, b.label, ($124: string, $125: string) => $124 === $125) && sameOptional(a.range, b.range, equalSourceRange);
+    return equalModelTarget(a.target, b.target) && a.sourceRevision === b.sourceRevision && sameOptional(a.label, b.label, ($184: string, $185: string) => $184 === $185) && sameOptional(a.range, b.range, equalSourceRange);
 }
 
 /**
@@ -14275,7 +14275,7 @@ export function equalTargetSnapshot(a: TargetSnapshot, b: TargetSnapshot): boole
  */
 export function checkTargetSnapshot(targetSnapshot: TargetSnapshot): readonly 'workspaceHasNoRange'[] {
     const violated: 'workspaceHasNoRange'[] = [];
-    if (targetSnapshot.target.kind === 'Workspace' && !(!(targetSnapshot.range !== undefined))) violated.push('workspaceHasNoRange');
+    if (targetSnapshot.target.kind === 'Workspace' && !(!(targetSnapshot.range != null))) violated.push('workspaceHasNoRange');
     return violated;
 }
 
@@ -14528,7 +14528,7 @@ export interface TriageStep {
  */
 export function equalTriageStep(a: TriageStep, b: TriageStep): boolean {
     if (a === b) return true;
-    return a.stage === b.stage && a.verdict === b.verdict && sameOptional(a.confidence, b.confidence, ($126: Confidence, $127: Confidence) => decimalCompare($126, $127) === 0) && sameOptional(a.reason, b.reason, ($128: Text, $129: Text) => $128 === $129) && sameOptional(a.model, b.model, ($130: string, $131: string) => $130 === $131) && a.durationMs === b.durationMs && sameOptional(a.error, b.error, ($132: Text, $133: Text) => $132 === $133) && a.at === b.at;
+    return a.stage === b.stage && a.verdict === b.verdict && sameOptional(a.confidence, b.confidence, ($186: Confidence, $187: Confidence) => decimalCompare($186, $187) === 0) && sameOptional(a.reason, b.reason, ($188: Text, $189: Text) => $188 === $189) && sameOptional(a.model, b.model, ($190: string, $191: string) => $190 === $191) && a.durationMs === b.durationMs && sameOptional(a.error, b.error, ($192: Text, $193: Text) => $192 === $193) && a.at === b.at;
 }
 
 /**
@@ -14537,7 +14537,7 @@ export function equalTriageStep(a: TriageStep, b: TriageStep): boolean {
  */
 export function checkTriageStep(triageStep: TriageStep): readonly 'errorIsUnknown'[] {
     const violated: 'errorIsUnknown'[] = [];
-    if (triageStep.error !== undefined && !(triageStep.verdict === 'Unknown')) violated.push('errorIsUnknown');
+    if (triageStep.error != null && !(triageStep.verdict === 'Unknown')) violated.push('errorIsUnknown');
     return violated;
 }
 
@@ -14586,7 +14586,7 @@ export function equalTriageOutcome(a: TriageOutcome, b: TriageOutcome): boolean 
     if (a.kind !== b.kind) return false;
     if (a.kind === 'Answer') {
         const y = b as Extract<TriageOutcome, { readonly kind: 'Answer' }>;
-        return a.answer === y.answer && sameOptional(a.readRevision, y.readRevision, ($134: RevisionId, $135: RevisionId) => $134 === $135);
+        return a.answer === y.answer && sameOptional(a.readRevision, y.readRevision, ($194: RevisionId, $195: RevisionId) => $194 === $195);
     }
     if (a.kind === 'Proposal') {
         const y = b as Extract<TriageOutcome, { readonly kind: 'Proposal' }>;
@@ -14735,8 +14735,8 @@ export function checkPendingTriage(triage: PendingTriage): readonly never[] {
 export function checkDecidedTriage(triage: DecidedTriage): readonly ('known' | 'answerIsConsultation' | 'notForAiGoesNowhere')[] {
     const violated: ('known' | 'answerIsConsultation' | 'notForAiGoesNowhere')[] = [...checkTriageCommon(triage)];
     if (!(!(triage.kind === 'Unknown'))) violated.push('known');
-    if ((triage.outcome !== undefined) && (triage.outcome.kind === 'Answer') && !(triage.kind === 'Consultation')) violated.push('answerIsConsultation');
-    if (triage.kind === 'NotForAi' && !(!(triage.outcome !== undefined))) violated.push('notForAiGoesNowhere');
+    if ((triage.outcome != null) && (triage.outcome.kind === 'Answer') && !(triage.kind === 'Consultation')) violated.push('answerIsConsultation');
+    if (triage.kind === 'NotForAi' && !(!(triage.outcome != null))) violated.push('notForAiGoesNowhere');
     return violated;
 }
 
@@ -14942,7 +14942,7 @@ export function checkRecordTriageEnsures(triage: PendingTriage, _params: RecordT
         if (value.Decided.aggregate.addressedBy !== triage.addressedBy) return { id: 'Collaboration.Triage:record->Decided.unchanged.addressedBy', outcome: 'Decided', kind: 'unchanged', field: 'addressedBy', source: 'after.addressedBy == before.addressedBy' };
         if (value.Decided.aggregate.addressedByParticipant !== triage.addressedByParticipant) return { id: 'Collaboration.Triage:record->Decided.unchanged.addressedByParticipant', outcome: 'Decided', kind: 'unchanged', field: 'addressedByParticipant', source: 'after.addressedByParticipant == before.addressedByParticipant' };
         if (value.Decided.aggregate.openedAt !== triage.openedAt) return { id: 'Collaboration.Triage:record->Decided.unchanged.openedAt', outcome: 'Decided', kind: 'unchanged', field: 'openedAt', source: 'after.openedAt == before.openedAt' };
-        if (value.Decided.aggregate.outcome !== undefined) return { id: 'Collaboration.Triage:record->Decided.unchanged.outcome', outcome: 'Decided', kind: 'unchanged', field: 'outcome', source: 'after.outcome == null' };
+        if (value.Decided.aggregate.outcome != null) return { id: 'Collaboration.Triage:record->Decided.unchanged.outcome', outcome: 'Decided', kind: 'unchanged', field: 'outcome', source: 'after.outcome == null' };
     }
     return undefined;
 }
@@ -15033,7 +15033,7 @@ export type OverrideTriageDecision = {
  * @see contexts/collaboration/model/triage.dt:141
  */
 export function checkOverrideTriageRequires(triage: DecidedTriage, params: OverrideTriageParams): 'overridable' | undefined {
-    if (!(((((params.step.stage === 'Answerer') && (triage.kind === 'Consultation')) && !(triage.outcome !== undefined)) && ((params.step.verdict === 'ChangeRequest') || (params.step.verdict === 'NotForAi'))) || (((params.step.stage === 'Runner') && (triage.kind === 'ChangeRequest')) && (params.step.verdict === 'Consultation')))) return 'overridable';
+    if (!(((((params.step.stage === 'Answerer') && (triage.kind === 'Consultation')) && !(triage.outcome != null)) && ((params.step.verdict === 'ChangeRequest') || (params.step.verdict === 'NotForAi'))) || (((params.step.stage === 'Runner') && (triage.kind === 'ChangeRequest')) && (params.step.verdict === 'Consultation')))) return 'overridable';
     return undefined;
 }
 
@@ -15243,7 +15243,7 @@ export type ConcludeTriageDecision = {
  * @see contexts/collaboration/model/triage.dt:161
  */
 export function checkConcludeTriageRequires(triage: DecidedTriage, params: ConcludeTriageParams): 'noOutcomeYet' | 'outcomeFits' | undefined {
-    if (!(!(triage.outcome !== undefined))) return 'noOutcomeYet';
+    if (!(!(triage.outcome != null))) return 'noOutcomeYet';
     if (!(!(triage.kind === 'NotForAi') && (!(params.to.kind === 'Answer') || (triage.kind === 'Consultation')))) return 'outcomeFits';
     return undefined;
 }
@@ -16074,15 +16074,15 @@ export function equalViewShown(a: ViewShown, b: ViewShown): boolean {
     }
     if (a.kind === 'Structure') {
         const y = b as Extract<ViewShown, { readonly kind: 'Structure' }>;
-        return a.level === y.level && sameList(a.focus, y.focus, ($136: ContextName, $137: ContextName) => $136 === $137);
+        return a.level === y.level && sameList(a.focus, y.focus, ($196: ContextName, $197: ContextName) => $196 === $197);
     }
     if (a.kind === 'Catalog') {
         const y = b as Extract<ViewShown, { readonly kind: 'Catalog' }>;
-        return sameOptional(a.query, y.query, ($138: CatalogQuery, $139: CatalogQuery) => $138 === $139) && sameList(a.sections, y.sections, ($140: CatalogSection, $141: CatalogSection) => $140 === $141) && sameList(a.contexts, y.contexts, ($142: ContextName, $143: ContextName) => $142 === $143);
+        return sameOptional(a.query, y.query, ($198: CatalogQuery, $199: CatalogQuery) => $198 === $199) && sameList(a.sections, y.sections, ($200: CatalogSection, $201: CatalogSection) => $200 === $201) && sameList(a.contexts, y.contexts, ($202: ContextName, $203: ContextName) => $202 === $203);
     }
     if (a.kind === 'Storming') {
         const y = b as Extract<ViewShown, { readonly kind: 'Storming' }>;
-        return a.storming === y.storming && a.level === y.level && sameOptional(a.timeline, y.timeline, ($144: TimelineName, $145: TimelineName) => $144 === $145) && sameOptional(a.stage, y.stage, ($146: StageName, $147: StageName) => $146 === $147) && a.exceptions === y.exceptions;
+        return a.storming === y.storming && a.level === y.level && sameOptional(a.timeline, y.timeline, ($204: TimelineName, $205: TimelineName) => $204 === $205) && sameOptional(a.stage, y.stage, ($206: StageName, $207: StageName) => $206 === $207) && a.exceptions === y.exceptions;
     }
     return true;
 }
@@ -16107,7 +16107,7 @@ export interface ViewedAt {
  */
 export function equalViewedAt(a: ViewedAt, b: ViewedAt): boolean {
     if (a === b) return true;
-    return equalViewShown(a.view, b.view) && sameOptional(a.states, b.states, ($148: ElementName, $149: ElementName) => $148 === $149);
+    return equalViewShown(a.view, b.view) && sameOptional(a.states, b.states, ($208: ElementName, $209: ElementName) => $208 === $209);
 }
 
 /** Events of Collaboration that are persisted (declared `persistent`). */

@@ -59,7 +59,7 @@ describe('invariant types', () => {
     });
 
     test.each([
-        ['note == 1', "Operator '==' cannot be applied to 'String?' and 'Int'. Optional values must be compared with null first (x != null && …)."],
+        ['note == 1', "Operator '==' cannot be applied to 'String?' and 'Int'."],
         ['total > "x"', "Operator '>' cannot be applied to 'Decimal' and 'String'."],
         ['total.length > 0', "'.length' is the size of a list or a string, not of 'Decimal'."],
         ['lines.every(l => l.quantity)', "The predicate of '.every(…)' must be Bool, but has type 'Int'."],

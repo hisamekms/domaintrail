@@ -1059,8 +1059,10 @@ the valid states and named outcomes per kind; restored data and migrations remai
   (`"language"` in `domaintrail.jsonc`), entities compared by `id`: `dt migrate domain` rewrites such a model's
   entity comparisons to the `id` forms once and records version 1, so a later run leaves `a == b` as written.
   Both sides must be of the same type (domain primitives also compare with literals, and over `Int` or `Decimal` with
-  `.length`, also in `<`, `<=`, `>`, `>=` and ranges); collections and optional values cannot be
-  compared (compare an optional with null first: `x != null && …`).
+  `.length`, also in `<`, `<=`, `>`, `>=` and ranges). Collections cannot be operands of `==` or `!=`. These
+  operators also compare an optional with another optional or a present value of a compatible type.
+  Two absent operands are equal. One absent operand and
+  one present operand are unequal. For ordering, guard optional operands first (`x != null && …`).
 - An invariant must be a Bool expression. `dt check` checks only its type; whether a value holds it is checked by the
   generated check functions (`checkConfirmedOrder`, see [Generated checks](#generated-checks)), with exactly these
   semantics.
@@ -2436,6 +2438,10 @@ export type ConfirmOrderCommand = (
     };
 }, EmptyOrder>;
 ```
+
+`null` spells absence in `.dt`. Generated TypeScript represents `T?` as `T | undefined`. Generated checks also
+read a runtime `null` as absent and preserve the input record. Validate other malformed input at the boundary,
+such as a string in an `Int` field, `NaN` or an unsafe integer.
 
 The success value is **keyed by the outcome**: the target state's name (an aggregate without states: the aggregate's
 name, `{ Customer: { aggregate, events } }`), holding the aggregate in that state and its `events`. Every command has

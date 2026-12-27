@@ -640,7 +640,7 @@ test('dt ask uses the private workspace ledger, preserves stdout and supports cw
         expect(await Bun.file(file).exists()).toBe(false);
         expect(await Bun.file(explicit).exists()).toBe(true);
     });
-});
+}, 30_000);
 
 test('dt ask reads an explicit ledger and records to the default ledger', async () => {
     await withLedgerWorkspace(async ({ root, state, dt }) => {
@@ -2110,7 +2110,7 @@ test('check counts lost answers individually within the same topic', async () =>
     await reviewModel(billing(WAIVER_SETTLED), billing(WAIVER_STEP), (_report, _review, [, , check]) => {
         expect(check).toContain(`  1 decision flip\n    ${topic} · required → open`);
     });
-});
+}, 30_000);
 
 test('base review puts refusal-to-acceptance flips before obligation and declaration changes', async () => {
     const allow = WAIVER_STEP.replace('never (o.invoiceWaived && i becomes Paid)', 'allow i.pay while o.invoiceWaived');

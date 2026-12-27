@@ -126,7 +126,7 @@ describe('functions of the aggregate in the generated TypeScript', () => {
         );
         // an optional field compared with null: TypeScript narrows it as the checker does
         expect(fn(code, 'noted')).toBe(
-            ['export function noted(o: Order): boolean {', '    return ((o.note !== undefined) && (Array.from(o.note).length > 0));', '}'].join('\n'),
+            ['export function noted(o: Order): boolean {', '    return ((o.note != null) && (Array.from(o.note).length > 0));', '}'].join('\n'),
         );
         expect(fn(code, 'busy')).toBe(
             [
@@ -171,8 +171,8 @@ describe('functions of the aggregate in the generated TypeScript', () => {
         expect(fn(code, 'checkOpenOrderEnsures')).toContain('if (!(isOpen(value.opened.aggregate)))');
         // before.note and after.note, narrowed by their comparisons with null
         const annotate = fn(code, 'checkAnnotateOrderEnsures');
-        expect(annotate).toContain('if (order.note !== undefined && !(Array.from(order.note).length >= 0)) return {');
-        expect(annotate).toContain('if (!(value.annotated.aggregate.note !== undefined)) return {');
+        expect(annotate).toContain('if (order.note != null && !(Array.from(order.note).length >= 0)) return {');
+        expect(annotate).toContain('if (!(value.annotated.aggregate.note != null)) return {');
         expect(annotate).toContain('if (!(Array.from(value.annotated.aggregate.note).length > 0)) return {');
         expect(fn(code, 'checkAnnotateOrderRequires')).toContain("if (!(!(noted(order)))) return 'fresh';");
         expect(fn(code, 'checkSiteCommon')).toContain("if (!(busy(site) || true)) violated.push('sane');");

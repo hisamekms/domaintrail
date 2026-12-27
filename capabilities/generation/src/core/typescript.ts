@@ -208,7 +208,7 @@ export function eventContractViolations(
     for (const contract of contracts) {
         if ((contract.from.length && (from === undefined || !contract.from.includes(from))) || (contract.to.length && !contract.to.includes(to))) continue;
         const value = events[contract.key];
-        const actual = Array.isArray(value) ? value.length : value === undefined ? 0 : 1;
+        const actual = Array.isArray(value) ? value.length : value == null ? 0 : 1;
         const violationSite = contract.site ?? site;
         if (actual < contract.lower || (contract.upper !== undefined && actual > contract.upper))
             violations.push({
@@ -269,7 +269,7 @@ export const eventList = <E extends object>(events: E): readonly EventOf<E>[] =>
         .sort()
         .flatMap((type) => {
             const v = (events as Record<string, unknown>)[type];
-            return v === undefined ? [] : Array.isArray(v) ? v : [v];
+            return v == null ? [] : Array.isArray(v) ? v : [v];
         }) as EventOf<E>[];
 
 declare const nothing: unique symbol;
@@ -605,8 +605,8 @@ export const fromAnyState = (availability: Availability, commands: object): obje
     );
 
 /** Whether two optional values are equal: both absent, or both present and equal by \`same\` (for generated checks). */
-export const sameOptional = <T>(a: T | undefined, b: T | undefined, same: (x: T, y: T) => boolean): boolean =>
-    a === undefined || b === undefined ? a === b : same(a, b);
+export const sameOptional = <T, U = T>(a: T | undefined, b: U | undefined, same: (x: T, y: U) => boolean): boolean =>
+    a == null ? b == null : b != null && same(a, b);
 
 /** Whether two lists are equal: the same length, and equal by \`same\` element by element (for generated checks). */
 export const sameList = <T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boolean): boolean =>
@@ -2718,7 +2718,7 @@ class ContextEmitter {
                         if (!source) return [];
                         return [
                             source.optional
-                                ? `...(${source.expression} !== undefined && { ${field.name}: ${source.expression} })`
+                                ? `...(${source.expression} != null && { ${field.name}: ${source.expression} })`
                                 : `${field.name}: ${source.expression}`,
                         ];
                     }),
