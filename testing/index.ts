@@ -1,12 +1,25 @@
+/// <reference types="bun" />
+
 /**
  * `domaintrail/testing`: the generic helpers of the generated tests (the same for every model), shipped with
- * domaintrail as a subpath of its package (ADR 0028, decision 5). Inputs are generated with fast-check from the types,
- * and only values that hold their invariants are used (ADR 0020); the generated checks are the oracle. fast-check is
- * an optional peer dependency: only a project with contract tests installs it.
+ * domaintrail as a subpath of its package (ADR 0028, decision 5). Contract tests draw inputs that hold their invariants
+ * with fast-check and use the generated checks as the oracle (ADR 0020). The equivalence helper uses caller-supplied
+ * inputs and works without the optional fast-check peer.
  */
 /* oxlint-disable typescript/no-unsafe-type-assertion -- generic over every model: values are typed by the generated arbitraries and checks, not here */
-import * as fc from 'fast-check';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { inspect, isDeepStrictEqual } from 'node:util';
+import type * as fc from 'fast-check';
 import pkg from '../package.json' with { type: 'json' };
+
+const requirePeer = createRequire(import.meta.url);
+let contractPeer: typeof fc | undefined;
+
+function fastCheck(): typeof fc {
+    // Resolve the ESM entry so generated tests and this support share the same fast-check instance.
+    return (contractPeer ??= requirePeer(fileURLToPath(import.meta.resolve('fast-check'))) as typeof fc);
+}
 
 /** The version of domaintrail this support is part of. */
 export const VERSION: string = pkg.version;
@@ -82,6 +95,7 @@ export function cases(s: Suite, prefix = ''): TestCase[] {
 
 /** Runs `predicate` for generated inputs, after the given examples; throws with the (shrunk) counterexample. */
 export function property<A>(arb: fc.Arbitrary<A>, examples: readonly A[], options: RunOptions, predicate: (a: A) => void): void {
+    const fc = fastCheck();
     fc.assert(
         fc.property(arb, (a) => {
             predicate(a);
@@ -101,7 +115,71 @@ function isUnexpectedMatch(error: unknown): error is Error {
     return error instanceof Error && error.cause === Symbol.for('domaintrail.unexpectedMatch');
 }
 
-export const show = (v: unknown): string => fc.stringify(v);
+export const show = (v: unknown): string => fastCheck().stringify(v);
+
+/** Compare two pure, synchronous functions over the listed inputs. Returns the number of combinations checked. */
+export function equivalent<Args extends unknown[], ModelResult, ReferenceResult>({
+    model,
+    reference,
+    inputs,
+    equal = isDeepStrictEqual,
+    maxCombinations = 100_000,
+}: {
+    readonly model: (...args: Args) => ModelResult;
+    readonly reference: (...args: NoInfer<Args>) => ReferenceResult;
+    readonly inputs: NoInfer<{ readonly [K in keyof Args]-?: readonly Args[K][] }>;
+    readonly equal?: (modelResult: NoInfer<ModelResult>, referenceResult: NoInfer<ReferenceResult>) => boolean;
+    /** Maximum number of combinations to compare. Defaults to 100,000. */
+    readonly maxCombinations?: number;
+}): number {
+    if (!Number.isSafeInteger(maxCombinations) || maxCombinations < 0) {
+        throw new Error('equivalent requires maxCombinations to be a non-negative safe integer.');
+    }
+
+    let combinations = 1n;
+    for (const [index, values] of inputs.entries()) {
+        if (values.length === 0) throw new Error(`equivalent received an empty candidate list for parameter ${index + 1}.`);
+        combinations *= BigInt(values.length);
+    }
+    if (combinations > BigInt(maxCombinations)) {
+        throw new Error(`equivalent would compare ${combinations} combinations, exceeding the limit of ${maxCombinations}.`);
+    }
+
+    const format = (value: unknown): string => inspect(value, { customInspect: false });
+    const run = <Result>(side: 'model' | 'reference', fn: (...args: Args) => Result, args: Args): Result => {
+        try {
+            return fn(...args);
+        } catch (cause) {
+            throw new Error(`equivalent: ${side} threw for arguments ${format(args)}.`, { cause });
+        }
+    };
+    const total = Number(combinations);
+    const examples: string[] = [];
+    let differences = 0;
+    for (let combination = 0; combination < total; combination++) {
+        let offset = combination;
+        const values: unknown[] = [];
+        // The last parameter varies fastest, as in nested loops over the candidate lists.
+        for (let index = inputs.length - 1; index >= 0; index--) {
+            const candidates = inputs[index]!;
+            values[index] = candidates[offset % candidates.length];
+            offset = Math.floor(offset / candidates.length);
+        }
+        const args = values as Args;
+        const actual = run('model', model, args);
+        const expected = run('reference', reference, args);
+        if (!equal(actual, expected)) {
+            differences++;
+            if (examples.length < 5) {
+                examples.push(`  arguments ${format(args)}: model returned ${format(actual)}, reference returned ${format(expected)}`);
+            }
+        }
+    }
+    if (differences > 0) {
+        throw new Error([`equivalent found ${differences} differences across ${total} combinations.`, ...examples].join('\n'));
+    }
+    return total;
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Model based persistence tests
@@ -868,6 +946,7 @@ export async function modelBased<
     const choices = Object.entries(spec.commands);
     type Descriptor = { commandIndex: number; target: number; paramsSeed: number };
     type GeneratedStep = Descriptor | { skip: true };
+    const fc = fastCheck();
     const stepArb = fc
         .tuple(fc.nat({ max: 0x7fffffff }), fc.nat(), fc.nat())
         .map(([commandIndex, target, paramsSeed]) => ({ commandIndex, target, paramsSeed }));
@@ -1270,6 +1349,7 @@ export function valid<T>(arb: fc.Arbitrary<T>, check: (v: T) => boolean | readon
  * `contains` and `!=` are then decided both ways.
  */
 export function collide<T>(arb: fc.Arbitrary<T>, seed: number): fc.Arbitrary<T> {
+    const fc = fastCheck();
     const pool = fc.sample(arb, { seed, numRuns: 3 });
     return fc.oneof({ weight: 1, arbitrary: fc.constantFrom(...pool) }, { weight: 3, arbitrary: arb });
 }
@@ -1286,6 +1366,7 @@ export function withExamples<T>(
         const v = violated(e);
         if (v.length) fail(`Example ${i + 1} of ${type} violates ${v.map((n) => `'${n}'`).join(', ')}: examples must hold their invariants.`);
     });
+    const fc = fastCheck();
     return fc.oneof({ weight: 1, arbitrary: fc.constantFrom(...examples) }, { weight: 2, arbitrary: arb });
 }
 
@@ -1303,7 +1384,7 @@ export const cast = <T>(arb: fc.Arbitrary<unknown>): fc.Arbitrary<T> => arb as f
 
 /** A field of a multiplicity: `[lower..upper]` elements (`upper` absent: a few more than `lower`). */
 export function many<T>(arb: fc.Arbitrary<T>, lower: number, upper?: number): fc.Arbitrary<T[]> {
-    return fc.array(arb, { minLength: lower, maxLength: upper ?? lower + 4 });
+    return fastCheck().array(arb, { minLength: lower, maxLength: upper ?? lower + 4 });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1333,22 +1414,22 @@ export function recursive<T extends Record<string, unknown>>(
     const depth: Depth = { depthIdentifier: `domaintrail:${id}`, maxDepth: Math.max(0, maxRecursionDepth - 1), depthSize: 'small' };
     const builder: fc.LetrecTypedBuilder<T> = (tie) => build(tie, depth);
     let built: fc.LetrecValue<T> | undefined;
-    return () => (built ??= fc.letrec<T>(builder as Parameters<typeof fc.letrec<T>>[0]));
+    return () => (built ??= fastCheck().letrec<T>(builder as Parameters<typeof fc.letrec<T>>[0]));
 }
 
 /** The variants of a recursive union: the first ends the cycle, and is the only one drawn once the depth is reached. */
 export function variants(depth: Depth, first: fc.Arbitrary<unknown>, ...others: fc.Arbitrary<unknown>[]): fc.Arbitrary<unknown> {
-    return fc.oneof(depth, first, ...others);
+    return fastCheck().oneof(depth, first, ...others);
 }
 
 /** An optional field holding a value of its cycle: absent once the depth is reached (the record is `compact`ed). */
 export function optionalAt<T>(depth: Depth, arb: fc.Arbitrary<T>): fc.Arbitrary<T | undefined> {
-    return fc.option(arb, { nil: undefined, ...depth });
+    return fastCheck().option(arb, { nil: undefined, ...depth });
 }
 
 /** A list that may be empty, of values of its cycle: empty once the depth is reached, else 1 to `upper` elements. */
 export function manyAt<T>(depth: Depth, arb: fc.Arbitrary<T>, upper?: number): fc.Arbitrary<T[]> {
-    return fc.oneof(depth, fc.constant<T[]>([]), fc.array(arb, { minLength: 1, maxLength: upper ?? 4 }));
+    return fastCheck().oneof(depth, fastCheck().constant<T[]>([]), fastCheck().array(arb, { minLength: 1, maxLength: upper ?? 4 }));
 }
 
 /** Leaves out the properties of a record that are undefined (an optional field that `optionalAt` drew absent). */
@@ -1361,7 +1442,9 @@ export function compact<T>(arb: fc.Arbitrary<T>): fc.Arbitrary<T> {
  * the two contexts refer to each other, and building them at once would not end.
  */
 export function defer<T>(arb: () => fc.Arbitrary<T>): fc.Arbitrary<T> {
-    return fc.constant(undefined).chain(() => arb());
+    return fastCheck()
+        .constant(undefined)
+        .chain(() => arb());
 }
 
 /** Bounds read from the invariants of a domain primitive, to generate mostly valid values. */
@@ -1391,38 +1474,49 @@ const decimal = (hundredths: number): string => String(hundredths / 100);
 /** The canonical text of the date and time types (ADR 0038), from a UTC instant. */
 const iso = (d: Date): string => d.toISOString();
 const two = (n: number): string => String(n).padStart(2, '0');
-/** Days of 2000–2099, the last days of months and February 29 among them: the dates the generated tests draw. */
-const day = fc.date({ min: new Date('2000-01-01T00:00:00Z'), max: new Date('2099-12-31T00:00:00Z'), noInvalidDate: true });
-const temporal = {
-    Timestamp: () => day.map(iso),
-    Date: () =>
-        fc.oneof(
-            day.map((d) => iso(d).slice(0, 10)),
-            fc.constantFrom('2024-02-29', '2025-12-31', '2026-01-01', '2026-04-30'),
-        ),
-    Time: () =>
-        fc.oneof(
+function temporalArbitraries() {
+    const fc = fastCheck();
+    // Draw from 2000–2099, including leap days.
+    const day = fc.date({ min: new Date('2000-01-01T00:00:00Z'), max: new Date('2099-12-31T00:00:00Z'), noInvalidDate: true });
+    return {
+        Timestamp: () => day.map(iso),
+        Date: () =>
+            fc.oneof(
+                day.map((d) => iso(d).slice(0, 10)),
+                fc.constantFrom('2024-02-29', '2025-12-31', '2026-01-01', '2026-04-30'),
+            ),
+        Time: () =>
+            fc.oneof(
+                fc
+                    .tuple(fc.integer({ min: 0, max: 23 }), fc.integer({ min: 0, max: 59 }), fc.integer({ min: 0, max: 59 }))
+                    .map(([h, m, x]) => `${two(h)}:${two(m)}:${two(x)}`),
+                fc.constantFrom('00:00:00', '23:59:59', '12:00:00'),
+            ),
+        YearMonth: () => fc.tuple(fc.integer({ min: 2000, max: 2099 }), fc.integer({ min: 1, max: 12 })).map(([y, m]) => `${y}-${two(m)}`),
+        DateTime: () =>
             fc
-                .tuple(fc.integer({ min: 0, max: 23 }), fc.integer({ min: 0, max: 59 }), fc.integer({ min: 0, max: 59 }))
-                .map(([h, m, x]) => `${two(h)}:${two(m)}:${two(x)}`),
-            fc.constantFrom('00:00:00', '23:59:59', '12:00:00'),
-        ),
-    YearMonth: () => fc.tuple(fc.integer({ min: 2000, max: 2099 }), fc.integer({ min: 1, max: 12 })).map(([y, m]) => `${y}-${two(m)}`),
-    DateTime: () => fc.tuple(temporalDay(), temporalTime()).map(([d, t]) => `${d}T${t}`),
-    TimeZone: () => fc.constantFrom(...ZONES),
-    // an instant seen in a zone: its local date and time with the zone's offset then (daylight saving time included)
-    ZonedDateTime: () =>
-        fc
-            .tuple(fc.date({ min: new Date('2000-01-01T00:00:00Z'), max: new Date('2099-12-31T00:00:00Z'), noInvalidDate: true }), fc.constantFrom(...ZONES))
-            .map(([d, z]) => zoned(d, z)),
-} as const;
+                .tuple(
+                    day.map((d) => iso(d).slice(0, 10)),
+                    temporalTime(),
+                )
+                .map(([d, t]) => `${d}T${t}`),
+        TimeZone: () => fc.constantFrom(...ZONES),
+        // an instant seen in a zone: its local date and time with the zone's offset then (daylight saving time included)
+        ZonedDateTime: () =>
+            fc
+                .tuple(
+                    fc.date({ min: new Date('2000-01-01T00:00:00Z'), max: new Date('2099-12-31T00:00:00Z'), noInvalidDate: true }),
+                    fc.constantFrom(...ZONES),
+                )
+                .map(([d, z]) => zoned(d, z)),
+    } as const;
+}
+let temporal: ReturnType<typeof temporalArbitraries> | undefined;
 
 /** Time zones the generated tests draw: with and without daylight saving time, east and west, a half-hour offset. */
 const ZONES = ['UTC', 'Asia/Tokyo', 'America/New_York', 'Europe/London', 'Australia/Adelaide', 'Asia/Kolkata'] as const;
-function temporalDay(): fc.Arbitrary<string> {
-    return day.map((d) => iso(d).slice(0, 10));
-}
 function temporalTime(): fc.Arbitrary<string> {
+    const fc = fastCheck();
     return fc
         .tuple(fc.integer({ min: 0, max: 23 }), fc.integer({ min: 0, max: 59 }), fc.integer({ min: 0, max: 59 }))
         .map(([h, m, x]) => `${two(h)}:${two(m)}:${two(x)}`);
@@ -1469,6 +1563,7 @@ const realDay = (text: string): boolean => {
 
 /** Values of a base type, within the hints where they apply. */
 export function base(b: Base, h: Hints = {}): fc.Arbitrary<unknown> {
+    const fc = fastCheck();
     switch (b) {
         case 'Int': {
             const [min, max] = range(h, 1);
@@ -1487,7 +1582,7 @@ export function base(b: Base, h: Hints = {}): fc.Arbitrary<unknown> {
         case 'DateTime':
         case 'ZonedDateTime':
         case 'TimeZone':
-            return temporal[b]();
+            return (temporal ??= temporalArbitraries())[b]();
         case 'UUID':
         case 'String': {
             if (h.pattern !== undefined) return fc.stringMatching(new RegExp(h.pattern));
@@ -1519,6 +1614,7 @@ export function scalars(seed: number): Readonly<Record<Base, fc.Arbitrary<unknow
 
 /** Values of a base type regardless of the hints: valid and invalid ones, for the checks of `make<Name>`. */
 export function anyOf(b: Base, h: Hints = {}): fc.Arbitrary<unknown> {
+    const fc = fastCheck();
     switch (b) {
         case 'Int':
             return fc.oneof(base(b, h), fc.integer({ min: -2000, max: 2000 }), fc.double({ min: -2000, max: 2000, noNaN: true }));
@@ -1543,6 +1639,7 @@ export function boundaries(b: Base, h: Hints, seed: number): unknown[] {
         return [...new Set(n)].map((x) => (b === 'Int' ? x : decimal(x)));
     }
     if (b === 'String' || b === 'UUID') {
+        const fc = fastCheck();
         const sampled = h.pattern !== undefined ? fc.stringMatching(new RegExp(h.pattern)) : b === 'UUID' ? fc.uuid() : undefined;
         const sample = (sampled ? fc.sample(sampled, { seed, numRuns: 1 })[0] : 'a') ?? 'a';
         out.push('', sample, `${sample}x`, `x${sample}`, sample.slice(0, -1));
@@ -1612,6 +1709,7 @@ export function primitiveCases(s: PrimitiveSpec, options: RunOptions): TestCase[
     const make = s.make as (v: unknown) => unknown;
     const name = `make${simple}`;
     const run = (): void => {
+        const fc = fastCheck();
         const values = boundaries(s.base, s.hints, options.seed ?? DEFAULT_SEED);
         property(
             fc.oneof(
@@ -1986,6 +2084,7 @@ export interface PolicySpec {
 
 /** Runs the async `predicate` for generated inputs; throws with the (shrunk) counterexample. */
 export async function asyncProperty<A>(arb: fc.Arbitrary<A>, options: RunOptions, predicate: (a: A) => Promise<void>): Promise<void> {
+    const fc = fastCheck();
     await fc.assert(fc.asyncProperty(arb, predicate), {
         seed: options.seed ?? DEFAULT_SEED,
         numRuns: options.runs ?? DEFAULT_RUNS,
@@ -3533,6 +3632,7 @@ export function ruleScenarioSuite<I extends RuleScenarioItem, C extends string, 
     }
 
     const seed = adapter.seed ?? DEFAULT_SEED;
+    const fc = fastCheck();
     const swaps = fc.sample(fc.boolean(), { seed, numRuns: items.length });
     const children = items.map((item, index) => {
         const swap = swaps[index]!;
