@@ -10,6 +10,78 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 従ってください。このファイルはパッケージに含まれています: `node_modules/domaintrail/CHANGELOG.ja.md`（英語版は
 `CHANGELOG.md`）。
 
+## [0.21.0] - 2026-12-28
+
+### アップグレード手順
+
+- 0.21 で `dt generate ts` を再実行し、TypeScript を更新してください。0.20 で生成した契約テストも再生成してください。
+  `domaintrail/testing` 0.21 はそれらのテストを読み込み時に拒否します。
+- 型が保証されない入力は、生成された関数に渡す前に検証または変換してください。未宣言の値が生成された `match` に渡ると、
+  コンテキスト関数、ルールの述語、コマンドの判定関数や、`match` を評価する不変条件・要求条件・結果の選択条件・事後条件の
+  検査関数を直接呼び出したときに例外が発生することがあります。列挙型の型ガードを使うか、未知の入力を `Unknown` などの
+  宣言済みのケースに変換してください。生成された `validate<Aggregate>Transition` は、不変条件の検査中の `match` の
+  エラーを引き続き不変条件違反として返します。契約テストも、不正な `match` の値を引き続きポリシーの入力エラーや集約の
+  不変条件違反として報告します。
+- `dt check` が M011 で報告するモデル要素や関数の名前を変更してください。たとえば、`enum Action` が
+  `ActionValues` を予約するため、`value ActionValues` と衝突します。
+  別のコンテキストで以前は受理されていた `function Common(): Bool { true }` も、`Common` コンテキストを
+  使っていなくても予約されたインポート名と衝突します。
+- 自作のミューテーションテストなど、生成された TypeScript を解析または書き換えるツールを更新してください。
+  列挙型の `match` とオプショナルな値の比較 `note == null` の生成結果から、変更箇所を抜粋します。
+
+  ```ts
+  // 0.20
+  switch (action as Action) { /* cases */ }
+  return !(note !== undefined);
+
+  // 0.21
+  const $0 = action as Action;
+  switch ($0) { /* cases */ default: return $unexpectedMatch('Review.Action', $0); }
+  return !(note != null);
+  ```
+
+  直和型の `match` では、以前の `reply.kind === 'Yes' ? true : false` に対し、対象を一時変数に代入し、
+  最初のケースの後に `$1?.kind === 'No' ? false : $unexpectedMatch('Review.Reply', $1, 'kind')` を評価します。
+  対象が複数の状態や種別を取りうる集約の `match` も、最後のケースを明示的に検査します。
+
+### 追加
+
+- 列挙型ごとに、宣言順の読み取り専用タプル `<Enum>Values` と型ガード `is<Enum>(value: unknown)` を公開します。
+  型ガードは大文字・小文字を区別して完全一致を確認します。
+- `domaintrail/testing` の `equivalent` は、指定した入力の全組み合わせで、同期的な純粋関数 2 つを比較します。
+  成功時は件数を返し、結果に差があると例外を投げます。fast-check は不要です。
+  `Action` を受け取り、`Approve` のときだけ真を返す生成関数 `Review.canProceed` の例です。
+
+  ```ts
+  import { equivalent } from 'domaintrail/testing';
+  import { Review } from './generated/index.js';
+
+  const input: unknown = 'Approve';
+  if (Review.isAction(input)) console.log(Review.canProceed(input));
+
+  equivalent({
+      model: Review.canProceed,
+      reference: (action) => action === 'Approve',
+      inputs: [Review.ActionValues],
+  });
+  ```
+
+### 変更
+
+- 生成された `match` は、未宣言の列挙値や直和型のバリアントを受け取ると `Error` を投げます。複数の状態や種別を
+  取りうる集約を対象にする場合は、想定外の状態や種別でも例外を投げます。以前は、列挙型では `undefined` を返し、
+  直和型や集約では最後のケースの結果を返していました。
+- 生成された検査関数や式は、オプショナルな箇所の実行時の `null` を `undefined` と同様に欠損として扱います。
+  たとえば、本体が `note == null` の `isMissing(note: String?)` に実行時に `null` を渡すと、0.20 では `false`、
+  0.21 では `true` が返ります。生成型は `string | undefined` のままで、入力も保持されます。
+  この変更は欠損のみを扱います。
+  数値フィールドに入った文字列、`NaN`、安全な整数の範囲外の値など、不正な入力は別途検証してください。
+- モデルでは、型に互換性があれば、オプショナル同士やオプショナルと値のある型を `==` と `!=` で比較できます。
+  たとえば `Int?` と `Int`、または `Int?` と `Decimal(2)?` を比較できます。両辺が欠損なら等しく、
+  片方だけが欠損なら等しくありません。大小比較の前にはオプショナルな値の有無を確認してください。
+- `domaintrail/testing` は、オプショナルなピア依存関係である fast-check を、必要なヘルパーが初めて使われたときに
+  読み込みます。fast-check の ESM エントリを解決し、生成された契約テストと同じインスタンスを使います。
+
 ## [0.20.0] - 2026-12-25
 
 ### アップグレード手順
@@ -1544,6 +1616,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 - Live View（`dt view`）: コンテキストマップ、構造図（3 段階）、カタログ、状態遷移図、ソースを表示するインスペクタ、問題と
   変更の一覧。保存のたびに更新されます。日本語と英語、ライトとダーク。
 
+[0.21.0]: https://github.com/hisamekms/domaintrail/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/hisamekms/domaintrail/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/hisamekms/domaintrail/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/hisamekms/domaintrail/compare/v0.17.1...v0.18.0
