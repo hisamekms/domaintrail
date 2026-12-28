@@ -128,7 +128,10 @@ export interface DiagramCanvas {
     /** The element the canvas is drawn in (pointer events over the canvas reach it). */
     container(): HTMLElement;
 
-    /** Runs `effect` now and again whenever what it read from the canvas changes; returns the stop. */
+    /**
+     * Runs `effect` immediately and batches later runs in a microtask. Only inputs read synchronously by the latest
+     * run are tracked, including inputs of derived getters. Stop removes the subscription and any pending run.
+     */
     watch(effect: () => void): () => void;
     /**
      * Calls `listener` whenever the user takes the canvas with its own gestures — a press on it (a pan, a click, a
