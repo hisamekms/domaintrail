@@ -3605,6 +3605,11 @@ svg.chat-launcher-mark {
     pointer-events: none;
     z-index: 7;
 }
+.exception-lane-label-layer {
+    position: absolute;
+    inset: 0;
+    --exception-lane-zoom: 1;
+}
 .exception-lane {
     position: absolute;
     border-radius: 8px;
@@ -3622,6 +3627,7 @@ svg.chat-launcher-mark {
     pointer-events: auto;
     padding: 0;
     font: inherit;
+    font-size: calc(13px * var(--exception-lane-zoom));
     font-weight: 600;
     line-height: 1;
     color: var(--es-exception-text);

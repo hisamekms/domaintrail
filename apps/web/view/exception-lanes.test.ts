@@ -1,11 +1,11 @@
 // The exceptions' lanes over a storming's canvas (view/exception-lanes.tsx): their bands and labels, what a label's
 // press emphasizes, and what Escape ends.
-import { afterAll, describe, expect, test } from 'bun:test';
-import { createViewService, ElkLayoutEngine } from '@domaintrail/visualization';
+import { afterAll, describe, expect, spyOn, test } from 'bun:test';
+import * as visualization from '@domaintrail/visualization';
 import { drawnLanes, escapeEnds, pressedLabel } from './exception-lanes';
 import { chooseTimeline, stormingDrawing, stormingGraph, type StormingChoice } from '../storming';
 
-const engine = new ElkLayoutEngine();
+const engine = new visualization.ElkLayoutEngine();
 afterAll(() => engine.dispose());
 
 const TEXT = `storming D "配車" {
@@ -25,21 +25,37 @@ const TEXT = `storming D "配車" {
     exception AllocFailed "失敗" { Alloc AllocFail then Assign }
   }
 }`;
-const { stormings } = await createViewService({
-    root: '/workspace',
-    engine,
-    workspace: { readSources: async () => [{ path: 'd.dtes', text: TEXT }] },
-    layoutStore: { load: async () => new Map(), save: async () => {} },
-    git: {
-        resolveCommit: (ref) => Promise.reject(new Error(`no git: ${ref}`)),
-        sourcesAt: async () => [],
-        listRefs: async () => ({ branches: [], tags: [], commits: [] }),
-        gitDirs: async () => undefined,
-    },
-}).refresh();
+const { stormings } = await visualization
+    .createViewService({
+        root: '/workspace',
+        engine,
+        workspace: { readSources: async () => [{ path: 'd.dtes', text: TEXT }] },
+        layoutStore: { load: async () => new Map(), save: async () => {} },
+        git: {
+            resolveCommit: (ref) => Promise.reject(new Error(`no git: ${ref}`)),
+            sourcesAt: async () => [],
+            listRefs: async () => ({ branches: [], tags: [], commits: [] }),
+            gitDirs: async () => undefined,
+        },
+    })
+    .refresh();
 const start: StormingChoice = { stormingId: 'D', level: 'design-level', timelines: {} };
 
 describe('the lanes drawn', () => {
+    test('finds exception lanes once for the whole drawing', () => {
+        const graph = stormingDrawing(stormings, start, null)!;
+        const { render } = stormingGraph(stormings, start)!;
+        const { timelines } = stormings[0]!;
+        const findLanes = spyOn(visualization, 'exceptionLanes');
+        try {
+            expect(drawnLanes(graph, render, timelines)).toHaveLength(2);
+            expect(findLanes).toHaveBeenCalledTimes(1);
+            expect(findLanes).toHaveBeenCalledWith(render, timelines);
+        } finally {
+            findLanes.mockRestore();
+        }
+    });
+
     test('a band round each exception’s own notes, its label the caption of the line into its lane', () => {
         const render = stormingGraph(stormings, start)!.render;
         const lanes = drawnLanes(stormingDrawing(stormings, start, null)!, render, stormings[0]!.timelines);

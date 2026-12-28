@@ -9,16 +9,24 @@ export function boundsOf(item: SceneItem): Rect {
     return { x: item.x + x0, y: item.y + y0, w: Math.max(...xs) - x0, h: Math.max(...ys) - y0 };
 }
 
+/** Scene items contain only primitives, arrays and plain records. Compare all their data, including interaction metadata. */
+function sameContent(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a) && Array.isArray(b) && a.length !== b.length) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameContent(Reflect.get(a, key), Reflect.get(b, key)));
+}
+
 /** The scene's stacking order, with lookups restricted to the items that draw the requested element. */
 export class SceneIndex {
-    readonly items: ReadonlyMap<SceneId, SceneItem>;
     private readonly byElement = new Map<string, SceneItem[]>();
     private readonly nodes = new Map<string, SceneId[]>();
     private bounds: Rect | undefined | null = null;
 
-    constructor(scene?: Scene) {
-        this.items = new Map(scene && sceneItems(scene).map((item) => [item.id, item]));
-        for (const item of this.items.values()) {
+    constructor(readonly items: ReadonlyMap<SceneId, SceneItem> = new Map()) {
+        for (const item of items.values()) {
             const items = this.byElement.get(item.elementId) ?? [];
             items.push(item);
             this.byElement.set(item.elementId, items);
@@ -28,6 +36,20 @@ export class SceneIndex {
                 this.nodes.set(item.elementId, nodes);
             }
         }
+    }
+
+    /** Keep equal items by ID, iterating in the new scene's stacking order. */
+    withScene(scene?: Scene): SceneIndex {
+        const next = new Map<SceneId, SceneItem>();
+        const previous = this.items.values();
+        let sameOrder = true;
+        for (const item of scene ? sceneItems(scene) : []) {
+            const old = this.items.get(item.id);
+            const kept = old && sameContent(old, item) ? old : item;
+            next.set(item.id, kept);
+            if (sameOrder && previous.next().value !== kept) sameOrder = false;
+        }
+        return sameOrder && next.size === this.items.size ? this : new SceneIndex(next);
     }
 
     contentBounds(): Rect | undefined {
