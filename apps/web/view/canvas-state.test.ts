@@ -99,6 +99,92 @@ function line(id: string, source: SceneNode, target: SceneNode): SceneEdge {
 
 const empty: Scene = { nodes: [], groups: [], edges: [], ghosts: [], internal: [] };
 
+test('keeps equal items and skips a render when a rebuilt scene is unchanged', async () => {
+    const { port, state } = setup();
+    const a = note('n:a', 'event', 10, 10);
+    a.props.rows = [{ k: 'reason', v: 'unknown' }];
+    a.props.settled = [{ item: 'n:hotspot', label: 'Question', resolution: 'Agreement' }];
+    const b = note('n:b', 'event', 70, 10);
+    const route = line('e:route', a, b);
+    route.props.relation = { kind: 'branches', names: ['Retry'] };
+    const scene = { ...empty, nodes: [a, b], edges: [route] };
+    port.show(scene);
+    port.select([a.id]);
+
+    const render = state.rendered;
+    let reads = 0;
+    port.watch(() => {
+        port.contentBounds();
+        reads++;
+    });
+    port.show(structuredClone(scene));
+    await Promise.resolve();
+    expect(state.items.get(a.id)).toBe(a);
+    expect(state.items.get(b.id)).toBe(b);
+    expect(state.items.get(route.id)).toBe(route);
+    expect(port.selectedIds()).toEqual([a.id]);
+    expect(state.rendered).toBe(render);
+    expect(reads).toBe(1);
+});
+
+test('replaces only the item whose nested content changed', () => {
+    const { port, state } = setup();
+    const a = note('n:a', 'event', 10, 10);
+    a.props.rows = [{ k: 'reason', v: 'unknown' }];
+    const b = note('n:b', 'event', 70, 10);
+    const route = line('e:route', a, b);
+    const scene = { ...empty, nodes: [a, b], edges: [route] };
+    port.show(scene);
+
+    const next = structuredClone(scene);
+    next.nodes[0].props.rows[0].v = 'known';
+    port.show(next);
+    expect(state.items.get(a.id)).toBe(next.nodes[0]);
+    expect(state.items.get(b.id)).toBe(b);
+    expect(state.items.get(route.id)).toBe(route);
+    expect(state.rendered).toBe(2);
+
+    const changedRoute = structuredClone(next);
+    changedRoute.edges[0].props.points[1].y += 20;
+    port.show(changedRoute);
+    expect(state.items.get(a.id)).toBe(next.nodes[0]);
+    expect(state.items.get(b.id)).toBe(b);
+    expect(state.items.get(route.id)).toBe(changedRoute.edges[0]);
+    expect(state.rendered).toBe(3);
+});
+
+test('drops removed items and their selection, adds new items and keeps surviving items', () => {
+    const { port, state } = setup();
+    const a = note('n:a', 'event', 10, 10);
+    const b = note('n:b', 'event', 70, 10);
+    const c = note('n:c', 'event', 130, 10);
+    port.show({ ...empty, nodes: [a, b] });
+    port.select([a.id, b.id]);
+
+    port.show({ ...empty, nodes: [structuredClone(b), c] });
+    expect([...state.items.keys()]).toEqual([b.id, c.id]);
+    expect(state.items.get(b.id)).toBe(b);
+    expect(state.items.get(c.id)).toBe(c);
+    expect(port.selectedIds()).toEqual([b.id]);
+});
+
+test('uses the new scene order for equal items', () => {
+    const { port, state } = setup();
+    const a = note('n:a', 'event', 10, 10);
+    const b = note('n:b', 'event', 10, 10);
+    const ab = line('e:ab', a, b);
+    const ba = line('e:ba', b, a);
+    port.show({ ...empty, nodes: [a, b], edges: [ab, ba] });
+    port.show(structuredClone({ ...empty, nodes: [b, a], edges: [ba, ab] }));
+    expect([...state.items.keys()]).toEqual([b.id, a.id, ba.id, ab.id]);
+    expect(state.items.get(a.id)).toBe(a);
+    expect(state.items.get(b.id)).toBe(b);
+    expect(state.items.get(ab.id)).toBe(ab);
+    expect(state.items.get(ba.id)).toBe(ba);
+    expect(port.elementNodes('event')).toEqual([b.id, a.id]);
+    expect(state.rendered).toBe(2);
+});
+
 test('batches pointer, hover, press, selection, scene, zoom, pan, size and motion by their readers', async () => {
     const { port, state, notify, resize, moveStart, moveEnd } = setup();
     const node = note('n:1', 'event', 10, 10);

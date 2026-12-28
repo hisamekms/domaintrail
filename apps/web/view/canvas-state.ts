@@ -88,7 +88,9 @@ export class CanvasState {
     }
 
     show(scene?: Scene): void {
-        this.scene = new SceneIndex(scene);
+        const next = this.scene.withScene(scene);
+        if (next === this.scene) return;
+        this.scene = next;
         this.watchers.invalidate('scene');
         this.updateSelection(this.selected);
         this.render();

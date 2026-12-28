@@ -7,7 +7,7 @@ import { ContextList } from '../context-picker';
 import { useLang, useT } from '../i18n';
 import { type CatalogFilter, contextLabels, nameIn } from '../model-utils';
 import type { LegendView } from '../legend';
-import { focusOn, shownFocus, shownStorming, StormingFilter, StormingToolbar, type ScopeView } from '../storming';
+import { focusOn, shownFocus, StormingFilter, StormingToolbar, type ScopeView } from '../storming';
 import { exceptionSpan } from '@domaintrail/visualization';
 import { nodeItemId, unionRects } from '../scene';
 import { drawnLanes, escapeEnds, ExceptionLanes } from './exception-lanes';
@@ -448,21 +448,21 @@ export function ViewBar(props: { workspace: Workspace; current: ViewPayload | nu
 
 /** The exceptions' lanes over the storming shown (`ExceptionLanes`): a label pressed emphasizes its exception, or ends it. */
 function StormingLanes({ workspace, mode }: { workspace: Workspace; mode: DisplayMode }): ReactNode {
-    const { canvas, stormings, settings, viewGraph } = workspace;
-    const { stormingChoice: choice, stormingFocus } = settings;
-    const shown = shownStorming(stormings, choice);
+    const { canvas, stormings, settings, showStorming, viewGraph } = workspace;
+    const { stormingChoice: choice, stormingFocus, setStormingFocus } = settings;
+    const storming = viewGraph.shown?.storming;
+    const timelines = storming?.timelines;
     const render = viewGraph.stormingShown?.render;
     const graph = viewGraph.graph;
-    if (!shown || !render || !graph) return null;
-    const lanes = drawnLanes(graph, render, shown.storming.timelines);
-    const name = (id: string): string => nameIn(mode, id, shown.storming.timelines.find((t) => t.id === id)?.label);
-    return (
-        <ExceptionLanes
-            canvas={canvas}
-            lanes={lanes}
-            focus={shownFocus(stormings, choice, stormingFocus)}
-            name={name}
-            onPress={(id) => (id === undefined ? settings.setStormingFocus(null) : workspace.showStorming(focusOn(stormings, choice, shown.storming.id, id)))}
-        />
+    const lanes = useMemo(() => (graph && render && timelines ? drawnLanes(graph, render, timelines) : undefined), [graph, render, timelines]);
+    const name = useCallback((id: string): string => nameIn(mode, id, timelines?.find((t) => t.id === id)?.label), [mode, timelines]);
+    const onPress = useCallback(
+        (id: string | undefined) => {
+            if (id === undefined) setStormingFocus(null);
+            else if (storming) showStorming(focusOn(stormings, choice, storming.id, id));
+        },
+        [choice, setStormingFocus, showStorming, storming, stormings],
     );
+    if (!lanes) return null;
+    return <ExceptionLanes canvas={canvas} lanes={lanes} focus={shownFocus(stormings, choice, stormingFocus)} name={name} onPress={onPress} />;
 }
