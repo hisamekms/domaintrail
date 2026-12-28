@@ -57,42 +57,22 @@ import {
 } from '../diagram-items';
 import {
     copyIndices,
-    itemForElement,
     joinedEdges,
-    rectCenter,
     rectContains,
-    unionRects,
     type DiagMark,
     type Point,
     type CopyIndex,
-    type Rect,
-    type Scene,
     type SceneEdge,
     type SceneGroup,
     type SceneId,
     type SceneInternal,
     type SceneItem,
     type SceneNode,
-    sceneItems,
 } from '../scene';
-import type { Theme } from '../theme';
-import type { Camera, CanvasItem, DiagramCanvas, Move } from './diagram';
-import {
-    ANIMATION_MS,
-    cameraToTransform,
-    centerCamera,
-    defaultInset,
-    fitCamera,
-    MAX_ZOOM,
-    MIN_ZOOM,
-    selectionMaxZoom,
-    transformToCamera,
-    wheelZoom,
-    zoomAround,
-    zoomInStep,
-    zoomOutStep,
-    type Size,
-} from './viewport';
+import { CanvasState, createCanvas, type MountedCanvas } from './canvas-state';
+import type { DiagramCanvas } from './diagram';
+import { boundsOf } from './scene-index';
+import { ANIMATION_MS, MAX_ZOOM, MIN_ZOOM, wheelZoom, zoomAround } from './viewport';
 
 /** A scene item drawn as a React Flow node (everything but edges), or an anchor for an edge whose end is not drawn. */
 type BoxItem = SceneNode | SceneGroup | SceneInternal;
@@ -243,91 +223,6 @@ const NODE_TYPES = {
 };
 const EDGE_TYPES = { 'domain-edge': memo(DomainEdge) };
 
-/** An item's bounds on the page: a box's, or an edge's route's. */
-function boundsOf(item: SceneItem): Rect {
-    if (item.type !== 'edge') return { x: item.x, y: item.y, w: item.props.w, h: item.props.h };
-    const xs = item.props.points.map((p) => p.x);
-    const ys = item.props.points.map((p) => p.y);
-    const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
-    return { x: item.x + x0, y: item.y + y0, w: Math.max(...xs) - x0, h: Math.max(...ys) - y0 };
-}
-
-/**
- * What the canvas shows and how the user is pointing at it, outside React (the port answers from it at once). `rendered`
- * changes when React Flow must draw again (the scene, the selection, the theme); every change runs the `watch` effects.
- */
-class CanvasState {
-    items = new Map<SceneId, SceneItem>();
-    selected: ReadonlySet<SceneId> = new Set();
-    hovered: SceneId | undefined;
-    pointer: Point = { x: 0, y: 0 };
-    pointing = false;
-    moving = false;
-    /** When an animated camera move ends (0: none under way). */
-    animatingUntil = 0;
-    theme: Theme = 'light';
-    rendered = 0;
-
-    private renders = new Set<() => void>();
-    private effects = new Set<() => void>();
-    private inputs = new Set<() => void>();
-    private queued = false;
-
-    /** For `onUserInput`. */
-    onUserInput(listener: () => void): () => void {
-        this.inputs.add(listener);
-        return () => this.inputs.delete(listener);
-    }
-
-    /** The user takes the canvas with its own gestures (before what they do). */
-    userInput(): void {
-        for (const l of Array.from(this.inputs)) l();
-    }
-
-    /** For `useSyncExternalStore`. */
-    subscribeRender = (listener: () => void): (() => void) => {
-        this.renders.add(listener);
-        return () => this.renders.delete(listener);
-    };
-
-    watch(effect: () => void): () => void {
-        effect();
-        this.effects.add(effect);
-        return () => this.effects.delete(effect);
-    }
-
-    /** Something the port reads changed: the effects run once, after the current task's changes. */
-    changed = (): void => {
-        if (this.queued) return;
-        this.queued = true;
-        queueMicrotask(() => {
-            this.queued = false;
-            // a copy: an effect may start or stop watching
-            for (const effect of Array.from(this.effects)) effect();
-        });
-    };
-
-    /** React Flow must draw again. */
-    render(): void {
-        this.rendered++;
-        for (const l of this.renders) l();
-        this.changed();
-    }
-
-    setSelected(ids: Iterable<SceneId>): void {
-        const next = new Set([...ids].filter((id) => this.items.has(id)));
-        if (next.size === this.selected.size && [...next].every((id) => this.selected.has(id))) return;
-        this.selected = next;
-        this.render();
-    }
-
-    set<K extends 'hovered' | 'pointing' | 'moving'>(key: K, value: this[K]): void {
-        if (this[key] === value) return;
-        this[key] = value;
-        this.changed();
-    }
-}
-
 /**
  * How an item is drawn besides itself: selected; a note of a selected element (`copy`: its 「k/n」, when the element
  * has several notes); a line joined to a selected note (`hot`). Nothing else changes around a selection.
@@ -451,141 +346,6 @@ function toAnchor(edge: SceneEdge, end: 'source' | 'target'): AnchorNode {
     };
 }
 
-/** The port over the state and a mounted React Flow (its store), drawn in `container`. */
-function createFlowCanvas(state: CanvasState, store: ReturnType<typeof useStoreApi>, container: HTMLElement): DiagramCanvas {
-    const size = (): Size => {
-        // The full-tab dialog scales visually while it opens and closes. Its layout size is the camera's viewport;
-        // getBoundingClientRect would report the temporary, transformed size and make React Flow cull visible items.
-        return { w: container.clientWidth, h: container.clientHeight };
-    };
-    const transform = (): { x: number; y: number; zoom: number } => {
-        const [x, y, zoom] = store.getState().transform;
-        return { x, y, zoom };
-    };
-    const getCamera = (): Camera => transformToCamera(transform());
-    const setCamera = (camera: Camera, move?: Move): void => {
-        const panZoom = store.getState().panZoom;
-        if (!panZoom) return;
-        const animate = move?.animate === true;
-        state.animatingUntil = animate ? performance.now() + ANIMATION_MS : 0;
-        const done = panZoom.setViewport(cameraToTransform(camera), animate ? { duration: ANIMATION_MS, interpolate: 'linear' } : undefined);
-        if (animate)
-            void done.then(() => {
-                state.animatingUntil = 0;
-                state.changed();
-            });
-    };
-    const zoomTo = (z: number, move?: Move): void => {
-        const { w, h } = size();
-        setCamera(zoomAround(getCamera(), { x: w / 2, y: h / 2 }, z), move);
-    };
-    const contentBounds = (): Rect | undefined => unionRects([...state.items.values()].map(boundsOf));
-    const fitBounds = (bounds: Rect, opts: Move & { maxZoom?: number; inset?: number }): void => {
-        const s = size();
-        setCamera(fitCamera(bounds, s, opts.inset ?? defaultInset(s), opts.maxZoom), opts);
-    };
-    const itemBounds = (id: SceneId): Rect | undefined => {
-        const item = state.items.get(id);
-        return item && boundsOf(item);
-    };
-    const selectionBounds = (): Rect | undefined => unionRects([...state.selected].flatMap((id) => itemBounds(id) ?? []));
-
-    return {
-        show: (scene: Scene) => {
-            state.items = new Map(sceneItems(scene).map((item) => [item.id, item]));
-            state.selected = new Set([...state.selected].filter((id) => state.items.has(id)));
-            state.render();
-        },
-        clear: () => {
-            state.items = new Map();
-            state.selected = new Set();
-            state.render();
-        },
-
-        getCamera,
-        setCamera,
-        getZoom: () => transform().zoom,
-        zoomIn: (move) => zoomTo(zoomInStep(transform().zoom), move),
-        zoomOut: (move) => zoomTo(zoomOutStep(transform().zoom), move),
-        resetZoom: (move) => zoomTo(1, move),
-        fitContent: (move) => {
-            const bounds = contentBounds();
-            if (bounds) fitBounds(bounds, { ...move });
-        },
-        fitBounds,
-        fitSelection: (move) => {
-            const bounds = selectionBounds();
-            if (bounds) fitBounds(bounds, { ...move, maxZoom: selectionMaxZoom(transform().zoom) });
-        },
-        centerOn: (point, move) => setCamera(centerCamera(point, size(), transform().zoom), move),
-        isAnimating: () => state.animatingUntil > performance.now(),
-        isMoving: () => state.moving || store.getState().paneDragging,
-        // React Flow watches its container's size itself; this makes what it culls follow at once
-        measure: () => {
-            const { w, h } = size();
-            store.setState({ width: w, height: h });
-        },
-
-        contentBounds,
-        viewportPageBounds: () => {
-            const { x, y, zoom } = transform();
-            const { w, h } = size();
-            return { x: -x / zoom, y: -y / zoom, w: w / zoom, h: h / zoom };
-        },
-        viewportScreenBounds: () => {
-            const r = container.getBoundingClientRect();
-            return { x: r.x, y: r.y, w: r.width, h: r.height };
-        },
-        screenToPage: (p) => {
-            const r = container.getBoundingClientRect();
-            const { x, y, zoom } = transform();
-            return { x: (p.x - r.x - x) / zoom, y: (p.y - r.y - y) / zoom };
-        },
-        pageToViewport: (p) => {
-            const { x, y, zoom } = transform();
-            return { x: p.x * zoom + x, y: p.y * zoom + y };
-        },
-
-        item: (id): CanvasItem | undefined => {
-            const item = state.items.get(id);
-            if (!item) return undefined;
-            const base = { id, type: item.type, elementId: item.elementId, ghost: item.ghost === true };
-            if (item.type === 'internal') return { ...base, kind: '' };
-            if (item.type !== 'edge') return { ...base, kind: item.props.kind, label: item.props.label };
-            const { relation, resolved } = item.props;
-            const line = relation && { relation, source: item.source, target: item.target, ...(resolved && { resolved }) };
-            return { ...base, kind: item.props.kind, ...(line && { line }) };
-        },
-        itemBounds,
-        // of an element drawn more than once, the note nearest the middle of what the canvas shows
-        findElement: (elementId) => {
-            const { x, y, zoom } = transform();
-            const { w, h } = size();
-            return itemForElement([...state.items.values()], elementId, rectCenter({ x: -x / zoom, y: -y / zoom, w: w / zoom, h: h / zoom }))?.id;
-        },
-
-        elementNodes: (elementId) => [...state.items.values()].filter((i) => i.type === 'node' && !i.ghost && i.elementId === elementId).map((i) => i.id),
-
-        selectedIds: () => [...state.selected],
-        onlySelectedId: () => (state.selected.size === 1 ? [...state.selected][0] : undefined),
-        selectionBounds,
-        select: (ids) => state.setSelected(ids),
-        selectNone: () => state.setSelected([]),
-        hoveredId: () => state.hovered,
-        isPointing: () => state.pointing,
-        pointer: () => state.pointer,
-
-        setTheme: (theme) => {
-            if (state.theme === theme) return;
-            state.theme = theme;
-            state.render();
-        },
-        container: () => container,
-        watch: (effect) => state.watch(effect),
-        onUserInput: (listener) => state.onUserInput(listener),
-    };
-}
-
 /**
  * The keys of a canvas that has the focus (tldraw's own, kept): Escape clears the selection; the others move the camera.
  * `taken` is called before a key acts (the user's own gesture).
@@ -630,7 +390,7 @@ function Flow({ onMount }: { onMount: (canvas: DiagramCanvas) => void }): ReactN
     const store = useStoreApi();
     const [state] = useState(() => new CanvasState());
     const container = useRef<HTMLDivElement>(null);
-    const canvas = useRef<DiagramCanvas | null>(null);
+    const canvas = useRef<MountedCanvas | null>(null);
     const latest = useRef(onMount);
     latest.current = onMount;
     const { nodes, edges } = useFlowElements(state);
@@ -646,15 +406,14 @@ function Flow({ onMount }: { onMount: (canvas: DiagramCanvas) => void }): ReactN
         [state],
     );
 
-    // every change of React Flow's state (the viewport, its size, a pan) may change what the port answers; after a
-    // selection box, React Flow would put a draggable rectangle over the selection, which would take the next clicks
+    // After a selection box, React Flow would put a draggable rectangle over the selection and take the next clicks.
     useEffect(
         () =>
             store.subscribe((s) => {
                 if (s.nodesSelectionActive) store.setState({ nodesSelectionActive: false });
-                state.changed();
+                canvas.current?.viewportChanged();
             }),
-        [store, state],
+        [store],
     );
 
     // the pointer over the canvas, and whether it is pressed; the camera's own wheel zoom
@@ -663,8 +422,7 @@ function Flow({ onMount }: { onMount: (canvas: DiagramCanvas) => void }): ReactN
         if (!el) return;
         const move = (e: PointerEvent): void => {
             const r = el.getBoundingClientRect();
-            state.pointer = { x: e.clientX - r.x, y: e.clientY - r.y };
-            state.changed();
+            state.set('pointer', { x: e.clientX - r.x, y: e.clientY - r.y });
         };
         const down = (e: PointerEvent): void => {
             move(e);
@@ -682,18 +440,25 @@ function Flow({ onMount }: { onMount: (canvas: DiagramCanvas) => void }): ReactN
             if (!e.ctrlKey && !e.metaKey) return;
             e.preventDefault();
             e.stopPropagation();
-            const c = canvas.current;
+            const c = canvas.current?.port;
             if (!c) return;
             const r = el.getBoundingClientRect();
             const camera = c.getCamera();
             c.setCamera(zoomAround(camera, { x: e.clientX - r.x, y: e.clientY - r.y }, wheelZoom(camera.z, e.deltaY)));
         };
+        const resize = new ResizeObserver(() => canvas.current?.layoutChanged());
+        resize.observe(el);
+        window.addEventListener('resize', state.screenChanged);
+        window.addEventListener('scroll', state.screenChanged, true);
         el.addEventListener('pointermove', move);
         el.addEventListener('pointerdown', down, true);
         el.addEventListener('wheel', wheel, { capture: true, passive: false });
         window.addEventListener('pointerup', up);
         window.addEventListener('pointercancel', up);
         return () => {
+            resize.disconnect();
+            window.removeEventListener('resize', state.screenChanged);
+            window.removeEventListener('scroll', state.screenChanged, true);
             el.removeEventListener('pointermove', move);
             el.removeEventListener('pointerdown', down, true);
             el.removeEventListener('wheel', wheel, { capture: true });
@@ -704,8 +469,17 @@ function Flow({ onMount }: { onMount: (canvas: DiagramCanvas) => void }): ReactN
 
     const onInit = useCallback(() => {
         if (!container.current || canvas.current) return;
-        canvas.current = createFlowCanvas(state, store, container.current);
-        latest.current(canvas.current);
+        canvas.current = createCanvas(
+            state,
+            {
+                getState: store.getState,
+                setTransform: (transform, animate) =>
+                    store.getState().panZoom?.setViewport(transform, animate ? { duration: ANIMATION_MS, interpolate: 'linear' } : undefined),
+                measure: ({ w, h }) => store.setState({ width: w, height: h }),
+            },
+            container.current,
+        );
+        latest.current(canvas.current.port);
     }, [state, store]);
 
     const onNodesChange = useCallback(
@@ -748,21 +522,11 @@ function Flow({ onMount }: { onMount: (canvas: DiagramCanvas) => void }): ReactN
         },
         [state],
     );
-    const moveStart = useCallback(
-        (event: MouseEvent | TouchEvent | null) => {
-            // the user takes the camera: an animation under way stops
-            if (event) {
-                state.animatingUntil = 0;
-                state.userInput();
-            }
-            state.set('moving', true);
-        },
-        [state],
-    );
-    const moveEnd = useCallback(() => state.set('moving', false), [state]);
+    const moveStart = useCallback((event: MouseEvent | TouchEvent | null) => canvas.current?.moveStart(Boolean(event)), []);
+    const moveEnd = useCallback(() => canvas.current?.moveEnd(), []);
     const onKeyDown = useCallback(
         (e: KeyboardEvent<HTMLDivElement>) => {
-            if (canvas.current && canvasKey(canvas.current, e, () => state.userInput())) e.preventDefault();
+            if (canvas.current && canvasKey(canvas.current.port, e, () => state.userInput())) e.preventDefault();
         },
         [state],
     );

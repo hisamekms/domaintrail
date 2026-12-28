@@ -125,7 +125,11 @@ export function StatesCanvas(props: {
                 const size = { w: element.clientWidth, h: element.clientHeight };
                 if (saved) canvas.setCamera(transfer && isLaidOut(size) ? centeredCamera(saved, transfer.size, size) : saved);
                 else fitAll(canvas, graph);
-                if (transfer) moving.current = null;
+                if (transfer) {
+                    moving.current = null;
+                    // Restoring the same camera can finish the transfer without a viewport change.
+                    cameras.set(cameraKey, canvas.getCamera());
+                }
             });
             shown.current = cameraKey;
             if (props.selected) highlightElement(canvas, props.selected);
