@@ -328,14 +328,21 @@ interface Chain {
     handler?: string;
     hotspots: { id: string; sub: SubColumn }[];
 }
-/** The rows of a chain's hotspots: as many as the most hotspots of one of its sub-columns. */
 /** A handler drawn once for the chains converging on one event note, and the command notes of those chains. */
 interface Merged {
     id: string;
     commands: string[];
 }
+/** The rows of a chain's hotspots: as many as the most hotspots of one of its sub-columns. */
 const hotspotRows = (c: Chain): number => Math.max(0, ...SUB_COLUMNS.map((sub) => c.hotspots.filter((h) => h.sub === sub).length));
 const chainHeight = (c: Chain): number => hotspotRows(c) + Math.max(c.issuers.length + 1, c.readmodels.length);
+/** A chain's own handler and its hotspots occupy the same column as the merged handlers. */
+const handlerSlots = (c: Chain): number => Number(c.handler !== undefined) + c.hotspots.filter((h) => h.sub === 'handler').length;
+const chainBand = (s: { chains: Chain[]; merged: Merged[] }): number =>
+    Math.max(
+        s.chains.reduce((h, c) => h + chainHeight(c), 0),
+        s.chains.reduce((h, c) => h + handlerSlots(c), s.merged.length),
+    );
 /** The rows a step's policies take: each as many as the read models it looks at, at least one. */
 const policyRows = (s: { policies: string[]; policyReads: ReadonlyMap<string, string[]> }): number =>
     s.policies.reduce((h, id) => h + Math.max(1, s.policyReads.get(id)?.length ?? 0), 0);
@@ -396,9 +403,16 @@ function placeChains(chains: Chains, cells: Record<string, GridCell>, frames: St
         const slot = slotOf(n.id);
         if (slot === undefined) continue;
         if (n.commands) {
-            // a handler shared by chains converging on one event note: placed once their rows are known
-            stepOf(slot).merged.push({ id: n.id, commands: n.commands.map((c) => `n:${c}`) });
-            for (const c of n.commands) if (!mergedOf.has(`n:${c}`)) mergedOf.set(`n:${c}`, n.id);
+            const commands = n.commands.map((c) => `n:${c}`).filter((c) => slotOf(c) === slot);
+            if (commands.length) {
+                stepOf(slot).merged.push({ id: n.id, commands });
+                for (const c of commands) if (!mergedOf.has(c)) mergedOf.set(c, n.id);
+            } else {
+                // The commands can all be shared with higher lanes. The handler still belongs beside this outcome.
+                const chain: Chain = { issuers: [], readmodels: [], handler: n.id, hotspots: [] };
+                stepOf(slot).chains.push(chain);
+                chainOf.set(n.id, { chain, sub: 'handler' });
+            }
             placed.add(n.id);
         } else if (n.kind === 'command') {
             const chain: Chain = { command: n.id, issuers: [], readmodels: [], hotspots: [] };
@@ -432,7 +446,7 @@ function placeChains(chains: Chains, cells: Record<string, GridCell>, frames: St
         const r = role.get(n.id);
         if (r === 'issuer') command.chain.issuers.push(n.id);
         else if (r === 'readmodel') command.chain.readmodels.push(n.id);
-        else if (r === 'handler') command.chain.handler ??= n.id;
+        else if (r === 'handler' && command.chain.handler === undefined) command.chain.handler = n.id;
         else continue;
         chainOf.set(n.id, { chain: command.chain, sub: r === 'issuer' ? 'command' : r });
         placed.add(n.id);
@@ -440,12 +454,12 @@ function placeChains(chains: Chains, cells: Record<string, GridCell>, frames: St
     // an undecided issuer or handler: its empty slot where the note would stand
     for (const g of [...chains.gaps].sort((a, b) => compare(a.id, b.id))) {
         const command = chainOf.get(`n:${g.use}`);
-        if (!command) {
+        if (!command || (g.missing === 'handledBy' && command.chain.handler !== undefined)) {
             loose.push(g.id);
             continue;
         }
         if (g.missing === 'by') command.chain.issuers.push(g.id);
-        else command.chain.handler ??= g.id;
+        else command.chain.handler = g.id;
         chainOf.set(g.id, { chain: command.chain, sub: g.missing === 'by' ? 'command' : 'handler' });
     }
     for (const n of sorted) {
@@ -453,15 +467,8 @@ function placeChains(chains: Chains, cells: Record<string, GridCell>, frames: St
         const slot = slotOf(n.id);
         const subject = subjectOf.get(n.id);
         const inChain = subject !== undefined ? chainOf.get(subject) : undefined;
-        const mergedChain =
-            subject !== undefined && byId.get(subject)?.commands
-                ? chainOf.get(
-                      byId
-                          .get(subject)!
-                          .commands!.map((c) => `n:${c}`)
-                          .sort(compare)[0]!,
-                  )
-                : undefined;
+        const mergedCommand = subject === undefined ? undefined : byId.get(subject)?.commands?.find((c) => slotOf(`n:${c}`) === slot);
+        const mergedChain = mergedCommand === undefined ? undefined : chainOf.get(`n:${mergedCommand}`);
         if (inChain && placed.has(subject!)) inChain.chain.hotspots.push({ id: n.id, sub: inChain.sub });
         // on a merged handler: above the first chain converging on it, in the handlers' column
         else if (mergedChain) mergedChain.chain.hotspots.push({ id: n.id, sub: 'handler' });
@@ -499,11 +506,7 @@ function placeChains(chains: Chains, cells: Record<string, GridCell>, frames: St
         if (s.merged.length) subs.add('handler');
         if (s.policies.length) subs.add('policy');
         if (s.policyReads.size) subs.add('policyReads');
-        const height = Math.max(
-            s.chains.reduce((h, c) => h + chainHeight(c), 0),
-            s.hotspots.length,
-            policyRows(s) + s.policyIssuers.length + s.policyHotspots.length,
-        );
+        const height = Math.max(chainBand(s), s.hotspots.length, policyRows(s) + s.policyIssuers.length + s.policyHotspots.length);
         band.set(row, Math.max(band.get(row) ?? 0, height));
     }
     const start: number[] = [];
@@ -542,7 +545,15 @@ function placeChains(chains: Chains, cells: Record<string, GridCell>, frames: St
         const handlerRows = new Set<number>();
         for (const c of s.chains) {
             const above = hotspotRows(c);
-            for (const sub of SUB_COLUMNS) c.hotspots.filter((h) => h.sub === sub).forEach((h, i) => place(h.id, sub, top + above - 1 - i));
+            for (const sub of SUB_COLUMNS) {
+                c.hotspots
+                    .filter((h) => h.sub === sub)
+                    .forEach((h, i) => {
+                        const r = top + above - 1 - i;
+                        place(h.id, sub, r);
+                        if (sub === 'handler') handlerRows.add(r);
+                    });
+            }
             const first = top + above;
             c.issuers.forEach((id, i) => place(id, 'command', first + i));
             const commandRow = first + c.issuers.length;
@@ -553,17 +564,20 @@ function placeChains(chains: Chains, cells: Record<string, GridCell>, frames: St
             c.readmodels.forEach((id, i) => place(id, 'readmodel', first + i));
             top += chainHeight(c);
         }
-        // a merged handler at the middle of the rows of the commands converging on it (a free row of its column near it)
+        // A merged handler uses the free row nearest the middle of its local command rows.
+        const bandHeight = chainBand(s);
         for (const m of s.merged) {
-            const rows = m.commands.flatMap((c) => commandRows.get(c) ?? []).sort((a, b) => a - b);
-            if (!rows.length) continue;
-            const [low, high] = [rows[0]!, rows.at(-1)!];
-            const middle = Math.round((low + high) / 2);
-            const free = [...Array(high - low + 1).keys()]
-                .map((i) => low + i)
-                .filter((r) => !handlerRows.has(r))
-                .sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle) || a - b);
-            const r = free[0] ?? middle;
+            const rows = m.commands.map((c) => commandRows.get(c)!);
+            const middle = Math.round((Math.min(...rows) + Math.max(...rows)) / 2);
+            const first = bottom + 1 - bandHeight;
+            let r = first;
+            let distance = Infinity;
+            for (let candidate = first; candidate <= bottom; candidate++) {
+                const d = Math.abs(candidate - middle);
+                if (handlerRows.has(candidate) || d >= distance) continue;
+                r = candidate;
+                distance = d;
+            }
             handlerRows.add(r);
             place(m.id, 'handler', r);
         }

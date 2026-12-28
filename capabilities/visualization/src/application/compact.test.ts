@@ -147,4 +147,24 @@ describe('compact layouts of the view service', () => {
         expect((await view.focusGraph(['Sales'], 'detail'))!.spacing).toBeUndefined();
         expect((await view.focusGraph(['Sales'], 'detail', [], 'compact'))!.spacing).toBe('compact');
     });
+
+    test('replaces saved grid routes from the previous grid version in both spacings', async () => {
+        const store = memoryStore();
+        const initial = service(store);
+        const state = await initial.refresh();
+        const key = stormingViewKey({ level: 'big-picture' });
+        const normal = state.stormings[0]!.views[key]!.graph;
+        const compact = (await initial.compactGraph(normal.id))!;
+        for (const [id, graph] of [
+            [normal.id, normal],
+            [compactKey(normal.id), compact],
+        ] as const) {
+            store.saved.set(id, { ...graph, signature: graph.signature.replace(/#grid[0-9]+:/, '#grid2:'), edgeLayout: {} });
+        }
+
+        const view = service(store);
+        const updated = (await view.refresh()).stormings[0]!.views[key]!.graph;
+        expect(updated.edgeLayout).toEqual(normal.edgeLayout);
+        expect((await view.compactGraph(normal.id))!.edgeLayout).toEqual(compact.edgeLayout);
+    });
 });
