@@ -3,47 +3,52 @@
 // one emphasized. Hovering a label deepens its band, so that what a press emphasizes shows first; the lane emphasized
 // has its label filled and its band outlined. Drawn over the canvas from page coordinates with this page's camera;
 // never printed nor exported.
-import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { exceptionLanes, type FlowTimeline, type LaidOutGraph, type RenderGraph } from '@domaintrail/visualization';
 import { useT } from '../i18n';
 import type { DiagramCanvas } from './diagram';
-import type { Rect } from '../scene';
+import { sceneLayers, type Rect } from '../scene';
+import { bandOutline, exceptionBands } from './exception-band';
 
 /** A lane drawn: its band on the page, and the label boxes that name it. */
 export interface DrawnLane {
     readonly exceptionId: string;
-    readonly band: Rect;
+    readonly bands: readonly Rect[];
+    readonly outline: string;
     readonly labels: readonly Rect[];
 }
-
-/** Room around a lane's notes in its band. */
-const PAD = 14;
 
 /**
  * The lanes of the exceptions drawn in `graph` (the drawing shown: its notes left out are not in it): each band round
  * its own notes drawn, each label the box of a line's caption naming it. None for a view without lanes.
  */
-export function drawnLanes(graph: LaidOutGraph, render: RenderGraph, timelines: readonly FlowTimeline[]): DrawnLane[] {
+export function drawnLanes(graph: LaidOutGraph, render: RenderGraph, timelines: readonly FlowTimeline[], ghosts: readonly Rect[] = []): DrawnLane[] {
     const lanes = exceptionLanes(render, timelines);
-    const drawn = new Set(graph.nodes.map((n) => n.id));
+    if (!lanes.size) return [];
+    const notes = new Map<string, Rect>();
+    for (const n of graph.nodes) {
+        const l = graph.nodeLayout[n.id];
+        if (l && !n.folded && n.kind !== 'esGroup' && n.kind !== 'esStage') notes.set(n.id, { x: l.x, y: l.y, w: l.width, h: l.height });
+    }
+    const members = new Map<string, readonly string[]>();
+    for (const { id } of timelines) {
+        const lane = lanes.get(id);
+        if (lane) members.set(id, lane.notes);
+    }
+    const bands = exceptionBands(notes, members, ghosts);
     const edges = new Set(graph.edges.map((e) => e.id));
     const out: DrawnLane[] = [];
     for (const t of timelines) {
         const lane = lanes.get(t.id);
         if (!lane) continue;
-        const notes = lane.notes.filter((id) => drawn.has(id)).flatMap((id) => (graph.nodeLayout[id] ? [graph.nodeLayout[id]] : []));
-        if (!notes.length) continue;
+        if (!lane.notes.some((id) => notes.has(id))) continue;
         const labels = lane.captions.flatMap((e) => {
             const l = edges.has(e) ? graph.edgeLayout[e]?.label : undefined;
             return l ? [{ x: l.x, y: l.y, w: l.width, h: l.height }] : [];
         });
-        // the band takes its label in too
-        const boxes = [...notes, ...labels.map((l) => ({ x: l.x, y: l.y, width: l.w, height: l.h }))];
-        const x = Math.min(...boxes.map((b) => b.x)) - PAD;
-        const y = Math.min(...boxes.map((b) => b.y)) - PAD;
-        const band = { x, y, w: Math.max(...boxes.map((b) => b.x + b.width)) + PAD - x, h: Math.max(...boxes.map((b) => b.y + b.height)) + PAD - y };
-        out.push({ exceptionId: t.id, band, labels });
+        const pieces = bands.get(t.id)!;
+        out.push({ exceptionId: t.id, bands: pieces, outline: bandOutline(pieces), labels });
     }
     return out;
 }
@@ -59,7 +64,7 @@ export function pressedLabel(names: readonly string[], focus: string | undefined
 
 /**
  * The element the bands are drawn in: inside the canvas's moving layer of the page (React Flow's viewport, which the
- * camera transforms), first, so that every note and line is drawn over them. Made once per canvas.
+ * camera transforms), at the scene's band layer. Made once per canvas.
  */
 function bandLayer(container: HTMLElement): HTMLElement | null {
     const viewport = container.querySelector<HTMLElement>('.react-flow__viewport');
@@ -68,6 +73,7 @@ function bandLayer(container: HTMLElement): HTMLElement | null {
     if (!layer) {
         layer = document.createElement('div');
         layer.className = 'exception-lanes';
+        layer.style.zIndex = String(sceneLayers(true).band);
         viewport.prepend(layer);
     }
     return layer;
@@ -81,74 +87,125 @@ export const escapeEnds = (selected: number): 'selection' | 'emphasis' => (selec
 
 const zoomedLength = (length: number): string => `calc(${length}px * var(--exception-lane-zoom))`;
 
-export const ExceptionLanes = memo(function ExceptionLanes(props: {
-    canvas: DiagramCanvas | null;
-    lanes: readonly DrawnLane[];
+interface LaneActions {
     focus: string | undefined;
     /** The name of an exception, as its label reads. */
     name: (exceptionId: string) => string;
     onPress: (exceptionId: string | undefined) => void;
-}): ReactNode {
-    const { canvas, lanes, focus } = props;
+}
+
+interface Caption {
+    box: Rect;
+    names: string[];
+}
+
+const BandHover = memo(function BandHover({ outline, hovered }: { outline: string; hovered: boolean }): ReactNode {
+    return <path className={`exception-lane-hover${hovered ? ' hovered' : ''}`} d={outline} />;
+});
+
+const BandFocus = memo(function BandFocus({ outline }: { outline: string }): ReactNode {
+    const clip = useId();
+    return (
+        <>
+            <clipPath id={clip}>
+                <path d={outline} />
+            </clipPath>
+            <path className="exception-lane-focus" d={outline} clipPath={`url(#${clip})`} />
+        </>
+    );
+});
+
+const LaneLabels = memo(function LaneLabels({
+    canvas,
+    captions,
+    focus,
+    name,
+    onPress,
+    onHover,
+}: LaneActions & { canvas: DiagramCanvas; captions: ReadonlyMap<string, Caption>; onHover: (id: string | undefined) => void }): ReactNode {
     const t = useT();
-    const [hovered, setHovered] = useState<string | undefined>();
     const labelLayer = useRef<HTMLDivElement>(null);
-    const visible = lanes.length > 0;
     useLayoutEffect(() => {
         const layer = labelLayer.current;
-        if (!canvas || !layer || !visible) return;
+        if (!layer) return;
         return canvas.watch(() => {
             const { x, y } = canvas.pageToViewport({ x: 0, y: 0 });
             // Zoom changes box and font sizes in CSS, keeping the keyboard focus ring in viewport pixels.
             layer.style.cssText = `transform: translate(${x}px, ${y}px); --exception-lane-zoom: ${canvas.getZoom()}`;
         });
+    }, [canvas]);
+    return (
+        <div className="exception-lane-labels">
+            <div className="exception-lane-label-layer" ref={labelLayer}>
+                {[...captions.entries()].map(([key, { box, names }]) => {
+                    const on = focus !== undefined && names.includes(focus);
+                    const label = names.map((n) => t.exceptionLayer.focused(name(n))).join(' / ');
+                    return (
+                        <button
+                            key={key}
+                            className={`exception-lane-label${on ? ' focus' : ''}`}
+                            style={{ left: zoomedLength(box.x), top: zoomedLength(box.y), width: zoomedLength(box.w), height: zoomedLength(box.h) }}
+                            aria-label={label}
+                            aria-pressed={on}
+                            onPointerEnter={() => onHover(on ? focus : names[0])}
+                            onPointerLeave={() => onHover(undefined)}
+                            onClick={() => onPress(pressedLabel(names, focus))}
+                        >
+                            {on && name(focus)}
+                        </button>
+                    );
+                })}
+            </div>
+        </div>
+    );
+});
+
+export const ExceptionLanes = memo(function ExceptionLanes({
+    canvas,
+    lanes,
+    focus,
+    name,
+    onPress,
+}: LaneActions & { canvas: DiagramCanvas | null; lanes: readonly DrawnLane[] }): ReactNode {
+    const [hovered, setHovered] = useState<string | undefined>();
+    const [layer, setLayer] = useState<HTMLElement | null>(null);
+    const visible = lanes.length > 0;
+    useLayoutEffect(() => {
+        setLayer(canvas && visible ? bandLayer(canvas.container()) : null);
     }, [canvas, visible]);
-    if (!canvas || !visible) return null;
-    // one button per caption: a caption may name several exceptions (a lane they share), pressed in turn
-    const captions = new Map<string, { box: Rect; names: string[] }>();
-    for (const lane of lanes) {
-        for (const box of lane.labels) {
-            const key = `${box.x},${box.y}`;
-            const c = captions.get(key) ?? { box, names: [] };
-            c.names.push(lane.exceptionId);
-            captions.set(key, c);
+    const { captions, paper, outlines } = useMemo(() => {
+        // One button per caption. A caption that names several exceptions presses them in turn.
+        const captions = new Map<string, Caption>();
+        const outlines = new Map<string, string>();
+        for (const lane of lanes) {
+            outlines.set(lane.exceptionId, lane.outline);
+            for (const box of lane.labels) {
+                const key = `${box.x},${box.y}`;
+                const caption = captions.get(key) ?? { box, names: [] };
+                caption.names.push(lane.exceptionId);
+                captions.set(key, caption);
+            }
         }
-    }
-    // the bands under the drawing: in the canvas's own layer of the page (its camera moves them), behind the notes
-    const layer = bandLayer(canvas.container());
-    const bands = lanes.map((lane) => (
-        <div
-            key={lane.exceptionId}
-            className={`exception-lane${hovered === lane.exceptionId ? ' hovered' : ''}${focus === lane.exceptionId ? ' focus' : ''}`}
-            style={{ left: lane.band.x, top: lane.band.y, width: lane.band.w, height: lane.band.h }}
-            aria-hidden
-        />
-    ));
+        // The nonzero fill rule paints shared regions only once, even though each exception has its own outline.
+        const paper = <path className="exception-lane-paper" d={[...outlines.values()].join('')} />;
+        return { captions, paper, outlines };
+    }, [lanes]);
+    if (!canvas || !visible) return null;
+    const outline = focus === undefined ? undefined : outlines.get(focus);
     return (
         <>
-            {layer && createPortal(bands, layer)}
-            <div className="exception-lane-labels">
-                <div className="exception-lane-label-layer" ref={labelLayer}>
-                    {[...captions.entries()].map(([key, { box, names }]) => {
-                        const on = focus !== undefined && names.includes(focus);
-                        const label = names.map((n) => t.exceptionLayer.focused(props.name(n))).join(' / ');
-                        return (
-                            <button
-                                key={key}
-                                className={`exception-lane-label${on ? ' focus' : ''}`}
-                                style={{ left: zoomedLength(box.x), top: zoomedLength(box.y), width: zoomedLength(box.w), height: zoomedLength(box.h) }}
-                                aria-label={label}
-                                aria-pressed={on}
-                                onPointerEnter={() => setHovered(on ? focus : names[0])}
-                                onPointerLeave={() => setHovered(undefined)}
-                                onClick={() => props.onPress(pressedLabel(names, focus))}
-                            >
-                                {on && props.name(focus)}
-                            </button>
-                        );
-                    })}
-                </div>
-            </div>
+            {layer &&
+                createPortal(
+                    <svg className="exception-lane-shapes" width={1} height={1} aria-hidden>
+                        {paper}
+                        {[...outlines].map(([id, outline]) => (
+                            <BandHover key={id} outline={outline} hovered={hovered === id} />
+                        ))}
+                        {outline && <BandFocus outline={outline} />}
+                    </svg>,
+                    layer,
+                )}
+            <LaneLabels canvas={canvas} captions={captions} focus={focus} name={name} onPress={onPress} onHover={setHovered} />
         </>
     );
 });

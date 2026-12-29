@@ -14,7 +14,19 @@ import {
     TRANSITION_SUB_LINE_HEIGHT,
     TRANSITION_SUB_SIZE,
 } from '@domaintrail/visualization';
-import type { DiagMark, EdgeProps, GroupProps, InternalProps, NodeProps, Point, SceneId, SettledHotspot } from './scene';
+import {
+    hasEdgeCaption,
+    type DiagMark,
+    type EdgePart,
+    type EdgeProps,
+    type GroupProps,
+    type InternalProps,
+    type NodeProps,
+    type Point,
+    type SceneId,
+    type SceneNode,
+    type SettledHotspot,
+} from './scene';
 import { fitKey, fitLabel, fontLoadCount, NOTE_KINDS, rememberedFit, rememberFit, subscribeFonts, type LabelFit } from './note-fit';
 import { useT } from './i18n';
 import { TOOLTIP_ATTR } from './tooltip';
@@ -34,6 +46,13 @@ const boxStyle = (p: { w: number; h: number; scale: number }): CSSProperties => 
 export const nodeClassName = (p: NodeProps, selected: boolean, same = false): string =>
     `dn dn-${p.kind} dn-change-${p.change} dn-diag-${p.diag}${p.resolution !== undefined ? ' dn-resolved' : ''}${selected ? ' dn-selected' : same ? ' dn-same' : ''}`;
 export const nodeStyle = boxStyle;
+
+/** The opaque wrapper of a faded storming note, shared by the live and printed diagrams. */
+export function notePaperClassName(item: SceneNode, storming: boolean): string {
+    if (!storming) return '';
+    if (item.ghost) return 'diagram-note-paper';
+    return item.props.dimmed ? 'diagram-note-paper diagram-dimmed-note' : '';
+}
 
 /** The change badge and the diagnostic mark on a node's edge, drawn by `EdgeMarks` (or a canvas's wrapper of it). */
 export type MarksComponent = ComponentType<{ badge: string; diag: DiagMark }>;
@@ -258,11 +277,11 @@ export const edgeClassName = (p: EdgeProps): string => `de de-${p.kind} de-tone-
  * coordinates of its `<svg>` (the item's origin): a wide transparent hit path, the line, its heads and its label (only
  * the label when the line is not drawn, `EdgeProps.lineless`).
  */
-export function EdgeContent({ p }: { p: EdgeProps }): ReactNode {
-    const { points, kind, label, sub, faded, lx, ly, lw, lh, scale } = p;
+export function EdgeContent({ p, part = 'whole' }: { p: EdgeProps; part?: EdgePart }): ReactNode {
+    const { points, kind } = p;
     if (points.length < 2) return null;
-    // a line not drawn: its label alone, where it is laid out (an exception's lane's, which its button over the canvas presses)
-    if (p.lineless) return label && lw > 0 ? <EdgeLabel {...{ label, sub, faded, lx, ly, lw, lh, scale }} /> : null;
+    const caption = part !== 'line' && hasEdgeCaption(p) ? <EdgeLabel {...p} /> : null;
+    if (part === 'caption' || p.lineless) return caption;
     const d = edgeOutlinePath(points);
     const [a, b] = [points[points.length - 2], points[points.length - 1]];
     const [s0, s1] = [points[0], points[1]];
@@ -273,7 +292,7 @@ export function EdgeContent({ p }: { p: EdgeProps }): ReactNode {
             {kind === 'owns' ? <path d={diamond(s0, s1)} className="de-head de-diamond" /> : null}
             {/* every edge points from the dependent to its dependency */}
             {isUndirectedEdge(kind) ? null : <path d={arrowHead(a, b)} className="de-head" />}
-            {label && lw > 0 && <EdgeLabel {...{ label, sub, faded, lx, ly, lw, lh, scale }} />}
+            {caption}
         </>
     );
 }

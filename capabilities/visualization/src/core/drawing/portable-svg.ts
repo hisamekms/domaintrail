@@ -9,7 +9,17 @@ import { isUndirectedEdge, TRANSITION_LINE_HEIGHT, TRANSITION_SUB_LINE_HEIGHT, T
 import type { LegendContent } from './legend.js';
 import { BADGE, badgeWidth, checkPath, DIAG_RADIUS, RESOLVED_MARK } from './marks.js';
 import { fitLabel, NOTE_KINDS, type LabelFit } from './note-fit.js';
-import { sceneItems, type EdgeProps, type GroupProps, type InternalProps, type NodeProps, type Rect, type Scene } from './scene.js';
+import {
+    hasEdgeCaption,
+    sceneDrawing,
+    type EdgePart,
+    type EdgeProps,
+    type GroupProps,
+    type InternalProps,
+    type NodeProps,
+    type Rect,
+    type Scene,
+} from './scene.js';
 
 /** The CSS custom properties (styles.css) the drawing takes its colours from. */
 export const PALETTE_VARS = [
@@ -553,6 +563,11 @@ class Drawing {
         return tag('g', { opacity }, out.join(''));
     }
 
+    /** Paper under a faded storming note keeps the route behind it from showing through. */
+    noteBacking(x: number, y: number, p: NodeProps): string {
+        return tag('rect', { x, y, width: p.w, height: p.h, rx: p.kind === 'esActor' ? 18 : 3, ...paint('fill', this.c('--node-bg')) });
+    }
+
     /** A change's ring outside the box (`box-shadow: 0 0 0 3px`). */
     private ring(x: number, y: number, p: NodeProps, radius: number): string {
         if (p.change !== 'added' && p.change !== 'changed') return '';
@@ -815,28 +830,29 @@ class Drawing {
     }
 
     /** An edge along its route, its head and its label (with a halo of the paper, drawn under it); only the label when lineless. */
-    edge(x: number, y: number, p: EdgeProps): string {
+    edge(x: number, y: number, p: EdgeProps, part: EdgePart): string {
         if (p.points.length < 2) return '';
         const look = edgeLook(p.kind, p.tone, p.resolved);
         const d = p.points.map((pt, i) => `${i ? 'L' : 'M'}${num(x + pt.x)},${num(y + pt.y)}`).join(' ');
-        const out = p.lineless
-            ? []
-            : [
-                  tag('path', {
-                      d,
-                      fill: 'none',
-                      ...paint('stroke', this.c(look.stroke)),
-                      'stroke-width': look.width,
-                      'stroke-dasharray': look.dash,
-                      'marker-end': isUndirectedEdge(p.kind) ? undefined : this.markers.arrow(look.head),
-                      'marker-start': p.kind === 'owns' ? this.markers.diamond() : undefined,
-                  }),
-              ];
-        if (p.label && p.lw > 0) out.push(this.edgeLabel(x, y, p, look));
+        const out =
+            p.lineless || part === 'caption'
+                ? []
+                : [
+                      tag('path', {
+                          d,
+                          fill: 'none',
+                          ...paint('stroke', this.c(look.stroke)),
+                          'stroke-width': look.width,
+                          'stroke-dasharray': look.dash,
+                          'marker-end': isUndirectedEdge(p.kind) ? undefined : this.markers.arrow(look.head),
+                          'marker-start': p.kind === 'owns' ? this.markers.diamond() : undefined,
+                      }),
+                  ];
+        if (part !== 'line' && hasEdgeCaption(p)) out.push(this.edgeLabel(x, y, p, look, part === 'caption' && p.dimmed === true));
         return tag('g', {}, out.join(''));
     }
 
-    private edgeLabel(x: number, y: number, p: EdgeProps, look: EdgeLook): string {
+    private edgeLabel(x: number, y: number, p: EdgeProps, look: EdgeLook, dimmed: boolean): string {
         const cx = x + p.lx + p.lw / 2;
         const top = y + p.ly + (p.lh - (TRANSITION_LINE_HEIGHT + (p.sub ? TRANSITION_SUB_LINE_HEIGHT : 0)) * p.scale) / 2;
         const lines: { text: string; centre: number; font: Font; fill: Rgba }[] = [
@@ -858,13 +874,14 @@ class Drawing {
             .map((l) => {
                 const { ascent, descent } = this.measure.metrics(l.font);
                 const at = { x: cx, y: l.centre + (ascent - descent) / 2, ...fontAttrs(l.font), 'text-anchor': 'middle' };
+                const fill = dimmed ? { ...l.fill, alpha: l.fill.alpha * DIMMED_OPACITY } : l.fill;
                 // the halo: the same text stroked in the paper's colour, under it (paint-order is not read everywhere)
                 return (
                     tag(
                         'text',
                         { ...at, ...paint('fill', this.paper), ...paint('stroke', this.paper), 'stroke-width': 4, 'stroke-linejoin': 'round' },
                         xml(l.text),
-                    ) + tag('text', { ...at, ...paint('fill', l.fill) }, xml(l.text))
+                    ) + tag('text', { ...at, ...paint('fill', fill) }, xml(l.text))
                 );
             })
             .join('');
@@ -1020,13 +1037,14 @@ export function portableSvg(input: PortableSvgInput): PortableSvg {
         width = Math.max(width, heading.w);
         top += heading.h + GAP;
     }
-    const items = sceneItems(scene).map((item) => {
+    const items = sceneDrawing(scene).map(({ item, part }) => {
         if (item.type === 'group') return faint(item.props.dimmed, draw.group(item.x, item.y, item.props));
-        // a hidden resolved hotspot: not drawn (its sticky's check stands for it)
-        if (item.type === 'node' && item.on !== undefined) return '';
-        if (item.type === 'node') return faint(item.props.dimmed, draw.node(item.x, item.y, item.props));
+        if (item.type === 'node') {
+            const backing = scene.storming && (item.props.dimmed || item.ghost) ? draw.noteBacking(item.x, item.y, item.props) : '';
+            return backing + faint(item.props.dimmed, draw.node(item.x, item.y, item.props));
+        }
         if (item.type === 'internal') return draw.internal(item.x, item.y, item.props);
-        return faint(item.props.dimmed, draw.edge(item.x, item.y, item.props));
+        return faint(part === 'caption' ? undefined : item.props.dimmed, draw.edge(item.x, item.y, item.props, part));
     });
     parts.push(tag('g', { transform: `translate(${num(MARGIN - bounds.x)},${num(top - bounds.y)})` }, items.join('')));
     top += bounds.h;

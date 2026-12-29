@@ -97,7 +97,29 @@ function line(id: string, source: SceneNode, target: SceneNode): SceneEdge {
     };
 }
 
-const empty: Scene = { nodes: [], groups: [], edges: [], ghosts: [], internal: [] };
+const empty: Scene = { storming: false, nodes: [], groups: [], edges: [], ghosts: [], internal: [] };
+
+test('redraws a storming when line hover changes its stacking', () => {
+    const { port, state } = setup();
+    const a = note('n:a', 'event', 10, 10);
+    const b = note('n:b', 'event', 70, 10);
+    const route = line('e:route', a, b);
+    const scene = { ...empty, nodes: [a, b], edges: [route] };
+    port.show({ ...scene, storming: true });
+    const rendered = state.rendered;
+    const indexed = state.scene;
+    state.set('hovered', a.id);
+    expect(state.rendered).toBe(rendered);
+    state.set('hovered', route.id);
+    expect(state.rendered).toBe(rendered + 1);
+    state.set('hovered', b.id);
+    expect(state.rendered).toBe(rendered + 2);
+    expect(state.scene).toBe(indexed);
+    port.show(scene);
+    const modelRendered = state.rendered;
+    state.set('hovered', route.id);
+    expect(state.rendered).toBe(modelRendered);
+});
 
 test('keeps equal items and skips a render when a rebuilt scene is unchanged', async () => {
     const { port, state } = setup();
@@ -426,7 +448,9 @@ test('limits effect runs on pointer and camera moves in a 400-note, 600-line sce
     const { port, state, notify } = setup();
     const nodes = Array.from({ length: 400 }, (_, i) => note(`n:${i}`, `element:${i % 100}`, (i % 20) * 100, Math.floor(i / 20) * 80));
     const edges = Array.from({ length: 600 }, (_, i) => line(`e:${i}`, nodes[i % nodes.length], nodes[(i + 1) % nodes.length]));
-    port.show({ ...empty, nodes, edges });
+    port.show({ ...empty, storming: true, nodes, edges });
+    const indexed = state.scene;
+    const rendered = state.rendered;
     const effects = [
         () => port.pointer(),
         () => port.hoveredId(),
@@ -460,4 +484,6 @@ test('limits effect runs on pointer and camera moves in a 400-note, 600-line sce
     notify({ transform: [20, 40, 1] });
     await Promise.resolve();
     expect({ pointer: [before, pointerRuns], cameraPan: [before, runs] }).toEqual({ pointer: [14, 1], cameraPan: [14, 3] });
+    expect(state.scene).toBe(indexed);
+    expect(state.rendered).toBe(rendered);
 });

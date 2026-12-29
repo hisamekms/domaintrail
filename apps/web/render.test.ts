@@ -4,7 +4,7 @@ import type { ModelDiff } from '@domaintrail/modeling';
 import { hideInDrawing, RESOLVED_MARK, type LaidOutGraph } from '@domaintrail/visualization';
 import type { ViewPayload } from '@domaintrail/visualization/protocol';
 import { buildScene, type RenderOptions } from './render';
-import { copyIndices, graphNodeOf, itemForElement, joinedEdges, readingOrder, sceneItems, type Scene } from './scene';
+import { copyIndices, graphNodeOf, itemForElement, itemLayer, joinedEdges, readingOrder, sceneDrawing, sceneItems, sceneLayers, type Scene } from './scene';
 import { viewPayloads } from './test-helpers';
 
 const file = (body: string) => ({ path: 'a.dt', text: `context A {\n${body}\n}\n` });
@@ -84,6 +84,8 @@ describe('the scene of a structure graph', () => {
         expect(sceneItems(structure).map((i) => i.id)).toEqual(['n:A', 'n:A.Order@boundary', 'n:A.Order']);
         expect(scene.ghosts.length * scene.internal.length * scene.edges.length).toBeGreaterThan(0);
         expect(sceneItems(scene).map((i) => i.id)).toEqual([...scene.nodes, ...scene.ghosts, ...scene.internal, ...scene.edges].map((i) => i.id));
+        expect(sceneDrawing(scene).map(({ part, item }) => [part, item.id])).toEqual(sceneItems(scene).map((item) => ['whole', item.id]));
+        expect(itemLayer(false, scene.edges[0]!, true)).toBe(itemLayer(false, scene.edges[0]!));
     });
 });
 
@@ -165,6 +167,36 @@ describe('scene items', () => {
         expect(itemForElement(items, 'A.Order:annotate')?.type).toBe('internal');
         expect(itemForElement(items, 'A.Order:close')?.type).toBe('edge');
         expect(itemForElement(items, 'A.Missing')).toBeUndefined();
+    });
+
+    test('stacks a storming’s stage, bands, group, lines, raised lines, notes, ghosts and captions in that order', async () => {
+        const [p] = await viewPayloads([
+            {
+                path: 'stacking.dtes',
+                text: `storming S {
+  event Start event A event B event Return event Failed
+  stage Work {
+    timeline Normal { Start group Together { A B } Return }
+    exception Failure { Start Failed then Return }
+  }
+}`,
+            },
+        ]);
+        const graph = p.stormings[0]!.views['big-picture|']!.graph;
+        const s = buildScene(graph, optionsOf(p));
+        const [note] = s.nodes;
+        const drawn = sceneDrawing({ ...s, ghosts: [{ ...note, id: 'ghost', ghost: true }] });
+        expect(drawn.map(({ item, part }) => (part === 'whole' ? [item.type, 'kind' in item.props ? item.props.kind : ''] : [part, item.type]))).toEqual([
+            ['group', 'esStage'],
+            ['group', 'esGroup'],
+            ...s.edges.filter((edge) => !edge.props.lineless).map(() => ['line', 'edge']),
+            ...s.nodes.map((n) => ['node', n.props.kind]),
+            ['node', note.props.kind],
+            ['caption', 'edge'],
+        ]);
+        const { frame, band, group, line, raisedLine, node, ghost, caption } = sceneLayers(true);
+        expect([frame, band, group, line, raisedLine, node, ghost, caption]).toEqual([0, 1, 2, 3, 4, 5, 6, 8]);
+        expect(itemLayer(true, s.edges[0]!, true)).toBe(raisedLine);
     });
 });
 

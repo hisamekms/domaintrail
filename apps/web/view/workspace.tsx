@@ -24,7 +24,7 @@ import { emptyLine, isEmptyView } from './empty';
 import { FlowCanvas } from './flow-canvas';
 import { LinePopover, OffscreenPointers } from './lines';
 import { fitAll } from './canvas';
-import type { DiagramCanvas } from './diagram';
+import { useCanvasValue, type DiagramCanvas } from './diagram';
 import { activeFilterCount } from './filters';
 import { useViewGraph, type ViewGraph } from './graph';
 import { useExportOptions, type ExportOptions, type ExportTarget } from './export';
@@ -454,7 +454,8 @@ function StormingLanes({ workspace, mode }: { workspace: Workspace; mode: Displa
     const timelines = storming?.timelines;
     const render = viewGraph.stormingShown?.render;
     const graph = viewGraph.graph;
-    const lanes = useMemo(() => (graph && render && timelines ? drawnLanes(graph, render, timelines) : undefined), [graph, render, timelines]);
+    const ghosts = useCanvasValue(canvas, (c) => c?.ghostNoteBounds(), []);
+    const lanes = useMemo(() => (graph && render && timelines ? drawnLanes(graph, render, timelines, ghosts) : undefined), [graph, render, timelines, ghosts]);
     const name = useCallback((id: string): string => nameIn(mode, id, timelines?.find((t) => t.id === id)?.label), [mode, timelines]);
     const onPress = useCallback(
         (id: string | undefined) => {

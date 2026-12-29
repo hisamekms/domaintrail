@@ -28,11 +28,12 @@ import {
     NodeContent,
     nodeClassName,
     nodeStyle,
+    notePaperClassName,
 } from '../diagram-items';
 import { useLang, useT } from '../i18n';
 import { LegendBody, type LegendView } from '../legend';
 import { buildScene } from '../render';
-import { sceneItems, type DiagMark, type Rect, type SceneItem } from '../scene';
+import { sceneDrawing, type DiagMark, type Rect, type SceneItem } from '../scene';
 import type { Theme } from '../theme';
 import { graphBounds } from './canvas';
 
@@ -152,7 +153,7 @@ function SheetMarks({ badge, diag }: { badge: string; diag: DiagMark }): ReactNo
 }
 
 /** A box of the scene on the sheet, where the canvas draws it (relative to the sheet's top-left corner). */
-function SheetBox({ item, origin }: { item: Exclude<SceneItem, { type: 'edge' }>; origin: Rect }): ReactNode {
+export function SheetBox({ item, origin, storming }: { item: Exclude<SceneItem, { type: 'edge' }>; origin: Rect; storming: boolean }): ReactNode {
     const place = { position: 'absolute', left: item.x - origin.x, top: item.y - origin.y } as const;
     const ghost = item.ghost === true ? 'print-box diagram-ghost' : 'print-box';
     if (item.type === 'group')
@@ -171,8 +172,9 @@ function SheetBox({ item, origin }: { item: Exclude<SceneItem, { type: 'edge' }>
                 </div>
             </div>
         );
+    const paper = notePaperClassName(item, storming);
     return (
-        <div className={ghost} style={place}>
+        <div className={paper ? `${ghost} ${paper}` : ghost} style={place}>
             <div className={nodeClassName(item.props, false)} style={nodeStyle(item.props)}>
                 <NodeContent p={item.props} Marks={SheetMarks} />
             </div>
@@ -193,7 +195,13 @@ export function PrintSheet(props: { graph: LaidOutGraph; current: ViewPayload; m
         () => buildScene(graph, { diff: current.diff, diagnostics: current.diagnostics, mode, lang }),
         [graph, current.diff, current.diagnostics, mode, lang],
     );
-    const items = sceneItems(scene);
+    const drawing = sceneDrawing(scene);
+    const layers = new Map<number, typeof drawing>();
+    for (const part of drawing) {
+        const items = layers.get(part.layer) ?? [];
+        items.push(part);
+        layers.set(part.layer, items);
+    }
     const box = sheetBounds(graph);
     return createPortal(
         <div className="print-sheet" aria-hidden>
@@ -201,22 +209,25 @@ export function PrintSheet(props: { graph: LaidOutGraph; current: ViewPayload; m
             <style>{'@page { size: landscape; margin: 0; }'}</style>
             <div className="print-heading">{props.heading}</div>
             <svg className="print-sheet-svg" viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`} preserveAspectRatio="xMidYMid meet">
-                <foreignObject x={box.x} y={box.y} width={box.w} height={box.h}>
-                    <div className="print-sheet-boxes" style={{ width: box.w, height: box.h }}>
-                        {/* a hidden resolved hotspot is not drawn: its sticky's check stands for it */}
-                        {items.map((item) =>
-                            item.type === 'edge' || (item.type === 'node' && item.on !== undefined) ? null : (
-                                <SheetBox key={item.id} item={item} origin={box} />
-                            ),
-                        )}
-                    </div>
-                </foreignObject>
-                {items.map((item) =>
-                    item.type === 'edge' ? (
-                        <g key={item.id} className={edgeClassName(item.props)} transform={`translate(${item.x},${item.y})`}>
-                            <EdgeContent p={item.props} />
+                {[...layers].map(([layer, items]) =>
+                    items[0]?.item.type === 'edge' ? (
+                        <g key={layer}>
+                            {items.map(
+                                ({ item, part }) =>
+                                    item.type === 'edge' && (
+                                        <g key={item.id} className={edgeClassName(item.props)} transform={`translate(${item.x},${item.y})`}>
+                                            <EdgeContent p={item.props} part={part} />
+                                        </g>
+                                    ),
+                            )}
                         </g>
-                    ) : null,
+                    ) : (
+                        <foreignObject key={layer} x={box.x} y={box.y} width={box.w} height={box.h}>
+                            <div className="print-sheet-boxes" style={{ width: box.w, height: box.h }}>
+                                {items.map(({ item }) => item.type !== 'edge' && <SheetBox key={item.id} item={item} origin={box} storming={scene.storming} />)}
+                            </div>
+                        </foreignObject>
+                    ),
                 )}
             </svg>
             {props.legend && (

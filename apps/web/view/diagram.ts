@@ -102,6 +102,8 @@ export interface DiagramCanvas {
     item(id: SceneId): CanvasItem | undefined;
     /** An item's bounds on the page. */
     itemBounds(id: SceneId): Rect | undefined;
+    /** The places of the removed notes drawn as ghosts. */
+    ghostNoteBounds(): readonly Rect[];
     /**
      * The item drawing a model element: its node if it has one (of several, the one nearest the middle of the view), else
      * the first item that stands for it.

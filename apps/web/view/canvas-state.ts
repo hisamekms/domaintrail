@@ -110,9 +110,12 @@ export class CanvasState {
 
     set<K extends 'hovered' | 'pointing' | 'pointer'>(key: K, value: this[K]): void {
         if (sameValue(this[key], value)) return;
+        const old = this.hovered;
         this[key] = value;
         this.watchers.invalidate(key);
         if (key === 'pointer') this.screenChanged();
+        if (key === 'hovered' && this.scene.storming && [old, this.hovered].some((id) => id !== undefined && this.items.get(id)?.type === 'edge'))
+            this.render();
     }
 
     setTheme(theme: Theme): void {
@@ -310,6 +313,10 @@ export function createCanvas(state: CanvasState, viewport: CanvasViewport, conta
             return { ...base, kind: item.props.kind, ...(line && { line }) };
         },
         itemBounds,
+        ghostNoteBounds: () => {
+            watchers.read('scene');
+            return state.scene.ghostNoteBounds;
+        },
         findElement: (elementId) => {
             watchers.read('scene');
             return state.scene.findElement(elementId, () => rectCenter(pageBounds()));

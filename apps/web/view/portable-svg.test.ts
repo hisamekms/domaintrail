@@ -146,6 +146,30 @@ describe('the portable SVG', async () => {
         });
     }
 
+    test('puts every storming route above its frames and below its notes, with captions last', () => {
+        const graph = graphs['a storming with stages']!;
+        const { svg } = draw(graph);
+        const stage = svg.indexOf('>コンビニでの発行</tspan>');
+        const firstRoute = svg.indexOf(' marker-end="url(');
+        const lastRoute = svg.lastIndexOf(' marker-end="url(');
+        const firstNote = svg.indexOf('>«イベント»</tspan>');
+        const lastNote = svg.lastIndexOf('>«イベント»</tspan>');
+        const caption = svg.indexOf('>暗証番号を忘れた</text>');
+        expect(stage).toBeGreaterThan(0);
+        expect(firstRoute).toBeGreaterThan(stage);
+        expect(firstNote).toBeGreaterThan(lastRoute);
+        expect(caption).toBeGreaterThan(lastNote);
+    });
+
+    test('keeps state transition routes and captions above the state boxes', () => {
+        const graph = graphs['a state view']!;
+        const { svg } = draw(graph);
+        const state = scene(graph).nodes.find((n) => n.props.kind === 'state')!;
+        const at = svg.indexOf(`>${xml(state.props.label)}</tspan>`);
+        expect(at).toBeGreaterThan(0);
+        expect(svg.indexOf(' marker-end="url(')).toBeGreaterThan(at);
+    });
+
     test('a sticky note: its label wrapped, shrunk and cut short as the canvas fits it', () => {
         const graph = graphs['a storming with stages']!;
         const notes = scene(graph).nodes.filter((n) => NOTE_KINDS.has(n.props.kind));

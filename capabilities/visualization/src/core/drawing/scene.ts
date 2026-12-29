@@ -167,12 +167,9 @@ export type SceneItemType = SceneItem['type'];
 /** An item's ID in a scene (and on the canvas showing it). */
 export type SceneId = string;
 
-/**
- * A diagram to draw, in layers from back to front: contexts and other containers behind aggregate boundaries
- * (`groups`, in that order once drawn), then the nodes, the ghosts of removed nodes, the internal transitions over
- * their nodes, and the edges on top.
- */
+/** A diagram to draw. `sceneLayers` defines how its items stack. */
 export interface Scene {
+    readonly storming: boolean;
     readonly groups: readonly SceneGroup[];
     readonly nodes: readonly SceneNode[];
     /** Removed nodes and their internal transitions, where they were in the baseline. */
@@ -191,11 +188,53 @@ const NODE_PREFIX = 'n:';
 /** The graph node an item draws, when it is a node or a group (not a ghost). */
 export const graphNodeOf = (id: SceneId): string | undefined => (id.startsWith(NODE_PREFIX) ? id.slice(NODE_PREFIX.length) : undefined);
 
-/** Every item of a scene, back to front (the order the canvas stacks them in). */
+const STORMING_LAYERS = { frame: 0, band: 1, group: 2, line: 3, raisedLine: 4, node: 5, ghost: 6, internal: 7, caption: 8 } as const;
+const MODEL_LAYERS = { frame: 0, band: 0, group: 1, node: 2, ghost: 3, internal: 4, line: 5, raisedLine: 5, caption: 5 } as const;
+
+/** The drawing's layers from back to front. Exception bands and raised lines are interactive canvas layers. */
+export const sceneLayers = (storming: boolean) => (storming ? STORMING_LAYERS : MODEL_LAYERS);
+
+/** The layer of a whole item, or of its route when its caption has a layer of its own. */
+export function itemLayer(storming: boolean, item: SceneItem, raised = false): number {
+    const layers = sceneLayers(storming);
+    if (item.ghost) return layers.ghost;
+    if (item.type === 'group') return item.props.kind === 'aggregateBoundary' || item.props.kind === 'esGroup' ? layers.group : layers.frame;
+    if (item.type === 'edge') return raised ? layers.raisedLine : layers.line;
+    return layers[item.type];
+}
+
+/** Every logical item of a scene once, back to front by its main layer. */
 export function sceneItems(scene: Scene): SceneItem[] {
-    const boundaries = scene.groups.filter((g) => g.props.kind === 'aggregateBoundary');
-    const contexts = scene.groups.filter((g) => g.props.kind !== 'aggregateBoundary');
-    return [...contexts, ...boundaries, ...scene.nodes, ...scene.ghosts, ...scene.internal, ...scene.edges];
+    return [...scene.groups, ...scene.nodes, ...scene.ghosts, ...scene.internal, ...scene.edges].sort(
+        (a, b) => itemLayer(scene.storming, a) - itemLayer(scene.storming, b),
+    );
+}
+
+export type EdgePart = 'whole' | 'line' | 'caption';
+
+export const hasEdgeCaption = (p: EdgeProps): boolean => p.points.length >= 2 && p.label !== '' && p.lw > 0;
+
+interface SceneDrawing {
+    item: SceneItem;
+    layer: number;
+    part: EdgePart;
+}
+
+/** The shapes to paint, back to front, with storming captions separated from their routes. */
+export function sceneDrawing(scene: Scene): SceneDrawing[] {
+    const items: SceneDrawing[] = [];
+    const captions: SceneDrawing[] = [];
+    for (const item of sceneItems(scene)) {
+        const layer = itemLayer(scene.storming, item);
+        if (item.type === 'node' && item.on !== undefined) continue;
+        if (scene.storming && item.type === 'edge') {
+            if (!item.props.lineless) items.push({ item, layer, part: 'line' });
+            if (hasEdgeCaption(item.props)) captions.push({ item, layer: sceneLayers(true).caption, part: 'caption' });
+        } else {
+            items.push({ item, layer, part: 'whole' });
+        }
+    }
+    return [...items, ...captions];
 }
 
 /** A rectangle on the page (or on the screen, as said where it is used). */

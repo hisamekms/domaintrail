@@ -196,7 +196,10 @@ step through 5, 10, 25, 50, 100, 200, 400 and 800% ([ADR 0029](adr/0029-react-fl
   Emphasizing includes the exceptions first, and shows すべて when the main flow on the canvas does not have it. The
   emphasis is close to a selection: the page's own (never remembered, followed nor printed), apart from the stickies'
   selection (selecting a sticky keeps it); its ×, a second Escape (the first clears the stickies' selection) or a press
-  on the canvas's empty space ends it. On the canvas each exception's lane has a pink band, and its label (the caption
+  on the canvas's empty space ends it. On the canvas each exception's lane has a pink band around its own notes.
+  The band joins neighbours in the same row or column at both spacings when the gap is clear of other notes,
+  ghosts and other exception bands. It stays split at blocked gaps, and two bands can overlap only around a
+  note they share. A focused band's outline follows its combined shape. Its label (the caption
   of the line into the lane) is a button: hovering it deepens the band, pressing it emphasizes that exception (pressed
   again, ends it); the lane emphasized has its label filled and its band outlined. The ▾ and the navigator bring the
   path into view; a press on a label leaves the camera where it is. The level icons are ビッグピクチャー (the telescope: events, timelines
@@ -204,7 +207,10 @@ step through 5, 10, 25, 50, 100, 200, 400 and 800% ([ADR 0029](adr/0029-react-fl
   and read models). The choices are
   remembered per browser and never change the `.dtes` file. The integrated canvas draws each event once (no group
   frames), and a dashed arrow between two events names the timelines it belongs to when not all of them do; one
-  timeline draws each occurrence, and a group is a frame around its events. The lines have three looks (ADR 0032):
+  timeline draws each occurrence, and a group is a frame around its events. From back to front the canvas draws
+  stage frames, exception bands, group frames, lines, stickies and ghosts, and then line captions. A line joined
+  to a selected sticky or selected or hovered itself rises above the other lines. Printing and SVG use the same
+  drawing order and omit the exception bands. The lines have three looks (ADR 0032):
   **流れ**, a thin solid arrow in one colour, for every relation between stickies (read model → issuer, issuer →
   command, command → handler, handler → event, event → policy, policy → command, an event feeding a read model, an
   external system → its event, a policy's actor); **時間**, a dashed arrow in the same colour, for the time order where
