@@ -366,4 +366,4 @@ export function graphSignature(g: Graph): string {
 const byKey = <T>(r: Record<string, T>): [string, T][] => Object.entries(r).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
 /** Bump when `layoutGrid` places or routes differently, so that the grid layouts kept from a previous run are redone. */
-export const GRID_VERSION = 2;
+export const GRID_VERSION = 3;

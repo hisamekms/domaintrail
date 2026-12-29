@@ -360,11 +360,14 @@ attach an exception that does not share the whole prefix, and its left-to-right 
   Storming's grammar" below. ELK's layered algorithm was tried on
   paper and rejected: it keeps the order along edges, but neither one straight row through every frame nor lanes inside
   frames, and its partitioning does not cross hierarchy levels. `layoutGrid` (`core/graph/grid.ts`) turns cells into
-  coordinates and routes every edge through the gutters between cells, so that no route crosses a note (tested): into
-  a lane down from the branch step, along the gutter under its row, in from the left with the lane's caption (its
-  timelines' labels) above; a `then` down from the last step, back along the gutter under its lane and up into its
-  target from below. It is canonical: the persisted layout is reused while the graph's signature, which includes the
-  grid and `GRID_VERSION`, is the same; incremental hints are not needed.
+  coordinates. Steps along a clear row join straight across. A branch drops from its step, follows the gutter
+  underneath, and enters the lane from the left, with the lane's caption above its first step. A `then` drops from
+  the last step, follows the gutter back and enters its target from below, or from the side for a member of a group.
+  The router assigns tracks before sizing the grid. Runs can reuse a track when their intervals are disjoint, and
+  facing ports are offset so unrelated lines never overlap. The gutters keep their minimum sizes until they need
+  extra room for tracks or for clearance around a caption. Geometry tests check that routes avoid unrelated notes
+  and captions, including notes within groups. The layout is canonical, and the graph signature includes the grid
+  and `GRID_VERSION` to invalidate saved routes in both spacings when the algorithm changes.
 - **Live View**: a stage is a frame (`esStage`, neutral like a context); clicking it selects the stage, whose inspector
   shows the stage it comes after, its main flows and exceptions and 「この段階を表示」. The timeline picker lists the
   stages (「コンビニでの発行（例外を含む）」) between すべて（統合） and the timelines (「段階 / タイムライン」, an
@@ -434,10 +437,10 @@ the drawing changes: the `.dtes`, its relations and the semantic graph do not (�
   and the policy between its trigger and the next step's command, every lane's elements belong to its events, and the
   events keep their time order left to right on unchanged rows of lanes. Alternatives considered: one row per chain
   with the event in it would put the commands on the timeline's straight line (the time order would have to bend
-  around them); stacking the chain vertically (as before) is what broke the reading. `layoutGrid` gained a straight
-  route for any edge along a row with no note between its ends (the time order across a step's empty sub-columns,
-  read model → command), and a stacked note joins a note of its column through the left gutter into the target's side
-  near its end (clear of the edges at the side's middle). `GRID_VERSION` is 2.
+  around them); stacking the chain vertically (as before) is what broke the reading. `layoutGrid` keeps clear routes
+  along a row straight, including time order across empty sub-columns and read model → command. A stacked note can
+  join the adjacent note in its column directly when the gap is clear. Longer routes within one column enter from
+  the left gutter.
 - **ELK** (plain stormings and timeline views, direction RIGHT): the chain makes the layers (read model, command,
   aggregate, event, policy). A note *stuck* on another (`GraphNode.attachTo`, set by `renderToGraph`: a hotspot whose
   only edges go to one event, an actor's or external system's copy on its command, same container) is laid out with

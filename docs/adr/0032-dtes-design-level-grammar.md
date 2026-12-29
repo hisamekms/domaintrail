@@ -393,6 +393,8 @@ event, which reads as two things happening.
    `readmodel-from`, §12) into the policy. The issuer, read model, actor and handler beside it are shared with it. The
    lower lane's band is left empty there.
 3. **A hotspot on an event stays on each note of that event**: it is about the event, which is still drawn in each lane.
+4. **A handler merged at one outcome stays in that outcome's slot**. If every command converging on it stands in a
+   higher lane, the handler gets a row in the handler column of its own lane, with its hotspots above it.
 
 *Decided here*, while implementing it: the projection gives each event note its lane's row (`EventPlace.lane`, views
 with lanes only), and the notes are made per position (`notesAt` in `chains.ts`; `Note.slots` lists the slots a shared

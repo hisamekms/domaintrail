@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { analyzeStormings, type Storming } from '@domaintrail/storming';
 import { layoutGrid } from '../graph/grid.js';
+import { gridViolations } from '../../test-helpers.js';
 import type { LaidOutGraph, NodeLayout } from '../graph/ir.js';
 import type { RenderEventNode, RenderGraph, ViewOptions } from './ir.js';
 import { renderToGraph, stormingGraphId, stormingViewKey } from './graph.js';
@@ -190,7 +191,7 @@ describe('the integrated canvas of a storming with stages', () => {
     test('no edge crosses a note: every route runs through the gutters between the cells', () => {
         for (const options of [BP, DL]) {
             const g = laidOut(projectView(STAGED, options), STAGED);
-            expect(crossings(g)).toEqual([]);
+            expect(gridViolations(g)).toEqual([]);
         }
     });
 
@@ -221,7 +222,7 @@ describe('the view of one stage', () => {
         expect(nodesOf(render, 'LeftWithMyNumberCard')).toEqual([]);
         expect(render.grid!.cells[only(render, 'ConvenienceStoreVisited').id]).toEqual({ col: 0, row: 0 });
         for (const n of eventNodes(render)) expect(inside(laid.nodeLayout[n.id]!, laid.nodeLayout['st:Issuance']!)).toBe(true);
-        expect(crossings(laid)).toEqual([]);
+        expect(gridViolations(laid)).toEqual([]);
     });
 
     test('no `after`; a `then` to another stage is not drawn, one within it is', () => {
@@ -293,7 +294,7 @@ describe('stages and `level design`', () => {
         expect(seq.sort()).toEqual(['A->C', 'A->X', 'C->E', 'C->Y'].sort());
         expect(edgesOf(bp, 'rejoin')).toEqual(['X -> E']);
         const laid = laidOut(bp, s);
-        expect(crossings(laid)).toEqual([]);
+        expect(gridViolations(laid)).toEqual([]);
         // at Design Level, as written
         const dl = projectView(s, DL);
         expect(edgesOf(dl, 'rejoin')).toEqual(['X -> D']);
@@ -366,7 +367,7 @@ describe('Design Level elements in a view of stages', () => {
         expect(cell('n:Retry')).toEqual({ col: at('Retried').col - 1, row: at('Retried').row - 1 });
         expect(cell('n:RetryFailed').col).toBeLessThan(cell('n:Retry').col);
         expect(cell('n:Lonely').row).toBe(render.grid!.looseRow!);
-        expect(crossings(laidOut(render, s))).toEqual([]);
+        expect(gridViolations(laidOut(render, s))).toEqual([]);
         // Big Picture: the hotspot only, on top of its event
         const bp = projectView(s, BP);
         expect(Object.keys(bp.grid!.cells).filter((id) => id.startsWith('n:'))).toEqual(['n:Limit']);
@@ -402,7 +403,7 @@ describe('Design Level elements in a view of stages', () => {
             const [a, b] = [cells[e.source]!, cells[e.target]!];
             expect(Math.abs(a.col - b.col) + Math.abs(a.row - b.row)).toBe(1);
         }
-        expect(crossings(g)).toEqual([]);
+        expect(gridViolations(g)).toEqual([]);
     });
 
     test('alternatives at one step share their notes: one command into both outcomes, one policy after both (ADR 0032 §13)', async () => {
@@ -457,7 +458,7 @@ describe('Design Level elements in a view of stages', () => {
         expect(lines.filter((l) => l.startsWith('on:'))).toEqual([]);
         // a hotspot on an event stays on its own note
         expect(cells['n:Why']).toEqual({ col: at('Detected').col, row: at('Detected').row - 1 });
-        expect(crossings(laidOut(render, s))).toEqual([]);
+        expect(gridViolations(laidOut(render, s))).toEqual([]);
     });
 
     test("a command's `on` runs from the event to the actor beside the command, at the step before (ADR 0032 §14)", async () => {
@@ -511,7 +512,7 @@ describe('Design Level elements in a view of stages', () => {
                 const cells = render.grid.cells;
                 expect(cells[command]!.col).toBeLessThan(cells[aggregate!]!.col);
                 expect(cells[aggregate!]!.col).toBeLessThan(cells[event]!.col);
-                expect(crossings(laidOut(render, s))).toEqual([]);
+                expect(gridViolations(laidOut(render, s))).toEqual([]);
             }
             // Big Picture: none of them
             const bp = projectView(s, { ...options, level: 'big-picture' });
@@ -538,7 +539,7 @@ describe('Design Level elements in a view of stages', () => {
         const has = (options: ViewOptions, ids: string[]): void => {
             const render = projectView(s, options);
             expect(elementsOf(render)).toEqual(expect.arrayContaining(ids));
-            if (render.grid) expect(crossings(laidOut(render, s))).toEqual([]);
+            if (render.grid) expect(gridViolations(laidOut(render, s))).toEqual([]);
         };
         const enterPin = ['EnterPin', 'Resident', 'Card'];
         const resetPin = ['ResetPin', 'Resident'];
@@ -552,28 +553,6 @@ describe('Design Level elements in a view of stages', () => {
         expect(stage.grid!.cells['n:Card@EnterPin']).toEqual({ col: stage.grid!.cells[pinEntered]!.col - 1, row: stage.grid!.cells[pinEntered]!.row - 1 });
     });
 });
-
-/** The segments of edge routes that pass through a note other than the edge's own ends (and their groups). */
-function crossings(g: LaidOutGraph): string[] {
-    const parent = new Map(g.nodes.map((n) => [n.id, n.parent]));
-    const notes = g.nodes.filter((n) => n.kind !== 'esStage' && n.kind !== 'esGroup');
-    const out: string[] = [];
-    for (const e of g.edges) {
-        const own = new Set([e.source, e.target, parent.get(e.source), parent.get(e.target)]);
-        const points = g.edgeLayout[e.id]?.points ?? [];
-        for (let i = 1; i < points.length; i++) {
-            const [p, q] = [points[i - 1]!, points[i]!];
-            for (const n of notes) {
-                if (own.has(n.id)) continue;
-                const r = g.nodeLayout[n.id]!;
-                const [x0, x1] = [Math.min(p.x, q.x), Math.max(p.x, q.x)];
-                const [y0, y1] = [Math.min(p.y, q.y), Math.max(p.y, q.y)];
-                if (x1 > r.x && x0 < r.x + r.width && y1 > r.y && y0 < r.y + r.height) out.push(`${e.id} crosses ${n.id}`);
-            }
-        }
-    }
-    return out;
-}
 
 describe('the grammar of ADR 0032 in a view of stages', () => {
     const text = `storming G {
@@ -633,7 +612,7 @@ describe('the grammar of ADR 0032 in a view of stages', () => {
                 'hotspot-on:n:Why->n:Allocate',
             ]),
         );
-        expect(crossings(laidOut(render, s))).toEqual([]);
+        expect(gridViolations(laidOut(render, s))).toEqual([]);
         // Big Picture: a hotspot on a command is not drawn
         expect(Object.keys(projectView(s, BP).grid!.cells).filter((id) => id.startsWith('n:'))).toEqual([]);
     });
@@ -702,10 +681,52 @@ describe('a handler shared by the chains converging on one event note, in a view
             expect(cells[m.id]!.col).toBe(cells['n:Inbox@Note']!.col);
         }
         expect(new Set(merged.map((m) => `${cells[m.id]!.col}:${cells[m.id]!.row}`)).size).toBe(merged.length);
-        expect(crossings(laidOut(render, s))).toEqual([]);
+        expect(gridViolations(laidOut(render, s))).toEqual([]);
         // selecting one command keeps its path through the merged handler, not the other commands
         const edges = render.edges.filter((e) => e.type === 'semantic' && e.kind === 'handledBy' && e.target === merged[1]!.id);
         expect(edges.map((e) => e.source).sort()).toEqual(['n:Create', 'n:Receive', 'n:Upload']);
+    });
+
+    test('places the merged handler of an exception outcome when all its commands stand in the trunk', async () => {
+        const s = await parse(`storming Cabinet {
+  event CheckStarted
+  event LockOpened
+  event LockJammed
+  actor Keeper
+  aggregate Lock
+  command TurnKey {
+    by Keeper
+    handledBy Lock
+    emits LockOpened, LockJammed
+  }
+  command TrySpareKey {
+    by Keeper
+    handledBy Lock
+    emits LockOpened, LockJammed
+  }
+  hotspot KeySticks {
+    on Lock
+  }
+  stage Opening {
+    timeline Main { CheckStarted LockOpened }
+    exception Jam { CheckStarted LockJammed }
+  }
+}`);
+        const render = projectView(s, DL);
+        const jam = only(render, 'LockJammed').id;
+        const handler = `n:Lock@*${jam}`;
+        const { cells, slots } = render.grid!;
+        expect(slots[handler]).toBe(jam);
+        expect(cells[handler]).toEqual({ col: cells[jam]!.col - 1, row: cells[jam]!.row - 1 });
+        expect(cells[handler]!.row).toBeGreaterThan(cells['n:TurnKey']!.row);
+        expect(cells[handler]!.row).toBeGreaterThan(cells['n:TrySpareKey']!.row);
+        const hotspot = render.edges.find((e) => e.type === 'semantic' && e.kind === 'hotspot-on' && e.target === handler)!.source;
+        expect(cells[hotspot]).toEqual({ col: cells[handler]!.col, row: cells[handler]!.row - 1 });
+        for (const spacing of ['normal', 'compact'] as const) {
+            const graph = layoutGrid(renderToGraph(render, s), spacing);
+            expect(graph.nodeLayout[handler]).toBeDefined();
+            expect(gridViolations(graph)).toEqual([]);
+        }
     });
 });
 
@@ -756,7 +777,7 @@ describe('gaps an open hotspot keeps open, and a policy applied by hand (ADR 003
         expect(render.nodes.filter((n) => n.type === 'gap')).toHaveLength(1);
         expect(cells['n:Clerk@ByHand']).toEqual({ col: cells['n:ByHand']!.col, row: cells['n:ByHand']!.row - 1 });
         expect(render.edges.some((e) => e.type === 'semantic' && e.id === 'by:Clerk->ByHand@n:Clerk@ByHand->n:ByHand')).toBe(true);
-        expect(crossings(laidOut(render, s))).toEqual([]);
+        expect(gridViolations(laidOut(render, s))).toEqual([]);
         // at Big Picture, nothing of it
         expect(projectView(s, BP).nodes.some((n) => n.type === 'gap')).toBe(false);
     });
@@ -1005,8 +1026,8 @@ describe('without the exceptions at Design Level: the elements of the events onl
             const pinEntered = cells[only(without, 'PinEntered').id]!;
             expect(cells['n:EnterPin']!.col).toBe(cells['n:Resident@EnterPin']!.col);
             expect(cells['n:MyNumberCard@EnterPin']!.col).toBe(pinEntered.col - 1);
-            expect(crossings(laidOut(without, s))).toEqual([]);
-            expect(crossings(layoutGrid(renderToGraph(without, s), 'compact'))).toEqual([]);
+            expect(gridViolations(laidOut(without, s))).toEqual([]);
+            expect(gridViolations(layoutGrid(renderToGraph(without, s), 'compact'))).toEqual([]);
 
             // with the exceptions, all of them (EnterPin also emits PinLocked: a note at each of its events' steps)
             const on = projectView(s, options);
@@ -1110,7 +1131,7 @@ describe('several main flows', () => {
         const into = (eventId: string) => graph.edges.find((e) => e.target === nodesOf(render, eventId)[0]!.id)!;
         expect(into('D')).toMatchObject({ kind: 'esSequence', label: { ja: { label: '近道' } } });
         expect(into('X').kind).toBe('esException');
-        expect(crossings(laidOut(render, s))).toEqual([]);
+        expect(gridViolations(laidOut(render, s))).toEqual([]);
     });
 });
 
@@ -1140,6 +1161,6 @@ describe('exceptions without stages', () => {
         expect(only(render, 'B').occurrences.map((o) => o.timelineId)).toEqual(['Fail', 'Main']);
         expect(render.grid!.cells[only(render, 'X').id]).toEqual({ col: 2, row: 1 });
         expect(edgesOf(render, 'rejoin')).toEqual(['X -> C']);
-        expect(crossings(laidOut(render, s))).toEqual([]);
+        expect(gridViolations(laidOut(render, s))).toEqual([]);
     });
 });
