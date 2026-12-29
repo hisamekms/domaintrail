@@ -32,8 +32,12 @@ loopback) showed no diagram at all.
    tldraw out for good.
 3. **Nothing moves but the camera.** Groups, nodes, ghosts and internal transitions are custom nodes at their laid-out
    place and size (not draggable, connectable, deletable or focusable); every edge is one custom edge that draws its
-   ELK route and ignores React Flow's handles (which it needs to draw an edge at all). The stacking is the scene's
-   (React Flow's manual z-index).
+   ELK route and ignores React Flow's handles (which it needs to draw an edge at all). The scene defines the stacking
+   for the Live View, the published page, print and SVG (React Flow uses manual z-index). The domain model draws its
+   frames, nodes, ghosts, internal transitions and edges in that order. The maintainer approved drawing stormings
+   back to front as stage frames, exception bands, group frames, lines, notes and ghosts, then line captions. A
+   hovered or selected line, or one joined to a selected note, rises above other lines within the line layer.
+   Exception bands follow their own notes in separate pieces when needed and appear only in the Live View.
 4. **The camera keeps the Live View's arithmetic** (`view/viewport.ts`): the port's camera stays tldraw's
    (`(page + camera) * z`) and is converted to React Flow's viewport, so that the cameras kept per view and per
    aggregate, and the centring on resize, are unchanged; − and + step through tldraw's levels (5, 10, 25, 50, 100,

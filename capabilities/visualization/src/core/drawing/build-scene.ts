@@ -186,7 +186,7 @@ export function buildScene(graph: LaidOutGraph, opts: RenderOptions): Scene {
         edges.push({ ...item, props });
     }
 
-    return { groups, nodes, ghosts, internal, edges };
+    return { storming, groups, nodes, ghosts, internal, edges };
 }
 
 /** The hidden resolved hotspots (`GraphNode.folded`) behind each sticky's check, by the sticky's graph node, in the graph's order. */

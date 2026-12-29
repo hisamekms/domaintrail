@@ -98,6 +98,10 @@ describe('dt export svg: an Event Storming', () => {
         // the exceptions' captions; their arrows in the one colour of every line (ADR 0032: no red for exceptions)
         expect(lines).toContain('暗証番号を忘れた');
         expect(all).not.toContain('dt-arrow-es-exception');
+        const lastRoute = all.lastIndexOf(' marker-end="url(');
+        expect(lastRoute).toBeGreaterThan(0);
+        expect(all.indexOf('>«イベント»</tspan>')).toBeGreaterThan(lastRoute);
+        expect(all.indexOf('>暗証番号を忘れた</text>')).toBeGreaterThan(all.lastIndexOf('>«イベント»</tspan>'));
         expect(lines).toEqual(expect.arrayContaining(['問い（ホットスポットとその対象）']));
         expect(lines).toContain('凡例');
         expect(outline(all)).toMatchSnapshot();

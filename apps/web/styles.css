@@ -1394,7 +1394,7 @@ a.field-origin {
 }
 .dn-esGap {
     border: 1.5px dashed var(--muted);
-    background: transparent;
+    background: var(--node-bg);
     color: var(--muted);
     border-radius: 3px;
 }
@@ -1797,6 +1797,13 @@ a.field-origin {
 .diagram-anchor {
     pointer-events: none !important;
 }
+.diagram-line-captions {
+    position: absolute;
+    left: 0;
+    top: 0;
+    overflow: visible;
+    pointer-events: none;
+}
 
 /* ---------- cursors: everything that reacts to a click shows a pointer ---------- */
 
@@ -1812,8 +1819,20 @@ a.field-origin {
 }
 /* off the path of the exception emphasized (flowInDrawing): faint, as the portable SVG draws it (DIMMED_OPACITY) */
 .react-flow__node.diagram-dimmed,
-.react-flow__edge.diagram-dimmed {
+.react-flow__edge.diagram-dimmed,
+.diagram-dimmed-note > .dn {
     opacity: 0.28;
+}
+/* A faded note's paper still hides routes underneath it, and its outline stays above the fading. */
+.diagram-note-paper {
+    background: var(--node-bg);
+    border-radius: 3px;
+}
+.diagram-note-paper:has(> .dn-esActor) {
+    border-radius: 18px;
+}
+.diagram-line-captions .diagram-dimmed .de-label {
+    fill-opacity: 0.28;
 }
 .de-hit {
     fill: none;
@@ -3589,12 +3608,11 @@ svg.chat-launcher-mark {
 }
 /* the exceptions' lanes over the canvas: a band behind a lane, deeper while its label is hovered, outlined while its
    exception is emphasized; its label (over the line's caption) a button, filled while emphasized */
-/* the bands: in React Flow's viewport (page coordinates, moved by the camera), behind every note and line */
+/* the bands: in React Flow's viewport (page coordinates, moved by the camera) */
 .exception-lanes {
     position: absolute;
     left: 0;
     top: 0;
-    z-index: -1;
     pointer-events: none;
 }
 /* the labels: over the canvas, from page coordinates with the camera */
@@ -3610,17 +3628,24 @@ svg.chat-launcher-mark {
     inset: 0;
     --exception-lane-zoom: 1;
 }
-.exception-lane {
-    position: absolute;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--es-hotspot) 70%, transparent);
-    transition: background var(--motion-short, 120ms) ease;
+.exception-lane-shapes {
+    display: block;
+    overflow: visible;
 }
-.exception-lane.hovered {
-    background: color-mix(in srgb, var(--es-exception) 35%, transparent);
+.exception-lane-paper {
+    fill: color-mix(in srgb, var(--es-hotspot) 70%, transparent);
 }
-.exception-lane.focus {
-    box-shadow: 0 0 0 2px var(--es-exception);
+.exception-lane-hover {
+    fill: transparent;
+    transition: fill var(--motion-short, 120ms) ease;
+}
+.exception-lane-hover.hovered {
+    fill: color-mix(in srgb, var(--es-exception) 35%, transparent);
+}
+.exception-lane-focus {
+    fill: none;
+    stroke: var(--es-exception);
+    stroke-width: 4px;
 }
 .exception-lane-label {
     position: absolute;

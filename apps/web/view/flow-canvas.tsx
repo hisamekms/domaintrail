@@ -25,6 +25,7 @@ import {
     ReactFlow,
     ReactFlowProvider,
     SelectionMode,
+    ViewportPortal,
     useStore,
     useStoreApi,
     type Edge,
@@ -53,12 +54,16 @@ import {
     nodeClassName,
     nodeOutlinePath,
     nodeStyle,
+    notePaperClassName,
     roundRectPath,
 } from '../diagram-items';
 import {
     copyIndices,
+    hasEdgeCaption,
+    itemLayer,
     joinedEdges,
     rectContains,
+    sceneLayers,
     type DiagMark,
     type Point,
     type CopyIndex,
@@ -87,20 +92,10 @@ const PickSettled = createContext<((item: SceneId, additive: boolean) => void) |
 type AnchorNode = Node<Record<string, never>, 'domain-anchor'>;
 type FlowNode = ItemNode | AnchorNode;
 /** `hot`: a line joined to a selected storming note, drawn thicker in the accent colour. */
-type ItemEdge = Edge<{ item: SceneEdge; hot?: true }, 'domain-edge'>;
+type ItemEdge = Edge<{ item: SceneEdge; hot: boolean; storming: boolean }, 'domain-edge'>;
 
 /** The node type of each kind of item (not React Flow's own `default`, `group`..., which its stylesheet draws). */
 const NODE_TYPE = { node: 'domain-node', group: 'domain-group', internal: 'domain-internal' } as const;
-
-/** The stacking of the scene's layers (as `sceneItems` orders them), with React Flow's z-index in manual mode. */
-const LAYER = { context: 0, boundary: 1, node: 2, ghost: 3, internal: 4, edge: 5 } as const;
-
-function layerOf(item: SceneItem): number {
-    if (item.ghost) return LAYER.ghost;
-    // an aggregate's boundary in its context's frame, a timeline's group in its stage's frame: above the frame
-    if (item.type === 'group') return item.props.kind === 'aggregateBoundary' || item.props.kind === 'esGroup' ? LAYER.boundary : LAYER.context;
-    return LAYER[item.type];
-}
 
 /**
  * Every node has a source and a target handle: React Flow draws an edge only between handles. The edge ignores where
@@ -205,14 +200,33 @@ function Anchor(): ReactNode {
 function DomainEdge({ data }: EdgeProps<ItemEdge>): ReactNode {
     if (!data) return null;
     const { item } = data;
-    if (item.props.points.length < 2) return null;
+    if (item.props.points.length < 2 || (data.storming && item.props.lineless)) return null;
     return (
         <g className={`${edgeClassName(item.props)}${data.hot ? ' de-hot' : ''}`} transform={`translate(${item.x},${item.y})`}>
-            <EdgeContent p={item.props} />
+            <EdgeContent p={item.props} part={data.storming ? 'line' : 'whole'} />
             {!item.props.lineless && <path className="diagram-outline-line" d={edgeOutlinePath(item.props.points)} />}
         </g>
     );
 }
+
+/** Captions can follow the camera and stack above notes without taking any pointer events. */
+const LineCaptions = memo(function LineCaptions({ captions }: { captions: readonly SceneEdge[] }): ReactNode {
+    return (
+        <ViewportPortal>
+            <svg className="diagram-line-captions" style={{ zIndex: sceneLayers(true).caption }} aria-hidden>
+                {captions.map((item) => (
+                    <g
+                        key={item.id}
+                        className={`${edgeClassName(item.props)}${item.props.dimmed ? ' diagram-dimmed' : ''}`}
+                        transform={`translate(${item.x},${item.y})`}
+                    >
+                        <EdgeContent p={item.props} part="caption" />
+                    </g>
+                ))}
+            </svg>
+        </ViewportPortal>
+    );
+});
 
 // outside any component: React Flow warns when they change
 const NODE_TYPES = {
@@ -231,15 +245,23 @@ interface ItemLook {
     selected: boolean;
     copy: CopyIndex | undefined;
     hot: boolean;
+    storming: boolean;
+    layer: number;
     /** The hidden resolved hotspots behind its check that are selected. */
     chosen: readonly SceneId[];
 }
 
 const sameLook = (a: ItemLook, b: ItemLook): boolean =>
-    a.selected === b.selected && a.hot === b.hot && a.copy?.k === b.copy?.k && a.copy?.n === b.copy?.n && a.chosen.join() === b.chosen.join();
+    a.selected === b.selected &&
+    a.hot === b.hot &&
+    a.storming === b.storming &&
+    a.layer === b.layer &&
+    a.copy?.k === b.copy?.k &&
+    a.copy?.n === b.copy?.n &&
+    a.chosen.join() === b.chosen.join();
 
 /** React Flow's nodes and edges for the state, reusing those of unchanged items (so that React Flow redraws only what changed). */
-function useFlowElements(state: CanvasState): { nodes: FlowNode[]; edges: ItemEdge[] } {
+function useFlowElements(state: CanvasState): { nodes: FlowNode[]; edges: ItemEdge[]; storming: boolean } {
     const rendered = useSyncExternalStore(state.subscribeRender, () => state.rendered);
     const cache = useRef(new Map<SceneId, { item: SceneItem; look: ItemLook; element: FlowNode | ItemEdge }>());
     const anchorCache = useRef(new Map<SceneId, { edge: SceneEdge; node: AnchorNode }>());
@@ -249,16 +271,21 @@ function useFlowElements(state: CanvasState): { nodes: FlowNode[]; edges: ItemEd
         const next = new Map<SceneId, { item: SceneItem; look: ItemLook; element: FlowNode | ItemEdge }>();
         const nodes: FlowNode[] = [];
         const edges: ItemEdge[] = [];
+        const { storming } = state.scene;
         const anchors = new Map<SceneId, { edge: SceneEdge; node: AnchorNode }>();
         // a storming note selected: its element's notes numbered, the lines joined to it in the accent colour
         const copies = copyIndices(state.items.values(), state.selected);
         const hot = joinedEdges(state.items.values(), state.selected);
         const reuse = (item: SceneItem, build: (look: ItemLook) => FlowNode | ItemEdge): FlowNode | ItemEdge => {
             const settled = item.type === 'node' ? (item.props.settled ?? []) : [];
+            const selected = state.selected.has(item.id);
+            const joined = hot.has(item.id);
             const look = {
-                selected: state.selected.has(item.id),
+                selected,
                 copy: copies.get(item.id),
-                hot: hot.has(item.id),
+                hot: joined,
+                storming,
+                layer: itemLayer(storming, item, joined || selected || state.hovered === item.id),
                 chosen: settled.map((s) => s.item).filter((id) => state.selected.has(id)),
             };
             const old = previous.get(item.id);
@@ -286,14 +313,16 @@ function useFlowElements(state: CanvasState): { nodes: FlowNode[]; edges: ItemEd
         }
         cache.current = next;
         anchorCache.current = anchors;
-        return { nodes, edges };
+        return { nodes, edges, storming };
     }, [state, rendered]);
 }
 
-function toNode(item: BoxItem, { selected, copy, chosen }: ItemLook): ItemNode {
+function toNode(item: BoxItem, { selected, copy, chosen, storming, layer }: ItemLook): ItemNode {
     const ghost = item.ghost === true;
     // off the path of the exception emphasized: faint (`flowInDrawing`)
     const dimmed = item.type !== 'internal' && item.props.dimmed === true;
+    const paper = item.type === 'node' ? notePaperClassName(item, storming) : '';
+    const classes = [ghost ? 'diagram-ghost' : dimmed && !paper ? 'diagram-dimmed' : '', paper];
     const same = copy !== undefined && !selected;
     return {
         id: item.id,
@@ -308,24 +337,24 @@ function toNode(item: BoxItem, { selected, copy, chosen }: ItemLook): ItemNode {
         connectable: false,
         deletable: false,
         focusable: false,
-        zIndex: layerOf(item),
+        zIndex: layer,
         handles: HANDLES,
-        ...((ghost || dimmed) && { className: ghost ? 'diagram-ghost' : 'diagram-dimmed' }),
+        className: classes.filter(Boolean).join(' '),
     };
 }
 
-function toEdge(item: SceneEdge, { selected, hot }: ItemLook): ItemEdge {
+function toEdge(item: SceneEdge, { selected, hot, storming, layer }: ItemLook): ItemEdge {
     return {
         id: item.id,
         type: 'domain-edge',
         source: item.source,
         target: item.target,
-        data: hot ? { item, hot } : { item },
+        data: { item, hot, storming },
         selected,
         deletable: false,
         focusable: false,
         reconnectable: false,
-        zIndex: LAYER.edge,
+        zIndex: layer,
         ...(item.props.dimmed && { className: 'diagram-dimmed' }),
     };
 }
@@ -345,7 +374,6 @@ function toAnchor(edge: SceneEdge, end: 'source' | 'target'): AnchorNode {
         connectable: false,
         deletable: false,
         focusable: false,
-        zIndex: LAYER.context,
         handles: HANDLES,
         className: 'diagram-anchor',
     };
@@ -398,7 +426,13 @@ function Flow({ onMount }: { onMount: (canvas: DiagramCanvas) => void }): ReactN
     const canvas = useRef<MountedCanvas | null>(null);
     const latest = useRef(onMount);
     latest.current = onMount;
-    const { nodes, edges } = useFlowElements(state);
+    const { nodes, edges, storming } = useFlowElements(state);
+    const scene = state.scene;
+    // Hovering raises routes without rebuilding their captions. The viewport moves these with its own transform.
+    const captions = useMemo(
+        () => (scene.storming ? [...scene.items.values()].filter((item): item is SceneEdge => item.type === 'edge' && hasEdgeCaption(item.props)) : []),
+        [scene],
+    );
     const theme = useSyncExternalStore(state.subscribeRender, () => state.theme);
     const pick = useCallback(
         (item: SceneId, additive: boolean) => {
@@ -584,7 +618,9 @@ function Flow({ onMount }: { onMount: (canvas: DiagramCanvas) => void }): ReactN
                     elevateNodesOnSelect={false}
                     elevateEdgesOnSelect={false}
                     onlyRenderVisibleElements
-                />
+                >
+                    {storming && <LineCaptions captions={captions} />}
+                </ReactFlow>
             </PickSettled.Provider>
         </div>
     );

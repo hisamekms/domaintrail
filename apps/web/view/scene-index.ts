@@ -24,8 +24,13 @@ export class SceneIndex {
     private readonly byElement = new Map<string, SceneItem[]>();
     private readonly nodes = new Map<string, SceneId[]>();
     private bounds: Rect | undefined | null = null;
+    readonly ghostNoteBounds: readonly Rect[];
 
-    constructor(readonly items: ReadonlyMap<SceneId, SceneItem> = new Map()) {
+    constructor(
+        readonly items: ReadonlyMap<SceneId, SceneItem> = new Map(),
+        readonly storming = false,
+    ) {
+        const ghosts: Rect[] = [];
         for (const item of items.values()) {
             const items = this.byElement.get(item.elementId) ?? [];
             items.push(item);
@@ -35,7 +40,9 @@ export class SceneIndex {
                 nodes.push(item.id);
                 this.nodes.set(item.elementId, nodes);
             }
+            if (item.type === 'node' && item.ghost) ghosts.push(boundsOf(item));
         }
+        this.ghostNoteBounds = ghosts;
     }
 
     /** Keep equal items by ID, iterating in the new scene's stacking order. */
@@ -49,7 +56,8 @@ export class SceneIndex {
             next.set(item.id, kept);
             if (sameOrder && previous.next().value !== kept) sameOrder = false;
         }
-        return sameOrder && next.size === this.items.size ? this : new SceneIndex(next);
+        const storming = scene?.storming ?? false;
+        return sameOrder && next.size === this.items.size && storming === this.storming ? this : new SceneIndex(next, storming);
     }
 
     contentBounds(): Rect | undefined {
