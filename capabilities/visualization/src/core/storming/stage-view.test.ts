@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { analyzeStormings, type Storming } from '@domaintrail/storming';
 import { layoutGrid } from '../graph/grid.js';
-import { gridViolations } from './grid-test-helpers.js';
+import { gridViolations } from '../../test-helpers.js';
 import type { LaidOutGraph, NodeLayout } from '../graph/ir.js';
 import type { RenderEventNode, RenderGraph, ViewOptions } from './ir.js';
 import { renderToGraph, stormingGraphId, stormingViewKey } from './graph.js';

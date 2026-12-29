@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
 import { analyzeStormings } from '@domaintrail/storming';
 import { GRID_SPACING, layoutGrid } from '../graph/grid.js';
-import { sameText, type Graph } from '../graph/ir.js';
+import { sameText, type Graph, type LaidOutGraph } from '../graph/ir.js';
 import { renderToGraph } from './graph.js';
 import { projectView } from './render.js';
-import { gridViolations } from './grid-test-helpers.js';
+import { gridViolations } from '../../test-helpers.js';
 
 const sources = [
     'test/fixtures/stages/convenience-store-stages.dtes',
@@ -104,6 +104,53 @@ test('grid geometry of two cabinet stages with long and short captions', async (
 
 test('grid geometry and routing time of a large storming', async () => {
     await checkStorming(synthetic(15), true);
+});
+
+test('lines from a common note may share its port but must take separate gutter tracks', () => {
+    const g: LaidOutGraph = {
+        id: 'Dispatch',
+        signature: '',
+        nodes: ['Packed', 'Sent', 'Held'].map((id) => ({ id, kind: 'esEvent', label: sameText(id), elementId: id, lines: [], width: 10, height: 10 })),
+        edges: [
+            { id: 'send', kind: 'esCausal', source: 'Packed', target: 'Sent' },
+            { id: 'hold', kind: 'esCausal', source: 'Packed', target: 'Held' },
+        ],
+        nodeLayout: {
+            Packed: { x: 0, y: 0, width: 10, height: 10 },
+            Sent: { x: 60, y: 0, width: 10, height: 10 },
+            Held: { x: 60, y: 20, width: 10, height: 10 },
+        },
+        edgeLayout: {
+            send: {
+                points: [
+                    { x: 10, y: 5 },
+                    { x: 20, y: 5 },
+                    { x: 20, y: 15 },
+                    { x: 40, y: 15 },
+                    { x: 40, y: 5 },
+                    { x: 60, y: 5 },
+                ],
+            },
+            hold: {
+                points: [
+                    { x: 10, y: 5 },
+                    { x: 24, y: 5 },
+                    { x: 24, y: 25 },
+                    { x: 60, y: 25 },
+                ],
+            },
+        },
+    };
+    expect(gridViolations(g)).toEqual([]);
+    g.edgeLayout['hold']!.points = [
+        { x: 10, y: 5 },
+        { x: 24, y: 5 },
+        { x: 24, y: 15 },
+        { x: 50, y: 15 },
+        { x: 50, y: 25 },
+        { x: 60, y: 25 },
+    ];
+    expect(gridViolations(g)).toEqual(['send shares a track with hold']);
 });
 
 test('widens the crowded gutters on either axis and keeps the minimum gaps elsewhere', () => {
