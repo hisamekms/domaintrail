@@ -3,11 +3,11 @@
 // one emphasized. Hovering a label deepens its band, so that what a press emphasizes shows first; the lane emphasized
 // has its label filled and its band outlined. Drawn over the canvas from page coordinates with this page's camera;
 // never printed nor exported.
-import { useState, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { exceptionLanes, type FlowTimeline, type LaidOutGraph, type RenderGraph } from '@domaintrail/visualization';
 import { useT } from '../i18n';
-import { useCanvasValue, type DiagramCanvas } from './diagram';
+import type { DiagramCanvas } from './diagram';
 import type { Rect } from '../scene';
 
 /** A lane drawn: its band on the page, and the label boxes that name it. */
@@ -25,11 +25,12 @@ const PAD = 14;
  * its own notes drawn, each label the box of a line's caption naming it. None for a view without lanes.
  */
 export function drawnLanes(graph: LaidOutGraph, render: RenderGraph, timelines: readonly FlowTimeline[]): DrawnLane[] {
+    const lanes = exceptionLanes(render, timelines);
     const drawn = new Set(graph.nodes.map((n) => n.id));
     const edges = new Set(graph.edges.map((e) => e.id));
     const out: DrawnLane[] = [];
     for (const t of timelines) {
-        const lane = exceptionLanes(render, timelines).get(t.id);
+        const lane = lanes.get(t.id);
         if (!lane) continue;
         const notes = lane.notes.filter((id) => drawn.has(id)).flatMap((id) => (graph.nodeLayout[id] ? [graph.nodeLayout[id]] : []));
         if (!notes.length) continue;
@@ -78,7 +79,9 @@ function bandLayer(container: HTMLElement): HTMLElement | null {
  */
 export const escapeEnds = (selected: number): 'selection' | 'emphasis' => (selected > 0 ? 'selection' : 'emphasis');
 
-export function ExceptionLanes(props: {
+const zoomedLength = (length: number): string => `calc(${length}px * var(--exception-lane-zoom))`;
+
+export const ExceptionLanes = memo(function ExceptionLanes(props: {
     canvas: DiagramCanvas | null;
     lanes: readonly DrawnLane[];
     focus: string | undefined;
@@ -89,21 +92,18 @@ export function ExceptionLanes(props: {
     const { canvas, lanes, focus } = props;
     const t = useT();
     const [hovered, setHovered] = useState<string | undefined>();
-    // the placement follows this page's camera
-    const camera = useCanvasValue(
-        canvas,
-        (c) => {
-            if (!c) return undefined;
-            const { x, y, z } = c.getCamera();
-            return { x, y, z };
-        },
-        [],
-    );
-    if (!canvas || !camera || !lanes.length) return null;
-    const place = (r: Rect): { left: number; top: number; width: number; height: number } => {
-        const p = canvas.pageToViewport({ x: r.x, y: r.y });
-        return { left: p.x, top: p.y, width: r.w * camera.z, height: r.h * camera.z };
-    };
+    const labelLayer = useRef<HTMLDivElement>(null);
+    const visible = lanes.length > 0;
+    useLayoutEffect(() => {
+        const layer = labelLayer.current;
+        if (!canvas || !layer || !visible) return;
+        return canvas.watch(() => {
+            const { x, y } = canvas.pageToViewport({ x: 0, y: 0 });
+            // Zoom changes box and font sizes in CSS, keeping the keyboard focus ring in viewport pixels.
+            layer.style.cssText = `transform: translate(${x}px, ${y}px); --exception-lane-zoom: ${canvas.getZoom()}`;
+        });
+    }, [canvas, visible]);
+    if (!canvas || !visible) return null;
     // one button per caption: a caption may name several exceptions (a lane they share), pressed in turn
     const captions = new Map<string, { box: Rect; names: string[] }>();
     for (const lane of lanes) {
@@ -128,25 +128,27 @@ export function ExceptionLanes(props: {
         <>
             {layer && createPortal(bands, layer)}
             <div className="exception-lane-labels">
-                {[...captions.entries()].map(([key, { box, names }]) => {
-                    const on = focus !== undefined && names.includes(focus);
-                    const label = names.map((n) => t.exceptionLayer.focused(props.name(n))).join(' / ');
-                    return (
-                        <button
-                            key={key}
-                            className={`exception-lane-label${on ? ' focus' : ''}`}
-                            style={{ ...place(box), fontSize: `${13 * camera.z}px` }}
-                            aria-label={label}
-                            aria-pressed={on}
-                            onPointerEnter={() => setHovered(on ? focus : names[0])}
-                            onPointerLeave={() => setHovered(undefined)}
-                            onClick={() => props.onPress(pressedLabel(names, focus))}
-                        >
-                            {on && props.name(focus)}
-                        </button>
-                    );
-                })}
+                <div className="exception-lane-label-layer" ref={labelLayer}>
+                    {[...captions.entries()].map(([key, { box, names }]) => {
+                        const on = focus !== undefined && names.includes(focus);
+                        const label = names.map((n) => t.exceptionLayer.focused(props.name(n))).join(' / ');
+                        return (
+                            <button
+                                key={key}
+                                className={`exception-lane-label${on ? ' focus' : ''}`}
+                                style={{ left: zoomedLength(box.x), top: zoomedLength(box.y), width: zoomedLength(box.w), height: zoomedLength(box.h) }}
+                                aria-label={label}
+                                aria-pressed={on}
+                                onPointerEnter={() => setHovered(on ? focus : names[0])}
+                                onPointerLeave={() => setHovered(undefined)}
+                                onClick={() => props.onPress(pressedLabel(names, focus))}
+                            >
+                                {on && props.name(focus)}
+                            </button>
+                        );
+                    })}
+                </div>
             </div>
         </>
     );
-}
+});

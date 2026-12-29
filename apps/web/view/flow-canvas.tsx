@@ -242,13 +242,14 @@ const sameLook = (a: ItemLook, b: ItemLook): boolean =>
 function useFlowElements(state: CanvasState): { nodes: FlowNode[]; edges: ItemEdge[] } {
     const rendered = useSyncExternalStore(state.subscribeRender, () => state.rendered);
     const cache = useRef(new Map<SceneId, { item: SceneItem; look: ItemLook; element: FlowNode | ItemEdge }>());
+    const anchorCache = useRef(new Map<SceneId, { edge: SceneEdge; node: AnchorNode }>());
     // The render counter invalidates the memo when the canvas state changes in place.
     return useMemo(() => {
         const previous = cache.current;
         const next = new Map<SceneId, { item: SceneItem; look: ItemLook; element: FlowNode | ItemEdge }>();
         const nodes: FlowNode[] = [];
         const edges: ItemEdge[] = [];
-        const anchors = new Set<SceneId>();
+        const anchors = new Map<SceneId, { edge: SceneEdge; node: AnchorNode }>();
         // a storming note selected: its element's notes numbered, the lines joined to it in the accent colour
         const copies = copyIndices(state.items.values(), state.selected);
         const hot = joinedEdges(state.items.values(), state.selected);
@@ -270,9 +271,12 @@ function useFlowElements(state: CanvasState): { nodes: FlowNode[]; edges: ItemEd
                 // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- built as an edge below
                 edges.push(reuse(item, (look) => toEdge(item, look)) as ItemEdge);
                 for (const end of ['source', 'target'] as const) {
-                    if (state.items.has(item[end]) || anchors.has(item[end])) continue;
-                    anchors.add(item[end]);
-                    nodes.push(toAnchor(item, end));
+                    const id = item[end];
+                    if (state.items.has(id) || anchors.has(id)) continue;
+                    const old = anchorCache.current.get(id);
+                    const node = old?.edge === item ? old.node : toAnchor(item, end);
+                    anchors.set(id, { edge: item, node });
+                    nodes.push(node);
                 }
             } else if (item.type !== 'node' || item.on === undefined) {
                 // (a hidden resolved hotspot is not drawn: its sticky's check stands for it)
@@ -281,6 +285,7 @@ function useFlowElements(state: CanvasState): { nodes: FlowNode[]; edges: ItemEd
             }
         }
         cache.current = next;
+        anchorCache.current = anchors;
         return { nodes, edges };
     }, [state, rendered]);
 }
