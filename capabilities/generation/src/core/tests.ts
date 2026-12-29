@@ -270,15 +270,15 @@ export function generateTests(
             '',
             inputs,
         ];
-        files.push({ path: posix.join(dir, '_inputs.ts'), content: shared.join('\n') });
-        if (opts.runner) files.push({ path: posix.join(dir, '_register.ts'), content: adapter(header, opts.runner) });
+        files.push({ path: posix.join(dir, '_inputs.ts'), content: shared.join('\n'), module: 'tests' });
+        if (opts.runner) files.push({ path: posix.join(dir, '_register.ts'), content: adapter(header, opts.runner), module: 'tests' });
         const index = [
             header,
             ...(opts.runner ? [`export { register } from './_register.js';`] : []),
             ...contexts.map((c) => `export * as ${c} from './${c}.js';`),
             '',
         ];
-        files.push({ path: posix.join(dir, 'index.ts'), content: index.join('\n') });
+        files.push({ path: posix.join(dir, 'index.ts'), content: index.join('\n'), module: 'tests' });
     }
     return files;
 }

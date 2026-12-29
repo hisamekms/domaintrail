@@ -182,6 +182,7 @@ export type {
     WithMembers,
 } from './domain/source-model.js';
 export * as written from './domain/source-model.js';
+export { childExprs, type ExpressionFact } from './domain/rules/expressions.js';
 
 // the date and time types (ADR 0038): their canonical text, for the generator
 export { canonicalTemporal, isTemporal, TEMPORAL_TYPES, type TemporalName } from './domain/temporal.js';

@@ -41,6 +41,8 @@ export interface CliDeps {
     /** What `dt generate ts` prints after `hint: ` when no lint rule against casts is found from `root` up; else undefined. */
     castLintHint(root: string): Promise<string | undefined>;
     generatedOutput: GeneratedOutput;
+    /** Runs a test command with in-memory generated modules served by its runtime's preload. */
+    withMutationTests?(options: MutationTestOptions, use: (tests: MutationTests) => Promise<number>): Promise<number>;
     /** Returns the workspace's state directory. Opens state and cache if the read-only check allows it. */
     openWorkspaceState(root: string, log: (line: string) => void, shouldOpen: (state: string) => Promise<boolean>): Promise<string>;
     /**
@@ -117,6 +119,22 @@ export interface SourcesExportOptions {
     /** The project's config file (absolute), if there is one. */
     configFile?: string;
 }
+
+export interface MutationTestOptions {
+    root: string;
+    command: readonly string[];
+    generated: readonly { file: string; content: string }[];
+    target: string;
+}
+
+export interface MutationTests {
+    interrupted(): boolean;
+    run(files: readonly { file: string; content: string }[], timeout?: number): Promise<MutationTestResult>;
+}
+
+export type MutationTestResult = { kind: 'exit'; code: number; duration: number } | { kind: 'timeout' } | { kind: 'error'; message: string };
+
+export class MutationTestError extends Error {}
 
 /** The ZIP archive of the sources. */
 export interface SourcesExport {

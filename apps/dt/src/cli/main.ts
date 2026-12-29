@@ -23,7 +23,6 @@ import {
 } from '@domaintrail/modeling';
 import { declarations, formatStorming, isStormingFile, migrateStorming, openGaps } from '@domaintrail/storming';
 import {
-    domainLintConfig,
     generatedContextModules,
     generateTypeScript,
     type GeneratedFile,
@@ -36,7 +35,7 @@ import { type Analysis, analyze, isModelSource, sourceMatcher } from '@domaintra
 import { compareDiagnostics, formatDiagnostic, jsonDiagnostic, type JsonDiagnostic, type SourceFile } from '@domaintrail/kernel';
 import { JOURNEY_FILE, journeyDiagnostics, journeyNames } from '@domaintrail/collaboration';
 import { KNOWLEDGE_DIR, knowledgeDiagnostics, readKnowledgeFiles } from '@domaintrail/knowledge';
-import { checkRuleContexts, checkTestsTypes, checkTsContexts, ConfigError, type ResolvedConfig, ruleLevel, withLanguage } from '../config/config.js';
+import { checkRuleContexts, checkTestsTypes, checkTsContexts, ConfigError, type ResolvedConfig, withLanguage } from '../config/config.js';
 import { guideOverview, guideTopic, parseGuide, practiceOf } from './guide.js';
 import {
     AGENT_ROLES,
@@ -85,6 +84,8 @@ import guide from '../../../../docs/guide.md' with { type: 'text' };
 import { designLevelAdvice } from './storming-advice.js';
 import { applyInitPlan, initPlan, initPlanText } from './init.js';
 import { registerKnowledgeCommand } from './knowledge.js';
+import { mutate, parseMutationTimeout } from './mutate.js';
+import { tsFiles, tsOutputs } from './typescript-output.js';
 
 export interface CliIO {
     out: (line: string) => void;
@@ -641,7 +642,8 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
             }
             checkTsContexts(cfg, contextNames(a.model));
             checkRuleContexts(cfg, contextNames(a.model));
-            const { defaultOut, testsOut, dirs, tests } = tsOutputs(cfg, a.model, opts.out);
+            const output = tsOutputs(cfg, a.model, opts.out);
+            const { defaultOut, testsOut, dirs, tests } = output;
             if (hasExternalObligations(a.model) && !tests) {
                 fail('Generation skipped: external checks require generate.ts.tests so contract tests are emitted.', 3);
                 return;
@@ -669,24 +671,9 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
                 if (generatedPaths.some(matchesDomain))
                     io.err('Warning: generate.ts.domain matches generated TypeScript output; keep generated output outside the domain globs or ignore it.');
             }
-            const policies = policyModes(cfg, contextNames(a.model));
             const ir = semanticIROf(a);
             if (tests) for (const w of testsWarnings(a.model, ir, tests.types)) io.err(`Warning: ${w}`);
-            const files = generateTypeScript(a.model, dirs, tests, policies, cfg.tsModules, {
-                ir,
-                source: a.sourceModel,
-                directlyIssued: a.stormings.commandIssuance.contradicted,
-                dependencies: cfg.rules.dependencies,
-            }).map((f) => ({
-                ...f,
-                file: path.resolve(cfg.root, f.path),
-            }));
-            if (cfg.tsDomain?.length)
-                files.push({
-                    ...domainLintConfig(cfg.tsDomain),
-                    path: toPosix(path.join(cfg.tsOut, 'oxlint.domain.json')),
-                    file: path.resolve(cfg.root, cfg.tsOut, 'oxlint.domain.json'),
-                });
+            const files = tsFiles(cfg, a, a.model, output, ir);
             // Every directory written to, those the generator chose included (the contract tests of a context with a
             // `module`, in <its out>/tests), checked the same way before anything is written.
             for (const dir of new Set(files.map((f) => path.dirname(f.file)))) {
@@ -721,6 +708,24 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
                 for (const change of exports) io.out(formatExportChange(change));
                 for (const h of hints) io.out(`hint: ${h}`);
             }
+        });
+
+    program
+        .command('mutate', { hidden: true })
+        .exitOverride(usageErrorWithExitThree)
+        .requiredOption('--only <Context.function>', 'the function to mutate')
+        .option('--timeout <seconds>', 'time limit per test run in seconds', parseMutationTimeout)
+        .argument('<test-command...>')
+        .action(async (command: string[], opts: { only: string; timeout?: number }) => {
+            operationalErrorCode = 3;
+            io.err('dt mutate is experimental.');
+            const separator = argv.indexOf('--');
+            if (separator < 0 || !isDeepStrictEqual(command, argv.slice(separator + 1)) || !/^[^.\s]+\.[^.\s]+$/.test(opts.only)) {
+                throw new CliError('Usage: dt mutate --only <Context.function> [--timeout <seconds>] -- <test command…>', 3);
+            }
+            const cfg = await config();
+            const sources = await loadCheckSources(cfg, deps);
+            exitCode = await mutate(cfg, sources, opts.only, command, opts.timeout, deps, io);
         });
 
     program
@@ -2250,24 +2255,6 @@ function shellArgument(argument: string): string {
 }
 
 const rootArgument = (root: string): string => shellArgument(toPosix(path.relative(process.cwd(), root)) || '.');
-
-function tsOutputs(cfg: ResolvedConfig, model: DomainModel, out = cfg.tsOut) {
-    const defaultOut = path.resolve(cfg.root, out);
-    const relative = (dir: string): string => toPosix(path.relative(cfg.root, dir));
-    const dirs = Object.fromEntries(
-        contextNames(model).map((c) => [c, relative(c in cfg.tsContexts ? path.resolve(cfg.root, cfg.tsContexts[c]) : defaultOut)]),
-    );
-    const ruleContexts = new Set<string>();
-    for (const element of model.elements) {
-        if (element.kind !== 'rule') continue;
-        const level = ruleLevel(cfg.rules, element.context);
-        if (level === 'tests') ruleContexts.add(element.context);
-    }
-    const testConfig = cfg.tsTests ?? (ruleContexts.size ? {} : undefined);
-    const testsOut = testConfig && path.resolve(cfg.root, testConfig.out ?? path.join(out, 'tests'));
-    const tests = testsOut ? { ...testConfig, dir: relative(testsOut), ruleContexts: [...ruleContexts] } : undefined;
-    return { defaultOut, dirs, testsOut, tests };
-}
 
 /** A context module's public names, from its generated source. */
 function exportedNames(source: string): Set<string> {

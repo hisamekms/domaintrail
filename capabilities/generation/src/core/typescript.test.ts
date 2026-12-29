@@ -409,12 +409,17 @@ describe('command parameters as one object (ADR 0028)', () => {
 describe('generated export metadata', () => {
     test('every context module export has the emitted name, kind and line, and the element that owns it', async () => {
         const a = await analyzeForGeneration(await exampleSources());
-        const files = generateFromAnalysis(a, {}, { dir: 'tests' }, { Billing: 'required' });
-        for (const file of files.filter((file) => file.module)) {
+        const files = generateFromAnalysis(a, {}, { dir: 'tests', runner: 'bun' }, { Billing: 'required' });
+        // The mutation command uses the tests tag on shared support files. Export ownership is per context.
+        const support = files.filter((file) => file.module === 'tests' && file.context === undefined);
+        expect(support.map(({ path }) => path).sort()).toEqual(['tests/_inputs.ts', 'tests/_register.ts', 'tests/index.ts']);
+        for (const file of support) expect(file.exports).toBeUndefined();
+        for (const file of files.filter((file) => file.module && file.context)) {
             const emitted = file.content.split('\n').flatMap((text, i) => {
-                const match = /^export (function|type|interface|const) (\w+)/.exec(text);
+                const match = /^export (function|type|interface|const) ([\w$]+)/.exec(text);
                 return match ? [{ kind: match[1], name: match[2], line: i + 1 }] : [];
             });
+            expect(file.exports).toBeDefined();
             expect(emitted).toEqual(file.exports?.map(({ kind, name, line }) => ({ kind, name, line })) ?? []);
         }
         const owners = {

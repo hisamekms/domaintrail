@@ -44,6 +44,7 @@ await build({
     banner: '#!/usr/bin/env node',
 });
 await chmod(path.join(DIST, 'dt.js'), 0o755);
+await cp(path.join(ROOT, 'apps', 'dt', 'src', 'wiring', 'mutation-preload.mjs'), path.join(DIST, 'mutation-preload.mjs'));
 
 await build({
     entrypoints: [path.join(ROOT, 'testing', 'index.ts')],
