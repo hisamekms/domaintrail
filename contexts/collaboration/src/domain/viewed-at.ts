@@ -65,7 +65,7 @@ function viewShown(v: unknown, at: string): Result<Collaboration.ViewShown, Inva
         case 'Structure': {
             const extra = only(v, ['kind', 'level', 'focus'], at);
             if (extra) return err(extra);
-            const level = enumOf<Collaboration.StructureDetail>(v.level, f('level'), ['Detail', 'Overview', 'Aggregates']);
+            const level = enumOf(v.level, f('level'), Collaboration.StructureDetailValues);
             if (!level.ok) return level;
             const focus = names(v.focus ?? [], f('focus'), VIEWED_AT_LIMITS.contexts, Collaboration.makeContextName);
             return focus.ok ? ok({ kind: 'Structure', level: level.value, focus: focus.value }) : focus;
@@ -95,7 +95,7 @@ function viewShown(v: unknown, at: string): Result<Collaboration.ViewShown, Inva
             if (extra) return err(extra);
             const storming = name(v.storming, f('storming'), Collaboration.makeStormingName);
             if (!storming.ok) return storming;
-            const level = enumOf<Collaboration.StormingLevel>(v.level, f('level'), ['BigPicture', 'DesignLevel']);
+            const level = enumOf(v.level, f('level'), Collaboration.StormingLevelValues);
             if (!level.ok) return level;
             if (v.timeline !== undefined && v.stage !== undefined) return invalid(f('stage'), 'A timeline or a stage, not both.');
             const timeline = v.timeline === undefined ? undefined : name(v.timeline, f('timeline'), Collaboration.makeTimelineName);

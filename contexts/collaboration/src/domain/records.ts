@@ -269,8 +269,7 @@ interface RecordWords {
 }
 
 /** A state's word, by its name as a file change keeps it (`JourneyStatus`). */
-const statusWord = (w: RecordWords, state: string | undefined): string =>
-    state === 'Active' || state === 'Done' || state === 'Archived' ? w.status[state] : (state ?? '');
+const statusWord = (w: RecordWords, state: string | undefined): string => (Collaboration.isJourneyStatus(state) ? w.status[state] : (state ?? ''));
 
 const JA: RecordWords = {
     quote: (s) => `「${s}」`,

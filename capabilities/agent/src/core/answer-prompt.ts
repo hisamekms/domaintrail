@@ -8,6 +8,7 @@
 // shapes and limits are the collaboration's (`domain/answers.ts`, `domain/proposals.ts`).
 import {
     CANDIDATE_LIMITS,
+    Collaboration,
     elementReference,
     guideData,
     INTERVIEW_LIMITS,
@@ -259,7 +260,7 @@ const INTERVIEWS = {
   \`label\` in the interview's language and, optionally, a one-line \`description\` of what it is (its \`///\`), with
   \`isNew: true\`. A storming that has a journey in \`journeys\` (\`es:<ID>\`): its brief is revised — ask only what
   changes, and \`isNew: false\``,
-        journey: `{ purpose, scope?, participants: [roles], use: "align" | "modeling", level: "BigPicture" | "DesignLevel" }`,
+        journey: `{ purpose, scope?, participants: [roles], use: "align" | "modeling", level: ${Collaboration.StormingLevelValues.map((level) => JSON.stringify(level)).join(' | ')} }`,
     },
     'model:start': {
         what: 'a modeling journey (the `.dt` model, from which code is generated): continued, or a new one',
@@ -277,7 +278,7 @@ const INTERVIEWS = {
   fixed) and who takes part, as roles (names become roles; never write people's names).`,
         target: `the journey: \`isNew: false\` and \`name\` its ID (from \`journeys\`) to continue one; \`isNew: true\` for a new
   one (its ID is derived from its name)`,
-        journey: `{ purpose, scope?, constraints?, participants: [roles], name (a new journey's), pattern: "Whole" | "FromStorming" | "OneContext" | "Review", goal, stormings? (FromStorming: their IDs, e.g. ["Returns"]), context? (OneContext: its ID, e.g. "Billing") } — the subject by its ID as written in the files, never a reference (@{…}) nor a label, even when the answer picked it as a reference — goals: Whole contextMap | contexts | invariants; FromStorming aggregates | commands | invariants; OneContext commands | invariants; Review invariants`,
+        journey: `{ purpose, scope?, constraints?, participants: [roles], name (a new journey's), pattern: ${Collaboration.GuidePatternValues.map((pattern) => JSON.stringify(pattern)).join(' | ')}, goal, stormings? (FromStorming: their IDs, e.g. ["Returns"]), context? (OneContext: its ID, e.g. "Billing") } — the subject by its ID as written in the files, never a reference (@{…}) nor a label, even when the answer picked it as a reference — goals: Whole contextMap | contexts | invariants; FromStorming aggregates | commands | invariants; OneContext commands | invariants; Review invariants`,
     },
 } as const;
 

@@ -273,10 +273,6 @@ const KEYS = [
 ] as const;
 const SOURCE_KEYS = ['session', 'message', 'at', 'quote'] as const;
 const RETIRED_KEYS = ['reason', 'replacedBy', 'by', 'at', 'proposal'] as const;
-const RETIREMENT_REASONS: readonly Knowledge.RetirementReason[] = ['replaced', 'obsolete', 'wrong'];
-const WHEN: readonly Knowledge.When[] = ['as_is', 'to_be', 'none'];
-const KINDS: readonly Knowledge.KnowledgeKind[] = ['rule', 'flow', 'example', 'term', 'pain', 'want', 'decision'];
-const ORIGINS: readonly Knowledge.Origin[] = ['said', 'agreed', 'investigated', 'inferred'];
 
 /** Reads the fields of a map, each checked; the first problem is thrown. */
 class Fields {
@@ -372,7 +368,7 @@ function retirementOf(front: Fields, node: MapNode | undefined): Knowledge.Retir
     if (node === undefined) return undefined;
     const f = new Fields(node, 'retired');
     f.unknown(RETIRED_KEYS);
-    const reason = f.optional('reason') === undefined ? undefined : f.oneOf('reason', RETIREMENT_REASONS);
+    const reason = f.optional('reason') === undefined ? undefined : f.oneOf('reason', Knowledge.RetirementReasonValues);
     const replacedBy = f.optional('replacedBy');
     const proposal = f.optional('proposal');
     const retirement: Knowledge.Retirement = {
@@ -404,9 +400,9 @@ function itemOf(front: MapNode, text: string, bodyLine: number, fileId: string |
     const title = titleMade.value;
     const perspective = f.optional('perspective');
     const labels: Knowledge.Labels = {
-        when: f.oneOf('when', WHEN),
-        kind: f.oneOf('kind', KINDS),
-        origin: f.oneOf('origin', ORIGINS),
+        when: f.oneOf('when', Knowledge.WhenValues),
+        kind: f.oneOf('kind', Knowledge.KnowledgeKindValues),
+        origin: f.oneOf('origin', Knowledge.OriginValues),
         ...(perspective !== undefined && { perspective: f.made('perspective', Knowledge.makePerspective, perspective) }),
     };
     const aboutNodes = f.list('about').map((n) => scalarOf(n, 'about'));

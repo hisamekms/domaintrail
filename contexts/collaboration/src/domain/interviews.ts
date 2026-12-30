@@ -351,15 +351,15 @@ function readJourneyBrief(raw: unknown, path: string, ctx: BriefContext, isNew: 
     };
     if (ctx.command === 'Es') {
         if (raw.use !== 'align' && raw.use !== 'modeling') return err({ path: `${path}.use`, message: 'Expected align or modeling.' });
-        if (raw.level !== 'BigPicture' && raw.level !== 'DesignLevel') return err({ path: `${path}.level`, message: 'Expected BigPicture or DesignLevel.' });
+        if (!Collaboration.isStormingLevel(raw.level)) return err({ path: `${path}.level`, message: 'Expected BigPicture or DesignLevel.' });
         for (const k of ['name', 'pattern', 'goal', 'stormings', 'context'])
             if (raw[k] !== undefined) return err({ path: `${path}.${k}`, message: 'Not for /es:start.' });
         return ok({ ...base, use: raw.use === 'modeling' ? 'Modeling' : 'Align', level: raw.level });
     }
     if (raw.use !== undefined || raw.level !== undefined)
         return err({ path: `${path}.${raw.use !== undefined ? 'use' : 'level'}`, message: 'Not for /model:start.' });
-    const pattern = GUIDE_PATTERNS.find((x) => x === raw.pattern);
-    if (!pattern) return err({ path: `${path}.pattern`, message: `Expected one of ${GUIDE_PATTERNS.join(', ')}.` });
+    const pattern = raw.pattern;
+    if (!Collaboration.isGuidePattern(pattern)) return err({ path: `${path}.pattern`, message: `Expected one of ${GUIDE_PATTERNS.join(', ')}.` });
     const goals = MODEL_PATTERNS[pattern].goals;
     if (raw.goal !== undefined && (typeof raw.goal !== 'string' || !goals.includes(raw.goal)))
         return err({ path: `${path}.goal`, message: `${pattern}'s goals: ${goals.join(', ')}.` });
@@ -639,7 +639,7 @@ export function interviewerJsonSchema(): Record<string, unknown> {
                             constraints: line,
                             participants: { type: 'array', maxItems: 12, items: { type: 'string', minLength: 1, maxLength: 60 } },
                             use: { type: 'string', enum: ['align', 'modeling'] },
-                            level: { type: 'string', enum: ['BigPicture', 'DesignLevel'] },
+                            level: { type: 'string', enum: [...Collaboration.StormingLevelValues] },
                             name: { type: 'string', minLength: 1, maxLength: 100 },
                             pattern: { type: 'string', enum: [...GUIDE_PATTERNS] },
                             goal: { type: 'string', enum: [...new Set(Object.values(MODEL_PATTERNS).flatMap((p) => p.goals))] },

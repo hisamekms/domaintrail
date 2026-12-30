@@ -94,9 +94,9 @@ function editedContent(value: unknown, id: Knowledge.KnowledgeItemId, version: n
     if (!text.ok) throw new KnowledgeInputError('Text must contain 1–20,000 characters.');
     if (!isRecord(document.labels)) throw new KnowledgeInputError('Labels must be an object.');
     const labels = document.labels;
-    const when = choice(labels.when, ['as_is', 'to_be', 'none'] as const, 'labels.when');
-    const kind = choice(labels.kind, ['rule', 'flow', 'example', 'term', 'pain', 'want', 'decision'] as const, 'labels.kind');
-    const origin = choice(labels.origin, ['said', 'agreed', 'investigated', 'inferred'] as const, 'labels.origin');
+    const when = choice(labels.when, Knowledge.WhenValues, 'labels.when');
+    const kind = choice(labels.kind, Knowledge.KnowledgeKindValues, 'labels.kind');
+    const origin = choice(labels.origin, Knowledge.OriginValues, 'labels.origin');
     const perspective =
         labels.perspective === undefined ? undefined : typeof labels.perspective === 'string' ? Knowledge.makePerspective(labels.perspective) : undefined;
     if (labels.perspective !== undefined && (!perspective || !perspective.ok)) throw new KnowledgeInputError('Invalid labels.perspective.');
@@ -273,11 +273,11 @@ export function registerKnowledgeCommand(program: Command, context: Context): vo
                             limit,
                             ...(options.query !== undefined && { q: options.query }),
                             ...(about.length > 0 && { about }),
-                            ...(options.when.length > 0 && { when: choices(options.when, ['as_is', 'to_be', 'none'], 'when') }),
+                            ...(options.when.length > 0 && { when: choices(options.when, Knowledge.WhenValues, 'when') }),
                             ...(options.kind.length > 0 && {
-                                kind: choices(options.kind, ['rule', 'flow', 'example', 'term', 'pain', 'want', 'decision'], 'kind'),
+                                kind: choices(options.kind, Knowledge.KnowledgeKindValues, 'kind'),
                             }),
-                            ...(options.origin.length > 0 && { origin: choices(options.origin, ['said', 'agreed', 'investigated', 'inferred'], 'origin') }),
+                            ...(options.origin.length > 0 && { origin: choices(options.origin, Knowledge.OriginValues, 'origin') }),
                             ...(perspective?.ok && { perspective: perspective.value }),
                             ...(session?.ok && { session: session.value }),
                             ...(options.bookmarked && { bookmarked: true }),
@@ -375,7 +375,7 @@ export function registerKnowledgeCommand(program: Command, context: Context): vo
             .command('retire')
             .description('Retire an item.')
             .argument('<id>')
-            .addOption(new Option('--reason <reason>').choices(['replaced', 'obsolete', 'wrong']))
+            .addOption(new Option('--reason <reason>').choices(Knowledge.RetirementReasonValues))
             .option('--replaced-by <id>', 'replacement item ID'),
     ).action(async (id: string, options: WriteOptions & { reason?: Knowledge.RetirementReason; replacedBy?: string }) => {
         await write(

@@ -1,5 +1,6 @@
 // The messages a page may send over the WebSocket in a session (`ClientMessage`), parsed and validated before anything
 // else sees them: a message that is not exactly one of them is dropped.
+import { Collaboration } from '@domaintrail/collaboration';
 import type { CameraBounds, ClientMessage, Cursor, ViewLocation } from '@domaintrail/collaboration/protocol';
 
 /** Longest string of a location or a target: keys, IDs and names, never free text. */
@@ -60,7 +61,7 @@ function target(v: unknown): NonNullable<Extract<ClientMessage, { type: 'presenc
         case 'Workspace':
             if (!hasOnly(v, ['kind', 'scope'])) return undefined;
             if (v.scope === undefined) return { kind: 'Workspace' };
-            return v.scope === 'Dt' || v.scope === 'Dtes' ? { kind: 'Workspace', scope: v.scope } : undefined;
+            return Collaboration.isSourceLanguage(v.scope) ? { kind: 'Workspace', scope: v.scope } : undefined;
         case 'DtElement':
             return hasOnly(v, ['kind', 'element']) && isKey(v.element) ? { kind: 'DtElement', element: v.element } : undefined;
         case 'DtesElement':
