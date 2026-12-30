@@ -68,6 +68,69 @@ const PRIMITIVES = new Set(['String', 'Int', 'Decimal', 'Bool', 'Timestamp', 'UU
 const TOKEN =
     /(\/\*[\s\S]*?\*\/)|(\/\/\/[^\n]*)|(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"?)|(\b\d+(?:\.\d+)?\b)|(@equivalentMutation\b)|([A-Za-z_]\w*)|(\s+|[^\sA-Za-z_\d"/@]+|[/@])/g;
 
+const BLOCK_DECLARATIONS = new Set([
+    'context',
+    'enum',
+    'value',
+    'fields',
+    'union',
+    'by',
+    'entity',
+    'aggregate',
+    'state',
+    'kind',
+    'on',
+    'invariant',
+    'requires',
+    'event',
+    'error',
+    'rule',
+    'undecided',
+]);
+const MEMBER_DECLARATIONS = new Set(['readonly', 'owns', 'references', 'invariant']);
+const WORD_OPERATORS = new Set(['in', 'and', 'or', 'implies']);
+const WORD = /[A-Za-z_]\w*/y;
+
+/** Find the next code offset by consuming each comment to its end. */
+function nextCodeOffset(source: string, from: number): number {
+    let index = from;
+    while (index < source.length) {
+        if (/\s/.test(source[index])) index++;
+        else if (source.startsWith('/*', index)) {
+            const end = source.indexOf('*/', index + 2);
+            if (end === -1) return source.length;
+            index = end + 2;
+        } else if (source.startsWith('//', index)) {
+            const end = source.indexOf('\n', index + 2);
+            if (end === -1) return source.length;
+            index = end + 1;
+        } else break;
+    }
+    return index;
+}
+
+function startsFirstExpression(source: string, from: number): boolean {
+    const brace = nextCodeOffset(source, from);
+    if (source[brace] !== '{') return false;
+
+    const start = nextCodeOffset(source, brace + 1);
+    if (source[start] === '}') return false;
+
+    // Union variant bodies start with a field or member declaration. Match bindings start with a name.
+    WORD.lastIndex = start;
+    const word = WORD.exec(source);
+    if (!word) return true;
+    const next = nextCodeOffset(source, WORD.lastIndex);
+    const following = source[next];
+    if (following === ':' || following === ',' || following === '}') return false;
+    if (!MEMBER_DECLARATIONS.has(word[0])) return true;
+
+    // A member declaration starts with a keyword and a name. A condition can use that keyword as an operand.
+    WORD.lastIndex = next;
+    const name = WORD.exec(source);
+    return !name || WORD_OPERATORS.has(name[0]);
+}
+
 /** Splits DSL source into lines of coloured tokens (comments may span lines). */
 export function highlight(source: string): Token[][] {
     const lines: Token[][] = [[]];
@@ -78,8 +141,11 @@ export function highlight(source: string): Token[][] {
             if (part) lines[lines.length - 1].push({ kind, text: part });
         });
     };
+    let previous = '';
     for (const m of source.matchAll(TOKEN)) {
         const [text, block, doc, comment, str, num, annotation, word] = m;
+        const preceding = previous;
+        if (!block && !doc && !comment && text.trim()) previous = text;
         if (block || comment) push('comment', text);
         else if (doc) push('doc', text);
         else if (str) push('string', text);
@@ -94,8 +160,9 @@ export function highlight(source: string): Token[][] {
             const isCommandName = /^\s*\(/.test(source.slice(end, end + 16)) && /\bcommand\s*$/.test(source.slice(Math.max(0, m.index - 16), m.index));
             const isComparisonName = (word === 'renamed' || word === 'moved') && !/^\s+from\b/.test(source.slice(end));
             const isMatch = word === 'match' && /^\s*\(/.test(source.slice(end));
+            const isFirst = word === 'first' && !BLOCK_DECLARATIONS.has(preceding) && startsFirstExpression(source, end);
             if (isComparisonName) push('name', text);
-            else if (isMatch && !isMember && !isCommandName) push('keyword', text);
+            else if ((isMatch || isFirst) && !isMember && !isCommandName) push('keyword', text);
             else if ((isMember || isCommandName) && (KEYWORDS.has(word) || PRIMITIVES.has(word))) push('name', text);
             else push(KEYWORDS.has(word) && !isFieldName ? 'keyword' : PRIMITIVES.has(word) ? 'primitive' : /^[A-Z]/.test(word) ? 'type' : 'name', text);
         } else push('plain', text);

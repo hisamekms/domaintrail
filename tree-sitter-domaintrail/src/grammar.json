@@ -3530,6 +3530,10 @@
                             {
                               "type": "STRING",
                               "value": "ensures"
+                            },
+                            {
+                              "type": "STRING",
+                              "value": "first"
                             }
                           ]
                         },
@@ -4553,6 +4557,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "first_expression"
+        },
+        {
+          "type": "SYMBOL",
           "name": "list"
         },
         {
@@ -5292,6 +5300,105 @@
         }
       ]
     },
+    "first_expression": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "first"
+        },
+        {
+          "type": "STRING",
+          "value": "{"
+        },
+        {
+          "type": "REPEAT1",
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "first_branch"
+              },
+              {
+                "type": "STRING",
+                "value": ","
+              }
+            ]
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "first_else_branch"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": ","
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "}"
+        }
+      ]
+    },
+    "first_branch": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "FIELD",
+          "name": "condition",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_expression"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "=>"
+        },
+        {
+          "type": "FIELD",
+          "name": "value",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_expression"
+          }
+        }
+      ]
+    },
+    "first_else_branch": {
+      "type": "PREC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "else"
+          },
+          {
+            "type": "STRING",
+            "value": "=>"
+          },
+          {
+            "type": "FIELD",
+            "name": "value",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_expression"
+            }
+          }
+        ]
+      }
+    },
     "_equivalent_mutation": {
       "type": "SEQ",
       "members": [
@@ -5418,6 +5525,10 @@
                       {
                         "type": "STRING",
                         "value": "becomes"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "first"
                       }
                     ]
                   },
@@ -6016,6 +6127,10 @@
               {
                 "type": "STRING",
                 "value": "becomes"
+              },
+              {
+                "type": "STRING",
+                "value": "first"
               }
             ]
           },

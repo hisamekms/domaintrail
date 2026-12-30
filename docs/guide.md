@@ -1033,7 +1033,7 @@ the valid states and named outcomes per kind; restored data and migrations remai
   `(hours * rate).round(2)`, `0.125.round(2) == 0.12`. A Decimal of more digits than a declared `Decimal(n)` holds
   (a field in `changes x = …`, a function's result or argument, an element of a list; a domain primitive over
   `Decimal(n)` holds as many) is an error (M009) until it is rounded; fewer digits widen, and comparisons across
-  scales need no rounding. A literal has the digits written: `1.50` does not fit a `Decimal(1)`. `? :`, `??`, a list
+  scales need no rounding. A literal has the digits written: `1.50` does not fit a `Decimal(1)`. `? :`, `first`, `??`, a list
   literal and the cases of `match` have the larger scale of their values (an Int has none): `c ? 0 : 1.234` is a
   three-digit Decimal.
 - Operators, loosest first: `test ? a : b` (a value or a condition by case; a range bound holds one only in
@@ -1074,6 +1074,37 @@ the valid states and named outcomes per kind; restored data and migrations remai
   invariant's name joins the invariants of `Invalid<Name>`.
 - `count`, `exists`, `length`, `matches`, `all`, `any`, `unique` and `contains` are also usable as field and parameter
   names; followed by `(` they are the functions.
+
+#### Choosing a result with conditions
+
+Use `test ? yes : no` for one Bool condition and two results. Use `first` for several conditions tried in priority
+order. Use `match (subject)` when cases enumerate the alternatives of an enum, union or aggregate. The cases of a
+`match` are exhaustive and their order has no effect.
+
+```dt
+// review/priority.dt
+context ReviewRules {
+  enum ReviewResult { Blocked InvalidTransition Allowed }
+  function review(blocked: Bool, revision: Int?, revisionMatches: Bool): ReviewResult {
+    first {
+      blocked => ReviewResult.Blocked,
+      revision == null => ReviewResult.InvalidTransition,
+      revision < 0 || !revisionMatches => ReviewResult.InvalidTransition,
+      else => ReviewResult.Allowed
+    }
+  }
+}
+```
+
+`first` evaluates only the result of the first true condition, or the `else` result if every condition is false.
+Conditions may overlap. Each branch can rely on all earlier conditions being false, so the third condition above
+can read `revision` as an Int. Results join types by the same rules as nested `? :` expressions. Write at least one
+condition, exactly one final `else`, and commas between branches. A trailing comma is optional.
+
+`dt check` reports malformed branch lists as SYNTAX and a condition of another type than Bool as M009.
+It warns under M009 once per `? :` chain with a `first` example, and when a branch repeats a previous condition,
+has a literal `false` condition, or follows a literal `true` condition. These warnings leave the exit code unchanged.
+`@equivalentMutation` on a `first` branch is an M009 error.
 
 <!-- topic: enum-and-grouped-matches -->
 ### Enum matches and grouped cases
@@ -3226,9 +3257,11 @@ list or a product above `maxCombinations` (100,000 by default) fails before eith
 
 `dt mutate` finds changes to model functions that your tests would let through. It tries one edit at a time in memory.
 It replaces each operand of `&&` with `true` and each operand of `||` with `false`. For a ternary, it forces the
-condition to `true` and `false`, or tries the operands when the condition is a logical chain. It also negates each
-Bool-valued enum or union match arm for one matched value at a time. The model and generated files stay on disk as
-written. The test command can still make its own writes.
+condition to `true` and `false`, or tries the operands when the condition is a logical chain. It applies the same edits
+to each condition in a `first` and swaps neighbouring conditional branches before `else`. It skips a swap when the
+results have the same text or when both conditions use `==` to compare the same expression with distinct literals or
+enum values. It also negates each Bool-valued enum or union match arm for one matched value at a time. The model and
+generated files stay on disk as written. The test command can still make its own writes.
 
 Generate TypeScript, then pass a test command that loads the generated context module directly through Bun or Node.
 For example, use the tests for `Review.canProceed` from [Enum matches and grouped cases](#enum-matches-and-grouped-cases),
@@ -3249,6 +3282,7 @@ duration, whichever is greater. `--timeout` sets a limit in seconds for both the
 | --- | --- |
 | `killed` | The test command failed after loading the changed module. |
 | `survived` | The tests passed after loading the changed module. Look for a missing assertion or input. |
+| `order untested` | The tests passed after swapping two `first` branches. The swap may be equivalent if the conditions never hold together. This verdict has no effect on the exit code. |
 | `claimed` | The tests passed for a negated arm marked with `@equivalentMutation`. Review the reason and callers. |
 | `stale claim` | The tests failed for a negated arm marked with `@equivalentMutation`. Remove the annotation. |
 | `invalid` | The edit caused model errors and the tests were skipped for that mutation. |
@@ -5094,7 +5128,7 @@ storming](#diagnostics-of-a-storming).
 
 | Code | Check |
 |---|---|
-| SYNTAX | lexer / parser errors (in `.dt` and `.dtes` files) |
+| SYNTAX | lexer and parser errors in `.dt` and `.dtes` files. A `first` requires at least one condition before exactly one final `else`, with commas between branches. |
 | M001 | types, aggregates and names in invariants and requirements resolve; `this` is not in scope in contracts, and `emitted` is only in `ensures`; an event read through `emitted` must be available in that branch (the hint lists readable events and emitting transitions/outcomes); the aggregate's fields are read by name, not as `this.x` |
 | M002 | names are unique in their scope (also across files of one context; a function among the functions and the elements of its context, and its parameters); types based on `UUID` and `Int` reserve their generated invariant names `uuid` and `integer`, respectively |
 | M003 | an entity is owned by exactly one aggregate (warning when owned by none) |
@@ -5103,7 +5137,7 @@ storming](#diagnostics-of-a-storming).
 | M006 | command transitions: states exist; stateful: `create` has one `-> X`, others one or more `A -> B` with sources; a state is the source of one transition per command; stateless: none. `emits … when`: its states are sources / targets of the command, it matches an outcome, a factory selects by target only, stateless: no `when` |
 | M007 | `emits` / `errors` / `else` refer to existing events / errors |
 | M008 | an invariant or requirement is a Bool expression |
-| M009 | operators and operands have compatible types; optional values need a null check before field access, and emitted event values are compared by fields, not as whole values; a Decimal of known scale fits the `Decimal(n)` it is placed in (`x.round(n)` rounds it: a Decimal `x`, an Int literal `n` from 0 to 30); a domain primitive compares with the same one, literals, and (over `Int` / `Decimal`) `.length`; `match` names each alternative of the subject exactly once and does not mix aggregate states and kinds, and `this` is only a `match` subject or a function's argument |
+| M009 | operators and operands have compatible types; optional values need a null check before field access, and emitted event values are compared by fields, not as whole values; a Decimal of known scale fits the `Decimal(n)` it is placed in (`x.round(n)` rounds it: a Decimal `x`, an Int literal `n` from 0 to 30); a domain primitive compares with the same one, literals, and (over `Int` / `Decimal`) `.length`; `match` names each alternative of the subject exactly once and does not mix aggregate states and kinds, and `this` is only a `match` subject or a function's argument. A `first` condition must be Bool, and its branches forbid `@equivalentMutation`. Warnings cover a `? :` whose else side is another `? :` (once per chain) and unreachable `first` branches (repeated conditions, literal `false` conditions, and branches after a literal `true` condition). |
 | M010 | state-specific fields are used only in their own state's invariants, and in requirements of commands whose every source state has them; a kind's fields only inside its kind |
 | M011 | generated TypeScript names do not collide, including rule predicates and descriptors and the events of one command (keyed by name) |
 | M012 | the ownership graph has no cycle through an entity or an aggregate; a recursive value object or union has a finite value |
@@ -5324,13 +5358,15 @@ The layout:
   one or more, none after `{` or before `}`. Contexts in one file are separated by one blank line.
 - An enum stays on one line (`enum Currency { JPY "日本円" USD "米ドル" }`), unless it has comments or would be longer
   than 120 columns (a Japanese character counts as two); then one value per line.
-- An expression body stays inline (`invariant positive { amount > 0 }`), unless it has comments or its line would be
-  longer than 120 columns. Then the expression starts on its own line between `{` and `}`. Expressions that still
+- An expression body stays inline (`invariant positive { amount > 0 }`), unless it has comments, contains a `first`,
+  or its line would be longer than 120 columns. Then the expression starts on its own line between `{` and `}`. Expressions that still
   overflow break from the outside in. Each part that fits stays together.
   - A chain of `&&` or `||` has one operand per line, with the operator at the start of each indented continuation
     line.
   - A conditional starts with the condition, then puts `?` and `:` on separate lines one level deeper.
     Further conditionals in the else branch use the same indentation for their `?` and `:`.
+  - A `first` always starts each branch on its own line between braces. A result that would overflow starts on the
+    next line, one level deeper. Comments between branches keep their placement.
   - A long `match` puts one arm per line between braces. A result that would overflow starts on the next line, one
     level deeper. A match with an `@equivalentMutation` annotation always puts its arms on separate lines and the
     annotation on its own line above the arm.

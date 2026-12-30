@@ -1452,9 +1452,10 @@ class ExprChecker {
             }
             case 'conditional': {
                 // `test ? then : else`: `then` is evaluated when `test` holds, `else` when it does not
+                const spelling = e.firstBranch ? 'first' : '? :';
                 const test = this.check(e.test, scope);
                 if (test.k !== 'error' && !isBool(test))
-                    this.rules.error('M009', `The condition of '? :' must be Bool, but has type '${showType(test)}'.`, e.testAt);
+                    this.rules.error('M009', `The condition of '${spelling}' must be Bool, but has type '${showType(test)}'.`, e.testAt);
                 const branch = (x: Expr, holds: boolean): Ty => {
                     const paths = guards(e.test, holds);
                     if (paths.length) this.sink?.({ expression: x, paths });
@@ -1466,7 +1467,7 @@ class ExprChecker {
                 if ([this.aggregateResult(a, e.ifTrue), this.aggregateResult(b, e.ifFalse)].some(Boolean)) return ERROR;
                 const base = (t: Ty): Ty => (t.k === 'opt' ? t.inner : t);
                 if (!equatable(base(a), base(b))) {
-                    this.rules.error('M009', `'? :' gives '${showType(a)}' or '${showType(b)}': both branches must have the same type.`, e.at);
+                    this.rules.error('M009', `'${spelling}' gives '${showType(a)}' or '${showType(b)}': both branches must have the same type.`, e.at);
                     return ERROR;
                 }
                 const joined = joinScale(base(a), base(b));

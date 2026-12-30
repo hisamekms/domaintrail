@@ -209,6 +209,7 @@ export {
 export * as ast from './infrastructure/syntax/generated/ast.js';
 export { DomainGeneratedModule, DomainGeneratedSharedModule } from './infrastructure/syntax/generated/module.js';
 export { DomainModule } from './infrastructure/syntax/domain-module.js';
+export { domainSyntaxError } from './infrastructure/syntax/first.js';
 export { docComment, LabelResolver } from './infrastructure/syntax/labels.js';
 export { ModelIndex } from './infrastructure/syntax/model-index.js';
 export { elementIdOf } from './infrastructure/syntax/element-id.js';

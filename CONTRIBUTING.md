@@ -304,10 +304,10 @@ A keyword lives in the Langium grammar of its language (`contexts/<context>/src/
 the tree-sitter grammar and its highlight query (`tree-sitter-domaintrail/queries/highlights.scm`, copied to
 `editors/zed/languages/domaintrail/highlights.scm`, which a test compares), and in the Live View's highlighter
 (`apps/web/highlight.ts`). Decide whether it may also be a name: a field, parameter or command name (`FeatureName` in the
-Langium grammar, `FEATURE_KEYWORDS` in `grammar.js`) — the declaration keywords are — and an enum value or variant name
-(`ValueName`, `VALUE_KEYWORDS`: every keyword); `test/tree-sitter.test.ts` checks that both grammars agree. The words of
-expressions are not field names. A new declaration should start with its keyword followed by a name, never like
-`name :`, which is how a field starts: the parser tells a keyword used as a name from the keyword by the token after it.
+Langium grammar, `BINDING_KEYWORDS` and `CONTEXTUAL_KEYWORDS` in `grammar.js`) — the declaration keywords are — and an
+enum value or variant name (`ValueName`, `VALUE_KEYWORDS`: every keyword); `test/tree-sitter.test.ts` checks that both
+grammars agree. Contextual keywords such as `first` stay available as names. A new declaration starts with its keyword
+followed by a name. A field starts with `name :`, so the parser distinguishes the two by the following token.
 Compare the syntax errors of common mistakes (a keyword with its name missing, a block left open) before and after;
 `parser-messages.ts` rewrites those that read worse.
 

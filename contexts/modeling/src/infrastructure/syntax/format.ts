@@ -1,6 +1,7 @@
 import { AstUtils, CstUtils, isLeafCstNode, type AstNode, type CstNode, type LeafCstNode } from 'langium';
 import * as ast from './generated/ast.js';
 import { createDomainServices } from './domain-module.js';
+import { domainSyntaxError } from './first.js';
 
 /**
  * `dt fmt`: the one canonical layout of a `.dt` file. The printer works on the tokens of the parsed file: it keeps every
@@ -11,10 +12,11 @@ import { createDomainServices } from './domain-module.js';
  * - 2 spaces per level; every member of a `{ … }` block on its own line; up to one blank line the author wrote between
  *   members is kept, none after `{` or before `}`; one blank line between top-level contexts.
  * - An enum stays on one line (`{ A "a" B "b" }`) unless it has comments or does not fit in {@link LINE_WIDTH} columns.
- * - An expression body stays inline (`{ expr }`) unless it has comments or its line does not fit; then the expression
+ * - An expression body stays inline (`{ expr }`) unless it has comments, contains a `first`, or its line does not fit; then the expression
  *   goes on its own line. Long expressions break from the outside in. Boolean chains put one operand per line,
  *   with operators leading the continuation lines. Conditionals put `?` and `:` on continuation lines at the same
- *   level throughout an else chain. Long matches put one arm per line and indent long results on the next line.
+ *   level throughout an else chain. Long matches and every `first` put one branch per line and indent long results
+ *   on the next line.
  *   Mutation claims always go on their own line above the arm. Parentheses put long contents and the closing
  *   delimiter on separate lines. Calls and lists use one item per line when wrapping their contents is insufficient.
  * - A command stays on one line when it has at most one clause (a transition, `requires`, `changes`, `emits` with one
@@ -29,7 +31,7 @@ const INDENT = 2;
 /** Indentation added after a line break forced by a comment where the layout has none. */
 const CONTINUATION = 4;
 
-/** Lexer or parser errors: the file is not formatted. */
+/** Syntax errors prevent formatting. */
 export class FormatError extends Error {}
 
 type SepKind = 'none' | 'space' | 'line' | 'member' | 'blank';
@@ -133,15 +135,14 @@ export function expressionText(node: AstNode): string {
 let services: ReturnType<typeof createDomainServices>['Domain'] | undefined;
 
 /**
- * Formats the text of a `.dt` file. Throws {@link FormatError} when it has lexer or parser errors. The result is checked
+ * Formats the text of a `.dt` file. Throws {@link FormatError} when it has syntax errors. The result is checked
  * to have the same tokens and comments as the input (up to the normalizations); a mismatch is an internal error.
  */
 export function formatDomain(text: string): string {
     services ??= createDomainServices().Domain;
     const parsed = services.parser.LangiumParser.parse<ast.Model>(text);
-    if (parsed.lexerErrors.length || parsed.parserErrors.length) {
-        throw new FormatError(parsed.lexerErrors[0]?.message ?? parsed.parserErrors[0].message);
-    }
+    const error = domainSyntaxError(parsed);
+    if (error !== undefined) throw new FormatError(error);
     const comments: Comment[] = services.parser.Lexer.tokenize(text).hidden.map((t) => ({
         text: t.image,
         offset: t.startOffset,
@@ -181,7 +182,7 @@ class Layout {
     readonly replace = new Map<number, string>();
     /** Closing braces of blocks: a comment on its own line before one is indented like the block's members. */
     private readonly closers = new Set<number>();
-    private readonly annotated = new Set<AstNode>();
+    private readonly multiline = new Set<AstNode>();
 
     constructor(
         private readonly text: string,
@@ -258,8 +259,8 @@ class Layout {
         for (const node of AstUtils.streamAllContents(model)) {
             if (!ast.isExpression(node)) continue;
             if (!AstUtils.getContainerOfType(node.$container, ast.isExpression)) roots.push(node);
-            if (ast.isMatchExpr(node) && node.cases.some((arm) => arm.equivalentMutation)) {
-                for (let ancestor: AstNode | undefined = node; ancestor; ancestor = ancestor.$container) this.annotated.add(ancestor);
+            if (ast.isFirstExpr(node) || (ast.isMatchExpr(node) && node.cases.some((arm) => arm.equivalentMutation))) {
+                for (let ancestor: AstNode | undefined = node; ancestor; ancestor = ancestor.$container) this.multiline.add(ancestor);
             }
         }
         for (const expr of roots.sort((a, b) => this.first(a) - this.first(b))) {
@@ -268,10 +269,16 @@ class Layout {
             const start = this.lineStart(from);
             const indent = this.sep.get(start)?.indent ?? 0;
             // The width of a changes list does not cause its individual assignments to wrap.
-            if (ast.isChange(expr.$container) && !this.annotated.has(expr) && indent + this.width(this.first(expr.$container), to) <= LINE_WIDTH) continue;
+            if (ast.isChange(expr.$container) && !this.multiline.has(expr) && indent + this.width(this.first(expr.$container), to) <= LINE_WIDTH) continue;
             const open = this.tokens[from - 1];
             const close = this.tokens[to + 1];
-            if (start < from && open.text === '{' && close?.text === '}' && open.leaf.astNode === expr.$container && !this.lineFits(from)) {
+            if (
+                start < from &&
+                open.text === '{' &&
+                close?.text === '}' &&
+                open.leaf.astNode === expr.$container &&
+                (this.multiline.has(expr) || !this.lineFits(from))
+            ) {
                 this.set(from, 'line', indent + INDENT);
                 this.set(to + 1, 'line', indent);
                 this.closers.add(to + 1);
@@ -314,7 +321,7 @@ class Layout {
 
     private expression(node: ast.Expression, indent: number, from = this.first(node), to = this.last(node)): void {
         const long = !this.lineFits(from);
-        if (!long && !this.annotated.has(node)) return;
+        if (!long && !this.multiline.has(node)) return;
 
         // Langium attaches grouping parentheses to their content rather than making an AST node.
         const parens = this.keywords(node, '(').filter((i) => i >= from && i <= to);
@@ -327,6 +334,8 @@ class Layout {
             this.expression(node, long ? indent + INDENT : indent, from + 1, to - 1);
         } else if (ast.isMatchExpr(node)) {
             this.match(node, indent, long, parens[0]);
+        } else if (ast.isFirstExpr(node)) {
+            this.firstExpression(node, indent);
         } else if (long && ast.isBinaryExpr(node) && BOOLEAN_CHAINS.has(node.op)) {
             const operands: ast.Expression[] = [];
             const flatten = (expr: ast.Expression): void => {
@@ -410,7 +419,7 @@ class Layout {
     private match(node: ast.MatchExpr, indent: number, long: boolean, subjectOpen: number): void {
         const inner = indent + INDENT;
         const arms = [...node.cases, ...node.whenCases, ...node.withCases];
-        const wrap = long || node.cases.some((arm) => arm.equivalentMutation);
+        const wrap = long || this.multiline.has(node);
         const close = this.keywords(node, '}').at(-1);
         if (wrap) {
             for (const arm of arms) {
@@ -428,12 +437,36 @@ class Layout {
         if (long) this.wrapItems(node, subjectOpen, this.matchingParen(subjectOpen), indent, [node.subject]);
         for (const arm of arms) {
             const body = this.first(arm.body);
-            // An annotated match already has multiline arms. Its header can still follow the arrow.
-            const nestedOpen = ast.isMatchExpr(arm.body) && arm.body.cases.some((c) => c.equivalentMutation) ? this.keywords(arm.body, '{')[0] : undefined;
+            const nestedOpen = this.branchBlockOpen(arm.body);
             const wrapBody = wrap && !this.lineFits(body, nestedOpen);
             if (wrapBody) this.set(body, 'line', inner + INDENT);
             this.expression(arm.body, wrap ? inner + (wrapBody ? INDENT : 0) : indent);
         }
+    }
+
+    private firstExpression(node: ast.FirstExpr, indent: number): void {
+        const inner = indent + INDENT;
+        const resultIndent = inner + INDENT;
+        const close = this.keywords(node, '}').at(-1)!;
+        this.set(close, 'line', indent);
+        this.closers.add(close);
+        for (const branch of node.branches) this.set(this.first(branch), 'line', inner);
+        for (const branch of node.branches) {
+            const result = this.first(branch.result);
+            // Give the condition its own width through the arrow before measuring the result.
+            this.set(result, 'line', resultIndent);
+            this.expression(branch.test, inner);
+            this.sep.delete(result);
+            const wrapResult = !this.lineFits(result, this.branchBlockOpen(branch.result));
+            if (wrapResult) this.set(result, 'line', resultIndent);
+            this.expression(branch.result, wrapResult ? resultIndent : inner);
+        }
+    }
+
+    /** A nested branch block already wraps its contents. Its header can still follow the arrow. */
+    private branchBlockOpen(node: ast.Expression): number | undefined {
+        if (ast.isFirstExpr(node) || (ast.isMatchExpr(node) && this.multiline.has(node))) return this.keywords(node, '{')[0];
+        return undefined;
     }
 
     /** A `{ … }` of members, one per line; `{}` when empty. */
@@ -525,7 +558,7 @@ class Layout {
         if (open === undefined || close === undefined) return;
         if (
             this.fits(indent, this.first(node), this.last(node)) &&
-            !this.tokens.slice(open + 1, close).some(({ leaf }) => ast.isEquivalentMutation(leaf.astNode))
+            !this.tokens.slice(open + 1, close).some(({ leaf }) => ast.isEquivalentMutation(leaf.astNode) || ast.isFirstExpr(leaf.astNode))
         )
             return;
         this.set(open + 1, 'line', indent + INDENT);

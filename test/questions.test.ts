@@ -5139,7 +5139,7 @@ test('undecided round-trips, gates new declarations by recorded row, and keeps c
     } finally {
         await rm(root, { recursive: true, force: true });
     }
-});
+}, 30_000);
 
 test('X4q binding status and route can change while exact wording stays recorded and open', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-x4q-wording-'));

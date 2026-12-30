@@ -161,6 +161,50 @@ describe('tree-sitter grammar', () => {
         }
     });
 
+    test('parses first as an expression and a name in both grammars and highlights the expression keyword', async () => {
+        const source = `context Review {
+          enum Result { first Second }
+          id TaskId: UUID
+          aggregate Task {
+            id: TaskId
+            first: Bool
+            state Ready
+            initial Ready
+            command first() Ready -> Ready
+          }
+          function decide(first: Bool, other: Bool): Result {
+            first { first => Result.first, other => Result.Second, else => Result.first, }
+          }
+        }`;
+        for (const text of [source, formatDomain(source)]) {
+            expect(problems(text)).toEqual([]);
+            const analysis = await analyzeDomain([{ path: 'review.dt', text }]);
+            expect(analysis.syntaxOk).toBe(true);
+            expect(analysis.diagnostics).toEqual([]);
+        }
+        const tree = parser.parse(source)!;
+        const query = new Query(language, await readFile(path.join(GRAMMAR_DIR, 'queries', 'highlights.scm'), 'utf8'));
+        try {
+            const keywords = query.captures(tree.rootNode).filter(({ name }) => name === 'keyword');
+            expect(keywords.filter(({ node }) => node.text === 'first').map(({ node }) => node.startPosition.row)).toEqual([11]);
+            expect(keywords.map(({ node }) => node.text)).toContain('else');
+        } finally {
+            query.delete();
+            tree.delete();
+        }
+    });
+
+    test('does not highlight first as a keyword in a match subject', async () => {
+        const tree = parser.parse('context Review { function check(first: Mode): Bool { match (first) { Ready => true } } }')!;
+        const query = new Query(language, await readFile(path.join(GRAMMAR_DIR, 'queries', 'highlights.scm'), 'utf8'));
+        try {
+            expect(query.captures(tree.rootNode).map(({ name, node }) => [name, node.text])).not.toContainEqual(['keyword', 'first']);
+        } finally {
+            query.delete();
+            tree.delete();
+        }
+    });
+
     test('takes the keywords that may be names from the Langium grammar', async () => {
         const langium = await readFile(path.join(ROOT, 'contexts', 'modeling', 'src', 'infrastructure', 'syntax', 'domain.langium'), 'utf8');
         const grammar = await readFile(path.join(GRAMMAR_DIR, 'grammar.js'), 'utf8');

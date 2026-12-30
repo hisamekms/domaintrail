@@ -22,6 +22,8 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 
 - モデルの関数に対するテストの抜けを見つける実験的なコマンド `dt mutate` を公開しました。
   [ガイド](docs/guide.md#mutation-testing-with-dt-mutate)を参照してください。
+- `first { condition => result, …, else => fallback }` で、条件を優先順に試すルールを書けます。
+  `dt check` は `? :` の連鎖にこの形式を提案します。dt 0.21.0 以前は `first` 式を含むファイルを読み込めません。
 
 ### 変更
 

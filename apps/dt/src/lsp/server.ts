@@ -78,6 +78,7 @@ import {
     ast,
     compareRenames,
     docComment,
+    domainSyntaxError,
     DomainGeneratedModule,
     DomainModule,
     elementIdOf,
@@ -775,7 +776,7 @@ class DomainRenameProvider extends DefaultRenameProvider {
         const invoked = [...targets].find((target) => target === leaf.astNode);
         let expressionUses: ReturnType<typeof expressionReferences> | undefined;
         const domainDocuments = documents.all.filter((doc) => ast.isModel(doc.parseResult.value)).toArray();
-        const syntaxOk = domainDocuments.every((doc) => !doc.parseResult.lexerErrors.length && !doc.parseResult.parserErrors.length);
+        const syntaxOk = domainDocuments.every((doc) => domainSyntaxError(doc.parseResult) === undefined);
         const fieldUses = (names: ReadonlySet<string>) => expressionReferences(domainDocuments, names);
         if (
             !targets.size &&
@@ -896,8 +897,7 @@ class DomainFormatter implements Formatter {
     constructor(private readonly format: (text: string) => string) {}
 
     formatDocument(document: LangiumDocument): TextEdit[] {
-        const { lexerErrors, parserErrors } = document.parseResult;
-        if (lexerErrors.length || parserErrors.length) return [];
+        if (domainSyntaxError(document.parseResult) !== undefined) return [];
         const text = document.textDocument.getText();
         const formatted = this.format(text);
         if (formatted === text) return [];

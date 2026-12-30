@@ -560,3 +560,44 @@ context Murmur {
         (match_case
           (identifier)
           (boolean))))))
+
+================================================================================
+First tries conditions in order and accepts first as a name
+================================================================================
+
+context Review {
+  enum Result { first Invalid Allowed }
+  function decide(first: Bool, invalid: Bool): Result {
+    first {
+      first => Result.first,
+      invalid => Result.Invalid,
+      else => Result.Allowed,
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (context
+    (identifier)
+    (enum_declaration
+      (identifier)
+      (enum_value (identifier))
+      (enum_value (identifier))
+      (enum_value (identifier)))
+    (function_declaration
+      (identifier)
+      (parameters
+        (parameter (identifier) (primitive_type))
+        (parameter (identifier) (primitive_type)))
+      (qualified_name (identifier))
+      (first_expression
+        (first_branch
+          (identifier)
+          (member_expression (identifier) (identifier)))
+        (first_branch
+          (identifier)
+          (member_expression (identifier) (identifier)))
+        (first_else_branch
+          (member_expression (identifier) (identifier)))))))

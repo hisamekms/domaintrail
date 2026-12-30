@@ -345,8 +345,16 @@ Primary infers Expression:
         // prototype spellings of the Phase 2 AI trial, read only under DOMAINTRAIL_TRIAL_ARM (parse.ts): M2 and M3
         | '{' whenCases+=WhenCase+ '}'
         | withCases+=WithCase+ '.' end=Identifier '(' ')')
+    | FirstExpression
     | {infer CallExpr} function=Identifier '(' (args+=Expression (',' args+=Expression)*)? ')'
     | {infer NameRef} name=FeatureName;
+
+// Check defaults and missing separators after parsing so each mistake has its own diagnostic.
+FirstExpression infers FirstExpr:
+    'first' '{' (branches+=FirstBranch (commas+=','? branches+=FirstBranch)* ','?)? '}';
+
+FirstBranch:
+    equivalentMutation=EquivalentMutation? test=Expression '=>' result=Expression;
 
 // A case names one value or several alternatives. The checker permits bindings only on single union or aggregate cases.
 MatchCase:
@@ -381,7 +389,7 @@ BindingName returns string:
     | 'context' | 'shared' | 'terms' | 'primitive' | 'enum' | 'union' | 'entity' | 'aggregate' | 'state' | 'owns' | 'references' | 'create'
     | 'command' | 'emits' | 'errors' | 'event' | 'error' | 'invariant'
     | 'readonly' | 'initial' | 'kind' | 'on' | 'outcome' | 'select'
-    | 'count' | 'exists' | 'length' | 'matches' | 'all' | 'any' | 'unique' | 'contains' | 'function' | 'match' | 'ensures';
+    | 'count' | 'exists' | 'length' | 'matches' | 'all' | 'any' | 'unique' | 'contains' | 'function' | 'match' | 'ensures' | 'first';
 
 // Names of enum values and union variants (and members after `.`): every word, the keywords included. A value is never
 // read alone in an expression: it is written after a `.` (`Op.and`).
@@ -392,9 +400,9 @@ ValueName returns string:
 QualifiedName returns string:
     Identifier ('.' Identifier)*;
 
-// Contextual keywords added for correlation are identifiers outside their clauses.
+// Contextual keywords are identifiers outside their clauses.
 Identifier returns string:
-    ID | 'renamed' | 'moved' | 'undecided' | 'between' | 'about' | 'step' | 'target' | 'said' | 'from' | 'emitter' | 'application' | 'rule' | 'never' | 'settled' | 'allow' | 'while' | 'reaction' | 'is' | 'becomes';
+    ID | 'renamed' | 'moved' | 'undecided' | 'between' | 'about' | 'step' | 'target' | 'said' | 'from' | 'emitter' | 'application' | 'rule' | 'never' | 'settled' | 'allow' | 'while' | 'reaction' | 'is' | 'becomes' | 'first';
 
 hidden terminal WS: /\s+/;
 terminal DECIMAL returns string: /\d+\.\d+/;

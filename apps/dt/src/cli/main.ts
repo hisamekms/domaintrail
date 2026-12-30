@@ -725,13 +725,14 @@ Bun or Node. dt mutate runs it once against the original model, then once per va
 mutation has a timeout of 30 seconds or three times the baseline duration, whichever is greater.
 
 Verdicts
-  killed       The tests failed against the changed model.
-  survived     The tests still passed.
-  claimed      The tests passed and the arm has an @equivalentMutation claim to review.
-  stale claim  The tests failed despite the claim. Remove the annotation.
-  invalid      The changed model failed validation and was skipped.
-  timeout      The test command exceeded its time limit.
-  error        The runner could not complete or confirm the test run.
+  killed          The tests failed against the changed model.
+  survived        The tests still passed.
+  order untested  The tests passed after swapping two first branches. This verdict has no effect on the exit code.
+  claimed         The tests passed and the arm has an @equivalentMutation claim to review.
+  stale claim     The tests failed despite the claim. Remove the annotation.
+  invalid         The changed model failed validation and was skipped.
+  timeout         The test command exceeded its time limit.
+  error           The runner could not complete or confirm the test run.
 
 Exit codes
   0  No survivors, stale claims, timeouts or runner errors, with at least one valid mutation.

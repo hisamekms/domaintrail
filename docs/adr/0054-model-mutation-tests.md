@@ -21,6 +21,9 @@ run the baseline once.
   in a chain of the same operator counts once.
 - Replace a ternary condition with `true` and with `false`. When the condition is a logical chain, try its operands
   instead.
+- Apply the same condition edits to each conditional branch of `first`, at the written condition or operand.
+  Also swap neighbouring conditional branches, leaving `else` last. Skip a swap if the results use the same text
+  or if both conditions compare the same expression with distinct literals or enum values using `==`.
 - Negate each arm of a Bool-valued match on an enum or union, including arms with field bindings. For a grouped arm,
   each mutation negates the body for one value and keeps the original body for the remaining values.
 
@@ -34,6 +37,7 @@ An arm may claim that its negation is equivalent with `@equivalentMutation("reas
 arm. The claim needs a non-blank reason and covers one value in a Bool-valued enum or union match inside a function.
 Grouped arms must be split before annotating one of their values. The annotation belongs to the source model and has
 no effect on evaluation or generated TypeScript expressions.
+Branches of `first` reject the annotation.
 
 The runner still tries the negation. A passing test command gives it the verdict `claimed`. A test failure gives it
 the verdict `stale claim` and asks the author to remove the annotation. Mutations of expressions inside the arm and
@@ -57,6 +61,8 @@ The test command runs in the workspace and controls its own writes.
 
 The experiment reports the location, mutation kind, original and replacement text, and verdict for each mutation.
 A completed run counts every verdict separately. A timeout contributes to neither the killed nor the survived count.
+A swap that fails a test has verdict `killed`. A passing swap counts as `order untested` without affecting the exit
+code, since conditions that never hold together can be swapped without changing the result for any input.
 
 - Exit 0 when at least one mutation was valid and the run had no survivors, stale claims, timeouts or runner errors.
 - Exit 1 when a mutation survived or a claim was stale. This takes precedence over mutation timeouts, which still
