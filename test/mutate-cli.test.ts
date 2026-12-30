@@ -407,26 +407,28 @@ if (existsSync(ran)) {
     ]);
 });
 
-async function waitingProject() {
+async function waitingProject({ baseline = false, exit = false } = {}) {
     const { dir, workspace } = await project(amberClaim);
     const probe = path.join(dir, 'running.json');
     await writeFile(
         path.join(workspace, 'runner.mjs'),
         `
 import { spawn } from 'node:child_process';
-import { renameSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { shines } from './generated/Noctil.ts';
-if (!shines('Amber', '灯🌙')) {
-    spawn(process.execPath, ['-e', ${JSON.stringify(`
+if (${baseline} || !shines('Amber', '灯🌙')) {
+    const descendant = spawn(process.execPath, ['-e', ${JSON.stringify(`
         const { writeFileSync } = require('node:fs');
         const probe = process.env.DT_TEST_PROBE;
         writeFileSync(probe + '.descendant-ready', '');
         setTimeout(() => writeFileSync(probe + '.descendant-survived', ''), 1600);
     `)}], { stdio: 'ignore' });
     const probe = process.env.DT_TEST_PROBE;
-    writeFileSync(probe + '.tmp', JSON.stringify({ pid: process.pid, overlay: process.env.DT_MUTATION_OVERLAY }));
+    while (!existsSync(probe + '.descendant-ready')) await new Promise(resolve => setTimeout(resolve, 10));
+    writeFileSync(probe + '.tmp', JSON.stringify({ pid: Number(process.env.DT_TEST_GROUP_PID ?? process.pid), overlay: process.env.DT_MUTATION_OVERLAY }));
     renameSync(probe + '.tmp', probe);
-    setInterval(() => {}, 1000);
+    if (${exit}) descendant.unref();
+    else setInterval(() => {}, 1000);
 }
 `,
     );
@@ -448,6 +450,30 @@ function killGroup(pid: number): void {
 
 const readProbe = async (probe: string): Promise<RunningTest> => JSON.parse(await readFile(probe, 'utf8'));
 
+const shellRunner = ['bash', '-c', 'DT_TEST_GROUP_PID=$$ node runner.mjs; exit $?'];
+
+async function denyGroupKill(workspace: string, probe: string, when: 'repeat' | 'first'): Promise<NodeJS.ProcessEnv> {
+    await writeFile(
+        path.join(workspace, 'kill.mjs'),
+        `
+import { existsSync, readFileSync } from 'node:fs';
+const kill = process.kill;
+const stopped = new Set();
+process.kill = (pid, signal) => {
+    const probe = ${JSON.stringify(probe)};
+    if (pid >= 0 || signal !== 'SIGKILL' || !existsSync(probe) || JSON.parse(readFileSync(probe, 'utf8')).pid !== -pid) {
+        return kill(pid, signal);
+    }
+    if (${when === 'first'} || stopped.has(pid)) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+    const result = kill(pid, signal);
+    stopped.add(pid);
+    return result;
+};
+`,
+    );
+    return { ...process.env, DT_TEST_PROBE: probe, NODE_OPTIONS: '--import=./kill.mjs' };
+}
+
 async function waitFor(check: () => boolean | Promise<boolean>, timeout: number): Promise<boolean> {
     const deadline = performance.now() + timeout;
     do {
@@ -457,32 +483,57 @@ async function waitFor(check: () => boolean | Promise<boolean>, timeout: number)
     return false;
 }
 
-test('exits one with a timeout and survivors, kills the process group and removes the overlay', async () => {
-    const { workspace, probe } = await waitingProject();
+async function expectDescendantStopped(probe: string): Promise<void> {
+    const ready = await stat(`${probe}.descendant-ready`);
+    await Bun.sleep(Math.max(0, ready.mtimeMs + 1850 - Date.now()));
+    expect(await Bun.file(`${probe}.descendant-survived`).exists()).toBe(false);
+}
+
+test.each(['baseline', 'mutation'] as const)('reports a %s timeout when a repeated group kill would fail with EPERM', async (phase) => {
+    const baseline = phase === 'baseline';
+    const { workspace, probe } = await waitingProject({ baseline });
+    const env = await denyGroupKill(workspace, probe, 'repeat');
     const before = await hashes(workspace);
-    const result = await finished(
-        spawn(workspace, mutationArgs(['node', 'runner.mjs'], ['--timeout', '1']), {
-            ...process.env,
-            DT_TEST_PROBE: probe,
-        }),
-    );
+    const result = await finished(spawn(workspace, mutationArgs(shellRunner, ['--timeout', '1']), env));
     expect(await Bun.file(probe).exists(), result.stderr + result.stdout).toBe(true);
     const running = await readProbe(probe);
     try {
-        expect(result.code).toBe(1);
-        expect(verdicts(result.stdout)).toEqual([
-            expect.stringMatching(/: timeout$/),
-            expect.stringMatching(/: survived$/),
-            expect.stringMatching(/: survived$/),
-        ]);
-        expect(result.stdout).toContain('Mutation summary: 0 killed, 2 survived, 0 claimed, 0 stale claim, 0 invalid, 1 timeout, 0 error.');
-        expect(result.stdout).toContain('Verdict: **timeout**');
-        expect(await Bun.file(`${probe}.descendant-ready`).exists()).toBe(true);
-        const ready = await stat(`${probe}.descendant-ready`);
-        await Bun.sleep(Math.max(0, ready.mtimeMs + 1850 - Date.now()));
-        expect(await Bun.file(`${probe}.descendant-survived`).exists()).toBe(false);
+        if (baseline) {
+            expect(result.code).toBe(3);
+            expect(result.stderr).toContain('Mutation baseline failed: the test command timed out.');
+            expect(verdicts(result.stdout)).toEqual([]);
+        } else {
+            expect(result.code).toBe(1);
+            expect(verdicts(result.stdout)).toEqual([
+                expect.stringMatching(/: timeout$/),
+                expect.stringMatching(/: survived$/),
+                expect.stringMatching(/: survived$/),
+            ]);
+            expect(result.stdout).toContain('Mutation summary: 0 killed, 2 survived, 0 claimed, 0 stale claim, 0 invalid, 1 timeout, 0 error.');
+            expect(result.stdout).toContain('Verdict: **timeout**');
+        }
+        await expectDescendantStopped(probe);
         await expectTempRemoved(running.overlay);
         expect(await hashes(workspace)).toEqual(before);
+    } finally {
+        killGroup(running.pid);
+    }
+});
+
+test.each(['allowed', 'denied'] as const)('handles a live child after shell exit when the group kill is %s', async (permission) => {
+    const { workspace, probe } = await waitingProject({ exit: true });
+    const env = permission === 'allowed' ? { ...process.env, DT_TEST_PROBE: probe } : await denyGroupKill(workspace, probe, 'first');
+    const result = await finished(spawn(workspace, mutationArgs(shellRunner), env));
+    const running = await readProbe(probe);
+    try {
+        if (permission === 'allowed') {
+            expect(result.code).toBe(1);
+            await expectDescendantStopped(probe);
+        } else {
+            expect(result.code).toBe(3);
+            expect(verdicts(result.stdout)[0]).toContain("error (could not stop the test command's process group: kill EPERM)");
+            expect(await waitFor(() => Bun.file(`${probe}.descendant-survived`).exists(), 3000)).toBe(true);
+        }
     } finally {
         killGroup(running.pid);
     }
@@ -502,6 +553,7 @@ test.each(['SIGINT', 'SIGKILL'] as const)('leaves workspace hashes unchanged aft
         if (signal === 'SIGINT') {
             expect(code).toBe(130);
             await expectTempRemoved(running.overlay);
+            await expectDescendantStopped(probe);
         } else {
             expect(child.signalCode).toBe('SIGKILL');
         }

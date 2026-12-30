@@ -63,13 +63,18 @@ function startTest(command: readonly string[], cwd: string, env: NodeJS.ProcessE
     const start = performance.now();
     const child = spawn(program, args, { cwd, env, detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
     let timedOut = false;
+    let groupStopped = false;
     let stopError: string | undefined;
     function stop() {
-        if (child.pid === undefined) return;
+        // A successful SIGKILL already stops the group. On macOS a second signal can fail with EPERM while zombies remain.
+        if (child.pid === undefined || groupStopped) return;
         try {
             process.kill(-child.pid, 'SIGKILL');
+            groupStopped = true;
         } catch (error) {
-            if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) {
+            if (error instanceof Error && 'code' in error && error.code === 'ESRCH') {
+                groupStopped = true;
+            } else {
                 stopError = `could not stop the test command's process group: ${error instanceof Error ? error.message : String(error)}`;
             }
         }
