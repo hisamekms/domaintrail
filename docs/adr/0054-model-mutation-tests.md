@@ -12,11 +12,21 @@ through the ordinary analysis and generation pipeline.
 
 ## Decision
 
-Try one operator in a hidden experimental command. `dt mutate --only Context.function -- <test command…>` negates the
-body of each arm of each Bool-valued enum match in that function. A grouped arm counts once. Analysis selects the arms
-from the written expression tree and its type facts. It splices the original UTF-16 source range into a fresh set of
-in-memory sources for each run. The CLI re-analyses the workspace and uses the same TypeScript output calculation as
-`dt generate ts`. Invalid mutations produce ordinary model diagnostics.
+The hidden experimental command `dt mutate --only Context.function -- <test command…>` tries one change at a time in
+the selected function, regardless of its return type.
+
+- Replace each operand of an `&&` chain with `true` and each operand of an `||` chain with `false`. Each written operand
+  in a chain of the same operator counts once.
+- Replace a ternary condition with `true` and with `false`. When the condition is a logical chain, try its operands
+  instead.
+- Negate each arm of a Bool-valued match on an enum or union, including arms with field bindings. For a grouped arm,
+  each mutation negates the body for one value and keeps the original body for the remaining values.
+
+Analysis selects the edits from the written expression tree and its type facts, including nested expressions. It uses
+the original UTF-16 source ranges to splice parenthesized replacements into a fresh set of in-memory sources for
+each run. It skips replacements of a literal with the same value and tries each resulting model text once. The CLI
+re-analyses the workspace and uses the same TypeScript output calculation as `dt generate ts`. Invalid mutations
+produce ordinary model diagnostics.
 
 The CLI requires a byte-for-byte match at the paths of a fresh generation and a passing baseline in which the test
 command loads the selected context module. A preload serves TypeScript at the generated files' original absolute paths.
@@ -31,16 +41,17 @@ of 30 seconds and three times the baseline's duration. With `--timeout`, the spe
 Normal completion and SIGINT clean up the directory. SIGKILL can leave the directory and current process group behind.
 The test command runs in the workspace and controls its own writes.
 
-The experiment reports one verdict per mutation. Exit precedence is 3 for usage, setup or runner errors, then 1 for a
-survivor or timeout, then 2 for invalid models, then 0 when all mutations were killed.
+The experiment reports the location, mutation kind, original and replacement text, and verdict for each mutation.
+A completed run reports the count of each verdict. Exit precedence is 3 for usage, setup or runner errors, then 1
+for a survivor or timeout, then 2 for invalid models, then 0 when all mutations were killed.
 
 ## Spike results
 
-The fixture's hand-written test killed the arm it exercised and let the grouped arm survive with Bun 1.4.4 and Node
-24.15.0 and 26.13.0. Workspace hashes matched after a normal run, SIGINT, and SIGKILL. On DomainTrail's own model
-(25 sources and 28 generated files), adding a synthetic two-case function in memory and alternating its mutations
-averaged 503 ms for full analysis and generation over 20 runs after three warmups. The median was 497 ms. The measurement
-excludes the test command.
+In the initial enum-only spike, the fixture's hand-written test killed the arm it exercised and let the grouped arm
+survive with Bun 1.4.4 and Node 24.15.0 and 26.13.0. Workspace hashes matched after a normal run, SIGINT, and SIGKILL.
+On DomainTrail's own model (25 sources and 28 generated files), adding a synthetic two-case function in memory and
+alternating its mutations averaged 503 ms for full analysis and generation over 20 runs after three warmups.
+The median was 497 ms. The measurement excludes the test command.
 
 ## Rejected alternatives
 
@@ -51,7 +62,9 @@ excludes the test command.
 
 ## Open questions
 
-- Does case negation expose enough gaps in hand-written tests to justify making the command public?
+- Do these mutations expose enough gaps in hand-written tests to justify making the command public?
+- Should `invalid` affect the exit code now that removing a presence check commonly makes a model invalid?
+- How should users exclude mutations equivalent to the original?
 - Which test runners and TypeScript build layouts can reliably load an overlay and attest to its use?
 - Should generated contract suites be excluded by default even though their files stay fixed during a run?
 - Should a future process adapter support Windows and clean up runs abandoned by SIGKILL?

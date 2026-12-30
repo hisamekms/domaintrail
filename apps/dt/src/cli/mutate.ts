@@ -1,5 +1,5 @@
 import { InvalidArgumentError } from 'commander';
-import { analyze, applyMutation, boolMatchMutations, type Analysis } from '@domaintrail/analysis';
+import { analyze, applyMutation, findMutations, type Analysis } from '@domaintrail/analysis';
 import { targetCapabilityDiagnostics } from '@domaintrail/generation';
 import { formatDiagnostic, type SourceFile } from '@domaintrail/kernel';
 import { contextNames, generationGateDiagnostics, hasExternalObligations } from '@domaintrail/modeling';
@@ -52,9 +52,9 @@ export async function mutate(
         return 2;
     }
     const { model, sourceModel } = initial;
-    const mutations = sourceModel ? boolMatchMutations(sourceModel, initial.expressionFacts, only) : [];
+    const mutations = sourceModel ? findMutations(sourceModel, initial.expressionFacts, only) : [];
     if (!model || !mutations.length) {
-        io.err(`No Bool-valued enum match cases to mutate in ${only}.`);
+        io.err(`No mutations found in ${only}. Looked for && and || operands, ternary conditions, and Bool-valued enum or union match arms.`);
         return 3;
     }
     const contexts = contextNames(model);
@@ -85,9 +85,14 @@ export async function mutate(
             }
             const limit = timeout ?? Math.min(2 ** 31 - 1, Math.max(30_000, Math.ceil(3 * baseline.duration)));
             const original = new Map(generated.map((file) => [file.file, file.content]));
+            const seen = new Set<string>();
+            const counts: Record<Verdict, number> = { killed: 0, survived: 0, invalid: 0, timeout: 0, error: 0 };
             let exit = 0;
             for (const mutation of mutations) {
                 const change = applyMutation(sources, mutation);
+                const key = `${change.changed.path}\0${change.changed.text}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
                 const analyzed = await analyze(change.sources, cfg);
                 if (tests.interrupted()) return 130;
                 const diagnostics = modelErrors(analyzed);
@@ -105,13 +110,20 @@ export async function mutate(
                     verdict = result.kind === 'exit' ? (result.code === 0 ? 'survived' : 'killed') : result.kind;
                     if (result.kind === 'error') detail = ` (${result.message})`;
                 }
-                const { file, start } = mutation.caseSite;
+                const { file, start } = mutation.site;
+                const kind = mutation.kind === 'match arm' ? `match arm ${mutation.caseName}` : mutation.kind;
                 io.out(
-                    `${file}:${start.line} ${mutation.functionName} ${mutation.caseName}: ${JSON.stringify(change.before)} → ${JSON.stringify(change.after)}: ${verdict}${detail}`,
+                    `${file}:${start.line}:${start.column} ${only} ${kind}: ${JSON.stringify(change.before)} → ${JSON.stringify(change.after)}: ${verdict}${detail}`,
                 );
+                counts[verdict]++;
                 const code = exitCodes[verdict];
                 if (exitPrecedence.indexOf(code) > exitPrecedence.indexOf(exit)) exit = code;
             }
+            io.out(
+                `Mutation summary: ${Object.entries(counts)
+                    .map(([verdict, count]) => `${count} ${verdict}`)
+                    .join(', ')}.`,
+            );
             return exit;
         });
     } catch (error) {
