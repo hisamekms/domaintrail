@@ -69,10 +69,6 @@ const KIND: Readonly<Record<Knowledge.KnowledgeKind, string>> = {
 };
 const ORIGIN: Readonly<Record<Knowledge.Origin, string>> = { said: '発言', agreed: '合意', investigated: '調査', inferred: '推測' };
 
-const WHENS: readonly Knowledge.When[] = ['as_is', 'to_be', 'none'];
-const KINDS: readonly Knowledge.KnowledgeKind[] = ['rule', 'flow', 'example', 'term', 'pain', 'want', 'decision'];
-const ORIGINS: readonly Knowledge.Origin[] = ['said', 'agreed', 'investigated', 'inferred'];
-
 /** How many items a search returns by default, and at most. */
 export const DEFAULT_SEARCH_LIMIT = 20;
 export const MAX_SEARCH_LIMIT = 50;
@@ -321,10 +317,10 @@ export function knowledgeTools(options: KnowledgeToolsOptions): McpTool[] {
                         description: "Items about any of these: stickies 'Storming.LocalId', or .dt elements 'dt:Context.Aggregate.command'.",
                         anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
                     },
-                    when: enumSchema(WHENS, 'as_is (how it is done today), to_be (how it should be), none.'),
-                    kind: enumSchema(KINDS, 'rule, flow, example, term, pain, want, decision.'),
+                    when: enumSchema(Knowledge.WhenValues, 'as_is (how it is done today), to_be (how it should be), none.'),
+                    kind: enumSchema(Knowledge.KnowledgeKindValues, `${Knowledge.KnowledgeKindValues.join(', ')}.`),
                     origin: enumSchema(
-                        ORIGINS,
+                        Knowledge.OriginValues,
                         "said (one person, unconfirmed), agreed (several people agreed), investigated (the AI checked code or documents), inferred (the AI's guess).",
                     ),
                     perspective: { type: 'string', description: 'A role, e.g. 案件担当, 営業, 外注先 (exactly as labelled).' },
@@ -342,9 +338,9 @@ export function knowledgeTools(options: KnowledgeToolsOptions): McpTool[] {
             call: withStore(async (store, project, args) => {
                 const query = text(args, 'query');
                 const aboutGiven = strings(args, 'about');
-                const when = values(args, 'when', WHENS);
-                const kind = values(args, 'kind', KINDS);
-                const origin = values(args, 'origin', ORIGINS);
+                const when = values(args, 'when', Knowledge.WhenValues);
+                const kind = values(args, 'kind', Knowledge.KnowledgeKindValues);
+                const origin = values(args, 'origin', Knowledge.OriginValues);
                 const perspectiveText = text(args, 'perspective');
                 const limit = limitOf(args);
                 const retired = retiredAsked(args);

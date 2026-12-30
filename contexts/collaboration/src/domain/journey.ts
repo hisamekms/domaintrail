@@ -10,7 +10,7 @@
 // set, a mark set or cleared), what the guide reads of it, and `dt check`'s findings on it (J001–J003). Only dt writes
 // it (the AI reads it); the I/O is the application's port.
 import type { Diagnostic } from '@domaintrail/kernel';
-import { err, ok, type Collaboration, type Result } from '../generated/index.js';
+import { Collaboration, err, ok, type Result } from '../generated/index.js';
 import { ES_GOALS, ES_LEVELS, ES_MARKABLE, GUIDE_PATTERNS, MODEL_PATTERNS, PATTERN_SUBJECT, patternMarkable, type EsGoalLevel } from './guide-paths.js';
 import { itemPath, lineColumn, memberPath, readJsonWithSpans, type JsonSpan } from './json-positions.js';
 
@@ -439,8 +439,8 @@ export function applyJourneyAct(file: JourneyFile, act: JourneyAct): Result<Jour
         let next: EsJourneyEntry;
         switch (act.kind) {
             case 'goal': {
-                const level = ES_LEVELS.find((l) => l === act.goal);
-                if (!level) return err({ type: 'NotAJourneyGoal', goal: act.goal });
+                const level = act.goal;
+                if (!Collaboration.isStormingLevel(level)) return err({ type: 'NotAJourneyGoal', goal: act.goal });
                 next = { ...e, level };
                 break;
             }

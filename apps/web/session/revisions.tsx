@@ -7,6 +7,7 @@
 // through a run in progress. The words are the unit's: a revision and its number are only in tooltips and in the source diff.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { Collaboration } from '@domaintrail/collaboration';
 import type { ComparedFileBody, ComparisonBody, SessionStateBody } from '@domaintrail/collaboration/protocol';
 import { useT, type Messages } from '../i18n';
 import { sessionApi, SessionApiError } from './api';
@@ -21,7 +22,6 @@ type RevisionJson = SessionStateBody['revisions'][number];
 type Validation = RevisionJson['validation'];
 
 const VALIDATION_ROWS = ['dtErrors', 'dtesErrors', 'dtesWarnings', 'linkWarnings'] as const;
-const LANGUAGES = ['Dt', 'Dtes'] as const;
 
 const failure = (e: unknown): string => (e instanceof SessionApiError ? (e.message && e.message !== e.type ? `${e.type}: ${e.message}` : e.type) : String(e));
 const time = (iso: string): string => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -415,7 +415,7 @@ function ComparisonView({ data, n, tx }: { data: ComparisonBody; n: (id: string)
             )}
             {data.diffsOmitted && <p className="session-note">{c.omitted}</p>}
             {changed.length === 0 && <p className="muted small">{c.noChanges}</p>}
-            {LANGUAGES.map((lang) => {
+            {Collaboration.SourceLanguageValues.map((lang) => {
                 const files = changed.filter((f) => f.language === lang);
                 if (files.length === 0) return null;
                 const counts = data.counts[lang];

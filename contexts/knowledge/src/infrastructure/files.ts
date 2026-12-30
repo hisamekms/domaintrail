@@ -177,25 +177,6 @@ function auditJson(entry: Knowledge.AuditEntry): string {
     });
 }
 
-const AUDIT_OPERATIONS: readonly Knowledge.AuditOperation[] = [
-    'add',
-    'addSource',
-    'rewrite',
-    'revise',
-    'linkConflict',
-    'correct',
-    'bookmark',
-    'unbookmark',
-    'delete',
-    'restore',
-    'unlinkConflict',
-    'handOverToHotspot',
-    'retire',
-    'unretire',
-    'propose',
-    'dismiss',
-];
-
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
 const number = (v: unknown): number => (typeof v === 'number' ? v : Number.NaN);
@@ -230,11 +211,11 @@ function auditOfJson(line: string): Knowledge.AuditEntry | undefined {
     if (!isRecord(r)) return undefined;
     const item = Knowledge.makeKnowledgeItemId(text(r.item));
     const version = Knowledge.makeItemVersion(number(r.version));
-    const operation = AUDIT_OPERATIONS.find((o) => o === r.operation);
+    const operation = r.operation;
     const at = parseTimestamp(text(r.at));
     const actor = actorOfJson(r.actor);
     const reason = r.reason === undefined ? undefined : Knowledge.makeReason(text(r.reason));
-    if (!item.ok || !version.ok || !operation || !actor || at === undefined || (reason && !reason.ok)) return undefined;
+    if (!item.ok || !version.ok || !Knowledge.isAuditOperation(operation) || !actor || at === undefined || (reason && !reason.ok)) return undefined;
     return { item: item.value, version: version.value, operation, actor, ...(reason?.ok && { reason: reason.value }), at };
 }
 

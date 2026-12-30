@@ -241,9 +241,9 @@ export function knowledgeQueryOf(params: URLSearchParams): KnowledgeQuery {
     };
     const about = all('about', stickyRef);
     if (about.length > MAX_ABOUT) fail('about', `at most ${MAX_ABOUT} stickies`);
-    const when = all('when', oneOf(WHEN));
-    const kind = all('kind', oneOf(KINDS));
-    const origin = all('origin', oneOf(ORIGINS));
+    const when = all('when', oneOf(Knowledge.WhenValues));
+    const kind = all('kind', oneOf(Knowledge.KnowledgeKindValues));
+    const origin = all('origin', oneOf(Knowledge.OriginValues));
     const perspective = one('perspective', branded(Knowledge.makePerspective, str));
     const q = one('q', str);
     const session = one('session', branded(Knowledge.makeSessionRef, str));
@@ -321,30 +321,6 @@ const time: Decoder<Timestamp> = (v, at) => parseTimestamp(str(v, at)) ?? fail(a
 /** A time the port holds as a `Date` (a published storming's). */
 const date: Decoder<Date> = (v, at) => new Date(time(v, at));
 
-const WHEN: readonly Knowledge.When[] = ['as_is', 'to_be', 'none'];
-const KINDS: readonly Knowledge.KnowledgeKind[] = ['rule', 'flow', 'example', 'term', 'pain', 'want', 'decision'];
-const ORIGINS: readonly Knowledge.Origin[] = ['said', 'agreed', 'investigated', 'inferred'];
-const AUDIT_OPERATIONS: readonly Knowledge.AuditOperation[] = [
-    'add',
-    'addSource',
-    'rewrite',
-    'revise',
-    'linkConflict',
-    'correct',
-    'bookmark',
-    'unbookmark',
-    'delete',
-    'restore',
-    'unlinkConflict',
-    'handOverToHotspot',
-    'retire',
-    'unretire',
-    'propose',
-    'dismiss',
-];
-const RETIREMENT_REASONS: readonly Knowledge.RetirementReason[] = ['replaced', 'obsolete', 'wrong'];
-const PROPOSAL_ACTIONS: readonly Knowledge.ProposalAction[] = ['retire', 'unretire'];
-
 export const itemId: Decoder<Knowledge.KnowledgeItemId> = branded(Knowledge.makeKnowledgeItemId, str);
 export const imageId: Decoder<Knowledge.ImageId> = branded(Knowledge.makeImageId, str);
 export const projectName: Decoder<Knowledge.ProjectName> = branded(Knowledge.makeProjectName, str);
@@ -355,15 +331,15 @@ const messageRef: Decoder<Knowledge.MessageRef> = branded(Knowledge.makeMessageR
 export const itemVersion: Decoder<Knowledge.ItemVersion> = branded(Knowledge.makeItemVersion, num);
 const reasonOf: Decoder<Knowledge.Reason> = branded(Knowledge.makeReason, str);
 export const proposalId: Decoder<Knowledge.RetirementProposalId> = branded(Knowledge.makeRetirementProposalId, str);
-const retirementReason: Decoder<Knowledge.RetirementReason> = oneOf(RETIREMENT_REASONS);
+const retirementReason: Decoder<Knowledge.RetirementReason> = oneOf(Knowledge.RetirementReasonValues);
 
 const labels: Decoder<Knowledge.Labels> = (v, at) => {
     const o = obj(v, at);
     const perspective = opt(branded(Knowledge.makePerspective, str), o.perspective, `${at}.perspective`);
     return {
-        when: oneOf(WHEN)(o.when, `${at}.when`),
-        kind: oneOf(KINDS)(o.kind, `${at}.kind`),
-        origin: oneOf(ORIGINS)(o.origin, `${at}.origin`),
+        when: oneOf(Knowledge.WhenValues)(o.when, `${at}.when`),
+        kind: oneOf(Knowledge.KnowledgeKindValues)(o.kind, `${at}.kind`),
+        origin: oneOf(Knowledge.OriginValues)(o.origin, `${at}.origin`),
         ...(perspective !== undefined && { perspective }),
     };
 };
@@ -594,17 +570,8 @@ export const handOverBody: Decoder<{ readonly other: Knowledge.KnowledgeItemId; 
 /** The body of `GET /counts`: `{ counts }`. */
 export const stickyCounts: Decoder<StickyCount[]> = (v, at) => list(stickyCount)(obj(v, at).counts, `${at}.counts`);
 
-const PROPOSAL_REFUSALS: readonly Knowledge.ProposalRefusal[] = [
-    'itemUnavailable',
-    'moot',
-    'pending',
-    'dismissedBefore',
-    'asIsAgainstStickies',
-    'replacementUnavailable',
-    'evidenceUnavailable',
-];
 /** Why a proposal was not taken. */
-export const proposalRefusal: Decoder<Knowledge.ProposalRefusal> = oneOf(PROPOSAL_REFUSALS);
+export const proposalRefusal: Decoder<Knowledge.ProposalRefusal> = oneOf(Knowledge.ProposalRefusalValues);
 
 /** Why an operation was dropped. */
 export const dropReason: Decoder<DropReason> = (v, at) => {
@@ -696,7 +663,7 @@ export const retirementProposal: Decoder<Knowledge.RetirementProposal> = (v, at)
     const common: Knowledge.RetirementProposalCommon = {
         id: proposalId(o.id, `${at}.id`),
         item: itemId(o.item, `${at}.item`),
-        action: oneOf(PROPOSAL_ACTIONS)(o.action, `${at}.action`),
+        action: oneOf(Knowledge.ProposalActionValues)(o.action, `${at}.action`),
         ...(reason !== undefined && { reason }),
         ...(replacedBy !== undefined && { replacedBy }),
         explanation: reasonOf(o.explanation, `${at}.explanation`),
@@ -735,7 +702,7 @@ export const retirementCandidate: Decoder<RetirementCandidate> = (v, at) => {
     const replacedBy = opt(itemId, o.replacedBy, `${at}.replacedBy`);
     return {
         item: itemId(o.item, `${at}.item`),
-        action: oneOf(PROPOSAL_ACTIONS)(o.action, `${at}.action`),
+        action: oneOf(Knowledge.ProposalActionValues)(o.action, `${at}.action`),
         ...(reason !== undefined && { reason }),
         ...(replacedBy !== undefined && { replacedBy }),
         explanation: reasonOf(o.explanation, `${at}.explanation`),
@@ -811,7 +778,7 @@ export const auditEntry: Decoder<Knowledge.AuditEntry> = (v, at) => {
     return {
         item: itemId(o.item, `${at}.item`),
         version: itemVersion(o.version, `${at}.version`),
-        operation: oneOf(AUDIT_OPERATIONS)(o.operation, `${at}.operation`),
+        operation: oneOf(Knowledge.AuditOperationValues)(o.operation, `${at}.operation`),
         actor: actor(o.actor, `${at}.actor`),
         ...withReason(o, at),
         at: time(o.at, `${at}.at`),

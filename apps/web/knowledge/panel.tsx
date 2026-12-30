@@ -45,7 +45,6 @@ import {
     isRetired,
     ordered,
     onlyLabel,
-    ORIGINS,
     RETIREMENT_REASONS,
     pairKey,
     outsideConflicts,
@@ -63,7 +62,7 @@ import {
 } from './model';
 import { KnowledgeMarkdown, KnowledgePlain } from './text';
 import { KnowledgeContext, useKnowledgeView, type KnowledgeView } from './useKnowledge';
-import type { Knowledge, PastVersion, Timestamp } from '@domaintrail/knowledge';
+import { Knowledge, type PastVersion, type Timestamp } from '@domaintrail/knowledge';
 
 const failure = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -211,8 +210,8 @@ function CorrectForm({ item, onDone }: { item: KnowledgeItem; onDone: () => void
             <textarea aria-label={t.text} value={text} rows={4} onChange={(e) => setText(e.target.value)} />
             <span className="knowledge-form-labels">
                 {select('kind', KINDS, t.kinds)}
-                {select('when', [...WHENS, 'none'], t.whens)}
-                {select('origin', ORIGINS, t.origins)}
+                {select('when', Knowledge.WhenValues, t.whens)}
+                {select('origin', Knowledge.OriginValues, t.origins)}
             </span>
             <span className="knowledge-actions">
                 <Act kind="decide" disabled={busy || title.trim() === '' || text.trim() === ''} onClick={() => void save()}>
@@ -938,7 +937,7 @@ export function KnowledgeList({
                         />
                         <ChipRow
                             label={t.axes.origin}
-                            values={ORIGINS}
+                            values={Knowledge.OriginValues}
                             names={t.origins}
                             on={filters.origin}
                             onToggle={(v) => setFilters(toggled(filters, 'origin', v))}

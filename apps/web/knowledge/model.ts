@@ -2,7 +2,7 @@
 // selection, the order of a list (newest first, or by kind), the conflicts among items, the marks on the canvas, the
 // filters of the ナレッジ list, the message that asks the AI to make a conflict a hotspot, the items kept together with
 // the hotspot they were handed over to, and the session's extraction switch.
-import type { Knowledge } from '@domaintrail/knowledge';
+import { Knowledge } from '@domaintrail/knowledge';
 import type { SendRequestBody } from '@domaintrail/collaboration/protocol';
 import { mentionName } from '../session/mentions';
 
@@ -12,12 +12,11 @@ export type When = Knowledge.When;
 export type Origin = Knowledge.Origin;
 
 /** The kinds in the order the 種類の順 lists them (ADR 0031, section 2). */
-export const KINDS: readonly Kind[] = ['rule', 'flow', 'example', 'term', 'pain', 'want', 'decision'];
+export const KINDS: readonly Kind[] = Knowledge.KnowledgeKindValues;
 /** The filters' values: `none` of `when` is no filter's (an item about neither is shown unfiltered). */
 export const WHENS: readonly When[] = ['as_is', 'to_be'];
-export const ORIGINS: readonly Origin[] = ['said', 'agreed', 'investigated', 'inferred'];
 /** The reasons to retire an item, in the order they are offered (none chosen is allowed too). */
-export const RETIREMENT_REASONS: readonly Knowledge.RetirementReason[] = ['replaced', 'obsolete', 'wrong'];
+export const RETIREMENT_REASONS: readonly Knowledge.RetirementReason[] = Knowledge.RetirementReasonValues;
 
 /** How a list is ordered: newest first (the default), or by kind and newest first within one. */
 export type Order = 'newest' | 'kind';

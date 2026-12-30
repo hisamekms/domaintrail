@@ -28,10 +28,6 @@ export const EXTRACTION_LIMITS = {
     fallbackQuote: 200,
 } as const;
 
-export const KNOWLEDGE_WHENS: readonly Knowledge.When[] = ['as_is', 'to_be', 'none'];
-export const KNOWLEDGE_KINDS: readonly Knowledge.KnowledgeKind[] = ['rule', 'flow', 'example', 'term', 'pain', 'want', 'decision'];
-export const KNOWLEDGE_ORIGINS: readonly Knowledge.Origin[] = ['said', 'agreed', 'investigated', 'inferred'];
-
 // ---- what the extractor is given ------------------------------------------------------------------------------------
 
 /** A message of the talk as the extractor sees it. */
@@ -280,7 +276,6 @@ export interface ExtractorReply {
 }
 
 const OPS = ['add', 'addSource', 'update', 'conflict', 'retire', 'unretire'] as const;
-const RETIREMENT_REASONS: readonly Knowledge.RetirementReason[] = ['replaced', 'obsolete', 'wrong'];
 
 /** The JSON schema of the reply (`--json-schema`): `{ operations: [...] }`, each operation one flat object. */
 export function extractorJsonSchema(): Record<string, unknown> {
@@ -296,14 +291,14 @@ export function extractorJsonSchema(): Record<string, unknown> {
                     properties: {
                         op: { type: 'string', enum: [...OPS] },
                         item: { type: 'string', pattern: '^[kr][0-9]+$' },
-                        retirement: { type: 'string', enum: [...RETIREMENT_REASONS] },
+                        retirement: { type: 'string', enum: [...Knowledge.RetirementReasonValues] },
                         replacedBy: { type: 'string', pattern: '^k[0-9]+$' },
                         decisions: { type: 'array', maxItems: EXTRACTION_LIMITS.sources, items: { type: 'string', pattern: '^k[0-9]+$' } },
                         title: string(EXTRACTION_LIMITS.title),
                         text: string(EXTRACTION_LIMITS.text),
-                        when: { type: 'string', enum: [...KNOWLEDGE_WHENS] },
-                        kind: { type: 'string', enum: [...KNOWLEDGE_KINDS] },
-                        origin: { type: 'string', enum: [...KNOWLEDGE_ORIGINS] },
+                        when: { type: 'string', enum: [...Knowledge.WhenValues] },
+                        kind: { type: 'string', enum: [...Knowledge.KnowledgeKindValues] },
+                        origin: { type: 'string', enum: [...Knowledge.OriginValues] },
                         perspective: string(100),
                         about: { type: 'array', maxItems: EXTRACTION_LIMITS.about, items: { type: 'string' } },
                         sources: {
@@ -358,11 +353,11 @@ function readFinding(raw: Record<string, unknown>, path: string): Read<ReplyFind
     if (!title.ok) return title;
     const text = textOf(raw.text, `${path}.text`, EXTRACTION_LIMITS.text);
     if (!text.ok) return text;
-    const when = oneOf(raw.when, KNOWLEDGE_WHENS, `${path}.when`);
+    const when = oneOf(raw.when, Knowledge.WhenValues, `${path}.when`);
     if (!when.ok) return when;
-    const kind = oneOf(raw.kind, KNOWLEDGE_KINDS, `${path}.kind`);
+    const kind = oneOf(raw.kind, Knowledge.KnowledgeKindValues, `${path}.kind`);
     if (!kind.ok) return kind;
-    const origin = oneOf(raw.origin, KNOWLEDGE_ORIGINS, `${path}.origin`);
+    const origin = oneOf(raw.origin, Knowledge.OriginValues, `${path}.origin`);
     if (!origin.ok) return origin;
     const about = raw.about === undefined ? [] : raw.about;
     if (!Array.isArray(about)) return problem(`${path}.about`, 'Expected a list of stickies.');
@@ -434,7 +429,7 @@ function readOperation(raw: unknown, path: string): Read<ReplyOperation> {
         case 'retire': {
             const target = item();
             if (!target.ok) return target;
-            const retirement = oneOf(raw.retirement, RETIREMENT_REASONS, `${path}.retirement`);
+            const retirement = oneOf(raw.retirement, Knowledge.RetirementReasonValues, `${path}.retirement`);
             if (!retirement.ok) return retirement;
             const decisions = Array.isArray(raw.decisions)
                 ? raw.decisions.filter((d): d is string => typeof d === 'string').slice(0, EXTRACTION_LIMITS.sources)

@@ -17,8 +17,6 @@ export interface CandidateProblem {
     readonly message: string;
 }
 
-const RETIREMENT_REASONS: readonly Knowledge.RetirementReason[] = ['replaced', 'obsolete', 'wrong'];
-
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** A value read with a decoder of the wire, or the problem. */
@@ -54,8 +52,8 @@ export function readRetirementCandidates(
             rejected.push(item.error);
             continue;
         }
-        const action = p.action === 'retire' || p.action === 'unretire' ? p.action : undefined;
-        const reason = RETIREMENT_REASONS.find((r) => r === p.reason);
+        const action = Knowledge.isProposalAction(p.action) ? p.action : undefined;
+        const reason = Knowledge.isRetirementReason(p.reason) ? p.reason : undefined;
         const replacedBy = p.replacedBy === undefined ? undefined : read(itemId, p.replacedBy, `${at}.replacedBy`);
         const said = typeof p.explanation === 'string' ? Knowledge.makeReason(p.explanation.trim().slice(0, 2000)) : undefined;
         const explanation = said?.ok ? said.value : undefined;

@@ -3,13 +3,13 @@
 // done, and where a pattern grows its BC rows. One vocabulary for the guide's engine (`guide.ts`), the journey file
 // (`journey.ts`: its schema's enums, the marks it may hold) and the page. The IDs are English and fixed: they are
 // written into `domaintrail.journey.json`. Pure.
-import type { Collaboration } from '../generated/index.js';
+import { Collaboration } from '../generated/index.js';
 
 /** How far an event storming goes: Big Picture (to the questions) or Design Level. */
-export type EsGoalLevel = 'BigPicture' | 'DesignLevel';
+export type EsGoalLevel = Collaboration.StormingLevel;
 
 /** The event storming's levels, in order. */
-export const ES_LEVELS: readonly EsGoalLevel[] = ['BigPicture', 'DesignLevel'];
+export const ES_LEVELS: readonly EsGoalLevel[] = Collaboration.StormingLevelValues;
 
 /** The steps of the event storming's path, in order. */
 export const ES_STEPS = ['brief', 'events', 'flows', 'exceptions', 'questions', 'designLevel'] as const;
@@ -46,7 +46,7 @@ export const MODEL_PATTERNS: Readonly<Record<Collaboration.GuidePattern, GuidePa
 };
 
 /** The patterns in the order `/model:start` offers them (A–D). */
-export const GUIDE_PATTERNS: readonly Collaboration.GuidePattern[] = ['Whole', 'FromStorming', 'OneContext', 'Review'];
+export const GUIDE_PATTERNS: readonly Collaboration.GuidePattern[] = Collaboration.GuidePatternValues;
 
 /**
  * The steps a person may mark done: those the files cannot tell (the subdomains classified, the BCs split, the terms

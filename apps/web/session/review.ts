@@ -1,7 +1,7 @@
 // The review at the end of a run, as the card shows it (ADR 0034): what dt's rules found, by kind, and whether it was
 // fixed (the server's `found` against its `left`); what the AI says it fixed and kept; and the message 見直しを頼む
 // sends for what is left.
-import type { Collaboration } from '@domaintrail/collaboration';
+import { Collaboration } from '@domaintrail/collaboration';
 import type { Json, SendRequestBody } from '@domaintrail/collaboration/protocol';
 import { mentionName } from './mentions';
 
@@ -9,7 +9,7 @@ export type RunReviewJson = Json<Collaboration.RunReview>;
 type FindingJson = Json<Collaboration.ReviewFinding>;
 
 /** The kinds in the order the card lists them: the pairs of a hotspot and its sticky first. */
-export const REVIEW_KINDS: readonly Collaboration.ReviewFindingKind[] = ['ResolvedUnchanged', 'ChangedOpen', 'StaleWording', 'DuplicateLabel'];
+export const REVIEW_KINDS: readonly Collaboration.ReviewFindingKind[] = Collaboration.ReviewFindingKindValues;
 
 /** A finding's identity, as the server compares what it found and what is left. */
 const keyOf = (f: FindingJson): string =>

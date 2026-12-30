@@ -118,7 +118,7 @@ export function modelTarget(v: unknown, field: string): Result<Collaboration.Mod
             const b = body(v, ['kind', 'scope']);
             if (!b.ok) return invalid(f(b.error.field), b.error.message);
             if (v.scope === undefined) return ok({ kind: 'Workspace' });
-            return v.scope === 'Dt' || v.scope === 'Dtes' ? ok({ kind: 'Workspace', scope: v.scope }) : invalid(f('scope'), "Expected 'Dt' or 'Dtes'.");
+            return Collaboration.isSourceLanguage(v.scope) ? ok({ kind: 'Workspace', scope: v.scope }) : invalid(f('scope'), "Expected 'Dt' or 'Dtes'.");
         }
         case 'DtElement': {
             const b = body(v, ['kind', 'element']);
