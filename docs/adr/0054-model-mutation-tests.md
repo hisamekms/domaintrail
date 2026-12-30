@@ -20,6 +20,9 @@ run the baseline once.
   in a chain of the same operator counts once.
 - Replace a ternary condition with `true` and with `false`. When the condition is a logical chain, try its operands
   instead.
+- Apply the same condition edits to each conditional branch of `first`, at the written condition or operand.
+  Also swap neighbouring conditional branches, leaving `else` last. Skip a swap if the results use the same text
+  or if both conditions compare the same expression with distinct literals or enum values using `==`.
 - Negate each arm of a Bool-valued match on an enum or union, including arms with field bindings. For a grouped arm,
   each mutation negates the body for one value and keeps the original body for the remaining values.
 
@@ -33,6 +36,7 @@ An arm may claim that its negation is equivalent with `@equivalentMutation("reas
 arm. The claim needs a non-blank reason and covers one value in a Bool-valued enum or union match inside a function.
 Grouped arms must be split before annotating one of their values. The annotation belongs to the source model and has
 no effect on evaluation or generated TypeScript expressions.
+Branches of `first` reject the annotation.
 
 The runner still tries the negation. A passing test command gives it the verdict `claimed`. A test failure gives it
 the verdict `stale claim` and asks the author to remove the annotation. Mutations of expressions inside the arm and
@@ -57,8 +61,10 @@ The experiment reports the location, mutation kind, original and replacement tex
 A completed run counts every verdict, including `claimed`, `stale claim` and `invalid` separately. Usage, setup or
 runner errors exit with 3. A survivor, stale claim or timeout exits with 1. The command exits with 2 if the original
 model has errors. Once the baseline passes, invalid mutations contribute diagnostics and counts. If every mutation
-is invalid, the command reports that nothing was tested and exits with 3. A completed run with only kills and upheld
-claims among the valid mutations exits with 0.
+is invalid, the command reports that nothing was tested and exits with 3. A swap that fails a test has verdict
+`killed`. A swap that passes has verdict `order untested` and its own count, since swapping conditions that
+never hold together can preserve the result for every input. A completed run with only kills, upheld claims and
+`order untested` among the valid mutations exits with 0.
 
 ## Spike results
 

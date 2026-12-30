@@ -154,6 +154,11 @@
 ((match_case _ @keyword)
   (#eq? @keyword "@equivalentMutation"))
 
+; Match the contextual keyword before a block with arrow branches, using tokens available in Zed's pinned grammar.
+((_ _ @keyword "{" (_ "=>" value: (_))) @_first
+  (#eq? @keyword "first")
+  (#match? @_first "^first\\b"))
+
 [
   "in"
 ] @keyword.operator

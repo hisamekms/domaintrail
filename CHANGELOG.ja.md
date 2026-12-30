@@ -12,6 +12,11 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 
 ## [Unreleased]
 
+### 追加
+
+- `first { condition => result, …, else => fallback }` で、条件を優先順に試すルールを書けます。
+  `dt check` は `? :` の連鎖にこの形式を提案します。dt 0.21.0 以前は `first` 式を含むファイルを読み込めません。
+
 ### 変更
 
 - `dt fmt` が長い式を折り返し、条件をレビューしやすくなりました。再実行すると、長い式を含む `.dt` ファイルは

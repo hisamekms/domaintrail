@@ -14,6 +14,7 @@ import {
     isEntity,
     isCallExpr,
     isConditionalExpr,
+    isFirstExpr,
     isListLiteral,
     isMatchExpr,
     isExistsExpr,
@@ -63,6 +64,7 @@ import {
 } from './generated/ast.js';
 import { LabelResolver, docComment } from './labels.js';
 import { expressionText } from './format.js';
+import { lowerFirst } from './first.js';
 import { cardinality, multiplicityText } from '../../domain/types.js';
 import type { FileResolver } from './site.js';
 import { regexSource } from './regex-source.js';
@@ -480,6 +482,7 @@ function exprModel(e: Expression): ExprModel {
     if (isCallExpr(e)) return { k: 'call', name: e.function, args: e.args.map(exprModel) };
     if (isListLiteral(e)) return { k: 'list', items: e.items.map((i) => ({ spread: i.spread, value: exprModel(i.value) })) };
     if (isConditionalExpr(e)) return { k: 'conditional', test: exprModel(e.test), ifTrue: exprModel(e.ifTrue), ifFalse: exprModel(e.ifFalse) };
+    if (isFirstExpr(e)) return lowerFirst(e, exprModel, (_branch, test, ifTrue, ifFalse) => ({ k: 'conditional', test, ifTrue, ifFalse }));
     if (isRangeExpr(e)) return { k: 'range', operand: exprModel(e.operand), lower: exprModel(e.lower), upper: exprModel(e.upper) };
     if (isCountExpr(e)) return { k: 'count', collection: exprModel(e.collection) };
     if (isExistsExpr(e)) return { k: 'exists', operand: exprModel(e.operand) };

@@ -103,3 +103,10 @@ test('highlights the equivalent mutation annotation and its reason', () => {
     expect(tokens).toContainEqual({ kind: 'keyword', text: '@equivalentMutation' });
     expect(tokens).toContainEqual({ kind: 'string', text: '"Muted by the caller"' });
 });
+
+test('highlights the first keyword and the default while preserving first as a name', () => {
+    const source = 'enum Result { first }\ncommand first(first: Bool)\nfirst /* priority */ { first => Result.first, else => first }';
+    const tokens = highlight(source).flat();
+    expect(tokens.filter(({ text }) => text === 'first').map(({ kind }) => kind)).toEqual(['name', 'name', 'name', 'keyword', 'name', 'name', 'name']);
+    expect(tokens).toContainEqual({ kind: 'keyword', text: 'else' });
+});

@@ -442,7 +442,22 @@ export type Expr = ExprBase &
         | { k: 'call'; name: string; args: Expr[]; nameAt: Site; argsAt: Site[] }
         | { k: 'list'; items: { at: Site; spread: boolean; value: Expr }[] }
         | { k: 'listMethod'; method: 'map' | 'filter' | 'sum'; collection: Expr; param?: string; body?: Expr; collectionAt: Site; bodyAt?: Site }
-        | { k: 'conditional'; test: Expr; ifTrue: Expr; ifFalse: Expr; testAt: Site; ifTrueAt: Site; ifFalseAt: Site }
+        | {
+              k: 'conditional';
+              test: Expr;
+              ifTrue: Expr;
+              ifFalse: Expr;
+              testAt: Site;
+              ifTrueAt: Site;
+              ifFalseAt: Site;
+              /** The written branch of a lowered `first`. A following `else` result may itself be a `first`. */
+              firstBranch?: {
+                  at: Site;
+                  hasNext: boolean;
+                  resultText: string;
+                  equalityOperands?: readonly [string | null, string | null];
+              };
+          }
         | { k: 'range'; operand: Expr; lower: Expr; upper: Expr }
         | { k: 'count'; collection: Expr; collectionAt: Site }
         | { k: 'exists'; operand: Expr; operandAt: Site }

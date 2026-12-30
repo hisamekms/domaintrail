@@ -11,6 +11,11 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ## [Unreleased]
 
+### Added
+
+- Write `first { condition => result, …, else => fallback }` for priority rules that try conditions in order.
+  `dt check` suggests this form for nested `? :` chains. dt 0.21.0 and older cannot read a file with `first` expressions.
+
 ### Changed
 
 - `dt fmt` wraps long expressions to make conditions easier to review. Running it again will reformat `.dt` files

@@ -91,6 +91,10 @@ and reads a runtime `null` as absent too. Equality treats both representations o
 checks preserve the records they receive. Callers still validate other malformed input at the boundary, such as
 a string in an `Int` field, `NaN` or an unsafe integer.
 
+Amended (2026-12-30): use the ordered `first { condition => result, …, else => fallback }` expression of
+[ADR 0055](0055-first-expression.md) for priority rules. A `? :` else chain still evaluates as written and warns
+once at its start. `match` retains its unordered, exhaustive cases.
+
 ## Rejected alternatives
 
 - Freeze syntax before the AI trial, which would preempt evidence on the still-open `match` form and quantifier names.

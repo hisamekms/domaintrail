@@ -30,11 +30,11 @@ const BINDING_KEYWORDS = [
   'context', 'shared', 'terms', 'primitive', 'enum', 'union', 'entity', 'aggregate', 'state', 'owns', 'references', 'create',
   'command', 'emits', 'errors', 'event', 'error', 'invariant',
   'readonly', 'initial', 'kind', 'on', 'outcome', 'select', 'from', 'emitter',
-  'count', 'exists', 'length', 'matches', 'all', 'any', 'unique', 'contains', 'function', 'match', 'ensures',
+  'count', 'exists', 'length', 'matches', 'all', 'any', 'unique', 'contains', 'function', 'match', 'ensures', 'first',
 ];
 
 /** The other keywords that may name enum values, union variants and members after `.` (ValueName). */
-const CONTEXTUAL_KEYWORDS = ['renamed', 'moved', 'undecided', 'between', 'about', 'step', 'target', 'said', 'from', 'emitter', 'application', 'rule', 'never', 'settled', 'allow', 'while', 'reaction', 'is', 'becomes'];
+const CONTEXTUAL_KEYWORDS = ['renamed', 'moved', 'undecided', 'between', 'about', 'step', 'target', 'said', 'from', 'emitter', 'application', 'rule', 'never', 'settled', 'allow', 'while', 'reaction', 'is', 'becomes', 'first'];
 const OTHER_FEATURE_KEYWORDS = BINDING_KEYWORDS.filter((keyword) => !CONTEXTUAL_KEYWORDS.includes(keyword));
 const VALUE_KEYWORDS = ['not', 'in', 'and', 'or', 'implies', 'true', 'false', 'null', 'String', 'Int', 'Decimal', 'Bool', 'Timestamp', 'UUID', 'Date', 'Time', 'YearMonth', 'DateTime', 'ZonedDateTime', 'TimeZone'];
 
@@ -506,6 +506,7 @@ module.exports = grammar({
       $.method_call,
       $.call_expression,
       $.match_expression,
+      $.first_expression,
       $.list,
       $.boolean,
       $.null,
@@ -578,6 +579,15 @@ module.exports = grammar({
       '=>',
       field('value', $._expression),
     ),
+
+    first_expression: ($) => seq(
+      'first', '{', repeat1(seq($.first_branch, ',')), $.first_else_branch, optional(','), '}',
+    ),
+
+    first_branch: ($) => seq(field('condition', $._expression), '=>', field('value', $._expression)),
+
+    // Prefer the default over the name 'else' when it directly precedes the arrow.
+    first_else_branch: ($) => prec(1, seq('else', '=>', field('value', $._expression))),
 
     _equivalent_mutation: ($) => seq('@equivalentMutation', '(', field('reason', $.string), ')'),
 

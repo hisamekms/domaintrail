@@ -118,7 +118,9 @@ test.each([
         'lantern.dt:8:7 Noctil.shines match arm Jade: "Jade | Slate => false" → "Slate => false, Jade => !(false)": survived',
         'lantern.dt:8:14 Noctil.shines match arm Slate: "Jade | Slate => false" → "Jade => false, Slate => !(false)": survived',
     ]);
-    expect(result.stdout.trimEnd().split('\n').at(-1)).toBe('Mutation summary: 1 killed, 2 survived, 0 claimed, 0 stale claim, 0 invalid, 0 timeout, 0 error.');
+    expect(result.stdout.trimEnd().split('\n').at(-1)).toBe(
+        'Mutation summary: 1 killed, 2 survived, 0 order untested, 0 claimed, 0 stale claim, 0 invalid, 0 timeout, 0 error.',
+    );
     expect(result.code).toBe(1);
     await expectTempRemoved(await readFile(probe, 'utf8'));
     expect(await hashes(workspace)).toEqual(before);
@@ -135,7 +137,7 @@ test('keeps the command hidden and rejects wrong usage, missing mutations and mo
         const empty = await run('mutate', '--only', target, '--', 'node');
         expect(empty.code).toBe(3);
         expect(empty.stderr).toContain(
-            `No mutations found in ${target}. Looked for && and || operands, ternary conditions, and Bool-valued enum or union match arms.`,
+            `No mutations found in ${target}. Looked for && and || operands, ternary and first conditions, first branch swaps, and Bool-valued enum or union match arms.`,
         );
     }
     await writeFile(path.join(workspace, 'lantern.dt'), MODEL.replace('Jade | Slate => false', 'Jade | Slate => 9'));
@@ -162,7 +164,9 @@ assert.equal(score(''), 0);
         expect.stringMatching(/Noctil\.score && operand: "label != null" → "\(true\)": invalid$/),
         expect.stringMatching(/Noctil\.score && operand: "label\.length > 0" → "\(true\)": killed$/),
     ]);
-    expect(result.stdout.trimEnd().split('\n').at(-1)).toBe('Mutation summary: 1 killed, 0 survived, 0 claimed, 0 stale claim, 1 invalid, 0 timeout, 0 error.');
+    expect(result.stdout.trimEnd().split('\n').at(-1)).toBe(
+        'Mutation summary: 1 killed, 0 survived, 0 order untested, 0 claimed, 0 stale claim, 1 invalid, 0 timeout, 0 error.',
+    );
     expect(await hashes(workspace)).toEqual(before);
 });
 
@@ -179,6 +183,32 @@ appendFileSync('runs.txt', 'run ');`,
     expect(result.stderr).toContain('Every mutation was invalid. Nothing was tested.');
     expect(result.stdout).toContain('0 claimed, 0 stale claim, 2 invalid');
     expect(await readFile(path.join(workspace, 'runs.txt'), 'utf8')).toBe('run ');
+});
+
+test('counts swaps a test detects as killed and passing swaps as order untested', async () => {
+    const { workspace } = await project(`context Noctil {
+  function priority(n: Int): Int {
+    first {
+      n < 0 => 1,
+      n > 2 && n < 5 => 2,
+      n > 3 && n < 8 => 3,
+      else => 4
+    }
+  }
+}`);
+    await writeFile(
+        path.join(workspace, 'runner.mjs'),
+        `import assert from 'node:assert/strict';
+import { priority } from './generated/Noctil.ts';
+assert.deepEqual([-1, 0, 3, 4, 5, 8].map(priority), [1, 4, 2, 2, 3, 4]);`,
+    );
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Noctil.priority', '--', 'node', 'runner.mjs']));
+    expect(result.code, result.stderr + result.stdout).toBe(0);
+    expect(verdicts(result.stdout).filter((line) => line.includes('first branch swap'))).toEqual([
+        expect.stringMatching(/^lantern\.dt:4:7 Noctil\.priority first branch swap: .*: order untested$/),
+        expect.stringMatching(/^lantern\.dt:5:7 Noctil\.priority first branch swap: .*: killed$/),
+    ]);
+    expect(result.stdout).toContain('Mutation summary: 7 killed, 0 survived, 1 order untested, 0 claimed, 0 stale claim, 0 invalid, 0 timeout, 0 error.');
 });
 
 test('tests enum and bound union claims, reports model callers, and uses one baseline for the context', async () => {
@@ -237,7 +267,7 @@ assert.equal(routes({ kind: 'Hidden' }, true), false);`,
         expect.stringMatching(/Mycel\.accepts match arm Fresh: .*: killed$/),
         expect.stringMatching(/Mycel\.accepts match arm Faded: .*: claimed$/),
     ]);
-    expect(accepts.stdout).toContain('Mutation summary: 1 killed, 0 survived, 1 claimed, 0 stale claim, 0 invalid, 0 timeout, 0 error.');
+    expect(accepts.stdout).toContain('Mutation summary: 1 killed, 0 survived, 0 order untested, 1 claimed, 0 stale claim, 0 invalid, 0 timeout, 0 error.');
     expect(accepts.stdout).toContain('### Equivalent mutation claims');
     expect(accepts.stdout).toContain('Callers in hand-written code are not listed.');
     expect(accepts.stdout).toContain('- `Mycel.accepts`, `Faded`');
@@ -257,14 +287,14 @@ assert.equal(routes({ kind: 'Hidden' }, true), false);`,
         expect.stringMatching(/Mycel\.routes && operand: "ready" .*: killed$/),
         expect.stringMatching(/Mycel\.routes && operand: "permit" .*: survived$/),
     ]);
-    expect(context.stdout).toContain('Mutation summary: 3 killed, 1 survived, 1 claimed, 1 stale claim, 0 invalid, 0 timeout, 0 error.');
+    expect(context.stdout).toContain('Mutation summary: 3 killed, 1 survived, 0 order untested, 1 claimed, 1 stale claim, 0 invalid, 0 timeout, 0 error.');
     expect(context.stdout).toContain('- `Mycel.routes`, `Visible`');
     expect(context.stdout).toContain('Verdict: **stale claim**. Remove the @equivalentMutation annotation.');
     expect(context.stdout).toContain('Model callers: none');
     expect(await readFile(path.join(workspace, 'runs.txt'), 'utf8')).toBe('run '.repeat(7));
     const stale = await run('Mycel.accepts', 'faded');
     expect(stale.code, stale.stderr + stale.stdout).toBe(1);
-    expect(stale.stdout).toContain('Mutation summary: 1 killed, 0 survived, 0 claimed, 1 stale claim, 0 invalid, 0 timeout, 0 error.');
+    expect(stale.stdout).toContain('Mutation summary: 1 killed, 0 survived, 0 order untested, 0 claimed, 1 stale claim, 0 invalid, 0 timeout, 0 error.');
 });
 
 test('tests a ternary and each value of a union match with field bindings', async () => {
@@ -332,7 +362,7 @@ if (!shines('Amber', '灯🌙')) process.kill(process.pid, 'SIGTERM');
         expect.stringMatching(/: survived$/),
         expect.stringMatching(/: survived$/),
     ]);
-    expect(result.stdout).toContain('Mutation summary: 0 killed, 2 survived, 0 claimed, 0 stale claim, 0 invalid, 0 timeout, 1 error.');
+    expect(result.stdout).toContain('Mutation summary: 0 killed, 2 survived, 0 order untested, 0 claimed, 0 stale claim, 0 invalid, 0 timeout, 1 error.');
     expect(result.stdout).toContain('Verdict: **error**');
 });
 
@@ -442,7 +472,7 @@ test('times out the entire process group and removes the temporary overlay', asy
             expect.stringMatching(/: survived$/),
             expect.stringMatching(/: survived$/),
         ]);
-        expect(result.stdout).toContain('Mutation summary: 0 killed, 2 survived, 0 claimed, 0 stale claim, 0 invalid, 1 timeout, 0 error.');
+        expect(result.stdout).toContain('Mutation summary: 0 killed, 2 survived, 0 order untested, 0 claimed, 0 stale claim, 0 invalid, 1 timeout, 0 error.');
         expect(result.stdout).toContain('Verdict: **timeout**');
         expect(await Bun.file(`${probe}.descendant-ready`).exists()).toBe(true);
         const ready = await stat(`${probe}.descendant-ready`);

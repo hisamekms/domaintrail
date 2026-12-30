@@ -60,8 +60,11 @@ export class DomainParserErrorMessageProvider extends LangiumParserErrorMessageP
     }
 
     override buildMismatchTokenMessage(options: Options<'buildMismatchTokenMessage'>): string {
-        const { expected, actual, previous } = options;
+        const { expected, actual, previous, ruleName } = options;
         if (expected.name === 'EOF') return `Expecting end of file but found ${found(actual)}.`;
+        // The result can consume the next condition as subtraction or a call if the comma is missing.
+        if (ruleName.replace(/\u200B$/, '') === 'FirstExpression' && labelOf(expected) === '}' && actual.image === '=>')
+            return "Expected a comma between branches of 'first'.";
         const message = super.buildMismatchTokenMessage(options);
         const base = isEof(actual) ? message.replace(/ but found `.*`\.$/s, ' but found end of file.') : message;
         const keyword = previous?.image;

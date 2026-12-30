@@ -3,6 +3,7 @@
 // properties (`siteOf`), where Modeling's rules report.
 import { methodForm, nullComparison, patternSource } from './methods.js';
 import { undecidedModel } from './undecided.js';
+import { expressionTokenKey, lowerFirst } from './first.js';
 import { AstUtils, GrammarUtils, type AstNode, type MultiReference, type Reference } from 'langium';
 import {
     isAggregate,
@@ -14,6 +15,7 @@ import {
     isCommand,
     isCallExpr,
     isConditionalExpr,
+    isFirstExpr,
     isListLiteral,
     isMatchExpr,
     isContainsExpr,
@@ -87,7 +89,7 @@ import type * as src from '../../domain/source-model.js';
 type MatchCase = Extract<src.Expr, { k: 'match' }>['cases'][number];
 
 /** Keep the text used by semantic expressions free of mutation metadata. */
-function semanticExpressionText(expression: Expression): string {
+function semanticExpressionText(expression: AstNode): string {
     const cst = expression.$cstNode;
     if (!cst) return '';
     let text = cst.text;
@@ -293,6 +295,31 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
                 ifTrueAt: site(e, 'ifTrue'),
                 ifFalseAt: site(e, 'ifFalse'),
             };
+        if (isFirstExpr(e))
+            return lowerFirst<src.Expr>(e, expr, (branch, test, ifTrue, ifFalse, index) => {
+                const at = site(branch);
+                const writtenTest = branch.test;
+                const operandKey = (operand: Expression) => (isNullLiteral(operand) ? null : expressionTokenKey(operand));
+                return {
+                    ...(index === 0 ? base : { at, text: semanticExpressionText(branch) }),
+                    k: 'conditional',
+                    test,
+                    ifTrue,
+                    ifFalse,
+                    testAt: test.at,
+                    ifTrueAt: ifTrue.at,
+                    ifFalseAt: ifFalse.at,
+                    firstBranch: {
+                        at,
+                        hasNext: index + 2 < e.branches.length,
+                        resultText: expressionText(branch.result),
+                        ...(isBinaryExpr(writtenTest) &&
+                            writtenTest.op === '==' && {
+                                equalityOperands: [operandKey(writtenTest.left), operandKey(writtenTest.right)],
+                            }),
+                    },
+                };
+            });
         if (isRangeExpr(e)) return { ...base, k: 'range', operand: expr(e.operand), lower: expr(e.lower), upper: expr(e.upper) };
         if (isCountExpr(e)) return { ...base, k: 'count', collection: expr(e.collection), collectionAt: site(e, 'collection') };
         if (isExistsExpr(e)) return { ...base, k: 'exists', operand: expr(e.operand), operandAt: site(e, 'operand') };

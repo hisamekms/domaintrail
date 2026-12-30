@@ -1,11 +1,22 @@
 import type { SourceFile } from '@domaintrail/kernel';
-import { childExprs, isNegatableMatch, type Expr, type ExpressionFact, type Site, type SourceModel } from '@domaintrail/modeling';
+import {
+    canonicalTemporal,
+    childExprs,
+    isNegatableMatch,
+    isTemporal,
+    type Expr,
+    type ExpressionFact,
+    type Site,
+    type SourceModel,
+} from '@domaintrail/modeling';
 
-type ConditionKind = '&& operand' | '|| operand' | 'ternary condition';
+type ConditionKind = '&& operand' | '|| operand' | 'ternary condition' | 'first condition';
 type LogicalOperator = 'and' | 'or';
+type Conditional = Extract<Expr, { k: 'conditional' }>;
 
 export type ModelMutation = { readonly context: string; readonly functionId: string; readonly site: Site } & (
     | { readonly kind: ConditionKind; readonly value: boolean }
+    | { readonly kind: 'first branch swap'; readonly nextSite: Site }
     | {
           readonly kind: 'match arm';
           readonly caseName: string;
@@ -19,7 +30,59 @@ function logicalOperator(expression: Expr): LogicalOperator | undefined {
     return expression.k === 'binary' && (expression.op === 'and' || expression.op === 'or') ? expression.op : undefined;
 }
 
-/** Find one edit per logical operand, ternary condition replacement and Bool match case value. */
+function literalKey(value: Expr, subject: Expr, facts: ReadonlyMap<Expr, ExpressionFact>): string | undefined {
+    switch (value.k) {
+        case 'bool':
+            return `bool:${value.value}`;
+        case 'int': {
+            const written = String(value.negative ? -value.value : value.value);
+            return /^-?\d+$/.test(written) ? `number:${written}` : undefined;
+        }
+        case 'decimal': {
+            const [whole, fraction] = value.value.split('.');
+            const digits = whole.replace(/^0+(?=\d)/, '');
+            const decimals = fraction.replace(/0+$/, '');
+            const magnitude = decimals ? `${digits}.${decimals}` : digits;
+            return `number:${value.negative && magnitude !== '0' ? '-' : ''}${magnitude}`;
+        }
+        case 'string': {
+            const type = facts.get(subject)?.type;
+            const scalar = type?.k === 'opt' ? type.inner : type;
+            const primitive = scalar?.k === 'prim' ? scalar.name : scalar?.k === 'dp' || scalar?.k === 'id' ? scalar.decl.base : undefined;
+            const text = isTemporal(primitive) ? canonicalTemporal(primitive, value.value) : value.value;
+            return text === undefined ? undefined : `string:${text}`;
+        }
+        default: {
+            const symbol = facts.get(value)?.symbol;
+            return symbol?.kind === 'enumValue' ? `enum:${symbol.name}` : undefined;
+        }
+    }
+}
+
+function equalityCases(branch: Conditional, facts: ReadonlyMap<Expr, ExpressionFact>): { subject: string; value: string }[] {
+    const keys = branch.firstBranch?.equalityOperands;
+    if (!keys) return [];
+    const { test } = branch;
+    if (test.k === 'not' && test.operand.k === 'exists') {
+        const subject = keys[0] ?? keys[1];
+        return subject === null ? [] : [{ subject, value: 'null' }];
+    }
+    if (test.k !== 'binary' || test.op !== '==') return [];
+    const operands = [test.left, test.right];
+    return keys.flatMap((subject, i) => {
+        const value = literalKey(operands[1 - i], operands[i], facts);
+        return subject === null || value === undefined ? [] : [{ subject, value }];
+    });
+}
+
+function canSwap(branch: Conditional, next: Conditional, facts: ReadonlyMap<Expr, ExpressionFact>): boolean {
+    if (branch.firstBranch?.resultText === next.firstBranch?.resultText) return false;
+    const earlier = equalityCases(branch, facts);
+    const later = equalityCases(next, facts);
+    return !earlier.some((a) => later.some((b) => a.subject === b.subject && a.value !== b.value));
+}
+
+/** Find condition edits, neighbouring branch swaps and negations of Bool match values. */
 export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, ExpressionFact>, only: string): ModelMutation[] {
     const found: ModelMutation[] = [];
     for (const fragment of model.fragments) {
@@ -36,9 +99,17 @@ export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, Expre
                 if (parentOp && parentOp !== op) {
                     replaceCondition(expression, parentOp === 'and' ? '&& operand' : '|| operand', parentOp === 'and');
                 }
-                if (expression.k === 'conditional' && !logicalOperator(expression.test)) {
-                    replaceCondition(expression.test, 'ternary condition', true);
-                    replaceCondition(expression.test, 'ternary condition', false);
+                if (expression.k === 'conditional') {
+                    const branch = expression.firstBranch;
+                    if (!logicalOperator(expression.test)) {
+                        const kind = branch ? 'first condition' : 'ternary condition';
+                        replaceCondition(expression.test, kind, true);
+                        replaceCondition(expression.test, kind, false);
+                    }
+                    const next = expression.ifFalse;
+                    if (branch?.hasNext && next.k === 'conditional' && next.firstBranch && canSwap(expression, next, facts)) {
+                        found.push({ ...owner, kind: 'first branch swap', site: branch.at, nextSite: next.firstBranch.at });
+                    }
                 }
                 if (expression.k === 'match') {
                     const type = facts.get(expression)?.type;
@@ -85,6 +156,19 @@ export function applyMutation(sources: readonly SourceFile[], mutation: ModelMut
     if (!source) throw new Error(`Source of mutation not found: ${mutation.site.file}`);
     const lines = [0, ...Array.from(source.text.matchAll(/\r\n|\r|\n/g), (match) => match.index + match[0].length)];
     const offset = ({ line, column }: Site['start']): number => lines[line - 1] + column - 1;
+    const finish = (start: number, end: number, after: string) => {
+        const before = source.text.slice(start, end);
+        const changed = { ...source, text: source.text.slice(0, start) + after + source.text.slice(end) };
+        return { sources: sources.with(index, changed), before, after, changed };
+    };
+    if (mutation.kind === 'first branch swap') {
+        const start = offset(mutation.site.start);
+        const end = offset(mutation.nextSite.end);
+        const firstEnd = offset(mutation.site.end);
+        const nextStart = offset(mutation.nextSite.start);
+        const between = source.text.slice(firstEnd, nextStart);
+        return finish(start, end, source.text.slice(nextStart, end) + between + source.text.slice(start, firstEnd));
+    }
     const replacementSite = mutation.kind === 'match arm' ? mutation.bodySite : mutation.site;
     let start = offset(replacementSite.start);
     const end = offset(replacementSite.end);
@@ -96,7 +180,5 @@ export function applyMutation(sources: readonly SourceFile[], mutation: ModelMut
         start = offset(mutation.group.start);
         after = `${remaining}${separator}${body}, ${mutation.caseName}${separator}${after}`;
     }
-    const before = source.text.slice(start, end);
-    const changed = { ...source, text: source.text.slice(0, start) + after + source.text.slice(end) };
-    return { sources: sources.with(index, changed), before, after, changed };
+    return finish(start, end, after);
 }

@@ -5,6 +5,7 @@
 import { LEGACY_SPELLINGS, legacyTokens } from './migrate.js';
 import { methodForm, nullComparison } from './methods.js';
 import { MATCH_USAGE, matchSpellingOf, trialArm, type MatchSpelling } from './trial-arm.js';
+import { checkFirstBranches } from './first.js';
 import { AstUtils, URI, isCompositeCstNode, type AstNode, type LangiumDocument } from 'langium';
 import { didYouMean, suggestFrom, type Candidate, type Diagnostic, type SourceFile } from '@domaintrail/kernel';
 import type { ModelingRuleId } from '../../domain/rule-ids.js';
@@ -13,6 +14,7 @@ import { equivalentMutationPlacement } from '../../domain/rules/expressions.js';
 import {
     isAggregate,
     isAllowClause,
+    isConditionalExpr,
     isContext,
     isEntity,
     isEnumDecl,
@@ -21,6 +23,8 @@ import {
     isEventDecl,
     isEventRoleField,
     isFieldSet,
+    isFirstBranch,
+    isFirstExpr,
     isFunctionDecl,
     isIdType,
     isMatchExpr,
@@ -60,7 +64,7 @@ export interface ParsedDomain {
     index: ModelIndex;
     /** The diagnostics of the syntax (SYNTAX) and of the links (M001, M006, M007, M016, M023, M038), in the order found. */
     diagnostics: Diagnostic[];
-    /** True when every `.dt` file parsed without lexer/parser errors. */
+    /** True when every `.dt` file parsed without syntax errors. */
     syntaxOk: boolean;
     /** The path handed in for a document's URI. */
     resolveFile: FileResolver;
@@ -173,9 +177,27 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
             if (isUndecidedDecl(node)) diagnostics.push(...undecidedDiagnostics(node, resolveFile, index));
             if (isEquivalentMutation(node) && node.$cstNode) {
                 const at = siteOf(node, resolveFile);
-                if (node.reason !== undefined && !node.reason.trim()) rules.error('M009', '@equivalentMutation needs a non-blank reason.', at);
-                if (node.$container.alternatives.length) rules.error('M009', '@equivalentMutation covers one value. Split the arm into separate arms.', at);
-                if (!AstUtils.getContainerOfType(node, isFunctionDecl)) rules.error('M009', equivalentMutationPlacement, at);
+                if (isFirstBranch(node.$container)) rules.error('M009', "@equivalentMutation is not allowed on a branch of 'first'.", at);
+                else {
+                    if (node.reason !== undefined && !node.reason.trim()) rules.error('M009', '@equivalentMutation needs a non-blank reason.', at);
+                    if (node.$container.alternatives.length) rules.error('M009', '@equivalentMutation covers one value. Split the arm into separate arms.', at);
+                    if (!AstUtils.getContainerOfType(node, isFunctionDecl)) rules.error('M009', equivalentMutationPlacement, at);
+                }
+            }
+            if (
+                isFirstExpr(node) &&
+                !doc.parseResult.parserErrors.length &&
+                !doc.parseResult.lexerErrors.length &&
+                !checkFirstBranches(node, rules, resolveFile)
+            )
+                syntaxOk = false;
+            if (isConditionalExpr(node) && isConditionalExpr(node.ifFalse) && !(isConditionalExpr(node.$container) && node.$containerProperty === 'ifFalse')) {
+                rules.warning(
+                    'M009',
+                    "This '? :' chain tries conditions in order. Consider using 'first'.",
+                    siteOf(node, resolveFile),
+                    "write 'first { condition => result, nextCondition => nextResult, else => fallback }'",
+                );
             }
             if (isNullLiteral(node) && node.$cstNode && !nullComparison(node.$container)) {
                 const r = node.$cstNode.range;

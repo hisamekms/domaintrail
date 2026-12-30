@@ -42,7 +42,7 @@ export interface DomainAnalysis {
     /** Advisory policy routing guidance for the editor and policy details. */
     policyBindingHints: Diagnostic[];
     policyDeliveries: PolicyDelivery[];
-    /** True when every `.dt` file parsed without lexer/parser errors. */
+    /** True when every `.dt` file parsed without syntax errors. */
     syntaxOk: boolean;
     /** Typed Model; present whenever the `.dt` sources parse (semantic errors are tolerated). */
     model?: DomainModel;

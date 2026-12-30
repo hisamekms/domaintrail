@@ -24,7 +24,7 @@ function modelErrors(analysis: Analysis) {
     ].filter(({ severity }) => severity === 'error');
 }
 
-type Verdict = 'killed' | 'survived' | 'claimed' | 'stale claim' | 'invalid' | 'timeout' | 'error';
+type Verdict = 'killed' | 'survived' | 'order untested' | 'claimed' | 'stale claim' | 'invalid' | 'timeout' | 'error';
 
 interface ClaimReport {
     functionId: string;
@@ -86,7 +86,9 @@ export async function mutate(
     const { model, sourceModel } = initial;
     const mutations = sourceModel ? findMutations(sourceModel, initial.expressionFacts, only) : [];
     if (!model || !mutations.length) {
-        io.err(`No mutations found in ${only}. Looked for && and || operands, ternary conditions, and Bool-valued enum or union match arms.`);
+        io.err(
+            `No mutations found in ${only}. Looked for && and || operands, ternary and first conditions, first branch swaps, and Bool-valued enum or union match arms.`,
+        );
         return 3;
     }
     const contexts = contextNames(model);
@@ -118,7 +120,16 @@ export async function mutate(
             const limit = timeout ?? Math.min(2 ** 31 - 1, Math.max(30_000, Math.ceil(3 * baseline.duration)));
             const original = new Map(generated.map((file) => [file.file, file.content]));
             const seen = new Set<string>();
-            const counts: Record<Verdict, number> = { killed: 0, survived: 0, claimed: 0, 'stale claim': 0, invalid: 0, timeout: 0, error: 0 };
+            const counts: Record<Verdict, number> = {
+                killed: 0,
+                survived: 0,
+                'order untested': 0,
+                claimed: 0,
+                'stale claim': 0,
+                invalid: 0,
+                timeout: 0,
+                error: 0,
+            };
             const claims: ClaimReport[] = [];
             for (const mutation of mutations) {
                 const change = applyMutation(sources, mutation);
@@ -141,7 +152,8 @@ export async function mutate(
                     const result = await tests.run(files, limit);
                     if (tests.interrupted()) return 130;
                     if (result.kind === 'exit') {
-                        if (claimReason === undefined) verdict = result.code === 0 ? 'survived' : 'killed';
+                        if (mutation.kind === 'first branch swap') verdict = result.code === 0 ? 'order untested' : 'killed';
+                        else if (claimReason === undefined) verdict = result.code === 0 ? 'survived' : 'killed';
                         else verdict = result.code === 0 ? 'claimed' : 'stale claim';
                     } else verdict = result.kind;
                     if (result.kind === 'error') detail = ` (${result.message})`;

@@ -201,6 +201,18 @@ describe('dt lsp', () => {
         expect(await format('broken.dt')).toEqual([]);
     });
 
+    test('leaves a first expression without an else unformatted', async () => {
+        const file = 'broken.dt';
+        const client = await start({ [file]: 'context Broken { function pick(a: Bool): Int { first { a => 1 } } }' });
+        await client.until(file, (diagnostics) => diagnostics.some(({ code }) => code === 'SYNTAX'));
+        expect(
+            await client.connection.sendRequest('textDocument/formatting', {
+                textDocument: { uri: client.uri(file) },
+                options: { tabSize: 2, insertSpaces: true },
+            }),
+        ).toEqual([]);
+    });
+
     test('publishes the diagnostics of dt check, cross-file and rule-only ones included', async () => {
         const client = await start({
             'common.dt': COMMON,
@@ -516,6 +528,19 @@ describe('dt lsp', () => {
         const client = await start({ 'common.dt': COMMON, 'sales.dt': SALES, 'billing.dt': billing });
         await client.until('billing.dt', (diagnostics) => diagnostics.some((d) => d.code === 'M001'));
         const position = at(billing, 'references order', 'references '.length);
+        expect(await client.request('textDocument/prepareRename', 'billing.dt', position)).toBeNull();
+        expect(await client.request('textDocument/rename', 'billing.dt', position, { newName: 'purchase' })).toBeNull();
+    });
+
+    test('correlation rename is unavailable while an empty first expression is in the workspace', async () => {
+        const client = await start({
+            'common.dt': COMMON,
+            'sales.dt': SALES,
+            'billing.dt': BILLING,
+            'draft.dt': 'context Draft { function pick(): Int { first {} } }',
+        });
+        await client.until('draft.dt', (diagnostics) => diagnostics.some(({ code }) => code === 'SYNTAX'));
+        const position = at(BILLING, 'references order', 'references '.length);
         expect(await client.request('textDocument/prepareRename', 'billing.dt', position)).toBeNull();
         expect(await client.request('textDocument/rename', 'billing.dt', position, { newName: 'purchase' })).toBeNull();
     });

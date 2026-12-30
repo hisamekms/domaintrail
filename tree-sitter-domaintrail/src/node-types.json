@@ -131,6 +131,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -218,6 +222,10 @@
           },
           {
             "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
             "named": true
           },
           {
@@ -353,6 +361,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -449,6 +461,10 @@
           "named": true
         },
         {
+          "type": "first_expression",
+          "named": true
+        },
+        {
           "type": "identifier",
           "named": true
         },
@@ -535,6 +551,10 @@
           },
           {
             "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
             "named": true
           },
           {
@@ -746,6 +766,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -820,6 +844,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -891,6 +919,10 @@
           },
           {
             "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
             "named": true
           },
           {
@@ -1122,6 +1154,10 @@
           },
           {
             "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
             "named": true
           },
           {
@@ -1626,6 +1662,271 @@
     }
   },
   {
+    "type": "first_branch",
+    "named": true,
+    "fields": {
+      "condition": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "list",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "method_call",
+            "named": true
+          },
+          {
+            "type": "not_expression",
+            "named": true
+          },
+          {
+            "type": "null",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "list",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "method_call",
+            "named": true
+          },
+          {
+            "type": "not_expression",
+            "named": true
+          },
+          {
+            "type": "null",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "first_else_branch",
+    "named": true,
+    "fields": {
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "list",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "method_call",
+            "named": true
+          },
+          {
+            "type": "not_expression",
+            "named": true
+          },
+          {
+            "type": "null",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "rule_change_atom",
+            "named": true
+          },
+          {
+            "type": "rule_state_atom",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "first_expression",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "first_branch",
+          "named": true
+        },
+        {
+          "type": "first_else_branch",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "function_declaration",
     "named": true,
     "fields": {
@@ -1647,6 +1948,10 @@
           },
           {
             "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
             "named": true
           },
           {
@@ -1883,6 +2188,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -2057,6 +2366,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -2209,6 +2522,10 @@
           "named": true
         },
         {
+          "type": "first_expression",
+          "named": true
+        },
+        {
           "type": "identifier",
           "named": true
         },
@@ -2312,6 +2629,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -2399,6 +2720,10 @@
           },
           {
             "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
             "named": true
           },
           {
@@ -2529,6 +2854,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -2606,6 +2935,10 @@
           },
           {
             "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
             "named": true
           },
           {
@@ -2694,6 +3027,10 @@
           },
           {
             "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
             "named": true
           },
           {
@@ -2803,6 +3140,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -2880,6 +3221,10 @@
           },
           {
             "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
             "named": true
           },
           {
@@ -2984,6 +3329,10 @@
           },
           {
             "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
             "named": true
           },
           {
@@ -3278,6 +3627,10 @@
           "named": true
         },
         {
+          "type": "first_expression",
+          "named": true
+        },
+        {
           "type": "identifier",
           "named": true
         },
@@ -3453,6 +3806,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -3623,6 +3980,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -3697,6 +4058,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -3768,6 +4133,10 @@
           },
           {
             "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
             "named": true
           },
           {
@@ -3932,6 +4301,10 @@
           },
           {
             "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "first_expression",
             "named": true
           },
           {
@@ -4224,6 +4597,10 @@
             "named": true
           },
           {
+            "type": "first_expression",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -4317,6 +4694,10 @@
         },
         {
           "type": "conditional_expression",
+          "named": true
+        },
+        {
+          "type": "first_expression",
           "named": true
         },
         {
@@ -5133,6 +5514,10 @@
   },
   {
     "type": "fields",
+    "named": false
+  },
+  {
+    "type": "first",
     "named": false
   },
   {

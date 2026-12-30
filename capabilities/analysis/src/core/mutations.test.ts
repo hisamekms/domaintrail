@@ -129,3 +129,55 @@ test('negates each Bool-valued enum or union case and preserves exact multiline 
     const operand = changes.find(({ before }) => before === '(\r\n        "月" == "月"\r\n      )')!;
     expect(operand.changed.text).toBe(text.replace(operand.before, '(true)'));
 });
+
+test('tries the same condition edits as a ternary chain and swaps only neighbouring conditional branches', async () => {
+    const text = (body: string) => `context Veil {
+      function weight(a: Bool, b: Bool, c: Bool): Int {
+        ${body}
+      }
+    }`;
+    const first = await changesFor(
+        text(`first {
+          a && b => 1,
+          c => 2,
+          a || c => 3,
+          else => first { b => 4, else => 5 }
+        }`),
+        'Veil.weight',
+    );
+    const ternary = await changesFor(text('a && b ? 1 : c ? 2 : a || c ? 3 : b ? 4 : 5'), 'Veil.weight');
+    const swaps = first.filter(({ mutation }) => mutation.kind === 'first branch swap');
+    expect(swaps.map(({ mutation, after }) => [mutation.site.start.line, after])).toEqual([
+        [4, 'c => 2,\n          a && b => 1'],
+        [5, 'a || c => 3,\n          c => 2'],
+    ]);
+    const edits = first.filter(({ mutation }) => mutation.kind !== 'first branch swap');
+    expect(edits.map(({ before, after }) => [before, after])).toEqual(ternary.map(({ before, after }) => [before, after]));
+    expect(edits.filter(({ mutation }) => mutation.kind === 'first condition').map(({ mutation }) => mutation.site.start.line)).toEqual([5, 5, 7, 7]);
+});
+
+test('skips equal results and equalities with distinct literal or enum values', async () => {
+    const text = `context Veil {
+      enum Shade { Pale Deep }
+      function weight(a: Bool, b: Bool, n: Int?, shade: Shade, time: Time, decimal: Decimal(3)): Int {
+        first {
+          a => 1,
+          b => 1,
+          n == 12 => 2,
+          15 == (n) => 3,
+          n == (null) => 4,
+          shade == Shade.Pale => 5,
+          Shade.Deep == shade => 6,
+          time == "12:00" => 7,
+          time == "12:00:00" => 8,
+          decimal == 0.0 => 9,
+          decimal == -0.000 => 10,
+          else => 11
+        }
+      }
+    }`;
+    const changes = await changesFor(text, 'Veil.weight');
+    expect(changes.filter(({ mutation }) => mutation.kind === 'first branch swap').map(({ mutation }) => mutation.site.start.line)).toEqual([
+        6, 9, 11, 12, 13, 14,
+    ]);
+});
