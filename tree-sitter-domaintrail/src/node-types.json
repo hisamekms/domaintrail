@@ -2281,6 +2281,16 @@
           }
         ]
       },
+      "reason": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
       "value": {
         "multiple": false,
         "required": true,
@@ -4953,6 +4963,10 @@
   },
   {
     "type": "??",
+    "named": false
+  },
+  {
+    "type": "@equivalentMutation",
     "named": false
   },
   {

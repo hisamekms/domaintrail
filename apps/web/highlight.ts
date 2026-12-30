@@ -65,7 +65,8 @@ const KEYWORDS = new Set([
 ]);
 const PRIMITIVES = new Set(['String', 'Int', 'Decimal', 'Bool', 'Timestamp', 'UUID', 'Date', 'Time', 'YearMonth', 'DateTime', 'ZonedDateTime', 'TimeZone']);
 
-const TOKEN = /(\/\*[\s\S]*?\*\/)|(\/\/\/[^\n]*)|(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)|(\s+|[^\sA-Za-z_\d"/]+|\/)/g;
+const TOKEN =
+    /(\/\*[\s\S]*?\*\/)|(\/\/\/[^\n]*)|(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"?)|(\b\d+(?:\.\d+)?\b)|(@equivalentMutation\b)|([A-Za-z_]\w*)|(\s+|[^\sA-Za-z_\d"/@]+|[/@])/g;
 
 /** Splits DSL source into lines of coloured tokens (comments may span lines). */
 export function highlight(source: string): Token[][] {
@@ -78,11 +79,12 @@ export function highlight(source: string): Token[][] {
         });
     };
     for (const m of source.matchAll(TOKEN)) {
-        const [text, block, doc, comment, str, num, word] = m;
+        const [text, block, doc, comment, str, num, annotation, word] = m;
         if (block || comment) push('comment', text);
         else if (doc) push('doc', text);
         else if (str) push('string', text);
         else if (num) push('number', text);
+        else if (annotation) push('keyword', text);
         else if (word) {
             // `id: OrderId` / `value: Int` are field names, not keywords
             const end = m.index + text.length;

@@ -16,7 +16,6 @@ const ROOT = path.join(import.meta.dir, '..');
 const ZED_LANGUAGE = path.join(ROOT, 'editors', 'zed', 'languages', 'domaintrail');
 const extension = await readFile(path.join(ROOT, 'editors', 'zed', 'extension.toml'), 'utf8');
 const zedRevision = /^rev = "([0-9a-f]+)"$/m.exec(extension)?.[1];
-const pinnedHighlights = spawnSync('git', ['show', `${zedRevision}:tree-sitter-domaintrail/queries/highlights.scm`], { cwd: ROOT, encoding: 'utf8' });
 
 let parser: Parser;
 let language: Language;
@@ -139,6 +138,29 @@ describe('tree-sitter grammar', () => {
         expect(problems(source)).toEqual([]);
     });
 
+    test('parses and highlights an equivalent mutation claim on a bound match arm', async () => {
+        const source = `context Murmur {
+          union Echo { Audible { clear: Bool } Silent }
+          function carries(echo: Echo): Bool {
+            match (echo) { @equivalentMutation("The gate handles audible echoes") Audible { clear } => clear, Silent => false }
+          }
+        }`;
+        for (const text of [source, formatDomain(source)]) {
+            const analysis = await analyzeDomain([{ path: 'murmur.dt', text }]);
+            expect(analysis.syntaxOk).toBe(true);
+            expect(analysis.diagnostics).toEqual([]);
+            expect(problems(text)).toEqual([]);
+        }
+        const tree = parser.parse(source)!;
+        const query = new Query(language, await readFile(path.join(GRAMMAR_DIR, 'queries', 'highlights.scm'), 'utf8'));
+        try {
+            expect(query.captures(tree.rootNode).map(({ name, node }) => [name, node.text])).toContainEqual(['keyword', '@equivalentMutation']);
+        } finally {
+            query.delete();
+            tree.delete();
+        }
+    });
+
     test('takes the keywords that may be names from the Langium grammar', async () => {
         const langium = await readFile(path.join(ROOT, 'contexts', 'modeling', 'src', 'infrastructure', 'syntax', 'domain.langium'), 'utf8');
         const grammar = await readFile(path.join(GRAMMAR_DIR, 'grammar.js'), 'utf8');
@@ -202,9 +224,16 @@ describe('tree-sitter grammar', () => {
         }
     });
 
-    test("the Zed extension highlights like its pinned grammar, with Zed's capture for context names", async () => {
+    test("the Zed highlights mirror the grammar query and load with Zed's pinned grammar", async () => {
         expect(zedRevision).toBeDefined();
-        expect(pinnedHighlights.status).toBe(0);
-        expect(await readFile(path.join(ZED_LANGUAGE, 'highlights.scm'), 'utf8')).toBe(pinnedHighlights.stdout.replace('@module', '@type'));
+        const zed = await readFile(path.join(ZED_LANGUAGE, 'highlights.scm'), 'utf8');
+        const current = await readFile(path.join(GRAMMAR_DIR, 'queries', 'highlights.scm'), 'utf8');
+        expect(zed).toBe(current.replace('@module', '@type'));
+        const pinned = spawnSync('git', ['show', `${zedRevision}:tree-sitter-domaintrail/tree-sitter-domaintrail.wasm`], {
+            cwd: ROOT,
+            maxBuffer: 4 * 1024 * 1024,
+        });
+        expect(pinned.status).toBe(0);
+        new Query(await Language.load(pinned.stdout), zed).delete();
     });
 });

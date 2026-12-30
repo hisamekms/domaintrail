@@ -522,3 +522,41 @@ context A {
               (binary_expression
                 (identifier)
                 (string)))))))))
+
+================================================================================
+Equivalent mutation claim on a match arm
+================================================================================
+
+context Murmur {
+  function carries(echo: Echo): Bool {
+    match (echo) {
+      @equivalentMutation("The gate handles audible echoes")
+      Audible { clear } => clear,
+      Silent => false
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (context
+    (identifier)
+    (function_declaration
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (qualified_name
+            (identifier))))
+      (primitive_type)
+      (match_expression
+        (identifier)
+        (match_case
+          (string)
+          (identifier)
+          (identifier)
+          (identifier))
+        (match_case
+          (identifier)
+          (boolean))))))

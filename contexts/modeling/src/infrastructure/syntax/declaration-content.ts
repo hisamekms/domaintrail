@@ -155,7 +155,7 @@ export function declarationContent(
     const expression = (node: ast.Expression) => {
         const file = fileOf(AstUtils.getDocument(node).uri.toString());
         const tokens = CstUtils.flattenCst(node.$cstNode!)
-            .filter((leaf) => !leaf.hidden)
+            .filter((leaf) => !leaf.hidden && !ast.isEquivalentMutation(leaf.astNode))
             .map((leaf) => {
                 const { line, character } = leaf.range.start;
                 const target = references.get(siteKey({ file, start: { line: line + 1, column: character + 1 } }));

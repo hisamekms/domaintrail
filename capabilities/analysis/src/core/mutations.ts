@@ -1,15 +1,16 @@
 import type { SourceFile } from '@domaintrail/kernel';
-import { childExprs, type Expr, type ExpressionFact, type Site, type SourceModel } from '@domaintrail/modeling';
+import { childExprs, isNegatableMatch, type Expr, type ExpressionFact, type Site, type SourceModel } from '@domaintrail/modeling';
 
 type ConditionKind = '&& operand' | '|| operand' | 'ternary condition';
 type LogicalOperator = 'and' | 'or';
 
-export type ModelMutation = { readonly context: string; readonly site: Site } & (
+export type ModelMutation = { readonly context: string; readonly functionId: string; readonly site: Site } & (
     | { readonly kind: ConditionKind; readonly value: boolean }
     | {
           readonly kind: 'match arm';
           readonly caseName: string;
           readonly bodySite: Site;
+          readonly claimReason?: string;
           readonly group?: { readonly start: Site['start']; readonly namesEnd: Site['end']; readonly remaining: string };
       }
 );
@@ -23,10 +24,11 @@ export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, Expre
     const found: ModelMutation[] = [];
     for (const fragment of model.fragments) {
         for (const fn of fragment.functions) {
-            if (fn.id !== only) continue;
+            if (fn.id !== only && fn.context !== only) continue;
+            const owner = { context: fn.context, functionId: fn.id };
             const replaceCondition = (expression: Expr, kind: ConditionKind, value: boolean): void => {
                 if (expression.k === 'bool' && expression.value === value) return;
-                found.push({ context: fn.context, site: expression.at, kind, value });
+                found.push({ ...owner, site: expression.at, kind, value });
             };
             const visit = (expression: Expr, parentOp?: LogicalOperator): void => {
                 const op = logicalOperator(expression);
@@ -41,7 +43,7 @@ export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, Expre
                 if (expression.k === 'match') {
                     const type = facts.get(expression)?.type;
                     const subject = facts.get(expression.subject)?.type;
-                    if (type?.k === 'prim' && type.name === 'Bool' && (subject?.k === 'enum' || subject?.k === 'union')) {
+                    if (isNegatableMatch(type, subject)) {
                         for (const arm of expression.cases) {
                             for (const name of arm.names) {
                                 const group =
@@ -56,11 +58,12 @@ export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, Expre
                                           }
                                         : undefined;
                                 found.push({
-                                    context: fn.context,
+                                    ...owner,
                                     site: name.at,
                                     kind: 'match arm',
                                     caseName: name.name,
                                     bodySite: arm.body.at,
+                                    claimReason: arm.equivalentMutation?.reason,
                                     group,
                                 });
                             }
