@@ -54,6 +54,29 @@ function scramble(text: string): string {
 }
 
 describe('formatDomain', () => {
+    test('lays out mutation claims on their own line and keeps nested matches indented', () => {
+        const input = `context Murmur { enum Pitch { Low High } function carries(p: Pitch): Bool {
+          match(p) { @equivalentMutation ("Outer gate") Low => match(p) { @equivalentMutation("Inner gate") Low => true, High => false }, High => true }
+        } }`;
+        const formatted = formatDomain(input);
+        expect(formatted).toBe(`context Murmur {
+  enum Pitch { Low High }
+  function carries(p: Pitch): Bool {
+    match (p) {
+      @equivalentMutation("Outer gate")
+      Low => match (p) {
+        @equivalentMutation("Inner gate")
+        Low => true,
+        High => false
+      },
+      High => true
+    }
+  }
+}
+`);
+        expect(formatDomain(formatted)).toBe(formatted);
+    });
+
     test('wraps a long policy declaration at the when clause', () => {
         const name = `Cancel${'Pending'.repeat(12)}Shipment`;
         const formatted = formatDomain(`context Dispatch { policy ${name} when Ordering.OrderCancelled -> Shipment.cancel }`);

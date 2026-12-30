@@ -12,7 +12,7 @@ import { createDomainServices } from './domain-module.js';
  *   members is kept, none after `{` or before `}`; one blank line between top-level contexts.
  * - An enum stays on one line (`{ A "a" B "b" }`) unless it has comments or does not fit in {@link LINE_WIDTH} columns.
  * - An expression body stays inline (`{ expr }`) unless it has comments or its line does not fit; then the expression
- *   goes on its own line. An expression itself is never broken.
+ *   goes on its own line. Matches with mutation claims lay out their arms one per line, with the annotation on its own line.
  * - A command stays on one line when it has at most one clause (a transition, `requires`, `changes`, `emits` with one
  *   event, `errors`), no comments, and fits; otherwise every clause goes on its own line, indented one level, and the
  *   events of `emits` one per line, aligned after `emits `.
@@ -80,6 +80,7 @@ function inlineSep(a: Token, b: Token): 'none' | 'space' {
         a.leaf.astNode === b.leaf.astNode &&
         (ast.isCommand(a.leaf.astNode) ||
             ast.isExternalCheck(a.leaf.astNode) ||
+            ast.isEquivalentMutation(a.leaf.astNode) ||
             ast.isFunctionDecl(a.leaf.astNode) ||
             ast.isCallExpr(a.leaf.astNode) ||
             FUNCTIONS.has(a.text))
@@ -118,7 +119,9 @@ const tokenOf = (leaf: LeafCstNode): Token => ({ text: leaf.text, offset: leaf.o
 /** An expression on one line, spaced as `dt fmt` writes it, without comments: the `source` of the Typed Model. */
 export function expressionText(node: AstNode): string {
     if (!node.$cstNode) return '';
-    const tokens = leavesOf(node.$cstNode).map(tokenOf);
+    const tokens = leavesOf(node.$cstNode)
+        .filter((leaf) => !ast.isEquivalentMutation(leaf.astNode))
+        .map(tokenOf);
     return tokens.map((t, i) => (i > 0 && inlineSep(tokens[i - 1], t) === 'space' ? ' ' : '') + t.text).join('');
 }
 
@@ -240,7 +243,21 @@ class Layout {
             this.block(ctx, sorted([...ctx.elements, ...ctx.terms, ...ctx.functions]), 0);
             for (const m of [...ctx.elements, ...ctx.terms, ...ctx.functions]) this.element(m, INDENT);
         });
+        this.annotatedMatches();
         this.multiplicities();
+    }
+
+    private annotatedMatches(): void {
+        let indent = 0;
+        for (const [i, token] of this.tokens.entries()) {
+            indent = this.sep.get(i)?.indent ?? indent;
+            const match = token.leaf.astNode;
+            if (token.text !== 'match' || !ast.isMatchExpr(match) || !match.cases.some((arm) => arm.equivalentMutation)) continue;
+            this.block(match, match.cases, indent);
+            for (const { equivalentMutation } of match.cases) {
+                if (equivalentMutation) this.set(this.last(equivalentMutation) + 1, 'line', indent + INDENT);
+            }
+        }
     }
 
     /** A `{ … }` of members, one per line; `{}` when empty. */
@@ -330,7 +347,11 @@ class Layout {
         const open = this.keywords(node, '{')[0];
         const close = this.keywords(node, '}')[0];
         if (open === undefined || close === undefined) return;
-        if (this.fits(indent, this.first(node), this.last(node))) return;
+        if (
+            this.fits(indent, this.first(node), this.last(node)) &&
+            !this.tokens.slice(open + 1, close).some(({ leaf }) => ast.isEquivalentMutation(leaf.astNode))
+        )
+            return;
         this.set(open + 1, 'line', indent + INDENT);
         this.set(close, 'line', indent);
         this.closers.add(close);

@@ -150,6 +150,10 @@
   "match"
 ] @keyword
 
+; Match the annotation token within an arm. This query also loads with older grammar revisions.
+((match_case _ @keyword)
+  (#eq? @keyword "@equivalentMutation"))
+
 [
   "in"
 ] @keyword.operator

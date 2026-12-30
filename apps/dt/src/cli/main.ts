@@ -713,15 +713,15 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
     program
         .command('mutate', { hidden: true })
         .exitOverride(usageErrorWithExitThree)
-        .requiredOption('--only <Context.function>', 'the function to mutate')
+        .requiredOption('--only <Context[.function]>', 'the context or function to mutate')
         .option('--timeout <seconds>', 'time limit per test run in seconds', parseMutationTimeout)
         .argument('<test-command...>')
         .action(async (command: string[], opts: { only: string; timeout?: number }) => {
             operationalErrorCode = 3;
             io.err('dt mutate is experimental.');
             const separator = argv.indexOf('--');
-            if (separator < 0 || !isDeepStrictEqual(command, argv.slice(separator + 1)) || !/^[^.\s]+\.[^.\s]+$/.test(opts.only)) {
-                throw new CliError('Usage: dt mutate --only <Context.function> [--timeout <seconds>] -- <test command…>', 3);
+            if (separator < 0 || !isDeepStrictEqual(command, argv.slice(separator + 1)) || !/^[^.\s]+(?:\.[^.\s]+)?$/.test(opts.only)) {
+                throw new CliError('Usage: dt mutate --only <Context[.function]> [--timeout <seconds>] -- <test command…>', 3);
             }
             const cfg = await config();
             const sources = await loadCheckSources(cfg, deps);

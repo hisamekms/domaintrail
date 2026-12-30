@@ -350,7 +350,10 @@ Primary infers Expression:
 
 // A case names one value or several alternatives. The checker permits bindings only on single union or aggregate cases.
 MatchCase:
-    variant=ValueName ('|' alternatives+=ValueName)* (binds?='{' (bindings+=FeatureName (',' bindings+=FeatureName)*)? '}')? '=>' body=Expression;
+    equivalentMutation=EquivalentMutation? variant=ValueName ('|' alternatives+=ValueName)* (binds?='{' (bindings+=FeatureName (',' bindings+=FeatureName)*)? '}')? '=>' body=Expression;
+
+EquivalentMutation:
+    '@equivalentMutation' '(' reason=STRING ')';
 
 // M2 (trial): `when { kind: Union.Variant, field, … }: value;`
 WhenCase:

@@ -95,3 +95,11 @@ test('highlights match with grouped cases and preserves their separator', () => 
     expect(tokens).toContainEqual({ kind: 'plain', text: '|' });
     expect(tokens).toContainEqual({ kind: 'type', text: 'Withdraw' });
 });
+
+test('highlights the equivalent mutation annotation and its reason', () => {
+    const source = 'match (note) { @equivalentMutation("Muted by the caller") Low => false, High => true }';
+    const tokens = highlight(source).flat();
+    expect(tokens.map(({ text }) => text).join('')).toBe(source);
+    expect(tokens).toContainEqual({ kind: 'keyword', text: '@equivalentMutation' });
+    expect(tokens).toContainEqual({ kind: 'string', text: '"Muted by the caller"' });
+});

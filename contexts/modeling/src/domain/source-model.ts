@@ -434,6 +434,7 @@ export type Expr = ExprBase &
                   bindingsAt?: Site[];
                   body: Expr;
                   at: Site;
+                  equivalentMutation?: { reason: string; at: Site };
                   tag?: { key: string; union: string; at: Site };
               }[];
               subjectAt: Site;

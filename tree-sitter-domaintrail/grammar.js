@@ -572,11 +572,14 @@ module.exports = grammar({
     ),
 
     match_case: ($) => seq(
+      optional($._equivalent_mutation),
       pipeSep1(field('variant', $._value_name)),
       optional(seq('{', optional(commaSep1(field('binding', $._feature_name))), '}')),
       '=>',
       field('value', $._expression),
     ),
+
+    _equivalent_mutation: ($) => seq('@equivalentMutation', '(', field('reason', $.string), ')'),
 
     // `name(args)`: a call of a function of the context
     call_expression: ($) => prec(PREC.member, seq(field('function', choice(alias($.identifier, $.function_name), alias(choice(...CONTEXTUAL_KEYWORDS), $.function_name))), '(', optional(seq($._expression, repeat(seq(',', $._expression)))), ')')),

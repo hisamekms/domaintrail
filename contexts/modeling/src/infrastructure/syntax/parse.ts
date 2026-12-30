@@ -8,16 +8,20 @@ import { MATCH_USAGE, matchSpellingOf, trialArm, type MatchSpelling } from './tr
 import { AstUtils, URI, isCompositeCstNode, type AstNode, type LangiumDocument } from 'langium';
 import { didYouMean, suggestFrom, type Candidate, type Diagnostic, type SourceFile } from '@domaintrail/kernel';
 import type { ModelingRuleId } from '../../domain/rule-ids.js';
+import { RuleSink } from '../../domain/diagnostics.js';
+import { equivalentMutationPlacement } from '../../domain/rules/expressions.js';
 import {
     isAggregate,
     isAllowClause,
     isContext,
     isEntity,
     isEnumDecl,
+    isEquivalentMutation,
     isErrorDecl,
     isEventDecl,
     isEventRoleField,
     isFieldSet,
+    isFunctionDecl,
     isIdType,
     isMatchExpr,
     isMemberAccess,
@@ -42,7 +46,7 @@ import {
 import { undecidedDiagnostics } from './undecided.js';
 import { createDomainServices } from './domain-module.js';
 import { nameKeywords } from './parser-messages.js';
-import type { FileResolver } from './site.js';
+import { siteOf, type FileResolver } from './site.js';
 import { elementIdOf } from './element-id.js';
 import { ModelIndex, commandsOf, statesOf } from './model-index.js';
 
@@ -163,10 +167,16 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                 hint: '`dt migrate domain` rewrites every file',
                 elementId: elementIdOf(token.astNode),
             });
-    // a call `x.name(…)` that is none of the method forms
+    const rules = new RuleSink(diagnostics);
     for (const doc of documents)
         for (const node of AstUtils.streamAst(doc.parseResult.value)) {
             if (isUndecidedDecl(node)) diagnostics.push(...undecidedDiagnostics(node, resolveFile, index));
+            if (isEquivalentMutation(node) && node.$cstNode) {
+                const at = siteOf(node, resolveFile);
+                if (node.reason !== undefined && !node.reason.trim()) rules.error('M009', '@equivalentMutation needs a non-blank reason.', at);
+                if (node.$container.alternatives.length) rules.error('M009', '@equivalentMutation covers one value. Split the arm into separate arms.', at);
+                if (!AstUtils.getContainerOfType(node, isFunctionDecl)) rules.error('M009', equivalentMutationPlacement, at);
+            }
             if (isNullLiteral(node) && node.$cstNode && !nullComparison(node.$container)) {
                 const r = node.$cstNode.range;
                 diagnostics.push({
@@ -204,6 +214,7 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                 }
                 continue;
             }
+            // A call `x.name(…)` that is none of the method forms.
             if (!isMemberAccess(node)) continue;
             const m = methodForm(node);
             if (m.k !== 'invalid' || !node.$cstNode) continue;

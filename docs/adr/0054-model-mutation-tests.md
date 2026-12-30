@@ -13,7 +13,8 @@ through the ordinary analysis and generation pipeline.
 ## Decision
 
 The hidden experimental command `dt mutate --only Context.function -- <test command…>` tries one change at a time in
-the selected function, regardless of its return type.
+the selected function, regardless of its return type. `--only Context` selects every function of that context. Both forms
+run the baseline once.
 
 - Replace each operand of an `&&` chain with `true` and each operand of an `||` chain with `false`. Each written operand
   in a chain of the same operator counts once.
@@ -27,6 +28,17 @@ the original UTF-16 source ranges to splice parenthesized replacements into a fr
 each run. It skips replacements of a literal with the same value and tries each resulting model text once. The CLI
 re-analyses the workspace and uses the same TypeScript output calculation as `dt generate ts`. Invalid mutations
 produce ordinary model diagnostics.
+
+An arm may claim that its negation is equivalent with `@equivalentMutation("reason")` on its own line before the
+arm. The claim needs a non-blank reason and covers one value in a Bool-valued enum or union match inside a function.
+Grouped arms must be split before annotating one of their values. The annotation belongs to the source model and has
+no effect on evaluation or generated TypeScript expressions.
+
+The runner still tries the negation. A passing test command gives it the verdict `claimed`. A test failure gives it
+the verdict `stale claim` and asks the author to remove the annotation. Mutations of expressions inside the arm and
+the `invalid`, `timeout` and `error` verdicts follow the ordinary rules. The final report lists each claim with the
+function, value, edit, reason, verdict and the call sites the model resolves to that function. It identifies the
+limits of the caller list so the report can be reviewed in a pull request.
 
 The CLI requires a byte-for-byte match at the paths of a fresh generation and a passing baseline in which the test
 command loads the selected context module. A preload serves TypeScript at the generated files' original absolute paths.
@@ -42,8 +54,11 @@ Normal completion and SIGINT clean up the directory. SIGKILL can leave the direc
 The test command runs in the workspace and controls its own writes.
 
 The experiment reports the location, mutation kind, original and replacement text, and verdict for each mutation.
-A completed run reports the count of each verdict. Exit precedence is 3 for usage, setup or runner errors, then 1
-for a survivor or timeout, then 2 for invalid models, then 0 when all mutations were killed.
+A completed run counts every verdict, including `claimed`, `stale claim` and `invalid` separately. Usage, setup or
+runner errors exit with 3. A survivor, stale claim or timeout exits with 1. The command exits with 2 if the original
+model has errors. Once the baseline passes, invalid mutations contribute diagnostics and counts. If every mutation
+is invalid, the command reports that nothing was tested and exits with 3. A completed run with only kills and upheld
+claims among the valid mutations exits with 0.
 
 ## Spike results
 
@@ -59,12 +74,15 @@ The median was 497 ms. The measurement excludes the test command.
 - Rewriting generated TypeScript would keep the dependency on the output's syntax.
 - Copying the project changes path and package resolution and adds work proportional to the project size.
 - Swapping the output directory would expose mutants to concurrent readers and could leave them in place after SIGKILL.
+- A separate exclusions file would require reviewers to match each claim to its arm in another file.
+- A comment would allow a misspelled claim or a claim in the wrong place to pass silently.
 
 ## Open questions
 
 - Do these mutations expose enough gaps in hand-written tests to justify making the command public?
-- Should `invalid` affect the exit code now that removing a presence check commonly makes a model invalid?
-- How should users exclude mutations equivalent to the original?
+- If an earlier condition is weakened and the tests miss that change too, a surviving claim can still be wrong.
+  How can reviewers detect such claims?
+- Callers in hand-written code are outside the model. How could the report help reviewers find them?
 - Which test runners and TypeScript build layouts can reliably load an overlay and attest to its use?
 - Should generated contract suites be excluded by default even though their files stay fixed during a run?
 - Should a future process adapter support Windows and clean up runs abandoned by SIGKILL?

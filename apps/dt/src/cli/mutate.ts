@@ -2,7 +2,7 @@ import { InvalidArgumentError } from 'commander';
 import { analyze, applyMutation, findMutations, type Analysis } from '@domaintrail/analysis';
 import { targetCapabilityDiagnostics } from '@domaintrail/generation';
 import { formatDiagnostic, type SourceFile } from '@domaintrail/kernel';
-import { contextNames, generationGateDiagnostics, hasExternalObligations } from '@domaintrail/modeling';
+import { contextNames, generationGateDiagnostics, hasExternalObligations, type Site } from '@domaintrail/modeling';
 import { checkRuleContexts, checkTestsTypes, checkTsContexts, type ResolvedConfig } from '../config/config.js';
 import type { CliIO } from './main.js';
 import { type CliDeps, MutationTestError, type MutationTestResult } from './ports.js';
@@ -24,10 +24,42 @@ function modelErrors(analysis: Analysis) {
     ].filter(({ severity }) => severity === 'error');
 }
 
-type Verdict = 'killed' | 'survived' | 'invalid' | 'timeout' | 'error';
-// Operational errors take precedence, then test failures, then model errors (ADR 0041).
-const exitCodes: Record<Verdict, number> = { killed: 0, survived: 1, timeout: 1, invalid: 2, error: 3 };
-const exitPrecedence = [0, 2, 1, 3];
+type Verdict = 'killed' | 'survived' | 'claimed' | 'stale claim' | 'invalid' | 'timeout' | 'error';
+
+interface ClaimReport {
+    functionId: string;
+    value: string;
+    reason: string;
+    before: string;
+    after: string;
+    verdict: Verdict;
+}
+
+const siteLabel = ({ file, start }: Site): string => `${file}:${start.line}:${start.column}`;
+
+function inlineCode(value: string): string {
+    const width = Math.max(0, ...Array.from(value.matchAll(/`+/g), ([run]) => run.length));
+    const fence = '`'.repeat(width + 1);
+    const padding = width ? ' ' : '';
+    return `${fence}${padding}${value}${padding}${fence}`;
+}
+
+function reportClaims(claims: ClaimReport[], initial: Analysis, io: CliIO): void {
+    if (!claims.length) return;
+    const callers = new Map(claims.map(({ functionId }) => [functionId, new Set<string>()]));
+    for (const { expression, symbol } of initial.expressionFacts.values()) {
+        if (expression.k === 'call' && symbol?.kind === 'function' && symbol.id) callers.get(symbol.id)?.add(siteLabel(expression.nameAt));
+    }
+    io.out('\n### Equivalent mutation claims\n\nCallers in hand-written code are not listed.\n');
+    for (const { functionId, value, reason, before, after, verdict } of claims) {
+        const sites = [...callers.get(functionId)!].sort().map(inlineCode);
+        io.out(`- ${inlineCode(functionId)}, ${inlineCode(value)}`);
+        io.out(`  - Change: ${inlineCode(JSON.stringify(before))} → ${inlineCode(JSON.stringify(after))}`);
+        io.out(`  - Reason: ${inlineCode(JSON.stringify(reason))}`);
+        io.out(`  - Verdict: **${verdict}**${verdict === 'stale claim' ? '. Remove the @equivalentMutation annotation.' : ''}`);
+        io.out(`  - Model callers: ${sites.length ? sites.join(', ') : 'none'}`);
+    }
+}
 
 function testFailure(result: MutationTestResult): string | undefined {
     if (result.kind === 'error') return result.message;
@@ -86,13 +118,14 @@ export async function mutate(
             const limit = timeout ?? Math.min(2 ** 31 - 1, Math.max(30_000, Math.ceil(3 * baseline.duration)));
             const original = new Map(generated.map((file) => [file.file, file.content]));
             const seen = new Set<string>();
-            const counts: Record<Verdict, number> = { killed: 0, survived: 0, invalid: 0, timeout: 0, error: 0 };
-            let exit = 0;
+            const counts: Record<Verdict, number> = { killed: 0, survived: 0, claimed: 0, 'stale claim': 0, invalid: 0, timeout: 0, error: 0 };
+            const claims: ClaimReport[] = [];
             for (const mutation of mutations) {
                 const change = applyMutation(sources, mutation);
                 const key = `${change.changed.path}\0${change.changed.text}`;
                 if (seen.has(key)) continue;
                 seen.add(key);
+                const claimReason = mutation.kind === 'match arm' ? mutation.claimReason : undefined;
                 const analyzed = await analyze(change.sources, cfg);
                 if (tests.interrupted()) return 130;
                 const diagnostics = modelErrors(analyzed);
@@ -107,24 +140,40 @@ export async function mutate(
                     );
                     const result = await tests.run(files, limit);
                     if (tests.interrupted()) return 130;
-                    verdict = result.kind === 'exit' ? (result.code === 0 ? 'survived' : 'killed') : result.kind;
+                    if (result.kind === 'exit') {
+                        if (claimReason === undefined) verdict = result.code === 0 ? 'survived' : 'killed';
+                        else verdict = result.code === 0 ? 'claimed' : 'stale claim';
+                    } else verdict = result.kind;
                     if (result.kind === 'error') detail = ` (${result.message})`;
                 }
-                const { file, start } = mutation.site;
                 const kind = mutation.kind === 'match arm' ? `match arm ${mutation.caseName}` : mutation.kind;
                 io.out(
-                    `${file}:${start.line}:${start.column} ${only} ${kind}: ${JSON.stringify(change.before)} → ${JSON.stringify(change.after)}: ${verdict}${detail}`,
+                    `${siteLabel(mutation.site)} ${mutation.functionId} ${kind}: ${JSON.stringify(change.before)} → ${JSON.stringify(change.after)}: ${verdict}${detail}`,
                 );
                 counts[verdict]++;
-                const code = exitCodes[verdict];
-                if (exitPrecedence.indexOf(code) > exitPrecedence.indexOf(exit)) exit = code;
+                if (mutation.kind === 'match arm' && claimReason !== undefined) {
+                    claims.push({
+                        functionId: mutation.functionId,
+                        value: mutation.caseName,
+                        reason: claimReason,
+                        before: change.before,
+                        after: change.after,
+                        verdict,
+                    });
+                }
             }
             io.out(
                 `Mutation summary: ${Object.entries(counts)
                     .map(([verdict, count]) => `${count} ${verdict}`)
                     .join(', ')}.`,
             );
-            return exit;
+            reportClaims(claims, initial, io);
+            if (counts.error) return 3;
+            if (counts.invalid === seen.size) {
+                io.err('Every mutation was invalid. Nothing was tested.');
+                return 3;
+            }
+            return counts.survived || counts['stale claim'] || counts.timeout ? 1 : 0;
         });
     } catch (error) {
         if (!(error instanceof MutationTestError)) throw error;

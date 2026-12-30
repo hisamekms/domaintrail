@@ -22,6 +22,7 @@ import {
     isEntity,
     isEnumDecl,
     isErrorDecl,
+    isEquivalentMutation,
     isEventDecl,
     isEventRoleField,
     isExistsExpr,
@@ -85,6 +86,22 @@ import type * as src from '../../domain/source-model.js';
 
 type MatchCase = Extract<src.Expr, { k: 'match' }>['cases'][number];
 
+/** Keep the text used by semantic expressions free of mutation metadata. */
+function semanticExpressionText(expression: Expression): string {
+    const cst = expression.$cstNode;
+    if (!cst) return '';
+    let text = cst.text;
+    if (text.includes('@equivalentMutation')) {
+        const annotations = AstUtils.streamAllContents(expression)
+            .filter(isEquivalentMutation)
+            .flatMap((annotation) => (annotation.$cstNode ? [annotation.$cstNode] : []))
+            .toArray()
+            .sort((a, b) => b.offset - a.offset);
+        for (const annotation of annotations) text = text.slice(0, annotation.offset - cst.offset) + text.slice(annotation.end - cst.offset);
+    }
+    return text.replace(/\s+/g, ' ').trim();
+}
+
 /** Builds the model as written of the elements of `index` (the sources parse: every declaration has its name). */
 export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.SourceModel {
     /** The declaration built for each AST node that a reference may name. */
@@ -137,7 +154,7 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
     };
 
     const expr = (e: Expression): src.Expr => {
-        const base = { at: site(e), text: e.$cstNode?.text.replace(/\s+/g, ' ').trim() ?? '' };
+        const base = { at: site(e), text: semanticExpressionText(e) };
         if (isBoolLiteral(e)) return { ...base, k: 'bool', value: e.value === 'true' };
         if (isIntLiteral(e)) return { ...base, k: 'int', value: e.value, negative: e.negative };
         if (isDecimalLiteral(e)) return { ...base, k: 'decimal', value: e.value, negative: e.negative };
@@ -233,6 +250,7 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
                         bindingsAt: c.bindings.map((_, i) => site(c, 'bindings', i)),
                         body: expr(c.body),
                         at: site(c),
+                        ...(c.equivalentMutation && { equivalentMutation: { reason: c.equivalentMutation.reason, at: site(c.equivalentMutation) } }),
                     })),
                     ...e.whenCases.map((c): MatchCase => ({
                         names: [{ k: 'name', name: c.variant, text: c.variant, at: site(c, 'variant') }],

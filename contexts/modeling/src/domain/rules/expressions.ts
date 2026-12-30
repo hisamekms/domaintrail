@@ -109,6 +109,7 @@ export type ExpressionFactsSink = ((fact: ExpressionFact) => void) & {
 
 interface Scope {
     ctx: string;
+    inFunction?: true;
     /** Fields (and the parameters of a command) visible in this invariant or requirement. */
     fields: Map<string, FieldDecl | ParamDecl>;
     /** M010 diagnostics for fields of the aggregate that exist but are not in scope here, by name. */
@@ -380,6 +381,7 @@ function checkFunctions(model: SourceModel, rules: RuleSink, sink?: ExpressionFa
         sink?.({ expression: f.expr, scope: rootFact });
         const t = new ExprChecker(model, rules, sink, (name, binding) => rootFact.lambdas.push({ name, binding })).check(f.expr, {
             ctx: f.context,
+            inFunction: true,
             fields,
             hidden: new Map([['this', THIS_IN_FUNCTION(f, frames)]]),
             lambdas: [],
@@ -1178,6 +1180,12 @@ export function checkRuleExpression(rule: RuleDecl, body: Expr, model: SourceMod
 type ExprOf<K extends Expr['k']> = Extract<Expr, { k: K }>;
 type MatchCase = ExprOf<'match'>['cases'][number];
 
+export const equivalentMutationPlacement = '@equivalentMutation is only allowed on an arm of a Bool-valued match on an enum or union inside a function.';
+
+export function isNegatableMatch(result: Ty | undefined, subject: Ty | undefined): boolean {
+    return result !== undefined && isBool(result) && (subject?.k === 'enum' || subject?.k === 'union');
+}
+
 class ExprChecker {
     private readonly symbols = new WeakMap<Expr, NonNullable<ExpressionFact['symbol']>>();
     private readonly comparisons = new WeakMap<Expr, NonNullable<ExpressionFact['comparison']>>();
@@ -1338,29 +1346,13 @@ class ExprChecker {
             case 'match': {
                 this.matchSubjects.add(e.subject);
                 const subject = this.check(e.subject, scope);
-                if (subject.k === 'error') return ERROR;
-                if (subject.k === 'frame' && subject.aggregate) return this.matchAggregate(e, subject, subject.aggregate, scope);
-                if (subject.k === 'union') return this.matchUnion(e, subject.decl, scope);
-                if (subject.k === 'enum') {
-                    if (!e.cases.some((c) => c.tag)) return this.matchEnum(e, subject, scope);
-                    this.rules.error('M009', `This form of 'match' cannot take an enum value.`, e.subjectAt);
-                    return ERROR;
+                const result = this.match(e, subject, scope);
+                if (scope.inFunction && !isNegatableMatch(result, subject)) {
+                    for (const arm of e.cases) {
+                        if (arm.equivalentMutation) this.rules.error('M009', equivalentMutationPlacement, arm.equivalentMutation.at);
+                    }
                 }
-                if (subject.k === 'opt' && subject.inner.k === 'enum') {
-                    this.rules.error(
-                        'M009',
-                        `'match' requires a non-optional enum value, but '${e.subject.text}' is a '${showType(subject)}'.`,
-                        e.subjectAt,
-                        `compare it with null first ('${e.subject.text} != null')`,
-                    );
-                    return ERROR;
-                }
-                this.rules.error(
-                    'M009',
-                    `'match' takes an enum value, a union value or the aggregate ('this', 'before', 'after'), but '${e.subject.text}' is a '${showType(subject)}'.`,
-                    e.subjectAt,
-                );
-                return ERROR;
+                return result;
             }
             case 'call': {
                 // `name(args)`: a function of this context or of a shared context, with arguments of its parameters' types
@@ -1704,6 +1696,30 @@ class ExprChecker {
             result = this.checkMatchBody(c, scope, result);
         }
         return this.exhaustiveValueMatch(e.subjectAt, decl.name, decl.values, seen, result);
+    }
+
+    private match(e: ExprOf<'match'>, subject: Ty, scope: Scope): Ty {
+        if (subject.k === 'error') return ERROR;
+        if (subject.k === 'frame' && subject.aggregate) return this.matchAggregate(e, subject, subject.aggregate, scope);
+        if (subject.k === 'union') return this.matchUnion(e, subject.decl, scope);
+        if (subject.k === 'enum') {
+            if (!e.cases.some((c) => c.tag)) return this.matchEnum(e, subject, scope);
+            this.rules.error('M009', `This form of 'match' cannot take an enum value.`, e.subjectAt);
+        } else if (subject.k === 'opt' && subject.inner.k === 'enum') {
+            this.rules.error(
+                'M009',
+                `'match' requires a non-optional enum value, but '${e.subject.text}' is a '${showType(subject)}'.`,
+                e.subjectAt,
+                `compare it with null first ('${e.subject.text} != null')`,
+            );
+        } else {
+            this.rules.error(
+                'M009',
+                `'match' takes an enum value, a union value or the aggregate ('this', 'before', 'after'), but '${e.subject.text}' is a '${showType(subject)}'.`,
+                e.subjectAt,
+            );
+        }
+        return ERROR;
     }
 
     private matchUnion(e: ExprOf<'match'>, u: UnionDecl, scope: Scope): Ty {
