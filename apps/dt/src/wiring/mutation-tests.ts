@@ -25,21 +25,37 @@ async function tempParent(workspace: string): Promise<string> {
 
 async function checkGenerated(options: MutationTestOptions, workspace: string): Promise<Map<string, string>> {
     const paths = new Map<string, string>();
+    const mismatches: string[] = [];
     for (const { file, content } of options.generated) {
         const relative = path.relative(options.root, file);
         const expected = path.join(workspace, relative);
         if (!inside(workspace, expected)) throw new MutationTestError(`Generated output is outside the workspace: ${relative}`);
-        const fresh = await (async () => {
-            if (!(await lstat(file)).isFile() || (await realpath(file)) !== expected) return false;
-            return (await readFile(file)).equals(Buffer.from(content));
-        })().catch((error: unknown) => {
-            if (isMissing(error)) return false;
-            throw error;
-        });
-        if (!fresh) throw new MutationTestError(`Generated file is missing, linked or stale: ${relative}. Run dt generate ts before dt mutate.`);
-        paths.set(file, expected);
+        const mismatch = await generatedMismatch(workspace, relative, content);
+        if (mismatch) mismatches.push(`  ${mismatch}: ${relative}`);
+        else paths.set(file, expected);
+    }
+    if (mismatches.length) {
+        throw new MutationTestError(['Generated files do not match:', ...mismatches, 'Run dt generate ts before dt mutate.'].join('\n'));
     }
     return paths;
+}
+
+async function generatedMismatch(workspace: string, relative: string, content: string): Promise<'missing' | 'linked' | 'stale' | undefined> {
+    const expected = path.join(workspace, relative);
+    let current = workspace;
+    try {
+        for (const part of relative.split(path.sep)) {
+            current = path.join(current, part);
+            const entry = await lstat(current);
+            if (entry.isSymbolicLink()) return 'linked';
+            if (current === expected && !entry.isFile()) return 'stale';
+            if (current !== expected && !entry.isDirectory()) return 'missing';
+        }
+        if (!(await readFile(expected)).equals(Buffer.from(content))) return 'stale';
+    } catch (error) {
+        if (isMissing(error)) return 'missing';
+        throw error;
+    }
 }
 
 function startTest(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv, timeout?: number) {
@@ -47,13 +63,18 @@ function startTest(command: readonly string[], cwd: string, env: NodeJS.ProcessE
     const start = performance.now();
     const child = spawn(program, args, { cwd, env, detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
     let timedOut = false;
+    let groupStopped = false;
     let stopError: string | undefined;
     function stop() {
-        if (child.pid === undefined) return;
+        // A successful SIGKILL already stops the group. On macOS a second signal can fail with EPERM while zombies remain.
+        if (child.pid === undefined || groupStopped) return;
         try {
             process.kill(-child.pid, 'SIGKILL');
+            groupStopped = true;
         } catch (error) {
-            if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) {
+            if (error instanceof Error && 'code' in error && error.code === 'ESRCH') {
+                groupStopped = true;
+            } else {
                 stopError = `could not stop the test command's process group: ${error instanceof Error ? error.message : String(error)}`;
             }
         }

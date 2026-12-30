@@ -68,6 +68,43 @@ const PRIMITIVES = new Set(['String', 'Int', 'Decimal', 'Bool', 'Timestamp', 'UU
 const TOKEN =
     /(\/\*[\s\S]*?\*\/)|(\/\/\/[^\n]*)|(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"?)|(\b\d+(?:\.\d+)?\b)|(@equivalentMutation\b)|([A-Za-z_]\w*)|(\s+|[^\sA-Za-z_\d"/@]+|[/@])/g;
 
+const BLOCK_DECLARATIONS = new Set([
+    'context',
+    'enum',
+    'value',
+    'fields',
+    'union',
+    'entity',
+    'aggregate',
+    'state',
+    'kind',
+    'on',
+    'invariant',
+    'requires',
+    'event',
+    'error',
+    'rule',
+    'undecided',
+]);
+
+/** Find the next character in code by consuming each comment to its end. */
+function nextCodeCharacter(source: string, from: number): string | undefined {
+    let index = from;
+    while (index < source.length) {
+        if (/\s/.test(source[index])) index++;
+        else if (source.startsWith('/*', index)) {
+            const end = source.indexOf('*/', index + 2);
+            if (end === -1) return undefined;
+            index = end + 2;
+        } else if (source.startsWith('//', index)) {
+            const end = source.indexOf('\n', index + 2);
+            if (end === -1) return undefined;
+            index = end + 1;
+        } else break;
+    }
+    return source[index];
+}
+
 /** Splits DSL source into lines of coloured tokens (comments may span lines). */
 export function highlight(source: string): Token[][] {
     const lines: Token[][] = [[]];
@@ -78,8 +115,11 @@ export function highlight(source: string): Token[][] {
             if (part) lines[lines.length - 1].push({ kind, text: part });
         });
     };
+    let previous = '';
     for (const m of source.matchAll(TOKEN)) {
         const [text, block, doc, comment, str, num, annotation, word] = m;
+        const preceding = previous;
+        if (!block && !doc && !comment && text.trim()) previous = text;
         if (block || comment) push('comment', text);
         else if (doc) push('doc', text);
         else if (str) push('string', text);
@@ -94,7 +134,7 @@ export function highlight(source: string): Token[][] {
             const isCommandName = /^\s*\(/.test(source.slice(end, end + 16)) && /\bcommand\s*$/.test(source.slice(Math.max(0, m.index - 16), m.index));
             const isComparisonName = (word === 'renamed' || word === 'moved') && !/^\s+from\b/.test(source.slice(end));
             const isMatch = word === 'match' && /^\s*\(/.test(source.slice(end));
-            const isFirst = word === 'first' && /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*\{/.test(source.slice(end));
+            const isFirst = word === 'first' && !BLOCK_DECLARATIONS.has(preceding) && nextCodeCharacter(source, end) === '{';
             if (isComparisonName) push('name', text);
             else if ((isMatch || isFirst) && !isMember && !isCommandName) push('keyword', text);
             else if ((isMember || isCommandName) && (KEYWORDS.has(word) || PRIMITIVES.has(word))) push('name', text);

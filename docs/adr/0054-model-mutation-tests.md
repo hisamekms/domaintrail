@@ -1,6 +1,6 @@
 # ADR 0054: Mutation testing through the model and the module loader
 
-- Status: proposed
+- Status: accepted (experimental command)
 - Date: 2026-12-29
 - Related: [ADR 0027](0027-domain-and-application-boundaries.md), [ADR 0041](0041-check-verify-boundary-and-results.md)
 
@@ -12,7 +12,8 @@ through the ordinary analysis and generation pipeline.
 
 ## Decision
 
-The hidden experimental command `dt mutate --only Context.function -- <test command…>` tries one change at a time in
+Publish `dt mutate` as an experimental command in the CLI help. Its output, set of mutations and options may change
+in a minor version. `dt mutate --only Context.function -- <test command…>` tries one change at a time in
 the selected function, regardless of its return type. `--only Context` selects every function of that context. Both forms
 run the baseline once.
 
@@ -44,8 +45,9 @@ the `invalid`, `timeout` and `error` verdicts follow the ordinary rules. The fin
 function, value, edit, reason, verdict and the call sites the model resolves to that function. It identifies the
 limits of the caller list so the report can be reviewed in a pull request.
 
-The CLI requires a byte-for-byte match at the paths of a fresh generation and a passing baseline in which the test
-command loads the selected context module. A preload serves TypeScript at the generated files' original absolute paths.
+The CLI requires a byte-for-byte match at the paths of a fresh generation. Before running the baseline, it lists any
+missing, linked or stale files and directs the user to run `dt generate ts`. The baseline must pass and load the
+selected context module. A preload serves TypeScript at the generated files' original absolute paths.
 It uses Bun's `onLoad` plugin or Node's synchronous `registerHooks`. Node can also resolve the generator's relative
 `.js` specifiers to known generated `.ts` files when no `.js` file resolves. The preload marks each run when it serves
 the selected module. A failed command counts as a kill only if it exited normally and that mark exists. Generated
@@ -58,13 +60,17 @@ Normal completion and SIGINT clean up the directory. SIGKILL can leave the direc
 The test command runs in the workspace and controls its own writes.
 
 The experiment reports the location, mutation kind, original and replacement text, and verdict for each mutation.
-A completed run counts every verdict, including `claimed`, `stale claim` and `invalid` separately. Usage, setup or
-runner errors exit with 3. A survivor, stale claim or timeout exits with 1. The command exits with 2 if the original
-model has errors. Once the baseline passes, invalid mutations contribute diagnostics and counts. If every mutation
-is invalid, the command reports that nothing was tested and exits with 3. A swap that fails a test has verdict
-`killed`. A swap that passes has verdict `order untested` and its own count, since swapping conditions that
-never hold together can preserve the result for every input. A completed run with only kills, upheld claims and
-`order untested` among the valid mutations exits with 0.
+A completed run counts every verdict separately. A timeout contributes to neither the killed nor the survived count.
+A swap that fails a test has verdict `killed`. A passing swap counts as `order untested` without affecting the exit
+code, since conditions that never hold together can be swapped without changing the result for any input.
+
+- Exit 0 when at least one mutation was valid and the run had no survivors, stale claims, timeouts or runner errors.
+- Exit 1 when a mutation survived or a claim was stale. This takes precedence over mutation timeouts, which still
+  appear in the summary.
+- Exit 2 when the original model has errors.
+- Exit 3 for usage, setup, baseline or runner failures, when all mutations are invalid, or when a timeout occurs
+  without a survivor or stale claim. Runner failures take precedence over mutation verdicts.
+- Exit 130 on interrupt.
 
 ## Spike results
 
@@ -85,7 +91,6 @@ The median was 497 ms. The measurement excludes the test command.
 
 ## Open questions
 
-- Do these mutations expose enough gaps in hand-written tests to justify making the command public?
 - If an earlier condition is weakened and the tests miss that change too, a surviving claim can still be wrong.
   How can reviewers detect such claims?
 - Callers in hand-written code are outside the model. How could the report help reviewers find them?

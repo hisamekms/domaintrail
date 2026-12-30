@@ -1,6 +1,6 @@
 # DomainTrail guide
 
-DomainTrail checks domain models in `.dt` files and generates TypeScript contracts. Write business logic in code.
+DomainTrail checks `.dt` models and generates TypeScript contracts. Write business logic in code.
 
 <!-- topic: quick -->
 ## Quick reference
@@ -114,6 +114,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   `--scope dtes` reports only storming diagnostics, uses `.dt` for refs and skips journey and knowledge checks.
 - `dt verify` — static prerequisite only; TLA+ rule verification not yet available.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
+- `dt mutate` — find gaps in tests of model functions (experimental, `dt guide mutate`).
 - `dt ask` — a Markdown sheet for the requester. Use `--base <ref>` for questions about a change, `--lang ja` for
   Japanese or `--json` for structured output.
 - `dt show <name>` — look up a resolved model element, command, state or decision topic. Commands and topics
@@ -3251,6 +3252,66 @@ The helper returns the number of combinations compared. It compares results deep
 `null` from `undefined`. Pass `equal(modelResult, referenceResult)` to use a custom comparison. An empty candidate
 list or a product above `maxCombinations` (100,000 by default) fails before either function runs.
 
+<!-- topic: mutate -->
+### Mutation testing with `dt mutate`
+
+`dt mutate` finds changes to model functions that your tests would let through. It tries one edit at a time in memory.
+It replaces each operand of `&&` with `true` and each operand of `||` with `false`. For a ternary, it forces the
+condition to `true` and `false`, or tries the operands when the condition is a logical chain. It applies the same edits
+to each condition in a `first` and swaps neighbouring conditional branches before `else`. It skips a swap when the
+results have the same text or when both conditions use `==` to compare the same expression with distinct literals or
+enum values. It also negates each Bool-valued enum or union match arm for one matched value at a time. The model and
+generated files stay on disk as written. The test command can still make its own writes.
+
+Generate TypeScript, then pass a test command that loads the generated context module directly through Bun or Node.
+For example, use the tests for `Review.canProceed` from [Enum matches and grouped cases](#enum-matches-and-grouped-cases),
+or select every function in `Review`:
+
+```sh
+dt generate ts
+dt mutate --only Review.canProceed -- bun test review.test.ts
+dt mutate --only Review --timeout 10 -- bun test
+```
+
+The command checks that each expected generated file matches a fresh generation before running any tests. It lists
+missing, symlinked or stale files. Fix any output path symlinks and rerun `dt generate ts`. The original model must
+pass the test command once as a baseline. By default, each mutation gets 30 seconds or three times the baseline
+duration, whichever is greater. `--timeout` sets a limit in seconds for both the baseline and each mutation run.
+
+| Verdict | Meaning |
+| --- | --- |
+| `killed` | The test command failed after loading the changed module. |
+| `survived` | The tests passed after loading the changed module. Look for a missing assertion or input. |
+| `order untested` | The tests passed after swapping two `first` branches. The swap may be equivalent if the conditions never hold together. This verdict has no effect on the exit code. |
+| `claimed` | The tests passed for a negated arm marked with `@equivalentMutation`. Review the reason and callers. |
+| `stale claim` | The tests failed for a negated arm marked with `@equivalentMutation`. Remove the annotation. |
+| `invalid` | The edit caused model errors and the tests were skipped for that mutation. |
+| `timeout` | The test command exceeded its limit. The summary counts this separately from kills and survivors. |
+| `error` | The runner failed, for example when the command exited without loading the selected module. |
+
+Use `@equivalentMutation("reason")` on its own line before a single Bool-valued enum or union match arm in a function
+when negating that arm has no observable effect for its callers. Split a grouped arm before annotating one value.
+Explain the condition that makes the change equivalent. The annotation has no effect on evaluation, and the runner
+still tries the negation. A passing test run can also mean the tests missed the change. In review, check the original
+and changed expression, the reason, and the caller locations in the claim report. Check callers in hand-written code
+separately because the report lists model callers only.
+
+**Upgrade before annotating.** `dt` 0.21.0 and older report a syntax error on a `.dt` file with
+`@equivalentMutation`. Before writing the first annotation, upgrade every place that runs `dt`, including local
+installations and CI, and update the project lockfile.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | At least one mutation was valid, with no survivors, stale claims, timeouts or runner errors. |
+| 1 | A mutation survived or a claim was stale. Any mutation timeouts still appear in the summary. |
+| 2 | The original model has errors. |
+| 3 | Usage, setup, baseline or runner failure, every mutation invalid, or a timeout without a survivor or stale claim. Runner errors take precedence. |
+| 130 | Interrupted with Ctrl+C. |
+
+The command is POSIX only and changes model expressions only. It leaves calling code outside the mutation scope.
+Test time grows with the number of mutations multiplied by the duration of the test command. `dt mutate` is
+experimental. Its output, set of mutations and options may change in a minor version.
+
 <!-- topic: validate-transition -->
 ### Validate one transition
 
@@ -5484,6 +5545,8 @@ Warnings and info can appear on a successful check. For a decision topic, `dt sh
 1 when missing or hidden, 2 on model syntax errors, and 3 on configuration, I/O or usage errors. For other lookups see
 [Looking up one element](#looking-up-one-element). `dt verify` currently runs static checks only. It exits 0 when
 they pass, 1 for static content errors or missing sources, and 3 for syntax, configuration, I/O or usage errors.
+
+For the exit codes specific to `dt mutate`, see [Mutation testing with `dt mutate`](#mutation-testing-with-dt-mutate).
 
 <!-- topic: config -->
 ## Configuration

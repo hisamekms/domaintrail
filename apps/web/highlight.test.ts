@@ -110,3 +110,35 @@ test('highlights the first keyword and the default while preserving first as a n
     expect(tokens.filter(({ text }) => text === 'first').map(({ kind }) => kind)).toEqual(['name', 'name', 'name', 'keyword', 'name', 'name', 'name']);
     expect(tokens).toContainEqual({ kind: 'keyword', text: 'else' });
 });
+
+test.each(['a && first // uses { here', 'first /* a */ => 1 /* b */ {'])('keeps first as a name in %s', (source) => {
+    expect(
+        highlight(source)
+            .flat()
+            .filter(({ text }) => text === 'first'),
+    ).toEqual([{ kind: 'name', text: 'first' }]);
+});
+
+test.each(['state first {}', 'enum /* status */ first { Ready }', 'invariant first { true }'])('keeps a declaration name in %s', (source) => {
+    expect(
+        highlight(source)
+            .flat()
+            .filter(({ text }) => text === 'first'),
+    ).toEqual([{ kind: 'name', text: 'first' }]);
+});
+
+test('finds the first expression brace after line and block comments', () => {
+    const source = 'first // priority\n/* branches */ { allowed => true, else => false }';
+    expect(highlight(source)[0][0]).toEqual({ kind: 'keyword', text: 'first' });
+});
+
+test('highlights a long line of slashes after first within the subprocess timeout', () => {
+    const module = JSON.stringify(new URL('./highlight.ts', import.meta.url).href);
+    const script = `import { highlight } from ${module};
+const source = 'first ' + '/'.repeat(12000);
+for (let i = 0; i < 4; i++) {
+    if (highlight(source)[0][0].kind !== 'name') process.exit(1);
+}`;
+    const result = Bun.spawnSync([process.execPath, '-e', script], { timeout: 2000, killSignal: 'SIGKILL' });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+});
