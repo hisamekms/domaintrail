@@ -894,7 +894,7 @@ export interface CompletedAgentRun extends AgentRunCommon {
  * エージェントが推測せずに問いを返した。ファイルはエージェントが残したまま（dt fmt / dt check は実行しない）。
  * @invariant clarificationAsks (確認待ちの返答には問いがある): reply == null || reply.questions.length >= 1
  * @invariant clarificationReplyAboutInput (確認の返答の依頼は実行の依頼): reply == null || (reply.requests.every(r => input.requests.some(i => i.request == r.request)) && reply.questions.every(q => q.requests.every(x => input.requests.some(i => i.request == x))) && reply.assumptions.every(a => a.requests.every(x => input.requests.some(i => i.request == x))))
- * @see contexts/collaboration/model/agent-run.dt:303
+ * @see contexts/collaboration/model/agent-run.dt:314
  */
 export interface NeedsClarificationAgentRun extends AgentRunCommon {
     readonly state: 'NeedsClarification';
@@ -917,7 +917,7 @@ export interface NeedsClarificationAgentRun extends AgentRunCommon {
  * エージェントが規則に反する・範囲外として依頼を断った。理由は返答の要約。dt fmt / dt check は実行しない。
  * @invariant declinedAsksNothing (辞退の返答に問いはない): reply.questions.length == 0
  * @invariant declinedReplyAboutInput (辞退の返答の依頼は実行の依頼): (reply.requests.every(r => input.requests.some(i => i.request == r.request)) && reply.questions.every(q => q.requests.every(x => input.requests.some(i => i.request == x))) && reply.assumptions.every(a => a.requests.every(x => input.requests.some(i => i.request == x))))
- * @see contexts/collaboration/model/agent-run.dt:318
+ * @see contexts/collaboration/model/agent-run.dt:334
  */
 export interface DeclinedAgentRun extends AgentRunCommon {
     readonly state: 'Declined';
@@ -936,7 +936,7 @@ export interface DeclinedAgentRun extends AgentRunCommon {
 /**
  * 失敗
  * @invariant ruleNotMetReported (成功の条件を満たさないことが報告にある): !(reason == FailureReason.RuleNotMet) || (report != null && resultRevision != null && !(report.exitCode == 0 && report.newDtErrors == 0 && report.unparsedDtes == 0 && report.formatted != ToolOutcome.Failed && report.checked != ToolOutcome.Failed && (!(resultRevision != baseRevision) || (report.formatted == ToolOutcome.Ran && report.checked == ToolOutcome.Ran))))
- * @see contexts/collaboration/model/agent-run.dt:330
+ * @see contexts/collaboration/model/agent-run.dt:350
  */
 export interface FailedAgentRun extends AgentRunCommon {
     readonly state: 'Failed';
@@ -956,7 +956,7 @@ export interface FailedAgentRun extends AgentRunCommon {
 
 /**
  * 中止
- * @see contexts/collaboration/model/agent-run.dt:342
+ * @see contexts/collaboration/model/agent-run.dt:377
  */
 export interface CancelledAgentRun extends AgentRunCommon {
     readonly state: 'Cancelled';
@@ -975,7 +975,7 @@ export interface CancelledAgentRun extends AgentRunCommon {
  * リビジョン、打ち消した後が結果リビジョン。その実行の変更がもう残っていなければ、何も書かずに終わる（変更なし）。
  * @invariant revertKeepsBaseUnchanged (打ち消すものがなければ結果は基準リビジョン): (!(changed == true) || resultRevision != baseRevision) && (!(changed == false) || resultRevision == baseRevision)
  * @invariant revertsRevertRequests (打ち消しの依頼を束ねる): input.requests.every(r => (r.reverts != null))
- * @see contexts/collaboration/model/agent-run.dt:350
+ * @see contexts/collaboration/model/agent-run.dt:385
  */
 export interface RevertedAgentRun extends AgentRunCommon {
     readonly state: 'Reverted';
@@ -995,7 +995,7 @@ export interface RevertedAgentRun extends AgentRunCommon {
  * ワークスペースが基準リビジョン、直した後が結果リビジョン。ほかの実行と同じく打ち消せる。
  * @invariant editChanges (手直しはファイルを変える): resultRevision != baseRevision
  * @invariant editsEditRequests (手直しの記録を束ねる): input.requests.every(r => (r.edit != null))
- * @see contexts/collaboration/model/agent-run.dt:366
+ * @see contexts/collaboration/model/agent-run.dt:402
  */
 export interface EditedAgentRun extends AgentRunCommon {
     readonly state: 'Edited';
@@ -1078,7 +1078,7 @@ export function checkCompletedAgentRun(agentRun: CompletedAgentRun): readonly ('
 
 /**
  * The invariants of AgentRun in state NeedsClarification (the aggregate's, by `checkAgentRunCommon`, and the state's) that an aggregate violates, in declaration order.
- * @see contexts/collaboration/model/agent-run.dt:303
+ * @see contexts/collaboration/model/agent-run.dt:314
  */
 export function checkNeedsClarificationAgentRun(agentRun: NeedsClarificationAgentRun): readonly ('clarificationAsks' | 'clarificationReplyAboutInput')[] {
     const violated: ('clarificationAsks' | 'clarificationReplyAboutInput')[] = [...checkAgentRunCommon(agentRun)];
@@ -1089,7 +1089,7 @@ export function checkNeedsClarificationAgentRun(agentRun: NeedsClarificationAgen
 
 /**
  * The invariants of AgentRun in state Declined (the aggregate's, by `checkAgentRunCommon`, and the state's) that an aggregate violates, in declaration order.
- * @see contexts/collaboration/model/agent-run.dt:318
+ * @see contexts/collaboration/model/agent-run.dt:334
  */
 export function checkDeclinedAgentRun(agentRun: DeclinedAgentRun): readonly ('declinedAsksNothing' | 'declinedReplyAboutInput')[] {
     const violated: ('declinedAsksNothing' | 'declinedReplyAboutInput')[] = [...checkAgentRunCommon(agentRun)];
@@ -1100,7 +1100,7 @@ export function checkDeclinedAgentRun(agentRun: DeclinedAgentRun): readonly ('de
 
 /**
  * The invariants of AgentRun in state Failed (the aggregate's, by `checkAgentRunCommon`, and the state's) that an aggregate violates, in declaration order.
- * @see contexts/collaboration/model/agent-run.dt:330
+ * @see contexts/collaboration/model/agent-run.dt:350
  */
 export function checkFailedAgentRun(agentRun: FailedAgentRun): readonly 'ruleNotMetReported'[] {
     const violated: 'ruleNotMetReported'[] = [...checkAgentRunCommon(agentRun)];
@@ -1110,7 +1110,7 @@ export function checkFailedAgentRun(agentRun: FailedAgentRun): readonly 'ruleNot
 
 /**
  * The invariants of AgentRun in state Cancelled (the aggregate's, by `checkAgentRunCommon`, and the state's) that an aggregate violates, in declaration order.
- * @see contexts/collaboration/model/agent-run.dt:342
+ * @see contexts/collaboration/model/agent-run.dt:377
  */
 export function checkCancelledAgentRun(agentRun: CancelledAgentRun): readonly never[] {
     return checkAgentRunCommon(agentRun);
@@ -1118,7 +1118,7 @@ export function checkCancelledAgentRun(agentRun: CancelledAgentRun): readonly ne
 
 /**
  * The invariants of AgentRun in state Reverted (the aggregate's, by `checkAgentRunCommon`, and the state's) that an aggregate violates, in declaration order.
- * @see contexts/collaboration/model/agent-run.dt:350
+ * @see contexts/collaboration/model/agent-run.dt:385
  */
 export function checkRevertedAgentRun(agentRun: RevertedAgentRun): readonly ('revertKeepsBaseUnchanged' | 'revertsRevertRequests')[] {
     const violated: ('revertKeepsBaseUnchanged' | 'revertsRevertRequests')[] = [...checkAgentRunCommon(agentRun)];
@@ -1129,7 +1129,7 @@ export function checkRevertedAgentRun(agentRun: RevertedAgentRun): readonly ('re
 
 /**
  * The invariants of AgentRun in state Edited (the aggregate's, by `checkAgentRunCommon`, and the state's) that an aggregate violates, in declaration order.
- * @see contexts/collaboration/model/agent-run.dt:366
+ * @see contexts/collaboration/model/agent-run.dt:402
  */
 export function checkEditedAgentRun(agentRun: EditedAgentRun): readonly ('editChanges' | 'editsEditRequests')[] {
     const violated: ('editChanges' | 'editsEditRequests')[] = [...checkAgentRunCommon(agentRun)];
@@ -1158,7 +1158,7 @@ export function checkAgentRun(agentRun: AgentRun): readonly ('succeeded' | 'unch
 
 /**
  * The parameters of AgentRun.queue, by name.
- * @see contexts/collaboration/model/agent-run.dt:382
+ * @see contexts/collaboration/model/agent-run.dt:418
  */
 export interface QueueAgentRunParams {
     /** エージェント実行ID */
@@ -1184,7 +1184,7 @@ export interface QueueAgentRunParams {
  * @requires distinctRequests (依頼は1件1回) else DuplicateRequest: requests.unique()
  * @requires inputCoversRequests (入力は束ねた依頼の写し) else InputMismatch: input.requests.length == requests.length && requests.every(r => input.requests.some(i => i.request == r))
  * @emits RunQueued — exactly once when the command succeeds
- * @see contexts/collaboration/model/agent-run.dt:382
+ * @see contexts/collaboration/model/agent-run.dt:418
  */
 export type QueueAgentRunCommand = (
     params: QueueAgentRunParams,
@@ -1203,7 +1203,7 @@ export type QueueAgentRunCommand = (
  * @requires inputCoversRequests (入力は束ねた依頼の写し) else InputMismatch: input.requests.length == requests.length && requests.every(r => input.requests.some(i => i.request == r))
  * new -> Queued — set: every field
  * @emits RunQueued — exactly once when the command succeeds
- * @see contexts/collaboration/model/agent-run.dt:382
+ * @see contexts/collaboration/model/agent-run.dt:418
  */
 export type QueueAgentRunDecision = (
     params: QueueAgentRunParams,
@@ -1216,7 +1216,7 @@ export type QueueAgentRunDecision = (
 
 /**
  * The first requirement of AgentRun.queue that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/agent-run.dt:382
+ * @see contexts/collaboration/model/agent-run.dt:418
  */
 export function checkQueueAgentRunRequires(params: QueueAgentRunParams): 'facilitatorQueues' | 'distinctRequests' | 'inputCoversRequests' | undefined {
     if (!(params.queuedByRole === 'Facilitator')) return 'facilitatorQueues';
@@ -1228,7 +1228,7 @@ export function checkQueueAgentRunRequires(params: QueueAgentRunParams): 'facili
 /**
  * The first postcondition of AgentRun.queue that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/agent-run.dt:382
+ * @see contexts/collaboration/model/agent-run.dt:418
  */
 export function checkQueueAgentRunEnsures(params: QueueAgentRunParams, value: SuccessOf<QueueAgentRunCommand>): Postcondition<'Collaboration.AgentRun:queue.changes.id' | 'Collaboration.AgentRun:queue.changes.session' | 'Collaboration.AgentRun:queue.changes.input' | 'Collaboration.AgentRun:queue.changes.queuedBy' | 'Collaboration.AgentRun:queue.changes.queuedAt' | 'Collaboration.AgentRun:queue->Queued.unchanged.revertObstacle'> | undefined {
     if ('Queued' in value && value.Queued !== undefined) {
@@ -1244,7 +1244,7 @@ export function checkQueueAgentRunEnsures(params: QueueAgentRunParams, value: Su
 /**
  * Build the AgentRun.queue command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/agent-run.dt:382
+ * @see contexts/collaboration/model/agent-run.dt:418
  */
 export function decideQueueAgentRun(decision: QueueAgentRunDecision): QueueAgentRunCommand {
     const targets = {} as const;
@@ -1275,7 +1275,7 @@ export function decideQueueAgentRun(decision: QueueAgentRunDecision): QueueAgent
 
 /**
  * The parameters of AgentRun.recordEdit, by name.
- * @see contexts/collaboration/model/agent-run.dt:395
+ * @see contexts/collaboration/model/agent-run.dt:431
  */
 export interface RecordEditAgentRunParams {
     /** エージェント実行ID */
@@ -1306,7 +1306,7 @@ export interface RecordEditAgentRunParams {
  * @requires editInputCoversRequests (入力は束ねた記録の写し) else InputMismatch: input.requests.length == requests.length && requests.every(r => input.requests.some(i => i.request == r))
  * @requires editChanges (手直しはファイルを変える) else ChangedMismatch: resultRevision != baseRevision
  * @emits RunEdited — exactly once when the command succeeds
- * @see contexts/collaboration/model/agent-run.dt:395
+ * @see contexts/collaboration/model/agent-run.dt:431
  */
 export type RecordEditAgentRunCommand = (
     params: RecordEditAgentRunParams,
@@ -1325,7 +1325,7 @@ export type RecordEditAgentRunCommand = (
  * @requires editChanges (手直しはファイルを変える) else ChangedMismatch: resultRevision != baseRevision
  * new -> Edited — set: every field
  * @emits RunEdited — exactly once when the command succeeds
- * @see contexts/collaboration/model/agent-run.dt:395
+ * @see contexts/collaboration/model/agent-run.dt:431
  */
 export type RecordEditAgentRunDecision = (
     params: RecordEditAgentRunParams,
@@ -1338,7 +1338,7 @@ export type RecordEditAgentRunDecision = (
 
 /**
  * The first requirement of AgentRun.recordEdit that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/agent-run.dt:395
+ * @see contexts/collaboration/model/agent-run.dt:431
  */
 export function checkRecordEditAgentRunRequires(params: RecordEditAgentRunParams): 'inputEdits' | 'editInputCoversRequests' | 'editChanges' | undefined {
     if (!(params.input.requests.every((r) => r.edit != null))) return 'inputEdits';
@@ -1350,7 +1350,7 @@ export function checkRecordEditAgentRunRequires(params: RecordEditAgentRunParams
 /**
  * The first postcondition of AgentRun.recordEdit that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/agent-run.dt:395
+ * @see contexts/collaboration/model/agent-run.dt:431
  */
 export function checkRecordEditAgentRunEnsures(params: RecordEditAgentRunParams, value: SuccessOf<RecordEditAgentRunCommand>): Postcondition<'Collaboration.AgentRun:recordEdit.changes.id' | 'Collaboration.AgentRun:recordEdit.changes.session' | 'Collaboration.AgentRun:recordEdit.changes.input' | 'Collaboration.AgentRun:recordEdit.changes.queuedBy' | 'Collaboration.AgentRun:recordEdit.changes.queuedAt' | 'Collaboration.AgentRun:recordEdit.changes.baseRevision' | 'Collaboration.AgentRun:recordEdit.changes.resultRevision' | 'Collaboration.AgentRun:recordEdit.changes.reapplies' | 'Collaboration.AgentRun:recordEdit.changes.finishedAt' | 'Collaboration.AgentRun:recordEdit->Edited.unchanged.conflict' | 'Collaboration.AgentRun:recordEdit->Edited.unchanged.hotspotName'> | undefined {
     if ('Edited' in value && value.Edited !== undefined) {
@@ -1371,7 +1371,7 @@ export function checkRecordEditAgentRunEnsures(params: RecordEditAgentRunParams,
 /**
  * Build the AgentRun.recordEdit command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/agent-run.dt:395
+ * @see contexts/collaboration/model/agent-run.dt:431
  */
 export function decideRecordEditAgentRun(decision: RecordEditAgentRunDecision): RecordEditAgentRunCommand {
     const targets = {} as const;
@@ -1402,7 +1402,7 @@ export function decideRecordEditAgentRun(decision: RecordEditAgentRunDecision): 
 
 /**
  * The parameters of AgentRun.nameHotspot, by name.
- * @see contexts/collaboration/model/agent-run.dt:407
+ * @see contexts/collaboration/model/agent-run.dt:443
  */
 export interface NameHotspotAgentRunParams {
     /** AI が付けた名前 */
@@ -1419,7 +1419,7 @@ export interface NameHotspotAgentRunParams {
  * @requires renamedChanges (手直しはファイルを変える) else ChangedMismatch: renamed != baseRevision
  * @changes hotspotName, resultRevision
  * @emits RunHotspotNamed — exactly once when the command succeeds
- * @see contexts/collaboration/model/agent-run.dt:407
+ * @see contexts/collaboration/model/agent-run.dt:443
  */
 export type NameHotspotAgentRunCommand = (
     agentRun: EditedAgentRun,
@@ -1437,7 +1437,7 @@ export type NameHotspotAgentRunCommand = (
  * @requires renamedChanges (手直しはファイルを変える) else ChangedMismatch: renamed != baseRevision
  * @changes hotspotName, resultRevision
  * Edited -> Edited — set: resultRevision, hotspotName; carried over: id, session, input, queuedBy, queuedAt, baseRevision, finishedAt, reapplies, conflict
- * @see contexts/collaboration/model/agent-run.dt:407
+ * @see contexts/collaboration/model/agent-run.dt:443
  */
 export type NameHotspotAgentRunDecision = {
     /** @emits RunHotspotNamed — exactly once when the command succeeds */
@@ -1451,7 +1451,7 @@ export type NameHotspotAgentRunDecision = {
 
 /**
  * The first requirement of AgentRun.nameHotspot that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/agent-run.dt:407
+ * @see contexts/collaboration/model/agent-run.dt:443
  */
 export function checkNameHotspotAgentRunRequires(agentRun: EditedAgentRun, params: NameHotspotAgentRunParams): 'renamedChanges' | undefined {
     if (!(!(params.renamed === agentRun.baseRevision))) return 'renamedChanges';
@@ -1461,7 +1461,7 @@ export function checkNameHotspotAgentRunRequires(agentRun: EditedAgentRun, param
 /**
  * The first postcondition of AgentRun.nameHotspot that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/agent-run.dt:407
+ * @see contexts/collaboration/model/agent-run.dt:443
  */
 export function checkNameHotspotAgentRunEnsures(agentRun: EditedAgentRun, _params: NameHotspotAgentRunParams, value: SuccessOf<NameHotspotAgentRunCommand>): Postcondition<'Collaboration.AgentRun:nameHotspot->Edited.unchanged.id' | 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.session' | 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.input' | 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.queuedBy' | 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.queuedAt' | 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.baseRevision' | 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.finishedAt' | 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.reapplies' | 'Collaboration.AgentRun:nameHotspot->Edited.unchanged.conflict'> | undefined {
     if ('Edited' in value && value.Edited !== undefined && agentRun.state === 'Edited') {
@@ -1480,7 +1480,7 @@ export function checkNameHotspotAgentRunEnsures(agentRun: EditedAgentRun, _param
 /**
  * Build the AgentRun.nameHotspot command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/agent-run.dt:407
+ * @see contexts/collaboration/model/agent-run.dt:443
  */
 export function decideNameHotspotAgentRun(decision: NameHotspotAgentRunDecision): NameHotspotAgentRunCommand {
     const targets = { 'Edited': 'Edited' } as const;
@@ -1507,7 +1507,7 @@ export function decideNameHotspotAgentRun(decision: NameHotspotAgentRunDecision)
 
 /**
  * The parameters of AgentRun.noteConflict, by name.
- * @see contexts/collaboration/model/agent-run.dt:414
+ * @see contexts/collaboration/model/agent-run.dt:450
  */
 export interface NoteConflictAgentRunParams {
     /** 食い違い */
@@ -1520,7 +1520,7 @@ export interface NoteConflictAgentRunParams {
  * 手直しとあとの AI の作業の食い違いを記す、または人が選んだ印を付ける。
  * @changes conflict
  * @emits RunEditConflicted — exactly once when the command succeeds
- * @see contexts/collaboration/model/agent-run.dt:414
+ * @see contexts/collaboration/model/agent-run.dt:450
  */
 export type NoteConflictAgentRunCommand = (
     agentRun: EditedAgentRun,
@@ -1537,7 +1537,7 @@ export type NoteConflictAgentRunCommand = (
  * Each outcome gives the fields of `set`; the generated bound constructor supplies the aggregate shape, targets, availability, and contract checks.
  * @changes conflict
  * Edited -> Edited — set: conflict; carried over: id, session, input, queuedBy, queuedAt, baseRevision, resultRevision, finishedAt, reapplies, hotspotName
- * @see contexts/collaboration/model/agent-run.dt:414
+ * @see contexts/collaboration/model/agent-run.dt:450
  */
 export type NoteConflictAgentRunDecision = {
     /** @emits RunEditConflicted — exactly once when the command succeeds */
@@ -1552,7 +1552,7 @@ export type NoteConflictAgentRunDecision = {
 /**
  * The first postcondition of AgentRun.noteConflict that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/agent-run.dt:414
+ * @see contexts/collaboration/model/agent-run.dt:450
  */
 export function checkNoteConflictAgentRunEnsures(agentRun: EditedAgentRun, _params: NoteConflictAgentRunParams, value: SuccessOf<NoteConflictAgentRunCommand>): Postcondition<'Collaboration.AgentRun:noteConflict->Edited.unchanged.id' | 'Collaboration.AgentRun:noteConflict->Edited.unchanged.session' | 'Collaboration.AgentRun:noteConflict->Edited.unchanged.input' | 'Collaboration.AgentRun:noteConflict->Edited.unchanged.queuedBy' | 'Collaboration.AgentRun:noteConflict->Edited.unchanged.queuedAt' | 'Collaboration.AgentRun:noteConflict->Edited.unchanged.baseRevision' | 'Collaboration.AgentRun:noteConflict->Edited.unchanged.resultRevision' | 'Collaboration.AgentRun:noteConflict->Edited.unchanged.finishedAt' | 'Collaboration.AgentRun:noteConflict->Edited.unchanged.reapplies' | 'Collaboration.AgentRun:noteConflict->Edited.unchanged.hotspotName'> | undefined {
     if ('Edited' in value && value.Edited !== undefined && agentRun.state === 'Edited') {
@@ -1572,7 +1572,7 @@ export function checkNoteConflictAgentRunEnsures(agentRun: EditedAgentRun, _para
 /**
  * Build the AgentRun.noteConflict command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/agent-run.dt:414
+ * @see contexts/collaboration/model/agent-run.dt:450
  */
 export function decideNoteConflictAgentRun(decision: NoteConflictAgentRunDecision): NoteConflictAgentRunCommand {
     const targets = { 'Edited': 'Edited' } as const;
@@ -1589,7 +1589,7 @@ export function decideNoteConflictAgentRun(decision: NoteConflictAgentRunDecisio
 
 /**
  * The parameters of AgentRun.revert, by name.
- * @see contexts/collaboration/model/agent-run.dt:420
+ * @see contexts/collaboration/model/agent-run.dt:456
  */
 export interface RevertAgentRunParams {
     /** 基準リビジョン */
@@ -1609,7 +1609,7 @@ export interface RevertAgentRunParams {
  * @requires changedMatchesResult (変更の有無が結果リビジョンと合う) else ChangedMismatch: (!(changed == true) || resultRevision != baseRevision) && (!(changed == false) || resultRevision == baseRevision)
  * @changes baseRevision, resultRevision, changed, finishedAt
  * @emits RunReverted — exactly once when the command succeeds
- * @see contexts/collaboration/model/agent-run.dt:420
+ * @see contexts/collaboration/model/agent-run.dt:456
  */
 export type RevertAgentRunCommand = (
     agentRun: QueuedAgentRun,
@@ -1628,7 +1628,7 @@ export type RevertAgentRunCommand = (
  * @requires changedMatchesResult (変更の有無が結果リビジョンと合う) else ChangedMismatch: (!(changed == true) || resultRevision != baseRevision) && (!(changed == false) || resultRevision == baseRevision)
  * @changes baseRevision, resultRevision, changed, finishedAt
  * Queued -> Reverted — set: baseRevision, resultRevision, changed, finishedAt; carried over: id, session, input, queuedBy, queuedAt; dropped: revertObstacle
- * @see contexts/collaboration/model/agent-run.dt:420
+ * @see contexts/collaboration/model/agent-run.dt:456
  */
 export type RevertAgentRunDecision = {
     /** @emits RunReverted — exactly once when the command succeeds */
@@ -1642,7 +1642,7 @@ export type RevertAgentRunDecision = {
 
 /**
  * The first requirement of AgentRun.revert that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/agent-run.dt:420
+ * @see contexts/collaboration/model/agent-run.dt:456
  */
 export function checkRevertAgentRunRequires(agentRun: QueuedAgentRun, params: RevertAgentRunParams): 'inputReverts' | 'changedMatchesResult' | undefined {
     if (!(agentRun.input.requests.every((r) => r.reverts != null))) return 'inputReverts';
@@ -1653,7 +1653,7 @@ export function checkRevertAgentRunRequires(agentRun: QueuedAgentRun, params: Re
 /**
  * The first postcondition of AgentRun.revert that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/agent-run.dt:420
+ * @see contexts/collaboration/model/agent-run.dt:456
  */
 export function checkRevertAgentRunEnsures(agentRun: QueuedAgentRun, params: RevertAgentRunParams, value: SuccessOf<RevertAgentRunCommand>): Postcondition<'Collaboration.AgentRun:revert.changes.baseRevision' | 'Collaboration.AgentRun:revert.changes.resultRevision' | 'Collaboration.AgentRun:revert.changes.changed' | 'Collaboration.AgentRun:revert.changes.finishedAt' | 'Collaboration.AgentRun:revert->Reverted.unchanged.id' | 'Collaboration.AgentRun:revert->Reverted.unchanged.session' | 'Collaboration.AgentRun:revert->Reverted.unchanged.input' | 'Collaboration.AgentRun:revert->Reverted.unchanged.queuedBy' | 'Collaboration.AgentRun:revert->Reverted.unchanged.queuedAt'> | undefined {
     if ('Reverted' in value && value.Reverted !== undefined && agentRun.state === 'Queued') {
@@ -1672,7 +1672,7 @@ export function checkRevertAgentRunEnsures(agentRun: QueuedAgentRun, params: Rev
 /**
  * Build the AgentRun.revert command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/agent-run.dt:420
+ * @see contexts/collaboration/model/agent-run.dt:456
  */
 export function decideRevertAgentRun(decision: RevertAgentRunDecision): RevertAgentRunCommand {
     const targets = { 'Reverted': 'Reverted' } as const;
@@ -1701,7 +1701,7 @@ export function decideRevertAgentRun(decision: RevertAgentRunDecision): RevertAg
 
 /**
  * The parameters of AgentRun.leaveToAgent, by name.
- * @see contexts/collaboration/model/agent-run.dt:430
+ * @see contexts/collaboration/model/agent-run.dt:467
  */
 export interface LeaveToAgentAgentRunParams {
     /** わけ */
@@ -1715,7 +1715,7 @@ export interface LeaveToAgentAgentRunParams {
  * @requires inputReverts (入力は打ち消しの依頼) else InputMismatch: input.requests.every(r => (r.reverts != null))
  * @changes revertObstacle
  * @emits RevertLeftToAgent — exactly once when the command succeeds
- * @see contexts/collaboration/model/agent-run.dt:430
+ * @see contexts/collaboration/model/agent-run.dt:467
  */
 export type LeaveToAgentAgentRunCommand = (
     agentRun: QueuedAgentRun,
@@ -1733,7 +1733,7 @@ export type LeaveToAgentAgentRunCommand = (
  * @requires inputReverts (入力は打ち消しの依頼) else InputMismatch: input.requests.every(r => (r.reverts != null))
  * @changes revertObstacle
  * Queued -> Queued — set: revertObstacle; carried over: id, session, input, queuedBy, queuedAt
- * @see contexts/collaboration/model/agent-run.dt:430
+ * @see contexts/collaboration/model/agent-run.dt:467
  */
 export type LeaveToAgentAgentRunDecision = {
     /** @emits RevertLeftToAgent — exactly once when the command succeeds */
@@ -1747,7 +1747,7 @@ export type LeaveToAgentAgentRunDecision = {
 
 /**
  * The first requirement of AgentRun.leaveToAgent that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/agent-run.dt:430
+ * @see contexts/collaboration/model/agent-run.dt:467
  */
 export function checkLeaveToAgentAgentRunRequires(agentRun: QueuedAgentRun, _params: LeaveToAgentAgentRunParams): 'inputReverts' | undefined {
     if (!(agentRun.input.requests.every((r) => r.reverts != null))) return 'inputReverts';
@@ -1757,7 +1757,7 @@ export function checkLeaveToAgentAgentRunRequires(agentRun: QueuedAgentRun, _par
 /**
  * The first postcondition of AgentRun.leaveToAgent that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/agent-run.dt:430
+ * @see contexts/collaboration/model/agent-run.dt:467
  */
 export function checkLeaveToAgentAgentRunEnsures(agentRun: QueuedAgentRun, _params: LeaveToAgentAgentRunParams, value: SuccessOf<LeaveToAgentAgentRunCommand>): Postcondition<'Collaboration.AgentRun:leaveToAgent->Queued.unchanged.id' | 'Collaboration.AgentRun:leaveToAgent->Queued.unchanged.session' | 'Collaboration.AgentRun:leaveToAgent->Queued.unchanged.input' | 'Collaboration.AgentRun:leaveToAgent->Queued.unchanged.queuedBy' | 'Collaboration.AgentRun:leaveToAgent->Queued.unchanged.queuedAt'> | undefined {
     if ('Queued' in value && value.Queued !== undefined && agentRun.state === 'Queued') {
@@ -1772,7 +1772,7 @@ export function checkLeaveToAgentAgentRunEnsures(agentRun: QueuedAgentRun, _para
 /**
  * Build the AgentRun.leaveToAgent command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/agent-run.dt:430
+ * @see contexts/collaboration/model/agent-run.dt:467
  */
 export function decideLeaveToAgentAgentRun(decision: LeaveToAgentAgentRunDecision): LeaveToAgentAgentRunCommand {
     const targets = { 'Queued': 'Queued' } as const;
@@ -1799,7 +1799,7 @@ export function decideLeaveToAgentAgentRun(decision: LeaveToAgentAgentRunDecisio
 
 /**
  * The parameters of AgentRun.start, by name.
- * @see contexts/collaboration/model/agent-run.dt:437
+ * @see contexts/collaboration/model/agent-run.dt:474
  */
 export interface StartAgentRunParams {
     /** リビジョンID */
@@ -1813,7 +1813,7 @@ export interface StartAgentRunParams {
  * 開始の前に取ったワークスペースのスナップショットが基準リビジョンになる。
  * @changes baseRevision, startedAt
  * @emits RunStarted — exactly once when the command succeeds
- * @see contexts/collaboration/model/agent-run.dt:437
+ * @see contexts/collaboration/model/agent-run.dt:474
  */
 export type StartAgentRunCommand = (
     agentRun: QueuedAgentRun,
@@ -1830,7 +1830,7 @@ export type StartAgentRunCommand = (
  * Each outcome gives the fields of `set`; the generated bound constructor supplies the aggregate shape, targets, availability, and contract checks.
  * @changes baseRevision, startedAt
  * Queued -> Running — set: baseRevision, startedAt; carried over: id, session, input, queuedBy, queuedAt; dropped: revertObstacle
- * @see contexts/collaboration/model/agent-run.dt:437
+ * @see contexts/collaboration/model/agent-run.dt:474
  */
 export type StartAgentRunDecision = {
     /** @emits RunStarted — exactly once when the command succeeds */
@@ -1845,7 +1845,7 @@ export type StartAgentRunDecision = {
 /**
  * The first postcondition of AgentRun.start that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/agent-run.dt:437
+ * @see contexts/collaboration/model/agent-run.dt:474
  */
 export function checkStartAgentRunEnsures(agentRun: QueuedAgentRun, params: StartAgentRunParams, value: SuccessOf<StartAgentRunCommand>): Postcondition<'Collaboration.AgentRun:start.changes.baseRevision' | 'Collaboration.AgentRun:start.changes.startedAt' | 'Collaboration.AgentRun:start->Running.unchanged.id' | 'Collaboration.AgentRun:start->Running.unchanged.session' | 'Collaboration.AgentRun:start->Running.unchanged.input' | 'Collaboration.AgentRun:start->Running.unchanged.queuedBy' | 'Collaboration.AgentRun:start->Running.unchanged.queuedAt'> | undefined {
     if ('Running' in value && value.Running !== undefined && agentRun.state === 'Queued') {
@@ -1862,7 +1862,7 @@ export function checkStartAgentRunEnsures(agentRun: QueuedAgentRun, params: Star
 /**
  * Build the AgentRun.start command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/agent-run.dt:437
+ * @see contexts/collaboration/model/agent-run.dt:474
  */
 export function decideStartAgentRun(decision: StartAgentRunDecision): StartAgentRunCommand {
     const targets = { 'Running': 'Running' } as const;
@@ -1879,7 +1879,7 @@ export function decideStartAgentRun(decision: StartAgentRunDecision): StartAgent
 
 /**
  * The parameters of AgentRun.finish, by name.
- * @see contexts/collaboration/model/agent-run.dt:445
+ * @see contexts/collaboration/model/agent-run.dt:482
  */
 export interface FinishAgentRunParams {
     /** 実行の報告 */
@@ -1905,7 +1905,7 @@ export interface FinishAgentRunParams {
  * @requires replyAboutInput (返答の依頼は実行の依頼) else InvalidReply: reply == null || (reply.requests.every(r => input.requests.some(i => i.request == r.request)) && reply.questions.every(q => q.requests.every(x => input.requests.some(i => i.request == x))) && reply.assumptions.every(a => a.requests.every(x => input.requests.some(i => i.request == x))))
  * @outcome Completed: Running -> Completed; select expression
  * @outcome Failed: Running -> Failed; select expression
- * @see contexts/collaboration/model/agent-run.dt:445
+ * @see contexts/collaboration/model/agent-run.dt:482
  */
 export type FinishAgentRunCommand = (
     agentRun: RunningAgentRun,
@@ -1931,7 +1931,7 @@ export type FinishAgentRunCommand = (
 /**
  * Decision of AgentRun.finish; each named outcome gives only its set fields and events.
  * Use the generated decideFinishAgentRun constructor to supply targets, availability, and generated contract checks.
- * @see contexts/collaboration/model/agent-run.dt:445
+ * @see contexts/collaboration/model/agent-run.dt:482
  */
 export type FinishAgentRunDecision = (
     agentRun: RunningAgentRun,
@@ -1970,7 +1970,7 @@ export function checkFinishAgentRunChoice(_checks: FinishAgentRunChoiceChecks): 
 /**
  * The first postcondition of AgentRun.finish that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/agent-run.dt:445
+ * @see contexts/collaboration/model/agent-run.dt:482
  */
 export function checkFinishAgentRunEnsures(agentRun: RunningAgentRun, params: FinishAgentRunParams, value: SuccessOf<FinishAgentRunCommand>): Postcondition<'Collaboration.AgentRun:finish->Completed.changes.report' | 'Collaboration.AgentRun:finish->Completed.changes.resultRevision' | 'Collaboration.AgentRun:finish->Completed.changes.changed' | 'Collaboration.AgentRun:finish->Completed.changes.reply' | 'Collaboration.AgentRun:finish->Completed.changes.review' | 'Collaboration.AgentRun:finish->Completed.changes.finishedAt' | 'Collaboration.AgentRun:finish->Completed.unchanged.id' | 'Collaboration.AgentRun:finish->Completed.unchanged.session' | 'Collaboration.AgentRun:finish->Completed.unchanged.input' | 'Collaboration.AgentRun:finish->Completed.unchanged.queuedBy' | 'Collaboration.AgentRun:finish->Completed.unchanged.queuedAt' | 'Collaboration.AgentRun:finish->Completed.unchanged.baseRevision' | 'Collaboration.AgentRun:finish->Completed.unchanged.startedAt' | 'Collaboration.AgentRun:finish->Failed.changes.reason' | 'Collaboration.AgentRun:finish->Failed.changes.report' | 'Collaboration.AgentRun:finish->Failed.changes.resultRevision' | 'Collaboration.AgentRun:finish->Failed.changes.finishedAt' | 'Collaboration.AgentRun:finish->Failed.unchanged.id' | 'Collaboration.AgentRun:finish->Failed.unchanged.session' | 'Collaboration.AgentRun:finish->Failed.unchanged.input' | 'Collaboration.AgentRun:finish->Failed.unchanged.queuedBy' | 'Collaboration.AgentRun:finish->Failed.unchanged.queuedAt' | 'Collaboration.AgentRun:finish->Failed.unchanged.baseRevision' | 'Collaboration.AgentRun:finish->Failed.unchanged.startedAt'> | undefined {
     if ('Completed' in value && value.Completed !== undefined && agentRun.state === 'Running') {
@@ -2006,7 +2006,7 @@ export function checkFinishAgentRunEnsures(agentRun: RunningAgentRun, params: Fi
 /**
  * Build the AgentRun.finish command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/agent-run.dt:445
+ * @see contexts/collaboration/model/agent-run.dt:482
  */
 export function decideFinishAgentRun(decision: FinishAgentRunDecision): FinishAgentRunCommand {
     const targets = { 'Completed': 'Completed', 'Failed': 'Failed' } as const;
@@ -2040,7 +2040,7 @@ export function decideFinishAgentRun(decision: FinishAgentRunDecision): FinishAg
 
 /**
  * The parameters of AgentRun.askClarification, by name.
- * @see contexts/collaboration/model/agent-run.dt:469
+ * @see contexts/collaboration/model/agent-run.dt:524
  */
 export interface AskClarificationAgentRunParams {
     /** 文章 */
@@ -2059,7 +2059,7 @@ export interface AskClarificationAgentRunParams {
  * @requires replyAboutInput (返答の依頼は実行の依頼) else InvalidReply: reply == null || (reply.requests.every(r => input.requests.some(i => i.request == r.request)) && reply.questions.every(q => q.requests.every(x => input.requests.some(i => i.request == x))) && reply.assumptions.every(a => a.requests.every(x => input.requests.some(i => i.request == x))))
  * @changes question, reply, resultRevision, finishedAt
  * @emits RunNeedsClarification — exactly once when the command succeeds
- * @see contexts/collaboration/model/agent-run.dt:469
+ * @see contexts/collaboration/model/agent-run.dt:524
  */
 export type AskClarificationAgentRunCommand = (
     agentRun: RunningAgentRun,
@@ -2078,7 +2078,7 @@ export type AskClarificationAgentRunCommand = (
  * @requires replyAboutInput (返答の依頼は実行の依頼) else InvalidReply: reply == null || (reply.requests.every(r => input.requests.some(i => i.request == r.request)) && reply.questions.every(q => q.requests.every(x => input.requests.some(i => i.request == x))) && reply.assumptions.every(a => a.requests.every(x => input.requests.some(i => i.request == x))))
  * @changes question, reply, resultRevision, finishedAt
  * Running -> NeedsClarification — set: question, reply, resultRevision, finishedAt; carried over: id, session, input, queuedBy, queuedAt, baseRevision, startedAt
- * @see contexts/collaboration/model/agent-run.dt:469
+ * @see contexts/collaboration/model/agent-run.dt:524
  */
 export type AskClarificationAgentRunDecision = {
     /** @emits RunNeedsClarification — exactly once when the command succeeds */
@@ -2092,7 +2092,7 @@ export type AskClarificationAgentRunDecision = {
 
 /**
  * The first requirement of AgentRun.askClarification that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/agent-run.dt:469
+ * @see contexts/collaboration/model/agent-run.dt:524
  */
 export function checkAskClarificationAgentRunRequires(agentRun: RunningAgentRun, params: AskClarificationAgentRunParams): 'replyAsks' | 'replyAboutInput' | undefined {
     if (params.reply != null && !(params.reply.questions.length >= 1)) return 'replyAsks';
@@ -2103,7 +2103,7 @@ export function checkAskClarificationAgentRunRequires(agentRun: RunningAgentRun,
 /**
  * The first postcondition of AgentRun.askClarification that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/agent-run.dt:469
+ * @see contexts/collaboration/model/agent-run.dt:524
  */
 export function checkAskClarificationAgentRunEnsures(agentRun: RunningAgentRun, params: AskClarificationAgentRunParams, value: SuccessOf<AskClarificationAgentRunCommand>): Postcondition<'Collaboration.AgentRun:askClarification.changes.question' | 'Collaboration.AgentRun:askClarification.changes.reply' | 'Collaboration.AgentRun:askClarification.changes.resultRevision' | 'Collaboration.AgentRun:askClarification.changes.finishedAt' | 'Collaboration.AgentRun:askClarification->NeedsClarification.unchanged.id' | 'Collaboration.AgentRun:askClarification->NeedsClarification.unchanged.session' | 'Collaboration.AgentRun:askClarification->NeedsClarification.unchanged.input' | 'Collaboration.AgentRun:askClarification->NeedsClarification.unchanged.queuedBy' | 'Collaboration.AgentRun:askClarification->NeedsClarification.unchanged.queuedAt' | 'Collaboration.AgentRun:askClarification->NeedsClarification.unchanged.baseRevision' | 'Collaboration.AgentRun:askClarification->NeedsClarification.unchanged.startedAt'> | undefined {
     if ('NeedsClarification' in value && value.NeedsClarification !== undefined && agentRun.state === 'Running') {
@@ -2124,7 +2124,7 @@ export function checkAskClarificationAgentRunEnsures(agentRun: RunningAgentRun, 
 /**
  * Build the AgentRun.askClarification command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/agent-run.dt:469
+ * @see contexts/collaboration/model/agent-run.dt:524
  */
 export function decideAskClarificationAgentRun(decision: AskClarificationAgentRunDecision): AskClarificationAgentRunCommand {
     const targets = { 'NeedsClarification': 'NeedsClarification' } as const;
@@ -2153,7 +2153,7 @@ export function decideAskClarificationAgentRun(decision: AskClarificationAgentRu
 
 /**
  * The parameters of AgentRun.decline, by name.
- * @see contexts/collaboration/model/agent-run.dt:481
+ * @see contexts/collaboration/model/agent-run.dt:541
  */
 export interface DeclineAgentRunParams {
     /** エージェントの返答 */
@@ -2171,7 +2171,7 @@ export interface DeclineAgentRunParams {
  * @requires replyAboutInput (返答の依頼は実行の依頼) else InvalidReply: (reply.requests.every(r => input.requests.some(i => i.request == r.request)) && reply.questions.every(q => q.requests.every(x => input.requests.some(i => i.request == x))) && reply.assumptions.every(a => a.requests.every(x => input.requests.some(i => i.request == x))))
  * @changes reply, resultRevision, finishedAt
  * @emits RunDeclined — exactly once when the command succeeds
- * @see contexts/collaboration/model/agent-run.dt:481
+ * @see contexts/collaboration/model/agent-run.dt:541
  */
 export type DeclineAgentRunCommand = (
     agentRun: RunningAgentRun,
@@ -2190,7 +2190,7 @@ export type DeclineAgentRunCommand = (
  * @requires replyAboutInput (返答の依頼は実行の依頼) else InvalidReply: (reply.requests.every(r => input.requests.some(i => i.request == r.request)) && reply.questions.every(q => q.requests.every(x => input.requests.some(i => i.request == x))) && reply.assumptions.every(a => a.requests.every(x => input.requests.some(i => i.request == x))))
  * @changes reply, resultRevision, finishedAt
  * Running -> Declined — set: reply, resultRevision, finishedAt; carried over: id, session, input, queuedBy, queuedAt, baseRevision, startedAt
- * @see contexts/collaboration/model/agent-run.dt:481
+ * @see contexts/collaboration/model/agent-run.dt:541
  */
 export type DeclineAgentRunDecision = {
     /** @emits RunDeclined — exactly once when the command succeeds */
@@ -2204,7 +2204,7 @@ export type DeclineAgentRunDecision = {
 
 /**
  * The first requirement of AgentRun.decline that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/agent-run.dt:481
+ * @see contexts/collaboration/model/agent-run.dt:541
  */
 export function checkDeclineAgentRunRequires(agentRun: RunningAgentRun, params: DeclineAgentRunParams): 'replyAsksNothing' | 'replyAboutInput' | undefined {
     if (!(params.reply.questions.length === 0)) return 'replyAsksNothing';
@@ -2215,7 +2215,7 @@ export function checkDeclineAgentRunRequires(agentRun: RunningAgentRun, params: 
 /**
  * The first postcondition of AgentRun.decline that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/agent-run.dt:481
+ * @see contexts/collaboration/model/agent-run.dt:541
  */
 export function checkDeclineAgentRunEnsures(agentRun: RunningAgentRun, params: DeclineAgentRunParams, value: SuccessOf<DeclineAgentRunCommand>): Postcondition<'Collaboration.AgentRun:decline.changes.reply' | 'Collaboration.AgentRun:decline.changes.resultRevision' | 'Collaboration.AgentRun:decline.changes.finishedAt' | 'Collaboration.AgentRun:decline->Declined.unchanged.id' | 'Collaboration.AgentRun:decline->Declined.unchanged.session' | 'Collaboration.AgentRun:decline->Declined.unchanged.input' | 'Collaboration.AgentRun:decline->Declined.unchanged.queuedBy' | 'Collaboration.AgentRun:decline->Declined.unchanged.queuedAt' | 'Collaboration.AgentRun:decline->Declined.unchanged.baseRevision' | 'Collaboration.AgentRun:decline->Declined.unchanged.startedAt'> | undefined {
     if ('Declined' in value && value.Declined !== undefined && agentRun.state === 'Running') {
@@ -2235,7 +2235,7 @@ export function checkDeclineAgentRunEnsures(agentRun: RunningAgentRun, params: D
 /**
  * Build the AgentRun.decline command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/agent-run.dt:481
+ * @see contexts/collaboration/model/agent-run.dt:541
  */
 export function decideDeclineAgentRun(decision: DeclineAgentRunDecision): DeclineAgentRunCommand {
     const targets = { 'Declined': 'Declined' } as const;
@@ -2264,7 +2264,7 @@ export function decideDeclineAgentRun(decision: DeclineAgentRunDecision): Declin
 
 /**
  * The parameters of AgentRun.fail, by name.
- * @see contexts/collaboration/model/agent-run.dt:491
+ * @see contexts/collaboration/model/agent-run.dt:555
  */
 export interface FailAgentRunParams {
     /** 失敗の理由 */
@@ -2279,7 +2279,7 @@ export interface FailAgentRunParams {
  * @requires abnormal (報告のない失敗) else ReportRequired: reason != FailureReason.RuleNotMet
  * @changes reason, finishedAt
  * @emits RunFailed — exactly once when the command succeeds
- * @see contexts/collaboration/model/agent-run.dt:491
+ * @see contexts/collaboration/model/agent-run.dt:555
  */
 export type FailAgentRunCommand = (
     agentRun: RunningAgentRun,
@@ -2297,7 +2297,7 @@ export type FailAgentRunCommand = (
  * @requires abnormal (報告のない失敗) else ReportRequired: reason != FailureReason.RuleNotMet
  * @changes reason, finishedAt
  * Running -> Failed — set: reason, report (new in Failed), resultRevision (new in Failed), finishedAt; carried over: id, session, input, queuedBy, queuedAt, baseRevision, startedAt
- * @see contexts/collaboration/model/agent-run.dt:491
+ * @see contexts/collaboration/model/agent-run.dt:555
  */
 export type FailAgentRunDecision = {
     /** @emits RunFailed — exactly once when the command succeeds */
@@ -2311,7 +2311,7 @@ export type FailAgentRunDecision = {
 
 /**
  * The first requirement of AgentRun.fail that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/agent-run.dt:491
+ * @see contexts/collaboration/model/agent-run.dt:555
  */
 export function checkFailAgentRunRequires(_agentRun: RunningAgentRun, params: FailAgentRunParams): 'abnormal' | undefined {
     if (!(!(params.reason === 'RuleNotMet'))) return 'abnormal';
@@ -2321,7 +2321,7 @@ export function checkFailAgentRunRequires(_agentRun: RunningAgentRun, params: Fa
 /**
  * The first postcondition of AgentRun.fail that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/agent-run.dt:491
+ * @see contexts/collaboration/model/agent-run.dt:555
  */
 export function checkFailAgentRunEnsures(agentRun: RunningAgentRun, params: FailAgentRunParams, value: SuccessOf<FailAgentRunCommand>): Postcondition<'Collaboration.AgentRun:fail.changes.reason' | 'Collaboration.AgentRun:fail.changes.finishedAt' | 'Collaboration.AgentRun:fail->Failed.unchanged.id' | 'Collaboration.AgentRun:fail->Failed.unchanged.session' | 'Collaboration.AgentRun:fail->Failed.unchanged.input' | 'Collaboration.AgentRun:fail->Failed.unchanged.queuedBy' | 'Collaboration.AgentRun:fail->Failed.unchanged.queuedAt' | 'Collaboration.AgentRun:fail->Failed.unchanged.baseRevision' | 'Collaboration.AgentRun:fail->Failed.unchanged.startedAt' | 'Collaboration.AgentRun:fail->Failed.unchanged.report' | 'Collaboration.AgentRun:fail->Failed.unchanged.resultRevision'> | undefined {
     if ('Failed' in value && value.Failed !== undefined && agentRun.state === 'Running') {
@@ -2342,7 +2342,7 @@ export function checkFailAgentRunEnsures(agentRun: RunningAgentRun, params: Fail
 /**
  * Build the AgentRun.fail command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/agent-run.dt:491
+ * @see contexts/collaboration/model/agent-run.dt:555
  */
 export function decideFailAgentRun(decision: FailAgentRunDecision): FailAgentRunCommand {
     const targets = { 'Failed': 'Failed' } as const;
@@ -2369,7 +2369,7 @@ export function decideFailAgentRun(decision: FailAgentRunDecision): FailAgentRun
 
 /**
  * The parameters of AgentRun.cancel, by name.
- * @see contexts/collaboration/model/agent-run.dt:498
+ * @see contexts/collaboration/model/agent-run.dt:562
  */
 export interface CancelAgentRunParams {
     /** 参加者ID */
@@ -2386,7 +2386,7 @@ export interface CancelAgentRunParams {
  * @requires facilitatorCancels (ファシリテーターが中止する) else FacilitatorOnly: cancelledByRole == ParticipantRole.Facilitator
  * @outcome QueuedCancelled: Queued -> Cancelled
  * @outcome RunningCancelled: Running -> Cancelled
- * @see contexts/collaboration/model/agent-run.dt:498
+ * @see contexts/collaboration/model/agent-run.dt:562
  */
 export type CancelAgentRunCommand = <S extends QueuedAgentRun | RunningAgentRun>(
     agentRun: S,
@@ -2410,7 +2410,7 @@ export type CancelAgentRunCommand = <S extends QueuedAgentRun | RunningAgentRun>
 /**
  * Decision of AgentRun.cancel; each named outcome gives only its set fields and events.
  * Use the generated decideCancelAgentRun constructor to supply targets, availability, and generated contract checks.
- * @see contexts/collaboration/model/agent-run.dt:498
+ * @see contexts/collaboration/model/agent-run.dt:562
  */
 export type CancelAgentRunDecision = <S extends QueuedAgentRun | RunningAgentRun>(
     agentRun: S,
@@ -2445,7 +2445,7 @@ export function checkCancelAgentRunChoice(_checks: CancelAgentRunChoiceChecks): 
 /**
  * The first postcondition of AgentRun.cancel that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/agent-run.dt:498
+ * @see contexts/collaboration/model/agent-run.dt:562
  */
 export function checkCancelAgentRunEnsures(agentRun: QueuedAgentRun | RunningAgentRun, params: CancelAgentRunParams, value: SuccessOf<CancelAgentRunCommand>): Postcondition<'Collaboration.AgentRun:cancel->QueuedCancelled.changes.cancelledBy' | 'Collaboration.AgentRun:cancel->QueuedCancelled.changes.cancelledAt' | 'Collaboration.AgentRun:cancel->QueuedCancelled.unchanged.id' | 'Collaboration.AgentRun:cancel->QueuedCancelled.unchanged.session' | 'Collaboration.AgentRun:cancel->QueuedCancelled.unchanged.input' | 'Collaboration.AgentRun:cancel->QueuedCancelled.unchanged.queuedBy' | 'Collaboration.AgentRun:cancel->QueuedCancelled.unchanged.queuedAt' | 'Collaboration.AgentRun:cancel->QueuedCancelled.unchanged.baseRevision' | 'Collaboration.AgentRun:cancel->RunningCancelled.changes.baseRevision' | 'Collaboration.AgentRun:cancel->RunningCancelled.changes.cancelledBy' | 'Collaboration.AgentRun:cancel->RunningCancelled.changes.cancelledAt' | 'Collaboration.AgentRun:cancel->RunningCancelled.unchanged.id' | 'Collaboration.AgentRun:cancel->RunningCancelled.unchanged.session' | 'Collaboration.AgentRun:cancel->RunningCancelled.unchanged.input' | 'Collaboration.AgentRun:cancel->RunningCancelled.unchanged.queuedBy' | 'Collaboration.AgentRun:cancel->RunningCancelled.unchanged.queuedAt'> | undefined {
     if ('QueuedCancelled' in value && value.QueuedCancelled !== undefined && agentRun.state === 'Queued') {
@@ -2473,7 +2473,7 @@ export function checkCancelAgentRunEnsures(agentRun: QueuedAgentRun | RunningAge
 /**
  * Build the AgentRun.cancel command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/agent-run.dt:498
+ * @see contexts/collaboration/model/agent-run.dt:562
  */
 export function decideCancelAgentRun(decision: CancelAgentRunDecision): CancelAgentRunCommand {
     const targets = { 'QueuedCancelled': 'Cancelled', 'RunningCancelled': 'Cancelled' } as const;
@@ -2560,19 +2560,19 @@ export const AgentRunAvailability: Availability = {
 
 /**
  * Whether AgentRun.nameHotspot can be called on the agentRun in its state (Edited).
- * @see contexts/collaboration/model/agent-run.dt:407
+ * @see contexts/collaboration/model/agent-run.dt:443
  */
 export const canNameHotspotAgentRun = (agentRun: AgentRun): agentRun is EditedAgentRun => isAvailable(AgentRunAvailability, 'nameHotspot', agentRun);
 
 /**
  * The error of AgentRun.nameHotspot called through `anyStateAgentRunCommands` on the agentRun when its state is not one of its source states.
- * @see contexts/collaboration/model/agent-run.dt:407
+ * @see contexts/collaboration/model/agent-run.dt:443
  */
 export type NameHotspotAgentRunUnavailable = CommandUnavailable<'Collaboration.AgentRun', 'nameHotspot', 'Queued' | 'Running' | 'Completed' | 'NeedsClarification' | 'Declined' | 'Failed' | 'Cancelled' | 'Reverted', 'Edited'>;
 
 /**
  * AgentRun.nameHotspot for the agentRun in any state: the command in a source state (Edited), and `NameHotspotAgentRunUnavailable` in another.
- * @see contexts/collaboration/model/agent-run.dt:407
+ * @see contexts/collaboration/model/agent-run.dt:443
  */
 export type NameHotspotAgentRunFromAnyState = (
     agentRun: AgentRun,
@@ -2581,19 +2581,19 @@ export type NameHotspotAgentRunFromAnyState = (
 
 /**
  * Whether AgentRun.noteConflict can be called on the agentRun in its state (Edited).
- * @see contexts/collaboration/model/agent-run.dt:414
+ * @see contexts/collaboration/model/agent-run.dt:450
  */
 export const canNoteConflictAgentRun = (agentRun: AgentRun): agentRun is EditedAgentRun => isAvailable(AgentRunAvailability, 'noteConflict', agentRun);
 
 /**
  * The error of AgentRun.noteConflict called through `anyStateAgentRunCommands` on the agentRun when its state is not one of its source states.
- * @see contexts/collaboration/model/agent-run.dt:414
+ * @see contexts/collaboration/model/agent-run.dt:450
  */
 export type NoteConflictAgentRunUnavailable = CommandUnavailable<'Collaboration.AgentRun', 'noteConflict', 'Queued' | 'Running' | 'Completed' | 'NeedsClarification' | 'Declined' | 'Failed' | 'Cancelled' | 'Reverted', 'Edited'>;
 
 /**
  * AgentRun.noteConflict for the agentRun in any state: the command in a source state (Edited), and `NoteConflictAgentRunUnavailable` in another.
- * @see contexts/collaboration/model/agent-run.dt:414
+ * @see contexts/collaboration/model/agent-run.dt:450
  */
 export type NoteConflictAgentRunFromAnyState = (
     agentRun: AgentRun,
@@ -2602,19 +2602,19 @@ export type NoteConflictAgentRunFromAnyState = (
 
 /**
  * Whether AgentRun.revert can be called on the agentRun in its state (Queued).
- * @see contexts/collaboration/model/agent-run.dt:420
+ * @see contexts/collaboration/model/agent-run.dt:456
  */
 export const canRevertAgentRun = (agentRun: AgentRun): agentRun is QueuedAgentRun => isAvailable(AgentRunAvailability, 'revert', agentRun);
 
 /**
  * The error of AgentRun.revert called through `anyStateAgentRunCommands` on the agentRun when its state is not one of its source states.
- * @see contexts/collaboration/model/agent-run.dt:420
+ * @see contexts/collaboration/model/agent-run.dt:456
  */
 export type RevertAgentRunUnavailable = CommandUnavailable<'Collaboration.AgentRun', 'revert', 'Running' | 'Completed' | 'NeedsClarification' | 'Declined' | 'Failed' | 'Cancelled' | 'Reverted' | 'Edited', 'Queued'>;
 
 /**
  * AgentRun.revert for the agentRun in any state: the command in a source state (Queued), and `RevertAgentRunUnavailable` in another.
- * @see contexts/collaboration/model/agent-run.dt:420
+ * @see contexts/collaboration/model/agent-run.dt:456
  */
 export type RevertAgentRunFromAnyState = (
     agentRun: AgentRun,
@@ -2623,19 +2623,19 @@ export type RevertAgentRunFromAnyState = (
 
 /**
  * Whether AgentRun.leaveToAgent can be called on the agentRun in its state (Queued).
- * @see contexts/collaboration/model/agent-run.dt:430
+ * @see contexts/collaboration/model/agent-run.dt:467
  */
 export const canLeaveToAgentAgentRun = (agentRun: AgentRun): agentRun is QueuedAgentRun => isAvailable(AgentRunAvailability, 'leaveToAgent', agentRun);
 
 /**
  * The error of AgentRun.leaveToAgent called through `anyStateAgentRunCommands` on the agentRun when its state is not one of its source states.
- * @see contexts/collaboration/model/agent-run.dt:430
+ * @see contexts/collaboration/model/agent-run.dt:467
  */
 export type LeaveToAgentAgentRunUnavailable = CommandUnavailable<'Collaboration.AgentRun', 'leaveToAgent', 'Running' | 'Completed' | 'NeedsClarification' | 'Declined' | 'Failed' | 'Cancelled' | 'Reverted' | 'Edited', 'Queued'>;
 
 /**
  * AgentRun.leaveToAgent for the agentRun in any state: the command in a source state (Queued), and `LeaveToAgentAgentRunUnavailable` in another.
- * @see contexts/collaboration/model/agent-run.dt:430
+ * @see contexts/collaboration/model/agent-run.dt:467
  */
 export type LeaveToAgentAgentRunFromAnyState = (
     agentRun: AgentRun,
@@ -2644,19 +2644,19 @@ export type LeaveToAgentAgentRunFromAnyState = (
 
 /**
  * Whether AgentRun.start can be called on the agentRun in its state (Queued).
- * @see contexts/collaboration/model/agent-run.dt:437
+ * @see contexts/collaboration/model/agent-run.dt:474
  */
 export const canStartAgentRun = (agentRun: AgentRun): agentRun is QueuedAgentRun => isAvailable(AgentRunAvailability, 'start', agentRun);
 
 /**
  * The error of AgentRun.start called through `anyStateAgentRunCommands` on the agentRun when its state is not one of its source states.
- * @see contexts/collaboration/model/agent-run.dt:437
+ * @see contexts/collaboration/model/agent-run.dt:474
  */
 export type StartAgentRunUnavailable = CommandUnavailable<'Collaboration.AgentRun', 'start', 'Running' | 'Completed' | 'NeedsClarification' | 'Declined' | 'Failed' | 'Cancelled' | 'Reverted' | 'Edited', 'Queued'>;
 
 /**
  * AgentRun.start for the agentRun in any state: the command in a source state (Queued), and `StartAgentRunUnavailable` in another.
- * @see contexts/collaboration/model/agent-run.dt:437
+ * @see contexts/collaboration/model/agent-run.dt:474
  */
 export type StartAgentRunFromAnyState = (
     agentRun: AgentRun,
@@ -2665,19 +2665,19 @@ export type StartAgentRunFromAnyState = (
 
 /**
  * Whether AgentRun.finish can be called on the agentRun in its state (Running).
- * @see contexts/collaboration/model/agent-run.dt:445
+ * @see contexts/collaboration/model/agent-run.dt:482
  */
 export const canFinishAgentRun = (agentRun: AgentRun): agentRun is RunningAgentRun => isAvailable(AgentRunAvailability, 'finish', agentRun);
 
 /**
  * The error of AgentRun.finish called through `anyStateAgentRunCommands` on the agentRun when its state is not one of its source states.
- * @see contexts/collaboration/model/agent-run.dt:445
+ * @see contexts/collaboration/model/agent-run.dt:482
  */
 export type FinishAgentRunUnavailable = CommandUnavailable<'Collaboration.AgentRun', 'finish', 'Queued' | 'Completed' | 'NeedsClarification' | 'Declined' | 'Failed' | 'Cancelled' | 'Reverted' | 'Edited', 'Running'>;
 
 /**
  * AgentRun.finish for the agentRun in any state: the command in a source state (Running), and `FinishAgentRunUnavailable` in another.
- * @see contexts/collaboration/model/agent-run.dt:445
+ * @see contexts/collaboration/model/agent-run.dt:482
  */
 export type FinishAgentRunFromAnyState = (
     agentRun: AgentRun,
@@ -2686,19 +2686,19 @@ export type FinishAgentRunFromAnyState = (
 
 /**
  * Whether AgentRun.askClarification can be called on the agentRun in its state (Running).
- * @see contexts/collaboration/model/agent-run.dt:469
+ * @see contexts/collaboration/model/agent-run.dt:524
  */
 export const canAskClarificationAgentRun = (agentRun: AgentRun): agentRun is RunningAgentRun => isAvailable(AgentRunAvailability, 'askClarification', agentRun);
 
 /**
  * The error of AgentRun.askClarification called through `anyStateAgentRunCommands` on the agentRun when its state is not one of its source states.
- * @see contexts/collaboration/model/agent-run.dt:469
+ * @see contexts/collaboration/model/agent-run.dt:524
  */
 export type AskClarificationAgentRunUnavailable = CommandUnavailable<'Collaboration.AgentRun', 'askClarification', 'Queued' | 'Completed' | 'NeedsClarification' | 'Declined' | 'Failed' | 'Cancelled' | 'Reverted' | 'Edited', 'Running'>;
 
 /**
  * AgentRun.askClarification for the agentRun in any state: the command in a source state (Running), and `AskClarificationAgentRunUnavailable` in another.
- * @see contexts/collaboration/model/agent-run.dt:469
+ * @see contexts/collaboration/model/agent-run.dt:524
  */
 export type AskClarificationAgentRunFromAnyState = (
     agentRun: AgentRun,
@@ -2707,19 +2707,19 @@ export type AskClarificationAgentRunFromAnyState = (
 
 /**
  * Whether AgentRun.decline can be called on the agentRun in its state (Running).
- * @see contexts/collaboration/model/agent-run.dt:481
+ * @see contexts/collaboration/model/agent-run.dt:541
  */
 export const canDeclineAgentRun = (agentRun: AgentRun): agentRun is RunningAgentRun => isAvailable(AgentRunAvailability, 'decline', agentRun);
 
 /**
  * The error of AgentRun.decline called through `anyStateAgentRunCommands` on the agentRun when its state is not one of its source states.
- * @see contexts/collaboration/model/agent-run.dt:481
+ * @see contexts/collaboration/model/agent-run.dt:541
  */
 export type DeclineAgentRunUnavailable = CommandUnavailable<'Collaboration.AgentRun', 'decline', 'Queued' | 'Completed' | 'NeedsClarification' | 'Declined' | 'Failed' | 'Cancelled' | 'Reverted' | 'Edited', 'Running'>;
 
 /**
  * AgentRun.decline for the agentRun in any state: the command in a source state (Running), and `DeclineAgentRunUnavailable` in another.
- * @see contexts/collaboration/model/agent-run.dt:481
+ * @see contexts/collaboration/model/agent-run.dt:541
  */
 export type DeclineAgentRunFromAnyState = (
     agentRun: AgentRun,
@@ -2728,19 +2728,19 @@ export type DeclineAgentRunFromAnyState = (
 
 /**
  * Whether AgentRun.fail can be called on the agentRun in its state (Running).
- * @see contexts/collaboration/model/agent-run.dt:491
+ * @see contexts/collaboration/model/agent-run.dt:555
  */
 export const canFailAgentRun = (agentRun: AgentRun): agentRun is RunningAgentRun => isAvailable(AgentRunAvailability, 'fail', agentRun);
 
 /**
  * The error of AgentRun.fail called through `anyStateAgentRunCommands` on the agentRun when its state is not one of its source states.
- * @see contexts/collaboration/model/agent-run.dt:491
+ * @see contexts/collaboration/model/agent-run.dt:555
  */
 export type FailAgentRunUnavailable = CommandUnavailable<'Collaboration.AgentRun', 'fail', 'Queued' | 'Completed' | 'NeedsClarification' | 'Declined' | 'Failed' | 'Cancelled' | 'Reverted' | 'Edited', 'Running'>;
 
 /**
  * AgentRun.fail for the agentRun in any state: the command in a source state (Running), and `FailAgentRunUnavailable` in another.
- * @see contexts/collaboration/model/agent-run.dt:491
+ * @see contexts/collaboration/model/agent-run.dt:555
  */
 export type FailAgentRunFromAnyState = (
     agentRun: AgentRun,
@@ -2749,19 +2749,19 @@ export type FailAgentRunFromAnyState = (
 
 /**
  * Whether AgentRun.cancel can be called on the agentRun in its state (Queued | Running).
- * @see contexts/collaboration/model/agent-run.dt:498
+ * @see contexts/collaboration/model/agent-run.dt:562
  */
 export const canCancelAgentRun = (agentRun: AgentRun): agentRun is QueuedAgentRun | RunningAgentRun => isAvailable(AgentRunAvailability, 'cancel', agentRun);
 
 /**
  * The error of AgentRun.cancel called through `anyStateAgentRunCommands` on the agentRun when its state is not one of its source states.
- * @see contexts/collaboration/model/agent-run.dt:498
+ * @see contexts/collaboration/model/agent-run.dt:562
  */
 export type CancelAgentRunUnavailable = CommandUnavailable<'Collaboration.AgentRun', 'cancel', 'Completed' | 'NeedsClarification' | 'Declined' | 'Failed' | 'Cancelled' | 'Reverted' | 'Edited', 'Queued' | 'Running'>;
 
 /**
  * AgentRun.cancel for the agentRun in any state: the command in a source state (Queued | Running), and `CancelAgentRunUnavailable` in another.
- * @see contexts/collaboration/model/agent-run.dt:498
+ * @see contexts/collaboration/model/agent-run.dt:562
  */
 export type CancelAgentRunFromAnyState = (
     agentRun: AgentRun,
@@ -2819,7 +2819,7 @@ export type AgentRunTransition = { readonly command: 'queue'; readonly params: Q
  */
 export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Record<string, never>): TransitionValidation {
     const violations: TransitionViolation[] = [];
-    const commandSites = { 'queue': { file: 'contexts/collaboration/model/agent-run.dt', line: 382 }, 'recordEdit': { file: 'contexts/collaboration/model/agent-run.dt', line: 395 }, 'nameHotspot': { file: 'contexts/collaboration/model/agent-run.dt', line: 407 }, 'noteConflict': { file: 'contexts/collaboration/model/agent-run.dt', line: 414 }, 'revert': { file: 'contexts/collaboration/model/agent-run.dt', line: 420 }, 'leaveToAgent': { file: 'contexts/collaboration/model/agent-run.dt', line: 430 }, 'start': { file: 'contexts/collaboration/model/agent-run.dt', line: 437 }, 'finish': { file: 'contexts/collaboration/model/agent-run.dt', line: 445 }, 'askClarification': { file: 'contexts/collaboration/model/agent-run.dt', line: 469 }, 'decline': { file: 'contexts/collaboration/model/agent-run.dt', line: 481 }, 'fail': { file: 'contexts/collaboration/model/agent-run.dt', line: 491 }, 'cancel': { file: 'contexts/collaboration/model/agent-run.dt', line: 498 } };
+    const commandSites = { 'queue': { file: 'contexts/collaboration/model/agent-run.dt', line: 418 }, 'recordEdit': { file: 'contexts/collaboration/model/agent-run.dt', line: 431 }, 'nameHotspot': { file: 'contexts/collaboration/model/agent-run.dt', line: 443 }, 'noteConflict': { file: 'contexts/collaboration/model/agent-run.dt', line: 450 }, 'revert': { file: 'contexts/collaboration/model/agent-run.dt', line: 456 }, 'leaveToAgent': { file: 'contexts/collaboration/model/agent-run.dt', line: 467 }, 'start': { file: 'contexts/collaboration/model/agent-run.dt', line: 474 }, 'finish': { file: 'contexts/collaboration/model/agent-run.dt', line: 482 }, 'askClarification': { file: 'contexts/collaboration/model/agent-run.dt', line: 524 }, 'decline': { file: 'contexts/collaboration/model/agent-run.dt', line: 541 }, 'fail': { file: 'contexts/collaboration/model/agent-run.dt', line: 555 }, 'cancel': { file: 'contexts/collaboration/model/agent-run.dt', line: 562 } };
     const requirementSources: Record<string, string> = { ...{ 'facilitatorQueues': 'queuedByRole == ParticipantRole.Facilitator' }, ...{ 'distinctRequests': 'requests.unique()' }, ...{ 'inputCoversRequests': 'input.requests.length == requests.length && requests.every(r => input.requests.some(i => i.request == r))' }, ...{ 'inputEdits': 'input.requests.every(r => (r.edit != null))' }, ...{ 'editInputCoversRequests': 'input.requests.length == requests.length && requests.every(r => input.requests.some(i => i.request == r))' }, ...{ 'editChanges': 'resultRevision != baseRevision' }, ...{ 'renamedChanges': 'renamed != baseRevision' }, ...{ 'inputReverts': 'input.requests.every(r => (r.reverts != null))' }, ...{ 'changedMatchesResult': '(!(changed == true) || resultRevision != baseRevision) && (!(changed == false) || resultRevision == baseRevision)' }, ...{ 'replyAsksNothing': 'reply == null || reply.questions.length == 0' }, ...{ 'replyAboutInput': 'reply == null || (reply.requests.every(r => input.requests.some(i => i.request == r.request)) && reply.questions.every(q => q.requests.every(x => input.requests.some(i => i.request == x))) && reply.assumptions.every(a => a.requests.every(x => input.requests.some(i => i.request == x))))' }, ...{ 'replyAsks': 'reply == null || reply.questions.length >= 1' }, ...{ 'replyAsksNothing': 'reply.questions.length == 0' }, ...{ 'replyAboutInput': '(reply.requests.every(r => input.requests.some(i => i.request == r.request)) && reply.questions.every(q => q.requests.every(x => input.requests.some(i => i.request == x))) && reply.assumptions.every(a => a.requests.every(x => input.requests.some(i => i.request == x))))' }, ...{ 'abnormal': 'reason != FailureReason.RuleNotMet' }, ...{ 'facilitatorCancels': 'cancelledByRole == ParticipantRole.Facilitator' } };
     const invariantSources: Record<string, string> = { ...{ 'succeeded': 'report.exitCode == 0 && report.newDtErrors == 0 && report.unparsedDtes == 0 && report.formatted != ToolOutcome.Failed && report.checked != ToolOutcome.Failed && (!(changed == true) || (report.formatted == ToolOutcome.Ran && report.checked == ToolOutcome.Ran))' }, ...{ 'unchangedKeepsBase': '(!(changed == true) || resultRevision != baseRevision) && (!(changed == false) || resultRevision == baseRevision)' }, ...{ 'completedAsksNothing': 'reply == null || reply.questions.length == 0' }, ...{ 'completedReplyAboutInput': 'reply == null || (reply.requests.every(r => input.requests.some(i => i.request == r.request)) && reply.questions.every(q => q.requests.every(x => input.requests.some(i => i.request == x))) && reply.assumptions.every(a => a.requests.every(x => input.requests.some(i => i.request == x))))' }, ...{ 'clarificationAsks': 'reply == null || reply.questions.length >= 1' }, ...{ 'clarificationReplyAboutInput': 'reply == null || (reply.requests.every(r => input.requests.some(i => i.request == r.request)) && reply.questions.every(q => q.requests.every(x => input.requests.some(i => i.request == x))) && reply.assumptions.every(a => a.requests.every(x => input.requests.some(i => i.request == x))))' }, ...{ 'declinedAsksNothing': 'reply.questions.length == 0' }, ...{ 'declinedReplyAboutInput': '(reply.requests.every(r => input.requests.some(i => i.request == r.request)) && reply.questions.every(q => q.requests.every(x => input.requests.some(i => i.request == x))) && reply.assumptions.every(a => a.requests.every(x => input.requests.some(i => i.request == x))))' }, ...{ 'ruleNotMetReported': '!(reason == FailureReason.RuleNotMet) || (report != null && resultRevision != null && !(report.exitCode == 0 && report.newDtErrors == 0 && report.unparsedDtes == 0 && report.formatted != ToolOutcome.Failed && report.checked != ToolOutcome.Failed && (!(resultRevision != baseRevision) || (report.formatted == ToolOutcome.Ran && report.checked == ToolOutcome.Ran))))' }, ...{ 'revertKeepsBaseUnchanged': '(!(changed == true) || resultRevision != baseRevision) && (!(changed == false) || resultRevision == baseRevision)' }, ...{ 'revertsRevertRequests': 'input.requests.every(r => (r.reverts != null))' }, ...{ 'editChanges': 'resultRevision != baseRevision' }, ...{ 'editsEditRequests': 'input.requests.every(r => (r.edit != null))' } };
     const invalid = (kind: TransitionViolation['kind'], id: string, expected: string, actual: unknown, source = id): void => { violations.push({ kind, id, source, expected, actual, site: commandSites[t.command] }); };
@@ -2848,7 +2848,7 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Queued' in t.result.value && t.result.value['Queued'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Queued'].events, [{ key: 'Collaboration.RunQueued', lower: 1, upper: 1, from: [], to: ['Queued'], id: 'Collaboration.AgentRun:queue:emits:Collaboration.RunQueued', source: 'Collaboration.RunQueued', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 382 } }], undefined, 'Queued', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 382 });
+            if ('Queued' in t.result.value && t.result.value['Queued'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Queued'].events, [{ key: 'Collaboration.RunQueued', lower: 1, upper: 1, from: [], to: ['Queued'], id: 'Collaboration.AgentRun:queue:emits:Collaboration.RunQueued', source: 'Collaboration.RunQueued', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 418 } }], undefined, 'Queued', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 418 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -2866,7 +2866,7 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Edited' in t.result.value && t.result.value['Edited'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Edited'].events, [{ key: 'Collaboration.RunEdited', lower: 1, upper: 1, from: [], to: ['Edited'], id: 'Collaboration.AgentRun:recordEdit:emits:Collaboration.RunEdited', source: 'Collaboration.RunEdited', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 395 } }], undefined, 'Edited', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 395 });
+            if ('Edited' in t.result.value && t.result.value['Edited'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Edited'].events, [{ key: 'Collaboration.RunEdited', lower: 1, upper: 1, from: [], to: ['Edited'], id: 'Collaboration.AgentRun:recordEdit:emits:Collaboration.RunEdited', source: 'Collaboration.RunEdited', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 431 } }], undefined, 'Edited', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 431 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -2886,7 +2886,7 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Edited' in t.result.value && t.result.value['Edited'] !== undefined && ['Edited'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Edited'].events, [{ key: 'Collaboration.RunHotspotNamed', lower: 1, upper: 1, from: ['Edited'], to: ['Edited'], id: 'Collaboration.AgentRun:nameHotspot:emits:Collaboration.RunHotspotNamed', source: 'Collaboration.RunHotspotNamed', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 407 } }], t.before.state, 'Edited', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 407 });
+            if ('Edited' in t.result.value && t.result.value['Edited'] !== undefined && ['Edited'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Edited'].events, [{ key: 'Collaboration.RunHotspotNamed', lower: 1, upper: 1, from: ['Edited'], to: ['Edited'], id: 'Collaboration.AgentRun:nameHotspot:emits:Collaboration.RunHotspotNamed', source: 'Collaboration.RunHotspotNamed', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 443 } }], t.before.state, 'Edited', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 443 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -2899,7 +2899,7 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Edited' in t.result.value && t.result.value['Edited'] !== undefined && ['Edited'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Edited'].events, [{ key: 'Collaboration.RunEditConflicted', lower: 1, upper: 1, from: ['Edited'], to: ['Edited'], id: 'Collaboration.AgentRun:noteConflict:emits:Collaboration.RunEditConflicted', source: 'Collaboration.RunEditConflicted', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 414 } }], t.before.state, 'Edited', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 414 });
+            if ('Edited' in t.result.value && t.result.value['Edited'] !== undefined && ['Edited'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Edited'].events, [{ key: 'Collaboration.RunEditConflicted', lower: 1, upper: 1, from: ['Edited'], to: ['Edited'], id: 'Collaboration.AgentRun:noteConflict:emits:Collaboration.RunEditConflicted', source: 'Collaboration.RunEditConflicted', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 450 } }], t.before.state, 'Edited', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 450 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -2919,7 +2919,7 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Reverted' in t.result.value && t.result.value['Reverted'] !== undefined && ['Queued'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Reverted'].events, [{ key: 'Collaboration.RunReverted', lower: 1, upper: 1, from: ['Queued'], to: ['Reverted'], id: 'Collaboration.AgentRun:revert:emits:Collaboration.RunReverted', source: 'Collaboration.RunReverted', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 420 } }], t.before.state, 'Reverted', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 420 });
+            if ('Reverted' in t.result.value && t.result.value['Reverted'] !== undefined && ['Queued'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Reverted'].events, [{ key: 'Collaboration.RunReverted', lower: 1, upper: 1, from: ['Queued'], to: ['Reverted'], id: 'Collaboration.AgentRun:revert:emits:Collaboration.RunReverted', source: 'Collaboration.RunReverted', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 456 } }], t.before.state, 'Reverted', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 456 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -2939,7 +2939,7 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Queued' in t.result.value && t.result.value['Queued'] !== undefined && ['Queued'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Queued'].events, [{ key: 'Collaboration.RevertLeftToAgent', lower: 1, upper: 1, from: ['Queued'], to: ['Queued'], id: 'Collaboration.AgentRun:leaveToAgent:emits:Collaboration.RevertLeftToAgent', source: 'Collaboration.RevertLeftToAgent', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 430 } }], t.before.state, 'Queued', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 430 });
+            if ('Queued' in t.result.value && t.result.value['Queued'] !== undefined && ['Queued'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Queued'].events, [{ key: 'Collaboration.RevertLeftToAgent', lower: 1, upper: 1, from: ['Queued'], to: ['Queued'], id: 'Collaboration.AgentRun:leaveToAgent:emits:Collaboration.RevertLeftToAgent', source: 'Collaboration.RevertLeftToAgent', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 467 } }], t.before.state, 'Queued', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 467 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -2952,7 +2952,7 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Running' in t.result.value && t.result.value['Running'] !== undefined && ['Queued'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Running'].events, [{ key: 'Collaboration.RunStarted', lower: 1, upper: 1, from: ['Queued'], to: ['Running'], id: 'Collaboration.AgentRun:start:emits:Collaboration.RunStarted', source: 'Collaboration.RunStarted', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 437 } }], t.before.state, 'Running', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 437 });
+            if ('Running' in t.result.value && t.result.value['Running'] !== undefined && ['Queued'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Running'].events, [{ key: 'Collaboration.RunStarted', lower: 1, upper: 1, from: ['Queued'], to: ['Running'], id: 'Collaboration.AgentRun:start:emits:Collaboration.RunStarted', source: 'Collaboration.RunStarted', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 474 } }], t.before.state, 'Running', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 474 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -2978,10 +2978,10 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Completed' in t.result.value && t.result.value['Completed'] !== undefined && ['Running'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Completed'].events, [{ key: 'Collaboration.RunCompleted', lower: 1, upper: 1, from: ['Running'], to: ['Completed'], id: 'Collaboration.AgentRun:finish:emits:Collaboration.RunCompleted', source: 'Collaboration.RunCompleted', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 455 } }], t.before.state, 'Completed', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 455 });
+            if ('Completed' in t.result.value && t.result.value['Completed'] !== undefined && ['Running'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Completed'].events, [{ key: 'Collaboration.RunCompleted', lower: 1, upper: 1, from: ['Running'], to: ['Completed'], id: 'Collaboration.AgentRun:finish:emits:Collaboration.RunCompleted', source: 'Collaboration.RunCompleted', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 498 } }], t.before.state, 'Completed', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 498 });
                 violations.push(...eventViolations);
             }
-            if ('Failed' in t.result.value && t.result.value['Failed'] !== undefined && ['Running'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Failed'].events, [{ key: 'Collaboration.RunFailed', lower: 1, upper: 1, from: ['Running'], to: ['Failed'], id: 'Collaboration.AgentRun:finish:emits:Collaboration.RunFailed', source: 'Collaboration.RunFailed', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 461 } }], t.before.state, 'Failed', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 461 });
+            if ('Failed' in t.result.value && t.result.value['Failed'] !== undefined && ['Running'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Failed'].events, [{ key: 'Collaboration.RunFailed', lower: 1, upper: 1, from: ['Running'], to: ['Failed'], id: 'Collaboration.AgentRun:finish:emits:Collaboration.RunFailed', source: 'Collaboration.RunFailed', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 509 } }], t.before.state, 'Failed', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 509 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -3001,7 +3001,7 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('NeedsClarification' in t.result.value && t.result.value['NeedsClarification'] !== undefined && ['Running'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['NeedsClarification'].events, [{ key: 'Collaboration.RunNeedsClarification', lower: 1, upper: 1, from: ['Running'], to: ['NeedsClarification'], id: 'Collaboration.AgentRun:askClarification:emits:Collaboration.RunNeedsClarification', source: 'Collaboration.RunNeedsClarification', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 469 } }], t.before.state, 'NeedsClarification', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 469 });
+            if ('NeedsClarification' in t.result.value && t.result.value['NeedsClarification'] !== undefined && ['Running'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['NeedsClarification'].events, [{ key: 'Collaboration.RunNeedsClarification', lower: 1, upper: 1, from: ['Running'], to: ['NeedsClarification'], id: 'Collaboration.AgentRun:askClarification:emits:Collaboration.RunNeedsClarification', source: 'Collaboration.RunNeedsClarification', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 524 } }], t.before.state, 'NeedsClarification', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 524 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -3021,7 +3021,7 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Declined' in t.result.value && t.result.value['Declined'] !== undefined && ['Running'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Declined'].events, [{ key: 'Collaboration.RunDeclined', lower: 1, upper: 1, from: ['Running'], to: ['Declined'], id: 'Collaboration.AgentRun:decline:emits:Collaboration.RunDeclined', source: 'Collaboration.RunDeclined', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 481 } }], t.before.state, 'Declined', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 481 });
+            if ('Declined' in t.result.value && t.result.value['Declined'] !== undefined && ['Running'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Declined'].events, [{ key: 'Collaboration.RunDeclined', lower: 1, upper: 1, from: ['Running'], to: ['Declined'], id: 'Collaboration.AgentRun:decline:emits:Collaboration.RunDeclined', source: 'Collaboration.RunDeclined', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 541 } }], t.before.state, 'Declined', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 541 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -3041,7 +3041,7 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Failed' in t.result.value && t.result.value['Failed'] !== undefined && ['Running'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Failed'].events, [{ key: 'Collaboration.RunFailed', lower: 1, upper: 1, from: ['Running'], to: ['Failed'], id: 'Collaboration.AgentRun:fail:emits:Collaboration.RunFailed', source: 'Collaboration.RunFailed', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 491 } }], t.before.state, 'Failed', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 491 });
+            if ('Failed' in t.result.value && t.result.value['Failed'] !== undefined && ['Running'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Failed'].events, [{ key: 'Collaboration.RunFailed', lower: 1, upper: 1, from: ['Running'], to: ['Failed'], id: 'Collaboration.AgentRun:fail:emits:Collaboration.RunFailed', source: 'Collaboration.RunFailed', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 555 } }], t.before.state, 'Failed', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 555 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -3077,10 +3077,10 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('QueuedCancelled' in t.result.value && t.result.value['QueuedCancelled'] !== undefined && ['Queued'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['QueuedCancelled'].events, [{ key: 'Collaboration.RunCancelled', lower: 1, upper: 1, from: ['Queued'], to: ['QueuedCancelled'], id: 'Collaboration.AgentRun:cancel:emits:Collaboration.RunCancelled', source: 'Collaboration.RunCancelled', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 502 } }], t.before.state, 'QueuedCancelled', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 502 });
+            if ('QueuedCancelled' in t.result.value && t.result.value['QueuedCancelled'] !== undefined && ['Queued'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['QueuedCancelled'].events, [{ key: 'Collaboration.RunCancelled', lower: 1, upper: 1, from: ['Queued'], to: ['QueuedCancelled'], id: 'Collaboration.AgentRun:cancel:emits:Collaboration.RunCancelled', source: 'Collaboration.RunCancelled', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 566 } }], t.before.state, 'QueuedCancelled', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 566 });
                 violations.push(...eventViolations);
             }
-            if ('RunningCancelled' in t.result.value && t.result.value['RunningCancelled'] !== undefined && ['Running'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['RunningCancelled'].events, [{ key: 'Collaboration.RunCancelled', lower: 1, upper: 1, from: ['Running'], to: ['RunningCancelled'], id: 'Collaboration.AgentRun:cancel:emits:Collaboration.RunCancelled', source: 'Collaboration.RunCancelled', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 505 } }], t.before.state, 'RunningCancelled', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 505 });
+            if ('RunningCancelled' in t.result.value && t.result.value['RunningCancelled'] !== undefined && ['Running'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['RunningCancelled'].events, [{ key: 'Collaboration.RunCancelled', lower: 1, upper: 1, from: ['Running'], to: ['RunningCancelled'], id: 'Collaboration.AgentRun:cancel:emits:Collaboration.RunCancelled', source: 'Collaboration.RunCancelled', site: { file: 'contexts/collaboration/model/agent-run.dt', line: 569 } }], t.before.state, 'RunningCancelled', true, { file: 'contexts/collaboration/model/agent-run.dt', line: 569 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -3092,7 +3092,7 @@ export function validateAgentRunTransition(t: AgentRunTransition, _checks?: Reco
 /**
  * 実行登録
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/agent-run.dt:511
+ * @see contexts/collaboration/model/agent-run.dt:575
  */
 export interface RunQueued {
     readonly type: 'Collaboration.RunQueued';
@@ -3110,7 +3110,7 @@ export interface RunQueued {
 /**
  * 打ち消し
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/agent-run.dt:519
+ * @see contexts/collaboration/model/agent-run.dt:583
  */
 export interface RunReverted {
     readonly type: 'Collaboration.RunReverted';
@@ -3128,7 +3128,7 @@ export interface RunReverted {
 /**
  * 人の手直し
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/agent-run.dt:527
+ * @see contexts/collaboration/model/agent-run.dt:591
  */
 export interface RunEdited {
     readonly type: 'Collaboration.RunEdited';
@@ -3152,7 +3152,7 @@ export interface RunEdited {
 /**
  * ホットスポットの名前
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/agent-run.dt:538
+ * @see contexts/collaboration/model/agent-run.dt:602
  */
 export interface RunHotspotNamed {
     readonly type: 'Collaboration.RunHotspotNamed';
@@ -3167,7 +3167,7 @@ export interface RunHotspotNamed {
 /**
  * 手直しの食い違い
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/agent-run.dt:544
+ * @see contexts/collaboration/model/agent-run.dt:608
  */
 export interface RunEditConflicted {
     readonly type: 'Collaboration.RunEditConflicted';
@@ -3180,7 +3180,7 @@ export interface RunEditConflicted {
 /**
  * AI に任せた打ち消し
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/agent-run.dt:549
+ * @see contexts/collaboration/model/agent-run.dt:613
  */
 export interface RevertLeftToAgent {
     readonly type: 'Collaboration.RevertLeftToAgent';
@@ -3193,7 +3193,7 @@ export interface RevertLeftToAgent {
 /**
  * 実行開始
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/agent-run.dt:554
+ * @see contexts/collaboration/model/agent-run.dt:618
  */
 export interface RunStarted {
     readonly type: 'Collaboration.RunStarted';
@@ -3207,7 +3207,7 @@ export interface RunStarted {
 /**
  * 実行完了
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/agent-run.dt:560
+ * @see contexts/collaboration/model/agent-run.dt:624
  */
 export interface RunCompleted {
     readonly type: 'Collaboration.RunCompleted';
@@ -3222,7 +3222,7 @@ export interface RunCompleted {
 /**
  * 確認依頼
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/agent-run.dt:567
+ * @see contexts/collaboration/model/agent-run.dt:631
  */
 export interface RunNeedsClarification {
     readonly type: 'Collaboration.RunNeedsClarification';
@@ -3238,7 +3238,7 @@ export interface RunNeedsClarification {
 /**
  * 実行辞退
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/agent-run.dt:574
+ * @see contexts/collaboration/model/agent-run.dt:638
  */
 export interface RunDeclined {
     readonly type: 'Collaboration.RunDeclined';
@@ -3252,7 +3252,7 @@ export interface RunDeclined {
 /**
  * 実行失敗
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/agent-run.dt:580
+ * @see contexts/collaboration/model/agent-run.dt:644
  */
 export interface RunFailed {
     readonly type: 'Collaboration.RunFailed';
@@ -3266,7 +3266,7 @@ export interface RunFailed {
 /**
  * 実行中止
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/agent-run.dt:586
+ * @see contexts/collaboration/model/agent-run.dt:650
  */
 export interface RunCancelled {
     readonly type: 'Collaboration.RunCancelled';
@@ -3280,7 +3280,7 @@ export interface RunCancelled {
 /**
  * 依頼の重複
  * 同じ依頼を2回束ねた。
- * @see contexts/collaboration/model/agent-run.dt:593
+ * @see contexts/collaboration/model/agent-run.dt:657
  */
 export interface DuplicateRequest {
     readonly type: 'Collaboration.DuplicateRequest';
@@ -3289,7 +3289,7 @@ export interface DuplicateRequest {
 /**
  * 入力の不一致
  * 凍結した入力が、束ねた依頼と合わない。
- * @see contexts/collaboration/model/agent-run.dt:596
+ * @see contexts/collaboration/model/agent-run.dt:660
  */
 export interface InputMismatch {
     readonly type: 'Collaboration.InputMismatch';
@@ -3298,7 +3298,7 @@ export interface InputMismatch {
 /**
  * 変更の有無の不一致
  * 変更ありなのに結果が基準リビジョンのまま、または変更なしなのに結果が基準リビジョンと違う。
- * @see contexts/collaboration/model/agent-run.dt:599
+ * @see contexts/collaboration/model/agent-run.dt:663
  */
 export interface ChangedMismatch {
     readonly type: 'Collaboration.ChangedMismatch';
@@ -3307,7 +3307,7 @@ export interface ChangedMismatch {
 /**
  * 報告が必要
  * 成功の条件を満たさない失敗は、報告とともに finish で終える。
- * @see contexts/collaboration/model/agent-run.dt:602
+ * @see contexts/collaboration/model/agent-run.dt:666
  */
 export interface ReportRequired {
     readonly type: 'Collaboration.ReportRequired';
@@ -3316,7 +3316,7 @@ export interface ReportRequired {
 /**
  * 別案を選べない実行
  * 別案を選んだ実行は、完了していないか、返答に前提がない（別案を選べるのは前提のある完了の実行）。
- * @see contexts/collaboration/model/agent-run.dt:605
+ * @see contexts/collaboration/model/agent-run.dt:669
  */
 export interface RunNotPickable {
     readonly type: 'Collaboration.RunNotPickable';
@@ -3327,7 +3327,7 @@ export interface RunNotPickable {
 /**
  * 返答にない別案
  * 選んだ前提の番号または別案のキーが、その実行の返答にない。
- * @see contexts/collaboration/model/agent-run.dt:610
+ * @see contexts/collaboration/model/agent-run.dt:674
  */
 export interface AlternativeNotFound {
     readonly type: 'Collaboration.AlternativeNotFound';
@@ -3338,7 +3338,7 @@ export interface AlternativeNotFound {
 /**
  * 選んだ実行と依頼の不一致
  * 別案を選んでやり直す実行の依頼が、選んだ実行の依頼と同じでない。
- * @see contexts/collaboration/model/agent-run.dt:615
+ * @see contexts/collaboration/model/agent-run.dt:679
  */
 export interface PickMismatch {
     readonly type: 'Collaboration.PickMismatch';
@@ -3349,7 +3349,7 @@ export interface PickMismatch {
 /**
  * 返答の不整合
  * エージェントの返答が、終わり方（完了・確認待ち・辞退）や実行の依頼と合わない。
- * @see contexts/collaboration/model/agent-run.dt:620
+ * @see contexts/collaboration/model/agent-run.dt:684
  */
 export interface InvalidReply {
     readonly type: 'Collaboration.InvalidReply';
@@ -7963,7 +7963,7 @@ export interface MarkCommon {
 
 /**
  * 付いている
- * @see contexts/collaboration/model/mark.dt:76
+ * @see contexts/collaboration/model/mark.dt:81
  */
 export interface PlacedMark extends MarkCommon {
     readonly state: 'Placed';
@@ -7971,7 +7971,7 @@ export interface PlacedMark extends MarkCommon {
 
 /**
  * 外した
- * @see contexts/collaboration/model/mark.dt:77
+ * @see contexts/collaboration/model/mark.dt:82
  */
 export interface RemovedMark extends MarkCommon {
     readonly state: 'Removed';
@@ -8016,7 +8016,7 @@ export function checkMarkCommon(mark: MarkCommon): readonly 'fitsTarget'[] {
 
 /**
  * The invariants of Mark in state Placed (the aggregate's, by `checkMarkCommon`, and the state's) that an aggregate violates, in declaration order.
- * @see contexts/collaboration/model/mark.dt:76
+ * @see contexts/collaboration/model/mark.dt:81
  */
 export function checkPlacedMark(mark: PlacedMark): readonly 'fitsTarget'[] {
     return checkMarkCommon(mark);
@@ -8024,7 +8024,7 @@ export function checkPlacedMark(mark: PlacedMark): readonly 'fitsTarget'[] {
 
 /**
  * The invariants of Mark in state Removed (the aggregate's, by `checkMarkCommon`, and the state's) that an aggregate violates, in declaration order.
- * @see contexts/collaboration/model/mark.dt:77
+ * @see contexts/collaboration/model/mark.dt:82
  */
 export function checkRemovedMark(mark: RemovedMark): readonly 'fitsTarget'[] {
     return checkMarkCommon(mark);
@@ -8043,7 +8043,7 @@ export function checkMark(mark: Mark): readonly 'fitsTarget'[] {
 
 /**
  * The parameters of Mark.place, by name.
- * @see contexts/collaboration/model/mark.dt:81
+ * @see contexts/collaboration/model/mark.dt:86
  */
 export interface PlaceMarkParams {
     /** 印ID */
@@ -8068,7 +8068,7 @@ export interface PlaceMarkParams {
  * @requires participantsVote (票は参加者だけ) else FacilitatorDoesNotVote: !(sign.kind == MarkSign.Vote) || role == ParticipantRole.Participant
  * @requires facilitatorMarksSteps (区切りを済みにするのはファシリテーター) else FacilitatorOnly: !(sign.kind == MarkSign.Done) || role == ParticipantRole.Facilitator
  * @emits MarkPlaced — exactly once when the command succeeds
- * @see contexts/collaboration/model/mark.dt:81
+ * @see contexts/collaboration/model/mark.dt:86
  */
 export type PlaceMarkCommand = (
     params: PlaceMarkParams,
@@ -8087,7 +8087,7 @@ export type PlaceMarkCommand = (
  * @requires facilitatorMarksSteps (区切りを済みにするのはファシリテーター) else FacilitatorOnly: !(sign.kind == MarkSign.Done) || role == ParticipantRole.Facilitator
  * new -> Placed — set: every field
  * @emits MarkPlaced — exactly once when the command succeeds
- * @see contexts/collaboration/model/mark.dt:81
+ * @see contexts/collaboration/model/mark.dt:86
  */
 export type PlaceMarkDecision = (
     params: PlaceMarkParams,
@@ -8100,7 +8100,7 @@ export type PlaceMarkDecision = (
 
 /**
  * The first requirement of Mark.place that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/mark.dt:81
+ * @see contexts/collaboration/model/mark.dt:86
  */
 export function checkPlaceMarkRequires(params: PlaceMarkParams): 'fitsTarget' | 'participantsVote' | 'facilitatorMarksSteps' | undefined {
     if (!(((!(params.sign.kind === 'Vote') || ((params.target.kind === 'QuestionOption') || (params.target.kind === 'AssumptionChoice'))) && (!(params.sign.kind === 'Reaction') || ((params.target.kind === 'Message') || (params.target.kind === 'Turn')))) && ((params.sign.kind === 'Done') === (params.target.kind === 'GuideStep')))) return 'fitsTarget';
@@ -8112,7 +8112,7 @@ export function checkPlaceMarkRequires(params: PlaceMarkParams): 'fitsTarget' | 
 /**
  * The first postcondition of Mark.place that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/mark.dt:81
+ * @see contexts/collaboration/model/mark.dt:86
  */
 export function checkPlaceMarkEnsures(params: PlaceMarkParams, value: SuccessOf<PlaceMarkCommand>): Postcondition<'Collaboration.Mark:place.changes.id' | 'Collaboration.Mark:place.changes.session' | 'Collaboration.Mark:place.changes.participant' | 'Collaboration.Mark:place.changes.target' | 'Collaboration.Mark:place.changes.sign' | 'Collaboration.Mark:place.changes.placedAt'> | undefined {
     if ('Placed' in value && value.Placed !== undefined) {
@@ -8128,7 +8128,7 @@ export function checkPlaceMarkEnsures(params: PlaceMarkParams, value: SuccessOf<
 /**
  * Build the Mark.place command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/mark.dt:81
+ * @see contexts/collaboration/model/mark.dt:86
  */
 export function decidePlaceMark(decision: PlaceMarkDecision): PlaceMarkCommand {
     const targets = {} as const;
@@ -8159,7 +8159,7 @@ export function decidePlaceMark(decision: PlaceMarkDecision): PlaceMarkCommand {
 
 /**
  * The parameters of Mark.remove, by name.
- * @see contexts/collaboration/model/mark.dt:98
+ * @see contexts/collaboration/model/mark.dt:110
  */
 export interface RemoveMarkParams {
     /** 付け外しできる対象 */
@@ -8173,7 +8173,7 @@ export interface RemoveMarkParams {
  * 締め切られた票は外せない（対象を付け外しできると確かめてから外す）。
  * @changes removedAt
  * @emits MarkRemoved — exactly once when the command succeeds
- * @see contexts/collaboration/model/mark.dt:98
+ * @see contexts/collaboration/model/mark.dt:110
  */
 export type RemoveMarkCommand = (
     mark: PlacedMark,
@@ -8190,7 +8190,7 @@ export type RemoveMarkCommand = (
  * Each outcome gives the fields of `set`; the generated bound constructor supplies the aggregate shape, targets, availability, and contract checks.
  * @changes removedAt
  * Placed -> Removed — set: removedAt; carried over: id, session, participant, target, sign, placedAt
- * @see contexts/collaboration/model/mark.dt:98
+ * @see contexts/collaboration/model/mark.dt:110
  */
 export type RemoveMarkDecision = {
     /** @emits MarkRemoved — exactly once when the command succeeds */
@@ -8205,7 +8205,7 @@ export type RemoveMarkDecision = {
 /**
  * The first postcondition of Mark.remove that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/mark.dt:98
+ * @see contexts/collaboration/model/mark.dt:110
  */
 export function checkRemoveMarkEnsures(mark: PlacedMark, params: RemoveMarkParams, value: SuccessOf<RemoveMarkCommand>): Postcondition<'Collaboration.Mark:remove.changes.removedAt' | 'Collaboration.Mark:remove->Removed.unchanged.id' | 'Collaboration.Mark:remove->Removed.unchanged.session' | 'Collaboration.Mark:remove->Removed.unchanged.participant' | 'Collaboration.Mark:remove->Removed.unchanged.target' | 'Collaboration.Mark:remove->Removed.unchanged.sign' | 'Collaboration.Mark:remove->Removed.unchanged.placedAt'> | undefined {
     if ('Removed' in value && value.Removed !== undefined && mark.state === 'Placed') {
@@ -8222,7 +8222,7 @@ export function checkRemoveMarkEnsures(mark: PlacedMark, params: RemoveMarkParam
 /**
  * Build the Mark.remove command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/mark.dt:98
+ * @see contexts/collaboration/model/mark.dt:110
  */
 export function decideRemoveMark(decision: RemoveMarkDecision): RemoveMarkCommand {
     const targets = { 'Removed': 'Removed' } as const;
@@ -8269,19 +8269,19 @@ export const MarkAvailability: Availability = {
 
 /**
  * Whether Mark.remove can be called on the mark in its state (Placed).
- * @see contexts/collaboration/model/mark.dt:98
+ * @see contexts/collaboration/model/mark.dt:110
  */
 export const canRemoveMark = (mark: Mark): mark is PlacedMark => isAvailable(MarkAvailability, 'remove', mark);
 
 /**
  * The error of Mark.remove called through `anyStateMarkCommands` on the mark when its state is not one of its source states.
- * @see contexts/collaboration/model/mark.dt:98
+ * @see contexts/collaboration/model/mark.dt:110
  */
 export type RemoveMarkUnavailable = CommandUnavailable<'Collaboration.Mark', 'remove', 'Removed', 'Placed'>;
 
 /**
  * Mark.remove for the mark in any state: the command in a source state (Placed), and `RemoveMarkUnavailable` in another.
- * @see contexts/collaboration/model/mark.dt:98
+ * @see contexts/collaboration/model/mark.dt:110
  */
 export type RemoveMarkFromAnyState = (
     mark: Mark,
@@ -8321,7 +8321,7 @@ export type MarkTransition = { readonly command: 'place'; readonly params: Place
  */
 export function validateMarkTransition(t: MarkTransition, _checks?: Record<string, never>): TransitionValidation {
     const violations: TransitionViolation[] = [];
-    const commandSites = { 'place': { file: 'contexts/collaboration/model/mark.dt', line: 81 }, 'remove': { file: 'contexts/collaboration/model/mark.dt', line: 98 } };
+    const commandSites = { 'place': { file: 'contexts/collaboration/model/mark.dt', line: 86 }, 'remove': { file: 'contexts/collaboration/model/mark.dt', line: 110 } };
     const requirementSources: Record<string, string> = { ...{ 'fitsTarget': '(!(sign.kind == MarkSign.Vote) || (target.kind == MarkTarget.QuestionOption || target.kind == MarkTarget.AssumptionChoice)) && (!(sign.kind == MarkSign.Reaction) || (target.kind == MarkTarget.Message || target.kind == MarkTarget.Turn)) && ((sign.kind == MarkSign.Done) == (target.kind == MarkTarget.GuideStep))' }, ...{ 'participantsVote': '!(sign.kind == MarkSign.Vote) || role == ParticipantRole.Participant' }, ...{ 'facilitatorMarksSteps': '!(sign.kind == MarkSign.Done) || role == ParticipantRole.Facilitator' } };
     const invariantSources: Record<string, string> = { ...{ 'fitsTarget': '(!(sign.kind == MarkSign.Vote) || (target.kind == MarkTarget.QuestionOption || target.kind == MarkTarget.AssumptionChoice)) && (!(sign.kind == MarkSign.Reaction) || (target.kind == MarkTarget.Message || target.kind == MarkTarget.Turn)) && ((sign.kind == MarkSign.Done) == (target.kind == MarkTarget.GuideStep))' } };
     const invalid = (kind: TransitionViolation['kind'], id: string, expected: string, actual: unknown, source = id): void => { violations.push({ kind, id, source, expected, actual, site: commandSites[t.command] }); };
@@ -8350,7 +8350,7 @@ export function validateMarkTransition(t: MarkTransition, _checks?: Record<strin
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Placed' in t.result.value && t.result.value['Placed'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Placed'].events, [{ key: 'Collaboration.MarkPlaced', lower: 1, upper: 1, from: [], to: ['Placed'], id: 'Collaboration.Mark:place:emits:Collaboration.MarkPlaced', source: 'Collaboration.MarkPlaced', site: { file: 'contexts/collaboration/model/mark.dt', line: 81 } }], undefined, 'Placed', true, { file: 'contexts/collaboration/model/mark.dt', line: 81 });
+            if ('Placed' in t.result.value && t.result.value['Placed'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Placed'].events, [{ key: 'Collaboration.MarkPlaced', lower: 1, upper: 1, from: [], to: ['Placed'], id: 'Collaboration.Mark:place:emits:Collaboration.MarkPlaced', source: 'Collaboration.MarkPlaced', site: { file: 'contexts/collaboration/model/mark.dt', line: 86 } }], undefined, 'Placed', true, { file: 'contexts/collaboration/model/mark.dt', line: 86 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -8363,7 +8363,7 @@ export function validateMarkTransition(t: MarkTransition, _checks?: Record<strin
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Removed' in t.result.value && t.result.value['Removed'] !== undefined && ['Placed'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Removed'].events, [{ key: 'Collaboration.MarkRemoved', lower: 1, upper: 1, from: ['Placed'], to: ['Removed'], id: 'Collaboration.Mark:remove:emits:Collaboration.MarkRemoved', source: 'Collaboration.MarkRemoved', site: { file: 'contexts/collaboration/model/mark.dt', line: 98 } }], t.before.state, 'Removed', true, { file: 'contexts/collaboration/model/mark.dt', line: 98 });
+            if ('Removed' in t.result.value && t.result.value['Removed'] !== undefined && ['Placed'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Removed'].events, [{ key: 'Collaboration.MarkRemoved', lower: 1, upper: 1, from: ['Placed'], to: ['Removed'], id: 'Collaboration.Mark:remove:emits:Collaboration.MarkRemoved', source: 'Collaboration.MarkRemoved', site: { file: 'contexts/collaboration/model/mark.dt', line: 110 } }], t.before.state, 'Removed', true, { file: 'contexts/collaboration/model/mark.dt', line: 110 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -8375,7 +8375,7 @@ export function validateMarkTransition(t: MarkTransition, _checks?: Record<strin
 /**
  * 印を付けた
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/mark.dt:104
+ * @see contexts/collaboration/model/mark.dt:116
  */
 export interface MarkPlaced {
     readonly type: 'Collaboration.MarkPlaced';
@@ -8395,7 +8395,7 @@ export interface MarkPlaced {
 /**
  * 印を外した
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/mark.dt:113
+ * @see contexts/collaboration/model/mark.dt:125
  */
 export interface MarkRemoved {
     readonly type: 'Collaboration.MarkRemoved';
@@ -8413,7 +8413,7 @@ export interface MarkRemoved {
 /**
  * 印の対象なし
  * 印の対象がセッションにない（メッセージ・実行・問い・選択肢・前提・別案・人が済みにする区切りのどれか）。
- * @see contexts/collaboration/model/mark.dt:122
+ * @see contexts/collaboration/model/mark.dt:134
  */
 export interface MarkTargetNotFound {
     readonly type: 'Collaboration.MarkTargetNotFound';
@@ -8422,7 +8422,7 @@ export interface MarkTargetNotFound {
 /**
  * 締め切られた票
  * 票が締め切られている（回答した・別案を選んだ・あとの実行が同じ依頼を扱った・実行が確認待ちでない）。
- * @see contexts/collaboration/model/mark.dt:125
+ * @see contexts/collaboration/model/mark.dt:137
  */
 export interface MarkTargetClosed {
     readonly type: 'Collaboration.MarkTargetClosed';
@@ -8431,7 +8431,7 @@ export interface MarkTargetClosed {
 /**
  * 対象に合わない印
  * 印の種類が対象に合わない（票は選択肢と前提に、反応はメッセージとターンに、済みはガイドの区切りに）。
- * @see contexts/collaboration/model/mark.dt:128
+ * @see contexts/collaboration/model/mark.dt:140
  */
 export interface MarkNotForTarget {
     readonly type: 'Collaboration.MarkNotForTarget';
@@ -8440,7 +8440,7 @@ export interface MarkNotForTarget {
 /**
  * ファシリテーターの票
  * ファシリテーターは票を入れない。
- * @see contexts/collaboration/model/mark.dt:131
+ * @see contexts/collaboration/model/mark.dt:143
  */
 export interface FacilitatorDoesNotVote {
     readonly type: 'Collaboration.FacilitatorDoesNotVote';
@@ -8450,7 +8450,7 @@ export interface FacilitatorDoesNotVote {
  * 反応の種類の上限
  * 1つの対象（メッセージ・AI のターン）に付く絵文字の種類は上限まで（`domain/marks.ts` の `MAX_REACTION_EMOJI`）。
  * 付いている絵文字を付けるのは上限に関わらずできる。
- * @see contexts/collaboration/model/mark.dt:135
+ * @see contexts/collaboration/model/mark.dt:147
  */
 export interface ReactionLimitReached {
     readonly type: 'Collaboration.ReactionLimitReached';
@@ -9117,7 +9117,7 @@ export function decideApproveChangeProposal(decision: ApproveChangeProposalDecis
 
 /**
  * The parameters of ChangeProposal.reject, by name.
- * @see contexts/collaboration/model/proposal.dt:110
+ * @see contexts/collaboration/model/proposal.dt:111
  */
 export interface RejectChangeProposalParams {
     /** 参加者ID */
@@ -9136,7 +9136,7 @@ export interface RejectChangeProposalParams {
  * @requires facilitatorRejects (ファシリテーターが却下する) else FacilitatorOnly: rejectedByRole == ParticipantRole.Facilitator
  * @changes rejectedBy, rejectedAt, note
  * @emits ProposalRejected — exactly once when the command succeeds
- * @see contexts/collaboration/model/proposal.dt:110
+ * @see contexts/collaboration/model/proposal.dt:111
  */
 export type RejectChangeProposalCommand = (
     changeProposal: OpenChangeProposal,
@@ -9154,7 +9154,7 @@ export type RejectChangeProposalCommand = (
  * @requires facilitatorRejects (ファシリテーターが却下する) else FacilitatorOnly: rejectedByRole == ParticipantRole.Facilitator
  * @changes rejectedBy, rejectedAt, note
  * Open -> Rejected — set: rejectedBy, rejectedAt, note; carried over: id, session, triage, request, requestedBy, content, proposedAt
- * @see contexts/collaboration/model/proposal.dt:110
+ * @see contexts/collaboration/model/proposal.dt:111
  */
 export type RejectChangeProposalDecision = {
     /** @emits ProposalRejected — exactly once when the command succeeds */
@@ -9168,7 +9168,7 @@ export type RejectChangeProposalDecision = {
 
 /**
  * The first requirement of ChangeProposal.reject that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/proposal.dt:110
+ * @see contexts/collaboration/model/proposal.dt:111
  */
 export function checkRejectChangeProposalRequires(_changeProposal: OpenChangeProposal, params: RejectChangeProposalParams): 'facilitatorRejects' | undefined {
     if (!(params.rejectedByRole === 'Facilitator')) return 'facilitatorRejects';
@@ -9178,7 +9178,7 @@ export function checkRejectChangeProposalRequires(_changeProposal: OpenChangePro
 /**
  * The first postcondition of ChangeProposal.reject that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/proposal.dt:110
+ * @see contexts/collaboration/model/proposal.dt:111
  */
 export function checkRejectChangeProposalEnsures(changeProposal: OpenChangeProposal, params: RejectChangeProposalParams, value: SuccessOf<RejectChangeProposalCommand>): Postcondition<'Collaboration.ChangeProposal:reject.changes.rejectedBy' | 'Collaboration.ChangeProposal:reject.changes.rejectedAt' | 'Collaboration.ChangeProposal:reject.changes.note' | 'Collaboration.ChangeProposal:reject->Rejected.unchanged.id' | 'Collaboration.ChangeProposal:reject->Rejected.unchanged.session' | 'Collaboration.ChangeProposal:reject->Rejected.unchanged.triage' | 'Collaboration.ChangeProposal:reject->Rejected.unchanged.request' | 'Collaboration.ChangeProposal:reject->Rejected.unchanged.requestedBy' | 'Collaboration.ChangeProposal:reject->Rejected.unchanged.content' | 'Collaboration.ChangeProposal:reject->Rejected.unchanged.proposedAt'> | undefined {
     if ('Rejected' in value && value.Rejected !== undefined && changeProposal.state === 'Open') {
@@ -9198,7 +9198,7 @@ export function checkRejectChangeProposalEnsures(changeProposal: OpenChangePropo
 /**
  * Build the ChangeProposal.reject command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/proposal.dt:110
+ * @see contexts/collaboration/model/proposal.dt:111
  */
 export function decideRejectChangeProposal(decision: RejectChangeProposalDecision): RejectChangeProposalCommand {
     const targets = { 'Rejected': 'Rejected' } as const;
@@ -9225,7 +9225,7 @@ export function decideRejectChangeProposal(decision: RejectChangeProposalDecisio
 
 /**
  * The parameters of ChangeProposal.withdraw, by name.
- * @see contexts/collaboration/model/proposal.dt:119
+ * @see contexts/collaboration/model/proposal.dt:120
  */
 export interface WithdrawChangeProposalParams {
     /** 参加者ID */
@@ -9240,7 +9240,7 @@ export interface WithdrawChangeProposalParams {
  * @requires requesterWithdraws (依頼した人が取り下げる) else NotTheRequester: withdrawnBy == requestedBy
  * @changes withdrawnAt
  * @emits ProposalWithdrawn — exactly once when the command succeeds
- * @see contexts/collaboration/model/proposal.dt:119
+ * @see contexts/collaboration/model/proposal.dt:120
  */
 export type WithdrawChangeProposalCommand = (
     changeProposal: OpenChangeProposal,
@@ -9258,7 +9258,7 @@ export type WithdrawChangeProposalCommand = (
  * @requires requesterWithdraws (依頼した人が取り下げる) else NotTheRequester: withdrawnBy == requestedBy
  * @changes withdrawnAt
  * Open -> Withdrawn — set: withdrawnAt; carried over: id, session, triage, request, requestedBy, content, proposedAt
- * @see contexts/collaboration/model/proposal.dt:119
+ * @see contexts/collaboration/model/proposal.dt:120
  */
 export type WithdrawChangeProposalDecision = {
     /** @emits ProposalWithdrawn — exactly once when the command succeeds */
@@ -9272,7 +9272,7 @@ export type WithdrawChangeProposalDecision = {
 
 /**
  * The first requirement of ChangeProposal.withdraw that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/proposal.dt:119
+ * @see contexts/collaboration/model/proposal.dt:120
  */
 export function checkWithdrawChangeProposalRequires(changeProposal: OpenChangeProposal, params: WithdrawChangeProposalParams): 'requesterWithdraws' | undefined {
     if (!(params.withdrawnBy === changeProposal.requestedBy)) return 'requesterWithdraws';
@@ -9282,7 +9282,7 @@ export function checkWithdrawChangeProposalRequires(changeProposal: OpenChangePr
 /**
  * The first postcondition of ChangeProposal.withdraw that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/proposal.dt:119
+ * @see contexts/collaboration/model/proposal.dt:120
  */
 export function checkWithdrawChangeProposalEnsures(changeProposal: OpenChangeProposal, params: WithdrawChangeProposalParams, value: SuccessOf<WithdrawChangeProposalCommand>): Postcondition<'Collaboration.ChangeProposal:withdraw.changes.withdrawnAt' | 'Collaboration.ChangeProposal:withdraw->Withdrawn.unchanged.id' | 'Collaboration.ChangeProposal:withdraw->Withdrawn.unchanged.session' | 'Collaboration.ChangeProposal:withdraw->Withdrawn.unchanged.triage' | 'Collaboration.ChangeProposal:withdraw->Withdrawn.unchanged.request' | 'Collaboration.ChangeProposal:withdraw->Withdrawn.unchanged.requestedBy' | 'Collaboration.ChangeProposal:withdraw->Withdrawn.unchanged.content' | 'Collaboration.ChangeProposal:withdraw->Withdrawn.unchanged.proposedAt'> | undefined {
     if ('Withdrawn' in value && value.Withdrawn !== undefined && changeProposal.state === 'Open') {
@@ -9300,7 +9300,7 @@ export function checkWithdrawChangeProposalEnsures(changeProposal: OpenChangePro
 /**
  * Build the ChangeProposal.withdraw command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/proposal.dt:119
+ * @see contexts/collaboration/model/proposal.dt:120
  */
 export function decideWithdrawChangeProposal(decision: WithdrawChangeProposalDecision): WithdrawChangeProposalCommand {
     const targets = { 'Withdrawn': 'Withdrawn' } as const;
@@ -9384,19 +9384,19 @@ export type ApproveChangeProposalFromAnyState = (
 
 /**
  * Whether ChangeProposal.reject can be called on the changeProposal in its state (Open).
- * @see contexts/collaboration/model/proposal.dt:110
+ * @see contexts/collaboration/model/proposal.dt:111
  */
 export const canRejectChangeProposal = (changeProposal: ChangeProposal): changeProposal is OpenChangeProposal => isAvailable(ChangeProposalAvailability, 'reject', changeProposal);
 
 /**
  * The error of ChangeProposal.reject called through `anyStateChangeProposalCommands` on the changeProposal when its state is not one of its source states.
- * @see contexts/collaboration/model/proposal.dt:110
+ * @see contexts/collaboration/model/proposal.dt:111
  */
 export type RejectChangeProposalUnavailable = CommandUnavailable<'Collaboration.ChangeProposal', 'reject', 'Approved' | 'Rejected' | 'Withdrawn', 'Open'>;
 
 /**
  * ChangeProposal.reject for the changeProposal in any state: the command in a source state (Open), and `RejectChangeProposalUnavailable` in another.
- * @see contexts/collaboration/model/proposal.dt:110
+ * @see contexts/collaboration/model/proposal.dt:111
  */
 export type RejectChangeProposalFromAnyState = (
     changeProposal: ChangeProposal,
@@ -9405,19 +9405,19 @@ export type RejectChangeProposalFromAnyState = (
 
 /**
  * Whether ChangeProposal.withdraw can be called on the changeProposal in its state (Open).
- * @see contexts/collaboration/model/proposal.dt:119
+ * @see contexts/collaboration/model/proposal.dt:120
  */
 export const canWithdrawChangeProposal = (changeProposal: ChangeProposal): changeProposal is OpenChangeProposal => isAvailable(ChangeProposalAvailability, 'withdraw', changeProposal);
 
 /**
  * The error of ChangeProposal.withdraw called through `anyStateChangeProposalCommands` on the changeProposal when its state is not one of its source states.
- * @see contexts/collaboration/model/proposal.dt:119
+ * @see contexts/collaboration/model/proposal.dt:120
  */
 export type WithdrawChangeProposalUnavailable = CommandUnavailable<'Collaboration.ChangeProposal', 'withdraw', 'Approved' | 'Rejected' | 'Withdrawn', 'Open'>;
 
 /**
  * ChangeProposal.withdraw for the changeProposal in any state: the command in a source state (Open), and `WithdrawChangeProposalUnavailable` in another.
- * @see contexts/collaboration/model/proposal.dt:119
+ * @see contexts/collaboration/model/proposal.dt:120
  */
 export type WithdrawChangeProposalFromAnyState = (
     changeProposal: ChangeProposal,
@@ -9461,7 +9461,7 @@ export type ChangeProposalTransition = { readonly command: 'propose'; readonly p
  */
 export function validateChangeProposalTransition(t: ChangeProposalTransition, _checks?: Record<string, never>): TransitionValidation {
     const violations: TransitionViolation[] = [];
-    const commandSites = { 'propose': { file: 'contexts/collaboration/model/proposal.dt', line: 91 }, 'approve': { file: 'contexts/collaboration/model/proposal.dt', line: 98 }, 'reject': { file: 'contexts/collaboration/model/proposal.dt', line: 110 }, 'withdraw': { file: 'contexts/collaboration/model/proposal.dt', line: 119 } };
+    const commandSites = { 'propose': { file: 'contexts/collaboration/model/proposal.dt', line: 91 }, 'approve': { file: 'contexts/collaboration/model/proposal.dt', line: 98 }, 'reject': { file: 'contexts/collaboration/model/proposal.dt', line: 111 }, 'withdraw': { file: 'contexts/collaboration/model/proposal.dt', line: 120 } };
     const requirementSources: Record<string, string> = { ...{ 'facilitatorApproves': 'approvedByRole == ParticipantRole.Facilitator' }, ...{ 'optionOfProposal': '(!(content.options.length == 0) || option == null) && (!(content.options.length >= 1) || option != null && option < content.options.length)' }, ...{ 'facilitatorRejects': 'rejectedByRole == ParticipantRole.Facilitator' }, ...{ 'requesterWithdraws': 'withdrawnBy == requestedBy' } };
     const invalid = (kind: TransitionViolation['kind'], id: string, expected: string, actual: unknown, source = id): void => { violations.push({ kind, id, source, expected, actual, site: commandSites[t.command] }); };
     const result = (): TransitionValidation => violations.length ? { ok: false, violations } : { ok: true };
@@ -9510,7 +9510,7 @@ export function validateChangeProposalTransition(t: ChangeProposalTransition, _c
             if (t.before.state === 'Open') { const postcondition = checkRejectChangeProposalEnsures(t.before, t.params, t.result.value);
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
-            if ('Rejected' in t.result.value && t.result.value['Rejected'] !== undefined && ['Open'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Rejected'].events, [{ key: 'Collaboration.ProposalRejected', lower: 1, upper: 1, from: ['Open'], to: ['Rejected'], id: 'Collaboration.ChangeProposal:reject:emits:Collaboration.ProposalRejected', source: 'Collaboration.ProposalRejected', site: { file: 'contexts/collaboration/model/proposal.dt', line: 110 } }], t.before.state, 'Rejected', true, { file: 'contexts/collaboration/model/proposal.dt', line: 110 });
+            if ('Rejected' in t.result.value && t.result.value['Rejected'] !== undefined && ['Open'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Rejected'].events, [{ key: 'Collaboration.ProposalRejected', lower: 1, upper: 1, from: ['Open'], to: ['Rejected'], id: 'Collaboration.ChangeProposal:reject:emits:Collaboration.ProposalRejected', source: 'Collaboration.ProposalRejected', site: { file: 'contexts/collaboration/model/proposal.dt', line: 111 } }], t.before.state, 'Rejected', true, { file: 'contexts/collaboration/model/proposal.dt', line: 111 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -9529,7 +9529,7 @@ export function validateChangeProposalTransition(t: ChangeProposalTransition, _c
             if (t.before.state === 'Open') { const postcondition = checkWithdrawChangeProposalEnsures(t.before, t.params, t.result.value);
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
-            if ('Withdrawn' in t.result.value && t.result.value['Withdrawn'] !== undefined && ['Open'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Withdrawn'].events, [{ key: 'Collaboration.ProposalWithdrawn', lower: 1, upper: 1, from: ['Open'], to: ['Withdrawn'], id: 'Collaboration.ChangeProposal:withdraw:emits:Collaboration.ProposalWithdrawn', source: 'Collaboration.ProposalWithdrawn', site: { file: 'contexts/collaboration/model/proposal.dt', line: 119 } }], t.before.state, 'Withdrawn', true, { file: 'contexts/collaboration/model/proposal.dt', line: 119 });
+            if ('Withdrawn' in t.result.value && t.result.value['Withdrawn'] !== undefined && ['Open'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Withdrawn'].events, [{ key: 'Collaboration.ProposalWithdrawn', lower: 1, upper: 1, from: ['Open'], to: ['Withdrawn'], id: 'Collaboration.ChangeProposal:withdraw:emits:Collaboration.ProposalWithdrawn', source: 'Collaboration.ProposalWithdrawn', site: { file: 'contexts/collaboration/model/proposal.dt', line: 120 } }], t.before.state, 'Withdrawn', true, { file: 'contexts/collaboration/model/proposal.dt', line: 120 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -9541,7 +9541,7 @@ export function validateChangeProposalTransition(t: ChangeProposalTransition, _c
 /**
  * 変更案の提案
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/proposal.dt:126
+ * @see contexts/collaboration/model/proposal.dt:127
  */
 export interface ChangeProposed {
     readonly type: 'Collaboration.ChangeProposed';
@@ -9563,7 +9563,7 @@ export interface ChangeProposed {
 /**
  * 変更案の承認
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/proposal.dt:136
+ * @see contexts/collaboration/model/proposal.dt:137
  */
 export interface ProposalApproved {
     readonly type: 'Collaboration.ProposalApproved';
@@ -9583,7 +9583,7 @@ export interface ProposalApproved {
 /**
  * 変更案の却下
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/proposal.dt:145
+ * @see contexts/collaboration/model/proposal.dt:146
  */
 export interface ProposalRejected {
     readonly type: 'Collaboration.ProposalRejected';
@@ -9599,7 +9599,7 @@ export interface ProposalRejected {
 /**
  * 変更案の取り下げ
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/proposal.dt:152
+ * @see contexts/collaboration/model/proposal.dt:153
  */
 export interface ProposalWithdrawn {
     readonly type: 'Collaboration.ProposalWithdrawn';
@@ -9613,7 +9613,7 @@ export interface ProposalWithdrawn {
 /**
  * 依頼した人でない
  * 変更案を取り下げられるのは、依頼した参加者だけ。
- * @see contexts/collaboration/model/proposal.dt:159
+ * @see contexts/collaboration/model/proposal.dt:160
  */
 export interface NotTheRequester {
     readonly type: 'Collaboration.NotTheRequester';
@@ -9622,7 +9622,7 @@ export interface NotTheRequester {
 /**
  * 変更案にない選択肢
  * 承認で選んだ選択肢が変更案にない（選択肢のある変更案で選ばなかった、選択肢のない変更案で選んだ、を含む）。
- * @see contexts/collaboration/model/proposal.dt:162
+ * @see contexts/collaboration/model/proposal.dt:163
  */
 export interface NoSuchOption {
     readonly type: 'Collaboration.NoSuchOption';
@@ -14983,7 +14983,7 @@ export function decideRecordTriage(decision: RecordTriageDecision, extras: { rea
 
 /**
  * The parameters of Triage.override, by name.
- * @see contexts/collaboration/model/triage.dt:141
+ * @see contexts/collaboration/model/triage.dt:142
  */
 export interface OverrideTriageParams {
     /** 段の記録 */
@@ -14998,7 +14998,7 @@ export interface OverrideTriageParams {
  * @requires overridable (訂正できる結論) else TriageNotOverridable: (step.stage == TriageStage.Answerer && kind == TriageVerdict.Consultation && outcome == null && (step.verdict == TriageVerdict.ChangeRequest || step.verdict == TriageVerdict.NotForAi)) || (step.stage == TriageStage.Runner && kind == TriageVerdict.ChangeRequest && step.verdict == TriageVerdict.Consultation)
  * @changes steps, kind, decidedBy, decidedAt
  * @emits TriageOverridden — exactly once when the command succeeds
- * @see contexts/collaboration/model/triage.dt:141
+ * @see contexts/collaboration/model/triage.dt:142
  */
 export type OverrideTriageCommand = (
     triage: DecidedTriage,
@@ -15016,7 +15016,7 @@ export type OverrideTriageCommand = (
  * @requires overridable (訂正できる結論) else TriageNotOverridable: (step.stage == TriageStage.Answerer && kind == TriageVerdict.Consultation && outcome == null && (step.verdict == TriageVerdict.ChangeRequest || step.verdict == TriageVerdict.NotForAi)) || (step.stage == TriageStage.Runner && kind == TriageVerdict.ChangeRequest && step.verdict == TriageVerdict.Consultation)
  * @changes steps, kind, decidedBy, decidedAt
  * Decided -> Decided — set: steps, kind, decidedBy, decidedAt; carried over: id, session, request, addressedBy, addressedByParticipant, openedAt, outcome
- * @see contexts/collaboration/model/triage.dt:141
+ * @see contexts/collaboration/model/triage.dt:142
  */
 export type OverrideTriageDecision = {
     /** @emits TriageOverridden — exactly once when the command succeeds */
@@ -15030,7 +15030,7 @@ export type OverrideTriageDecision = {
 
 /**
  * The first requirement of Triage.override that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/triage.dt:141
+ * @see contexts/collaboration/model/triage.dt:142
  */
 export function checkOverrideTriageRequires(triage: DecidedTriage, params: OverrideTriageParams): 'overridable' | undefined {
     if (!(((((params.step.stage === 'Answerer') && (triage.kind === 'Consultation')) && !(triage.outcome != null)) && ((params.step.verdict === 'ChangeRequest') || (params.step.verdict === 'NotForAi'))) || (((params.step.stage === 'Runner') && (triage.kind === 'ChangeRequest')) && (params.step.verdict === 'Consultation')))) return 'overridable';
@@ -15040,7 +15040,7 @@ export function checkOverrideTriageRequires(triage: DecidedTriage, params: Overr
 /**
  * The first postcondition of Triage.override that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/triage.dt:141
+ * @see contexts/collaboration/model/triage.dt:142
  */
 export function checkOverrideTriageEnsures(triage: DecidedTriage, _params: OverrideTriageParams, value: SuccessOf<OverrideTriageCommand>): Postcondition<'Collaboration.Triage:override->Decided.unchanged.id' | 'Collaboration.Triage:override->Decided.unchanged.session' | 'Collaboration.Triage:override->Decided.unchanged.request' | 'Collaboration.Triage:override->Decided.unchanged.addressedBy' | 'Collaboration.Triage:override->Decided.unchanged.addressedByParticipant' | 'Collaboration.Triage:override->Decided.unchanged.openedAt' | 'Collaboration.Triage:override->Decided.unchanged.outcome'> | undefined {
     if ('Decided' in value && value.Decided !== undefined && triage.state === 'Decided') {
@@ -15057,7 +15057,7 @@ export function checkOverrideTriageEnsures(triage: DecidedTriage, _params: Overr
 /**
  * Build the Triage.override command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/triage.dt:141
+ * @see contexts/collaboration/model/triage.dt:142
  */
 export function decideOverrideTriage(decision: OverrideTriageDecision): OverrideTriageCommand {
     const targets = { 'Decided': 'Decided' } as const;
@@ -15084,7 +15084,7 @@ export function decideOverrideTriage(decision: OverrideTriageDecision): Override
 
 /**
  * The parameters of Triage.readdress, by name.
- * @see contexts/collaboration/model/triage.dt:151
+ * @see contexts/collaboration/model/triage.dt:162
  */
 export interface ReaddressTriageParams {
     /** 参加者ID */
@@ -15103,7 +15103,7 @@ export interface ReaddressTriageParams {
  * @requires decidedNotForAi (AI 宛てでないと決まった) else RequestAlreadyAddressed: kind == TriageVerdict.NotForAi
  * @changes addressedBy, addressedByParticipant, steps, kind, decidedBy, decidedAt
  * @emits TriageReaddressed — exactly once when the command succeeds
- * @see contexts/collaboration/model/triage.dt:151
+ * @see contexts/collaboration/model/triage.dt:162
  */
 export type ReaddressTriageCommand = (
     triage: DecidedTriage,
@@ -15122,7 +15122,7 @@ export type ReaddressTriageCommand = (
  * @requires decidedNotForAi (AI 宛てでないと決まった) else RequestAlreadyAddressed: kind == TriageVerdict.NotForAi
  * @changes addressedBy, addressedByParticipant, steps, kind, decidedBy, decidedAt
  * Decided -> Decided — set: addressedBy, addressedByParticipant, steps, kind, decidedBy, decidedAt; carried over: id, session, request, openedAt, outcome
- * @see contexts/collaboration/model/triage.dt:151
+ * @see contexts/collaboration/model/triage.dt:162
  */
 export type ReaddressTriageDecision = {
     /** @emits TriageReaddressed — exactly once when the command succeeds */
@@ -15136,7 +15136,7 @@ export type ReaddressTriageDecision = {
 
 /**
  * The first requirement of Triage.readdress that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/triage.dt:151
+ * @see contexts/collaboration/model/triage.dt:162
  */
 export function checkReaddressTriageRequires(triage: DecidedTriage, params: ReaddressTriageParams): 'facilitatorReaddresses' | 'decidedNotForAi' | undefined {
     if (!(params.byRole === 'Facilitator')) return 'facilitatorReaddresses';
@@ -15147,7 +15147,7 @@ export function checkReaddressTriageRequires(triage: DecidedTriage, params: Read
 /**
  * The first postcondition of Triage.readdress that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/triage.dt:151
+ * @see contexts/collaboration/model/triage.dt:162
  */
 export function checkReaddressTriageEnsures(triage: DecidedTriage, _params: ReaddressTriageParams, value: SuccessOf<ReaddressTriageCommand>): Postcondition<'Collaboration.Triage:readdress->Decided.unchanged.id' | 'Collaboration.Triage:readdress->Decided.unchanged.session' | 'Collaboration.Triage:readdress->Decided.unchanged.request' | 'Collaboration.Triage:readdress->Decided.unchanged.openedAt' | 'Collaboration.Triage:readdress->Decided.unchanged.outcome'> | undefined {
     if ('Decided' in value && value.Decided !== undefined && triage.state === 'Decided') {
@@ -15162,7 +15162,7 @@ export function checkReaddressTriageEnsures(triage: DecidedTriage, _params: Read
 /**
  * Build the Triage.readdress command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/triage.dt:151
+ * @see contexts/collaboration/model/triage.dt:162
  */
 export function decideReaddressTriage(decision: ReaddressTriageDecision, extras: { readonly rejects: { readonly decidedNotForAi: (triage: Triage, params: ReaddressTriageParams) => RequestAlreadyAddressed } }): ReaddressTriageCommand {
     const targets = { 'Decided': 'Decided' } as const;
@@ -15191,7 +15191,7 @@ export function decideReaddressTriage(decision: ReaddressTriageDecision, extras:
 
 /**
  * The parameters of Triage.conclude, by name.
- * @see contexts/collaboration/model/triage.dt:161
+ * @see contexts/collaboration/model/triage.dt:172
  */
 export interface ConcludeTriageParams {
     /** 行き先 */
@@ -15207,7 +15207,7 @@ export interface ConcludeTriageParams {
  * @requires outcomeFits (結論に合う行き先) else TriageNotConcludable: kind != TriageVerdict.NotForAi && (!(to.kind == TriageOutcome.Answer) || kind == TriageVerdict.Consultation)
  * @changes outcome
  * @emits TriageConcluded — exactly once when the command succeeds
- * @see contexts/collaboration/model/triage.dt:161
+ * @see contexts/collaboration/model/triage.dt:172
  */
 export type ConcludeTriageCommand = (
     triage: DecidedTriage,
@@ -15226,7 +15226,7 @@ export type ConcludeTriageCommand = (
  * @requires outcomeFits (結論に合う行き先) else TriageNotConcludable: kind != TriageVerdict.NotForAi && (!(to.kind == TriageOutcome.Answer) || kind == TriageVerdict.Consultation)
  * @changes outcome
  * Decided -> Decided — set: outcome; carried over: id, session, request, addressedBy, addressedByParticipant, steps, openedAt, kind, decidedBy, decidedAt
- * @see contexts/collaboration/model/triage.dt:161
+ * @see contexts/collaboration/model/triage.dt:172
  */
 export type ConcludeTriageDecision = {
     /** @emits TriageConcluded — exactly once when the command succeeds */
@@ -15240,7 +15240,7 @@ export type ConcludeTriageDecision = {
 
 /**
  * The first requirement of Triage.conclude that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/triage.dt:161
+ * @see contexts/collaboration/model/triage.dt:172
  */
 export function checkConcludeTriageRequires(triage: DecidedTriage, params: ConcludeTriageParams): 'noOutcomeYet' | 'outcomeFits' | undefined {
     if (!(!(triage.outcome != null))) return 'noOutcomeYet';
@@ -15251,7 +15251,7 @@ export function checkConcludeTriageRequires(triage: DecidedTriage, params: Concl
 /**
  * The first postcondition of Triage.conclude that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/triage.dt:161
+ * @see contexts/collaboration/model/triage.dt:172
  */
 export function checkConcludeTriageEnsures(triage: DecidedTriage, _params: ConcludeTriageParams, value: SuccessOf<ConcludeTriageCommand>): Postcondition<'Collaboration.Triage:conclude->Decided.unchanged.id' | 'Collaboration.Triage:conclude->Decided.unchanged.session' | 'Collaboration.Triage:conclude->Decided.unchanged.request' | 'Collaboration.Triage:conclude->Decided.unchanged.addressedBy' | 'Collaboration.Triage:conclude->Decided.unchanged.addressedByParticipant' | 'Collaboration.Triage:conclude->Decided.unchanged.steps' | 'Collaboration.Triage:conclude->Decided.unchanged.openedAt' | 'Collaboration.Triage:conclude->Decided.unchanged.kind' | 'Collaboration.Triage:conclude->Decided.unchanged.decidedBy' | 'Collaboration.Triage:conclude->Decided.unchanged.decidedAt'> | undefined {
     if ('Decided' in value && value.Decided !== undefined && triage.state === 'Decided') {
@@ -15271,7 +15271,7 @@ export function checkConcludeTriageEnsures(triage: DecidedTriage, _params: Concl
 /**
  * Build the Triage.conclude command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/triage.dt:161
+ * @see contexts/collaboration/model/triage.dt:172
  */
 export function decideConcludeTriage(decision: ConcludeTriageDecision): ConcludeTriageCommand {
     const targets = { 'Decided': 'Decided' } as const;
@@ -15360,19 +15360,19 @@ export type RecordTriageFromAnyState = (
 
 /**
  * Whether Triage.override can be called on the triage in its state (Decided).
- * @see contexts/collaboration/model/triage.dt:141
+ * @see contexts/collaboration/model/triage.dt:142
  */
 export const canOverrideTriage = (triage: Triage): triage is DecidedTriage => isAvailable(TriageAvailability, 'override', triage);
 
 /**
  * The error of Triage.override called through `anyStateTriageCommands` on the triage when its state is not one of its source states.
- * @see contexts/collaboration/model/triage.dt:141
+ * @see contexts/collaboration/model/triage.dt:142
  */
 export type OverrideTriageUnavailable = CommandUnavailable<'Collaboration.Triage', 'override', 'Pending', 'Decided'>;
 
 /**
  * Triage.override for the triage in any state: the command in a source state (Decided), and `OverrideTriageUnavailable` in another.
- * @see contexts/collaboration/model/triage.dt:141
+ * @see contexts/collaboration/model/triage.dt:142
  */
 export type OverrideTriageFromAnyState = (
     triage: Triage,
@@ -15381,19 +15381,19 @@ export type OverrideTriageFromAnyState = (
 
 /**
  * Whether Triage.readdress can be called on the triage in its state (Decided).
- * @see contexts/collaboration/model/triage.dt:151
+ * @see contexts/collaboration/model/triage.dt:162
  */
 export const canReaddressTriage = (triage: Triage): triage is DecidedTriage => isAvailable(TriageAvailability, 'readdress', triage);
 
 /**
  * The error of Triage.readdress called through `anyStateTriageCommands` on the triage when its state is not one of its source states.
- * @see contexts/collaboration/model/triage.dt:151
+ * @see contexts/collaboration/model/triage.dt:162
  */
 export type ReaddressTriageUnavailable = CommandUnavailable<'Collaboration.Triage', 'readdress', 'Pending', 'Decided'>;
 
 /**
  * Triage.readdress for the triage in any state: the command in a source state (Decided), and `ReaddressTriageUnavailable` in another.
- * @see contexts/collaboration/model/triage.dt:151
+ * @see contexts/collaboration/model/triage.dt:162
  */
 export type ReaddressTriageFromAnyState = (
     triage: Triage,
@@ -15402,19 +15402,19 @@ export type ReaddressTriageFromAnyState = (
 
 /**
  * Whether Triage.conclude can be called on the triage in its state (Decided).
- * @see contexts/collaboration/model/triage.dt:161
+ * @see contexts/collaboration/model/triage.dt:172
  */
 export const canConcludeTriage = (triage: Triage): triage is DecidedTriage => isAvailable(TriageAvailability, 'conclude', triage);
 
 /**
  * The error of Triage.conclude called through `anyStateTriageCommands` on the triage when its state is not one of its source states.
- * @see contexts/collaboration/model/triage.dt:161
+ * @see contexts/collaboration/model/triage.dt:172
  */
 export type ConcludeTriageUnavailable = CommandUnavailable<'Collaboration.Triage', 'conclude', 'Pending', 'Decided'>;
 
 /**
  * Triage.conclude for the triage in any state: the command in a source state (Decided), and `ConcludeTriageUnavailable` in another.
- * @see contexts/collaboration/model/triage.dt:161
+ * @see contexts/collaboration/model/triage.dt:172
  */
 export type ConcludeTriageFromAnyState = (
     triage: Triage,
@@ -15460,7 +15460,7 @@ export type TriageTransition = { readonly command: 'open'; readonly params: Open
  */
 export function validateTriageTransition(t: TriageTransition, checks: { readonly requires: { readonly record: RecordTriageDeclaredRequires } }): TransitionValidation {
     const violations: TransitionViolation[] = [];
-    const commandSites = { 'open': { file: 'contexts/collaboration/model/triage.dt', line: 108 }, 'record': { file: 'contexts/collaboration/model/triage.dt', line: 115 }, 'override': { file: 'contexts/collaboration/model/triage.dt', line: 141 }, 'readdress': { file: 'contexts/collaboration/model/triage.dt', line: 151 }, 'conclude': { file: 'contexts/collaboration/model/triage.dt', line: 161 } };
+    const commandSites = { 'open': { file: 'contexts/collaboration/model/triage.dt', line: 108 }, 'record': { file: 'contexts/collaboration/model/triage.dt', line: 115 }, 'override': { file: 'contexts/collaboration/model/triage.dt', line: 142 }, 'readdress': { file: 'contexts/collaboration/model/triage.dt', line: 162 }, 'conclude': { file: 'contexts/collaboration/model/triage.dt', line: 172 } };
     const requirementSources: Record<string, string> = { ...{ 'cascadeStage': 'step.stage == TriageStage.Mechanical || step.stage == TriageStage.Clef || step.stage == TriageStage.Model' }, ...{ 'mechanicalDecidesNeither': '!(step.stage == TriageStage.Mechanical) || (step.verdict == TriageVerdict.NotForAi || step.verdict == TriageVerdict.Unknown)' }, ...{ 'inOrder': 'inOrder' }, ...{ 'overridable': '(step.stage == TriageStage.Answerer && kind == TriageVerdict.Consultation && outcome == null && (step.verdict == TriageVerdict.ChangeRequest || step.verdict == TriageVerdict.NotForAi)) || (step.stage == TriageStage.Runner && kind == TriageVerdict.ChangeRequest && step.verdict == TriageVerdict.Consultation)' }, ...{ 'facilitatorReaddresses': 'byRole == ParticipantRole.Facilitator' }, ...{ 'decidedNotForAi': 'kind == TriageVerdict.NotForAi' }, ...{ 'noOutcomeYet': 'outcome == null' }, ...{ 'outcomeFits': 'kind != TriageVerdict.NotForAi && (!(to.kind == TriageOutcome.Answer) || kind == TriageVerdict.Consultation)' } };
     const invariantSources: Record<string, string> = { ...{ 'known': 'kind != TriageVerdict.Unknown' }, ...{ 'answerIsConsultation': '!((outcome != null && outcome.kind == TriageOutcome.Answer)) || kind == TriageVerdict.Consultation' }, ...{ 'notForAiGoesNowhere': '!(kind == TriageVerdict.NotForAi) || outcome == null' } };
     const invalid = (kind: TransitionViolation['kind'], id: string, expected: string, actual: unknown, source = id): void => { violations.push({ kind, id, source, expected, actual, site: commandSites[t.command] }); };
@@ -15508,10 +15508,10 @@ export function validateTriageTransition(t: TriageTransition, checks: { readonly
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Pending' in t.result.value && t.result.value['Pending'] !== undefined && ['Pending'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Pending'].events, [{ key: 'Collaboration.TriageStepRecorded', lower: 1, upper: 1, from: ['Pending'], to: ['Pending'], id: 'Collaboration.Triage:record:emits:Collaboration.TriageStepRecorded', source: 'Collaboration.TriageStepRecorded', site: { file: 'contexts/collaboration/model/triage.dt', line: 125 } }], t.before.state, 'Pending', true, { file: 'contexts/collaboration/model/triage.dt', line: 125 });
+            if ('Pending' in t.result.value && t.result.value['Pending'] !== undefined && ['Pending'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Pending'].events, [{ key: 'Collaboration.TriageStepRecorded', lower: 1, upper: 1, from: ['Pending'], to: ['Pending'], id: 'Collaboration.Triage:record:emits:Collaboration.TriageStepRecorded', source: 'Collaboration.TriageStepRecorded', site: { file: 'contexts/collaboration/model/triage.dt', line: 126 } }], t.before.state, 'Pending', true, { file: 'contexts/collaboration/model/triage.dt', line: 126 });
                 violations.push(...eventViolations);
             }
-            if ('Decided' in t.result.value && t.result.value['Decided'] !== undefined && ['Pending'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Decided'].events, [{ key: 'Collaboration.TriageStepRecorded', lower: 1, upper: 1, from: ['Pending'], to: ['Decided'], id: 'Collaboration.Triage:record:emits:Collaboration.TriageStepRecorded', source: 'Collaboration.TriageStepRecorded', site: { file: 'contexts/collaboration/model/triage.dt', line: 131 } }, { key: 'Collaboration.TriageDecided', lower: 1, upper: 1, from: ['Pending'], to: ['Decided'], id: 'Collaboration.Triage:record:emits:Collaboration.TriageDecided', source: 'Collaboration.TriageDecided', site: { file: 'contexts/collaboration/model/triage.dt', line: 131 } }], t.before.state, 'Decided', true, { file: 'contexts/collaboration/model/triage.dt', line: 131 });
+            if ('Decided' in t.result.value && t.result.value['Decided'] !== undefined && ['Pending'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Decided'].events, [{ key: 'Collaboration.TriageStepRecorded', lower: 1, upper: 1, from: ['Pending'], to: ['Decided'], id: 'Collaboration.Triage:record:emits:Collaboration.TriageStepRecorded', source: 'Collaboration.TriageStepRecorded', site: { file: 'contexts/collaboration/model/triage.dt', line: 132 } }, { key: 'Collaboration.TriageDecided', lower: 1, upper: 1, from: ['Pending'], to: ['Decided'], id: 'Collaboration.Triage:record:emits:Collaboration.TriageDecided', source: 'Collaboration.TriageDecided', site: { file: 'contexts/collaboration/model/triage.dt', line: 132 } }], t.before.state, 'Decided', true, { file: 'contexts/collaboration/model/triage.dt', line: 132 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -15531,7 +15531,7 @@ export function validateTriageTransition(t: TriageTransition, checks: { readonly
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Decided' in t.result.value && t.result.value['Decided'] !== undefined && ['Decided'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Decided'].events, [{ key: 'Collaboration.TriageOverridden', lower: 1, upper: 1, from: ['Decided'], to: ['Decided'], id: 'Collaboration.Triage:override:emits:Collaboration.TriageOverridden', source: 'Collaboration.TriageOverridden', site: { file: 'contexts/collaboration/model/triage.dt', line: 141 } }], t.before.state, 'Decided', true, { file: 'contexts/collaboration/model/triage.dt', line: 141 });
+            if ('Decided' in t.result.value && t.result.value['Decided'] !== undefined && ['Decided'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Decided'].events, [{ key: 'Collaboration.TriageOverridden', lower: 1, upper: 1, from: ['Decided'], to: ['Decided'], id: 'Collaboration.Triage:override:emits:Collaboration.TriageOverridden', source: 'Collaboration.TriageOverridden', site: { file: 'contexts/collaboration/model/triage.dt', line: 142 } }], t.before.state, 'Decided', true, { file: 'contexts/collaboration/model/triage.dt', line: 142 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -15552,7 +15552,7 @@ export function validateTriageTransition(t: TriageTransition, checks: { readonly
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Decided' in t.result.value && t.result.value['Decided'] !== undefined && ['Decided'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Decided'].events, [{ key: 'Collaboration.TriageReaddressed', lower: 1, upper: 1, from: ['Decided'], to: ['Decided'], id: 'Collaboration.Triage:readdress:emits:Collaboration.TriageReaddressed', source: 'Collaboration.TriageReaddressed', site: { file: 'contexts/collaboration/model/triage.dt', line: 151 } }], t.before.state, 'Decided', true, { file: 'contexts/collaboration/model/triage.dt', line: 151 });
+            if ('Decided' in t.result.value && t.result.value['Decided'] !== undefined && ['Decided'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Decided'].events, [{ key: 'Collaboration.TriageReaddressed', lower: 1, upper: 1, from: ['Decided'], to: ['Decided'], id: 'Collaboration.Triage:readdress:emits:Collaboration.TriageReaddressed', source: 'Collaboration.TriageReaddressed', site: { file: 'contexts/collaboration/model/triage.dt', line: 162 } }], t.before.state, 'Decided', true, { file: 'contexts/collaboration/model/triage.dt', line: 162 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -15572,7 +15572,7 @@ export function validateTriageTransition(t: TriageTransition, checks: { readonly
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Decided' in t.result.value && t.result.value['Decided'] !== undefined && ['Decided'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Decided'].events, [{ key: 'Collaboration.TriageConcluded', lower: 1, upper: 1, from: ['Decided'], to: ['Decided'], id: 'Collaboration.Triage:conclude:emits:Collaboration.TriageConcluded', source: 'Collaboration.TriageConcluded', site: { file: 'contexts/collaboration/model/triage.dt', line: 161 } }], t.before.state, 'Decided', true, { file: 'contexts/collaboration/model/triage.dt', line: 161 });
+            if ('Decided' in t.result.value && t.result.value['Decided'] !== undefined && ['Decided'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Decided'].events, [{ key: 'Collaboration.TriageConcluded', lower: 1, upper: 1, from: ['Decided'], to: ['Decided'], id: 'Collaboration.Triage:conclude:emits:Collaboration.TriageConcluded', source: 'Collaboration.TriageConcluded', site: { file: 'contexts/collaboration/model/triage.dt', line: 172 } }], t.before.state, 'Decided', true, { file: 'contexts/collaboration/model/triage.dt', line: 172 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -15584,7 +15584,7 @@ export function validateTriageTransition(t: TriageTransition, checks: { readonly
 /**
  * 仕分け開始
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/triage.dt:171
+ * @see contexts/collaboration/model/triage.dt:182
  */
 export interface TriageOpened {
     readonly type: 'Collaboration.TriageOpened';
@@ -15604,7 +15604,7 @@ export interface TriageOpened {
 /**
  * 段の答えの記録
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/triage.dt:180
+ * @see contexts/collaboration/model/triage.dt:191
  */
 export interface TriageStepRecorded {
     readonly type: 'Collaboration.TriageStepRecorded';
@@ -15617,7 +15617,7 @@ export interface TriageStepRecorded {
 /**
  * 仕分けの結論
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/triage.dt:185
+ * @see contexts/collaboration/model/triage.dt:196
  */
 export interface TriageDecided {
     readonly type: 'Collaboration.TriageDecided';
@@ -15633,7 +15633,7 @@ export interface TriageDecided {
 /**
  * 結論の訂正
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/triage.dt:192
+ * @see contexts/collaboration/model/triage.dt:203
  */
 export interface TriageOverridden {
     readonly type: 'Collaboration.TriageOverridden';
@@ -15648,7 +15648,7 @@ export interface TriageOverridden {
 /**
  * 送り直し
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/triage.dt:198
+ * @see contexts/collaboration/model/triage.dt:209
  */
 export interface TriageReaddressed {
     readonly type: 'Collaboration.TriageReaddressed';
@@ -15662,7 +15662,7 @@ export interface TriageReaddressed {
 /**
  * 行き先の記録
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/triage.dt:204
+ * @see contexts/collaboration/model/triage.dt:215
  */
 export interface TriageConcluded {
     readonly type: 'Collaboration.TriageConcluded';
@@ -15676,7 +15676,7 @@ export interface TriageConcluded {
 /**
  * 段の記録の不整合
  * 段の記録が、その操作の段でない（カスケードの段でない・訂正の段でない）か、機械的な判定が相談か依頼を決めようとした。
- * @see contexts/collaboration/model/triage.dt:211
+ * @see contexts/collaboration/model/triage.dt:222
  */
 export interface InvalidTriageStep {
     readonly type: 'Collaboration.InvalidTriageStep';
@@ -15685,7 +15685,7 @@ export interface InvalidTriageStep {
 /**
  * 段の順の違い
  * 段が前の段より前か、同じ段が2回。
- * @see contexts/collaboration/model/triage.dt:214
+ * @see contexts/collaboration/model/triage.dt:225
  */
 export interface TriageStepOutOfOrder {
     readonly type: 'Collaboration.TriageStepOutOfOrder';
@@ -15694,7 +15694,7 @@ export interface TriageStepOutOfOrder {
 /**
  * 訂正できない結論
  * 結論を、その段からは訂正できない（回答役は相談だけを、実行役は変更依頼だけを訂正する）。
- * @see contexts/collaboration/model/triage.dt:217
+ * @see contexts/collaboration/model/triage.dt:228
  */
 export interface TriageNotOverridable {
     readonly type: 'Collaboration.TriageNotOverridable';
@@ -15703,7 +15703,7 @@ export interface TriageNotOverridable {
 /**
  * 行き先は記録済み
  * 仕分けの行き先はもう記録されている。
- * @see contexts/collaboration/model/triage.dt:220
+ * @see contexts/collaboration/model/triage.dt:231
  */
 export interface TriageAlreadyConcluded {
     readonly type: 'Collaboration.TriageAlreadyConcluded';
@@ -15712,7 +15712,7 @@ export interface TriageAlreadyConcluded {
 /**
  * 結論に合わない行き先
  * 行き先が結論に合わない（AI 宛てでないものに行き先はなく、回答は相談の行き先）。
- * @see contexts/collaboration/model/triage.dt:223
+ * @see contexts/collaboration/model/triage.dt:234
  */
 export interface TriageNotConcludable {
     readonly type: 'Collaboration.TriageNotConcludable';
@@ -15721,7 +15721,7 @@ export interface TriageNotConcludable {
 /**
  * AI 宛てにできないメッセージ
  * メッセージは AI 宛てにできない（AI の回答や打ち消しの依頼）。
- * @see contexts/collaboration/model/triage.dt:226
+ * @see contexts/collaboration/model/triage.dt:237
  */
 export interface RequestNotAddressable {
     readonly type: 'Collaboration.RequestNotAddressable';
@@ -15732,7 +15732,7 @@ export interface RequestNotAddressable {
 /**
  * AI 宛て済みのメッセージ
  * メッセージはもう AI 宛てになっている（仕分けがある）。AI 宛てでないと決まったものは、ファシリテーターが送り直せる。
- * @see contexts/collaboration/model/triage.dt:231
+ * @see contexts/collaboration/model/triage.dt:242
  */
 export interface RequestAlreadyAddressed {
     readonly type: 'Collaboration.RequestAlreadyAddressed';
@@ -15743,7 +15743,7 @@ export interface RequestAlreadyAddressed {
 /**
  * 仕分けなし
  * 指定した仕分けがない。
- * @see contexts/collaboration/model/triage.dt:236
+ * @see contexts/collaboration/model/triage.dt:247
  */
 export interface TriageNotFound {
     readonly type: 'Collaboration.TriageNotFound';
@@ -15754,7 +15754,7 @@ export interface TriageNotFound {
 /**
  * 別のセッションの仕分け
  * 仕分けは別のセッションのもの。
- * @see contexts/collaboration/model/triage.dt:241
+ * @see contexts/collaboration/model/triage.dt:252
  */
 export interface TriageOfAnotherSession {
     readonly type: 'Collaboration.TriageOfAnotherSession';
@@ -15765,7 +15765,7 @@ export interface TriageOfAnotherSession {
 /**
  * 変更案にできない仕分け
  * 仕分けは変更案にできない（変更依頼と決まっていない、行き先がある、またはファシリテーターの依頼で変更案を経ない）。
- * @see contexts/collaboration/model/triage.dt:246
+ * @see contexts/collaboration/model/triage.dt:257
  */
 export interface TriageNotProposable {
     readonly type: 'Collaboration.TriageNotProposable';

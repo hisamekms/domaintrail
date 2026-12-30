@@ -80,7 +80,13 @@ context Dispatch "出荷" {
 
   rule DispatchShipsRemainingLines "出荷済みの明細は残った注文明細と一致する" {
     for o: Ordering.PurchaseOrder, s: Shipment by order
-    settled (!(s is Dispatched) || (s.lines.length == o.lines.length && s.lines.every(l => o.lines.some(ol => ol.sku == l.sku && ol.quantity + ol.freeQuantity == l.quantity))))
+    settled (
+      !(s is Dispatched)
+        || (
+          s.lines.length == o.lines.length
+            && s.lines.every(l => o.lines.some(ol => ol.sku == l.sku && ol.quantity + ol.freeQuantity == l.quantity))
+        )
+    )
   }
 
   /// 請求書を発行した注文の出荷を指示する。明細ごとに有償と無償の数の合計を出荷する。

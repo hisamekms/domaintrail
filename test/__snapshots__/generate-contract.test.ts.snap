@@ -2115,7 +2115,7 @@ export type CancelOrderRuleRefusal = RuleRefused<(typeof commandRuleRefusals)['O
 
 /**
  * The parameters of Order.changeNote, by name.
- * @see sales/order.dt:71
+ * @see sales/order.dt:75
  */
 export interface ChangeNoteOrderParams {
     /** 備考 */
@@ -2129,7 +2129,7 @@ export interface ChangeNoteOrderParams {
  * 備考が変わらなければイベントは発生しない。
  * @changes note
  * @emits NoteChanged? — at most once when the command succeeds
- * @see sales/order.dt:71
+ * @see sales/order.dt:75
  */
 export type ChangeNoteOrderCommand = <S extends DraftOrder | ConfirmedOrder>(
     order: S,
@@ -2157,7 +2157,7 @@ export type ChangeNoteOrderCommand = <S extends DraftOrder | ConfirmedOrder>(
  * @changes note
  * Draft -> Draft — set: note; carried over: id, items, customer
  * Confirmed -> Confirmed — set: note; carried over: id, items, customer, confirmedAt
- * @see sales/order.dt:71
+ * @see sales/order.dt:75
  */
 export type ChangeNoteOrderDecision = {
     /** @emits NoteChanged? — at most once when the command succeeds */
@@ -2180,7 +2180,7 @@ export type ChangeNoteOrderDecision = {
  * The first postcondition of Order.changeNote that its success value violates (its \`changes\`, the fields it leaves unchanged, then its \`ensures\`); \`undefined\` when all hold.
  * Also checks each emitted payload for roles declared with \`from emitter\`.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see sales/order.dt:71
+ * @see sales/order.dt:75
  */
 export function checkChangeNoteOrderEnsures(order: DraftOrder | ConfirmedOrder, params: ChangeNoteOrderParams, value: SuccessOf<ChangeNoteOrderCommand>): Postcondition<'Sales.Order:changeNote.changes.note' | 'Sales.Order:changeNote->Draft.unchanged.id' | 'Sales.Order:changeNote->Draft.unchanged.items' | 'Sales.Order:changeNote->Draft.unchanged.customer' | 'Sales.Order:changeNote->Draft:emitter:Sales.NoteChanged.orderId' | 'Sales.Order:changeNote->Confirmed.unchanged.id' | 'Sales.Order:changeNote->Confirmed.unchanged.items' | 'Sales.Order:changeNote->Confirmed.unchanged.customer' | 'Sales.Order:changeNote->Confirmed.unchanged.confirmedAt' | 'Sales.Order:changeNote->Confirmed:emitter:Sales.NoteChanged.orderId'> | undefined {
     if ('Draft' in value && value.Draft !== undefined && order.state === 'Draft') {
@@ -2211,7 +2211,7 @@ export function $proposedChangeNoteOrderField($outcome: string, $field: string, 
 /**
  * Build the Order.changeNote command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see sales/order.dt:71
+ * @see sales/order.dt:75
  */
 export function decideChangeNoteOrder(decision: ChangeNoteOrderDecision): ChangeNoteOrderCommand {
     const targets = { 'Draft': 'Draft', 'Confirmed': 'Confirmed' } as const;
@@ -2330,19 +2330,19 @@ export type CancelOrderFromAnyState = (
 
 /**
  * Whether Order.changeNote can be called on the order in its state (Draft | Confirmed).
- * @see sales/order.dt:71
+ * @see sales/order.dt:75
  */
 export const canChangeNoteOrder = (order: Order): order is DraftOrder | ConfirmedOrder => isAvailable(OrderAvailability, 'changeNote', order);
 
 /**
  * The error of Order.changeNote called through \`anyStateOrderCommands\` on the order when its state is not one of its source states.
- * @see sales/order.dt:71
+ * @see sales/order.dt:75
  */
 export type ChangeNoteOrderUnavailable = CommandUnavailable<'Sales.Order', 'changeNote', 'Cancelled', 'Draft' | 'Confirmed'>;
 
 /**
  * Order.changeNote for the order in any state: the command in a source state (Draft | Confirmed), and \`ChangeNoteOrderUnavailable\` in another.
- * @see sales/order.dt:71
+ * @see sales/order.dt:75
  */
 export type ChangeNoteOrderFromAnyState = (
     order: Order,
@@ -2388,7 +2388,7 @@ export type OrderTransition = { readonly command: 'place'; readonly params: Plac
  */
 export function validateOrderTransition(t: OrderTransition, _checks?: Record<string, never>): TransitionValidation {
     const violations: TransitionViolation[] = [];
-    const commandSites = { 'place': { file: 'sales/order.dt', line: 26 }, 'addItem': { file: 'sales/order.dt', line: 44 }, 'confirm': { file: 'sales/order.dt', line: 52 }, 'cancel': { file: 'sales/order.dt', line: 59 }, 'changeNote': { file: 'sales/order.dt', line: 71 } };
+    const commandSites = { 'place': { file: 'sales/order.dt', line: 26 }, 'addItem': { file: 'sales/order.dt', line: 44 }, 'confirm': { file: 'sales/order.dt', line: 52 }, 'cancel': { file: 'sales/order.dt', line: 59 }, 'changeNote': { file: 'sales/order.dt', line: 75 } };
     const requirementSources: Record<string, string> = { ...{ 'newSku': 'items.every(i => i.sku != item.sku)' }, ...{ 'sameCurrency': 'items.every(i => i.unitPrice.currency == item.unitPrice.currency)' }, ...{ 'hasItems': 'items.length > 0' }, ...{ 'noteForOther': '!(reason == CancelReason.Other) || note != null' } };
     const invariantSources: Record<string, string> = { ...{ 'quantitiesPositive': 'items.every(item => item.quantity > 0)' }, ...{ 'distinctSkus': 'items.unique(item => item.sku)' }, ...{ 'singleCurrency': 'items.every(a => items.every(b => a.unitPrice.currency == b.unitPrice.currency))' }, ...{ 'hasItems': 'items.length > 0' }, ...{ 'otherNeedsNote': '!(reason == CancelReason.Other) || note != null' } };
     const invalid = (kind: TransitionViolation['kind'], id: string, expected: string, actual: unknown, source = id): void => { violations.push({ kind, id, source, expected, actual, site: commandSites[t.command] }); };
@@ -2493,10 +2493,10 @@ export function validateOrderTransition(t: OrderTransition, _checks?: Record<str
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Draft' in t.result.value && t.result.value['Draft'] !== undefined && ['Draft'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Draft'].events, [{ key: 'Sales.NoteChanged', lower: 0, upper: 1, from: ['Draft'], to: ['Draft'], id: 'Sales.Order:changeNote:emits:Sales.NoteChanged', source: 'Sales.NoteChanged ?', site: { file: 'sales/order.dt', line: 71 } }], t.before.state, 'Draft', true, { file: 'sales/order.dt', line: 71 });
+            if ('Draft' in t.result.value && t.result.value['Draft'] !== undefined && ['Draft'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Draft'].events, [{ key: 'Sales.NoteChanged', lower: 0, upper: 1, from: ['Draft'], to: ['Draft'], id: 'Sales.Order:changeNote:emits:Sales.NoteChanged', source: 'Sales.NoteChanged ?', site: { file: 'sales/order.dt', line: 75 } }], t.before.state, 'Draft', true, { file: 'sales/order.dt', line: 75 });
                 violations.push(...eventViolations);
             }
-            if ('Confirmed' in t.result.value && t.result.value['Confirmed'] !== undefined && ['Confirmed'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Confirmed'].events, [{ key: 'Sales.NoteChanged', lower: 0, upper: 1, from: ['Confirmed'], to: ['Confirmed'], id: 'Sales.Order:changeNote:emits:Sales.NoteChanged', source: 'Sales.NoteChanged ?', site: { file: 'sales/order.dt', line: 71 } }], t.before.state, 'Confirmed', true, { file: 'sales/order.dt', line: 71 });
+            if ('Confirmed' in t.result.value && t.result.value['Confirmed'] !== undefined && ['Confirmed'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Confirmed'].events, [{ key: 'Sales.NoteChanged', lower: 0, upper: 1, from: ['Confirmed'], to: ['Confirmed'], id: 'Sales.Order:changeNote:emits:Sales.NoteChanged', source: 'Sales.NoteChanged ?', site: { file: 'sales/order.dt', line: 75 } }], t.before.state, 'Confirmed', true, { file: 'sales/order.dt', line: 75 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -2507,7 +2507,7 @@ export function validateOrderTransition(t: OrderTransition, _checks?: Record<str
 
 /**
  * 注文明細
- * @see sales/order.dt:78
+ * @see sales/order.dt:82
  */
 export interface OrderItem {
     /** 注文明細ID */
@@ -2522,7 +2522,7 @@ export interface OrderItem {
 
 /**
  * Whether two OrderItem values are equal: by all their fields (ADR 0042).
- * @see sales/order.dt:78
+ * @see sales/order.dt:82
  */
 export function equalOrderItem(a: OrderItem, b: OrderItem): boolean {
     if (a === b) return true;
@@ -2532,7 +2532,7 @@ export function equalOrderItem(a: OrderItem, b: OrderItem): boolean {
 /**
  * 注文受付
  * @persistent Persisted: storing this event is part of its contract.
- * @see sales/order.dt:85
+ * @see sales/order.dt:89
  */
 export interface OrderPlaced {
     readonly type: 'Sales.OrderPlaced';
@@ -2546,7 +2546,7 @@ export interface OrderPlaced {
 /**
  * 注文確定
  * @persistent Persisted: storing this event is part of its contract.
- * @see sales/order.dt:89
+ * @see sales/order.dt:93
  */
 export interface OrderConfirmed {
     readonly type: 'Sales.OrderConfirmed';
@@ -2561,7 +2561,7 @@ export interface OrderConfirmed {
 
 /**
  * 注文取消
- * @see sales/order.dt:94
+ * @see sales/order.dt:98
  */
 export interface OrderCancelled {
     readonly type: 'Sales.OrderCancelled';
@@ -2577,7 +2577,7 @@ export interface OrderCancelled {
 /**
  * 返金依頼
  * 確定済みの注文の取消により、支払いの払い戻しが必要になった。
- * @see sales/order.dt:100
+ * @see sales/order.dt:104
  */
 export interface RefundRequested {
     readonly type: 'Sales.RefundRequested';
@@ -2590,7 +2590,7 @@ export interface RefundRequested {
 
 /**
  * 備考変更
- * @see sales/order.dt:104
+ * @see sales/order.dt:108
  */
 export interface NoteChanged {
     readonly type: 'Sales.NoteChanged';
@@ -2606,7 +2606,7 @@ export interface NoteChanged {
 /**
  * 明細なし
  * 明細が1件もない注文は確定できない。
- * @see sales/order.dt:110
+ * @see sales/order.dt:114
  */
 export interface EmptyOrder {
     readonly type: 'Sales.EmptyOrder';
@@ -2615,7 +2615,7 @@ export interface EmptyOrder {
 /**
  * 商品コードの重複
  * 追加しようとした明細と同じ商品コードの明細が、すでに注文にある。
- * @see sales/order.dt:113
+ * @see sales/order.dt:117
  */
 export interface DuplicateSku {
     readonly type: 'Sales.DuplicateSku';
@@ -2626,7 +2626,7 @@ export interface DuplicateSku {
 /**
  * 通貨の不一致
  * 追加しようとした明細の単価が、すでにある明細と違う通貨で書かれている。
- * @see sales/order.dt:118
+ * @see sales/order.dt:122
  */
 export interface CurrencyMismatch {
     readonly type: 'Sales.CurrencyMismatch';
@@ -2635,7 +2635,7 @@ export interface CurrencyMismatch {
 /**
  * 備考なし
  * 「その他」で取り消すのに、注文に備考がない。
- * @see sales/order.dt:121
+ * @see sales/order.dt:125
  */
 export interface NoteRequired {
     readonly type: 'Sales.NoteRequired';

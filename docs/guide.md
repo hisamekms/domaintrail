@@ -5267,8 +5267,18 @@ The layout:
 - An enum stays on one line (`enum Currency { JPY "日本円" USD "米ドル" }`), unless it has comments or would be longer
   than 120 columns (a Japanese character counts as two); then one value per line.
 - An expression body stays inline (`invariant positive { amount > 0 }`), unless it has comments or its line would be
-  longer than 120 columns; then the expression goes on a line of its own between `{` and `}`. An expression is never
-  broken.
+  longer than 120 columns. Then the expression starts on its own line between `{` and `}`. Expressions that still
+  overflow break from the outside in. Each part that fits stays together.
+  - A chain of `&&` or `||` has one operand per line, with the operator at the start of each indented continuation
+    line.
+  - A conditional starts with the condition, then puts `?` and `:` on separate lines one level deeper.
+    Further conditionals in the else branch use the same indentation for their `?` and `:`.
+  - A long `match` puts one arm per line between braces. A result that would overflow starts on the next line, one
+    level deeper. A match with an `@equivalentMutation` annotation always puts its arms on separate lines and the
+    annotation on its own line above the arm.
+  - Long parenthesized expressions put their contents on indented lines and the closing parenthesis on its own line.
+    Calls and lists put one argument or item per line if wrapping their contents still leaves a line too long.
+    A string literal or name stays whole.
 - A command with at most one clause — a transition, `requires`, `changes`, `emits` with one event, or `errors` — and
   no comments stays on one line if it fits in 120 columns: `command start() Draft -> InProgress`. Otherwise each clause
   goes on a line of its own, one level deeper, in the order of the grammar, and a list of several events after `emits`
@@ -5281,7 +5291,8 @@ The layout:
           RefundRequested when Confirmed ->
   ```
 
-- Parameters, `with`, `changes` and `errors` lists stay on one line. One space after `:` and `,` and around `->`, `|`,
+- Parameters, `with`, `changes` and `errors` lists stay on one line, apart from expression wrapping within a
+  `changes` assignment. One space after `:` and `,` and around `->`, `|`,
   `=>` and operators; none inside `( )`, `[ ]`, around `.` and `..`, or before `?`. One space before a comment at the
   end of a line.
 

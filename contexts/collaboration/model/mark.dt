@@ -70,7 +70,12 @@ context Collaboration {
 
     /// 票は問いの選択肢と前提の選び方に、反応はメッセージと AI のターンに、済みはガイドの区切りに付ける。
     invariant fitsTarget "印の種類が対象に合う" {
-      (!(sign.kind == MarkSign.Vote) || (target.kind == MarkTarget.QuestionOption || target.kind == MarkTarget.AssumptionChoice)) && (!(sign.kind == MarkSign.Reaction) || (target.kind == MarkTarget.Message || target.kind == MarkTarget.Turn)) && ((sign.kind == MarkSign.Done) == (target.kind == MarkTarget.GuideStep))
+      (
+        !(sign.kind == MarkSign.Vote)
+          || (target.kind == MarkTarget.QuestionOption || target.kind == MarkTarget.AssumptionChoice)
+      )
+        && (!(sign.kind == MarkSign.Reaction) || (target.kind == MarkTarget.Message || target.kind == MarkTarget.Turn))
+        && ((sign.kind == MarkSign.Done) == (target.kind == MarkTarget.GuideStep))
     }
 
     state Placed "付いている"
@@ -81,7 +86,14 @@ context Collaboration {
     create command place(id: MarkId, session: ActiveSession, participant: ParticipantId, role: ParticipantRole, target: OpenMarkTarget, sign: MarkSign, placedAt: Timestamp) "印を付ける"
       -> Placed
       requires fitsTarget "印の種類が対象に合う" {
-        (!(sign.kind == MarkSign.Vote) || (target.kind == MarkTarget.QuestionOption || target.kind == MarkTarget.AssumptionChoice)) && (!(sign.kind == MarkSign.Reaction) || (target.kind == MarkTarget.Message || target.kind == MarkTarget.Turn)) && ((sign.kind == MarkSign.Done) == (target.kind == MarkTarget.GuideStep))
+        (
+          !(sign.kind == MarkSign.Vote)
+            || (target.kind == MarkTarget.QuestionOption || target.kind == MarkTarget.AssumptionChoice)
+        )
+          && (
+            !(sign.kind == MarkSign.Reaction) || (target.kind == MarkTarget.Message || target.kind == MarkTarget.Turn)
+          )
+          && ((sign.kind == MarkSign.Done) == (target.kind == MarkTarget.GuideStep))
       } else MarkNotForTarget
       /// ファシリテーターは票を入れない（回答が決定になる）。
       requires participantsVote "票は参加者だけ" {
