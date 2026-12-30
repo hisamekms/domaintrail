@@ -83,11 +83,11 @@ function canSwap(branch: Conditional, next: Conditional, facts: ReadonlyMap<Expr
 }
 
 /** Find condition edits, neighbouring branch swaps and negations of Bool match values. */
-export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, ExpressionFact>, only: string): ModelMutation[] {
+export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, ExpressionFact>, selected: ReadonlySet<string>): ModelMutation[] {
     const found: ModelMutation[] = [];
     for (const fragment of model.fragments) {
         for (const fn of fragment.functions) {
-            if (fn.id !== only && fn.context !== only) continue;
+            if (!selected.has(fn.id)) continue;
             const owner = { context: fn.context, functionId: fn.id };
             const replaceCondition = (expression: Expr, kind: ConditionKind, value: boolean): void => {
                 if (expression.k === 'bool' && expression.value === value) return;

@@ -124,12 +124,11 @@ export interface MutationTestOptions {
     root: string;
     command: readonly string[];
     generated: readonly { file: string; content: string }[];
-    target: string;
 }
 
 export interface MutationTests {
     interrupted(): boolean;
-    run(files: readonly { file: string; content: string }[], timeout?: number): Promise<MutationTestResult>;
+    run(target: string, files: readonly { file: string; content: string }[], timeout?: number): Promise<MutationTestResult>;
 }
 
 export type MutationTestResult = { kind: 'exit'; code: number; duration: number } | { kind: 'timeout' } | { kind: 'error'; message: string };

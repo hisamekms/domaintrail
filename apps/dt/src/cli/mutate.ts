@@ -5,6 +5,7 @@ import { formatDiagnostic, type SourceFile } from '@domaintrail/kernel';
 import { contextNames, generationGateDiagnostics, hasExternalObligations, type Site } from '@domaintrail/modeling';
 import { checkRuleContexts, checkTestsTypes, checkTsContexts, type ResolvedConfig } from '../config/config.js';
 import type { CliIO } from './main.js';
+import { selectMutationFunctions } from './mutation-selection.js';
 import { type CliDeps, MutationTestError, type MutationTestResult } from './ports.js';
 import { tsFiles, tsOutputs } from './typescript-output.js';
 
@@ -70,7 +71,7 @@ function testFailure(result: MutationTestResult): string | undefined {
 export async function mutate(
     cfg: ResolvedConfig,
     sources: readonly SourceFile[],
-    only: string,
+    selection: { only?: string; changed?: string },
     command: readonly string[],
     timeout: number | undefined,
     deps: CliDeps,
@@ -84,10 +85,26 @@ export async function mutate(
         return 2;
     }
     const { model, sourceModel } = initial;
-    const mutations = sourceModel ? findMutations(sourceModel, initial.expressionFacts, only) : [];
+    const functions = sourceModel?.fragments.flatMap((fragment) => fragment.functions) ?? [];
+    const selected = await selectMutationFunctions(cfg, initial, functions, selection, io);
+    const ids = new Set(selected.map(({ id }) => id));
+    const mutations = sourceModel ? findMutations(sourceModel, initial.expressionFacts, ids) : [];
+    if (selection.changed !== undefined) {
+        if (!selected.length) {
+            io.out('No functions selected. Nothing was tested.');
+            return 0;
+        }
+        const mutated = new Set(mutations.map(({ functionId }) => functionId));
+        const withoutMutations = [...ids].filter((id) => !mutated.has(id)).sort();
+        if (withoutMutations.length) io.out(`Functions with no mutations: ${withoutMutations.join(', ')}`);
+        if (!mutations.length) {
+            io.out('Nothing was tested.');
+            return 0;
+        }
+    }
     if (!model || !mutations.length) {
         io.err(
-            `No mutations found in ${only}. Looked for && and || operands, ternary and first conditions, first branch swaps, and Bool-valued enum or union match arms.`,
+            `No mutations found in ${selection.only}. Looked for && and || operands, ternary and first conditions, first branch swaps, and Bool-valued enum or union match arms.`,
         );
         return 3;
     }
@@ -104,20 +121,27 @@ export async function mutate(
         return 3;
     }
     const generated = tsFiles(cfg, initial, model, output);
-    const target = generated.find((file) => file.module === 'domain' && file.context === mutations[0].context);
-    if (!target || !deps.withMutationTests) {
-        io.err(`Cannot run mutation tests for ${only}.`);
+    const mutationContexts = new Set(mutations.map(({ context }) => context));
+    const targets = generated.flatMap(({ file, content, module, context }) =>
+        module === 'domain' && context !== undefined && mutationContexts.has(context) ? [{ file, content, context }] : [],
+    );
+    if (targets.length !== mutationContexts.size || !deps.withMutationTests) {
+        io.err(`Cannot run mutation tests for ${[...mutationContexts].join(', ')}.`);
         return 3;
     }
     try {
-        return await deps.withMutationTests({ root: cfg.root, command, generated, target: target.file }, async (tests) => {
-            const baseline = await tests.run([target], timeout);
-            if (tests.interrupted()) return 130;
-            if (baseline.kind !== 'exit' || baseline.code !== 0) {
-                io.err(`Mutation baseline failed: ${testFailure(baseline)}.`);
-                return 3;
+        return await deps.withMutationTests({ root: cfg.root, command, generated }, async (tests) => {
+            const baselines = new Map<string, { target: string; limit: number }>();
+            for (const target of targets) {
+                const baseline = await tests.run(target.file, [target], timeout);
+                if (tests.interrupted()) return 130;
+                if (baseline.kind !== 'exit' || baseline.code !== 0) {
+                    io.err(`Mutation baseline failed: ${testFailure(baseline)}.${targets.length > 1 ? ` Context: ${target.context}.` : ''}`);
+                    return 3;
+                }
+                const limit = timeout ?? Math.min(2 ** 31 - 1, Math.max(30_000, Math.ceil(3 * baseline.duration)));
+                baselines.set(target.context, { target: target.file, limit });
             }
-            const limit = timeout ?? Math.min(2 ** 31 - 1, Math.max(30_000, Math.ceil(3 * baseline.duration)));
             const original = new Map(generated.map((file) => [file.file, file.content]));
             const seen = new Set<string>();
             const counts: Record<Verdict, number> = {
@@ -146,10 +170,11 @@ export async function mutate(
                     verdict = 'invalid';
                     for (const diagnostic of diagnostics) io.err(formatDiagnostic(diagnostic));
                 } else {
+                    const { target, limit } = baselines.get(mutation.context)!;
                     const files = tsFiles(cfg, analyzed, analyzed.model, output).filter(
-                        (file) => file.module !== 'tests' && (file.file === target.file || file.content !== original.get(file.file)),
+                        (file) => file.module !== 'tests' && (file.file === target || file.content !== original.get(file.file)),
                     );
-                    const result = await tests.run(files, limit);
+                    const result = await tests.run(target, files, limit);
                     if (tests.interrupted()) return 130;
                     if (result.kind === 'exit') {
                         if (mutation.kind === 'first branch swap') verdict = result.code === 0 ? 'order untested' : 'killed';

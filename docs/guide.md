@@ -3271,12 +3271,27 @@ or select every function in `Review`:
 dt generate ts
 dt mutate --only Review.canProceed -- bun test review.test.ts
 dt mutate --only Review --timeout 10 -- bun test
+dt mutate --changed "$(git merge-base origin/main HEAD)" -- bun test review.test.ts
 ```
 
+Use `--only`, `--changed`, or both. Together they select the intersection. `--changed <ref>` compares the exact Git
+commit with the working tree, including uncommitted edits. If the base branch has moved on, comparing its tip can
+include other people's changes. Pass a merge base explicitly for a branch comparison, as in the example.
+
+The comparison uses `Context.function`. It selects new or changed declarations, including changes to signatures,
+bodies, string literals and `@equivalentMutation` claims. Formatting, changes to display labels on functions and
+parameters, changes to `///` descriptions, and moves within the same context leave the selection unchanged. A renamed
+function appears under its new name. The report gives the resolved commit, the selected and removed functions, and
+unselected model call sites that call selected functions. The selection gives no proof about the rest of the model.
+If the revision cannot be read, use `--only` to select functions directly.
+
+With `--changed`, the report lists selected functions with no mutations. The command exits successfully without
+running tests if it selects no functions or if none of the selected functions has mutations.
+
 The command checks that each expected generated file matches a fresh generation before running any tests. It lists
-missing, symlinked or stale files. Fix any output path symlinks and rerun `dt generate ts`. The original model must
-pass the test command once as a baseline. By default, each mutation gets 30 seconds or three times the baseline
-duration, whichever is greater. `--timeout` sets a limit in seconds for both the baseline and each mutation run.
+missing, symlinked or stale files. Fix any output path symlinks and rerun `dt generate ts`. For each context with
+mutations, the baseline must pass and load its generated module. By default, each mutation gets 30 seconds or three times its
+context's baseline duration, whichever is greater. `--timeout` sets a limit in seconds for each baseline and mutation run.
 
 | Verdict | Meaning |
 | --- | --- |
@@ -3302,7 +3317,7 @@ installations and CI, and update the project lockfile.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | At least one mutation was valid, with no survivors, stale claims, timeouts or runner errors. |
+| 0 | At least one mutation was valid, with no survivors, stale claims, timeouts or runner errors. With `--changed`, also when no selected function has mutations. |
 | 1 | A mutation survived or a claim was stale. Any mutation timeouts still appear in the summary. |
 | 2 | The original model has errors. |
 | 3 | Usage, setup, baseline or runner failure, every mutation invalid, or a timeout without a survivor or stale claim. Runner errors take precedence. |

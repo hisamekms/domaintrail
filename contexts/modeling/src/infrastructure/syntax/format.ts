@@ -116,12 +116,20 @@ export function displayWidth(text: string): number {
     return w;
 }
 
-const leavesOf = (cst: CstNode): LeafCstNode[] =>
+export const leavesOf = (cst: CstNode): LeafCstNode[] =>
     CstUtils.streamCst(cst)
         .filter((n): n is LeafCstNode => isLeafCstNode(n) && !n.hidden)
         .toArray();
 
 const tokenOf = (leaf: LeafCstNode): Token => ({ text: leaf.text, offset: leaf.offset, end: leaf.end, leaf });
+
+/** The formatter's spelling of a bounded optional or exactly-one multiplicity. */
+export function formattedMultiplicity(m: ast.Multiplicity): '?' | '' | undefined {
+    if (m.optional || m.unbounded || m.upper !== 1) return undefined;
+    if (m.lower === 0) return '?';
+    if (m.lower === 1) return '';
+    return undefined;
+}
 
 /** An expression on one line, spaced as `dt fmt` writes it, without comments: the `source` of the Typed Model. */
 export function expressionText(node: AstNode): string {
@@ -615,13 +623,15 @@ class Layout {
         const seen = new Set<AstNode>();
         for (const t of this.tokens) {
             const m = t.leaf.astNode;
-            if (!ast.isMultiplicity(m) || seen.has(m) || m.optional || m.unbounded || m.upper !== 1 || (m.lower !== 0 && m.lower !== 1)) continue;
+            if (!ast.isMultiplicity(m) || seen.has(m)) continue;
             seen.add(m);
+            const spelling = formattedMultiplicity(m);
+            if (spelling === undefined) continue;
             const from = this.first(m);
             for (let i = from; i <= this.last(m); i++) this.drop.add(i);
-            if (m.lower === 0) {
+            if (spelling) {
                 this.drop.delete(from);
-                this.replace.set(from, '?');
+                this.replace.set(from, spelling);
             }
         }
     }

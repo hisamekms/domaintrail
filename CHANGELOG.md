@@ -19,7 +19,8 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ### Added
 
-- `dt mutate` is available as an experimental command to find gaps in tests of model functions. See
+- `dt mutate` is available as an experimental command to find gaps in tests of model functions. Use `--changed <ref>`
+  to select functions whose definitions differ from a Git revision, including uncommitted edits. See
   [Mutation testing with `dt mutate`](docs/guide.md#mutation-testing-with-dt-mutate).
 - Write `first { condition => result, …, else => fallback }` for priority rules that try conditions in order.
   `dt check` suggests this form for nested `? :` chains. dt 0.21.0 and older cannot read a file with `first` expressions.

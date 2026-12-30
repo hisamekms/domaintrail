@@ -2,6 +2,8 @@
 // selects one for a trial build; without it the language is A0, the adopted one, and the other spellings are errors.
 // M2 and M3 vary only the spelling of `match`, Q2 only the names of the quantifiers; all of them build the same model.
 
+import type { MatchExpr } from './generated/ast.js';
+
 export type TrialArm = 'A0' | 'M2' | 'M3' | 'Q2';
 
 const ARMS: readonly TrialArm[] = ['A0', 'M2', 'M3', 'Q2'];
@@ -23,6 +25,14 @@ export const MATCH_USAGE: Record<MatchSpelling, string> = {
     M2: 'match (x) { when { kind: Union.Variant, field, … }: value; … }',
     M3: 'match(x).with({ kind: Union.Variant }, v => value)….exhaustive()',
 };
+
+export function matchSyntaxError(node: MatchExpr): string | undefined {
+    const written: MatchSpelling = node.whenCases.length ? 'M2' : node.withCases.length ? 'M3' : 'A0';
+    const allowed = matchSpellingOf(trialArm());
+    if (written !== allowed) return `This form of 'match' is not DomainTrail syntax: write ${MATCH_USAGE[allowed]}.`;
+    if (written === 'M3' && node.end !== 'exhaustive') return "A 'match(x).with(…)' chain ends with '.exhaustive()'.";
+    return undefined;
+}
 
 /** The quantifier methods of an arm: `every`/`some`, or Q2's `forall`/`exists`. */
 export const quantifiersOf = (arm: TrialArm): { readonly all: string; readonly any: string } =>

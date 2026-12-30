@@ -14,8 +14,19 @@ through the ordinary analysis and generation pipeline.
 
 Publish `dt mutate` as an experimental command in the CLI help. Its output, set of mutations and options may change
 in a minor version. `dt mutate --only Context.function -- <test command…>` tries one change at a time in
-the selected function, regardless of its return type. `--only Context` selects every function of that context. Both forms
-run the baseline once.
+the selected function, regardless of its return type. `--only Context` selects every function of that context.
+
+`--changed <ref>` compares the working tree, including uncommitted changes, with the exact Git commit. Pass a merge
+base explicitly when the base branch has moved on. At least one of `--only` and `--changed` is required. Together they
+select the intersection, and an unknown `--only` target is a usage error. Compare whole written function declarations
+by `Context.function`. Preserve string literals and claims. Ignore layout, display labels on functions and parameters,
+and `///` descriptions. Read revision sources using the same Git adapter as `--base` and parse their syntax without
+checking their meaning. Report revision failures as exit 3 with a hint to use `--only`.
+
+Report the resolved commit, selected functions, removed functions, and model call sites in the unselected part of the
+model that refer to selected functions. The selection gives no proof about the rest of the model. List selected
+functions that have no mutations. With `--changed`, an empty selection or one without any mutations runs no tests
+and exits 0. With `--only` alone, finding no mutations remains exit 3.
 
 - Replace each operand of an `&&` chain with `true` and each operand of an `||` chain with `false`. Each written operand
   in a chain of the same operator counts once.
@@ -46,8 +57,8 @@ function, value, edit, reason, verdict and the call sites the model resolves to 
 limits of the caller list so the report can be reviewed in a pull request.
 
 The CLI requires a byte-for-byte match at the paths of a fresh generation. Before running the baseline, it lists any
-missing, linked or stale files and directs the user to run `dt generate ts`. The baseline must pass and load the
-selected context module. A preload serves TypeScript at the generated files' original absolute paths.
+missing, linked or stale files and directs the user to run `dt generate ts`. Each context with mutations has a baseline that
+must pass and load its generated module. A preload serves TypeScript at the generated files' original absolute paths.
 It uses Bun's `onLoad` plugin or Node's synchronous `registerHooks`. Node can also resolve the generator's relative
 `.js` specifiers to known generated `.ts` files when no `.js` file resolves. The preload marks each run when it serves
 the selected module. A failed command counts as a kill only if it exited normally and that mark exists. Generated
@@ -55,16 +66,17 @@ contract tests are loaded from disk so their expectations do not follow the chan
 
 The process adapter keeps overlays and marks in a private system temporary directory outside the workspace, runs one
 POSIX process group at a time, and stops the group on timeout or interrupt. The default mutation timeout is the larger
-of 30 seconds and three times the baseline's duration. With `--timeout`, the specified limit also bounds the baseline.
+of 30 seconds and three times the context's baseline duration. With `--timeout`, the specified limit also bounds each baseline.
 Normal completion and SIGINT clean up the directory. SIGKILL can leave the directory and current process group behind.
 The test command runs in the workspace and controls its own writes.
 
 The experiment reports the location, mutation kind, original and replacement text, and verdict for each mutation.
-A completed run counts every verdict separately. A timeout contributes to neither the killed nor the survived count.
+A completed run counts every verdict in one summary across contexts. A timeout contributes to neither the killed nor the survived count.
 A swap that fails a test has verdict `killed`. A passing swap counts as `order untested` without affecting the exit
 code, since conditions that never hold together can be swapped without changing the result for any input.
 
 - Exit 0 when at least one mutation was valid and the run had no survivors, stale claims, timeouts or runner errors.
+  With `--changed`, also when no selected function has mutations.
 - Exit 1 when a mutation survived or a claim was stale. This takes precedence over mutation timeouts, which still
   appear in the summary.
 - Exit 2 when the original model has errors.
