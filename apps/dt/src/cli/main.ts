@@ -714,15 +714,20 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
         .command('mutate')
         .description('Find gaps in model tests (experimental).')
         .exitOverride(usageErrorWithExitThree)
-        .requiredOption('--only <Context[.function]>', 'select one function or all functions in a context')
+        .option('--only <Context[.function]>', 'select one function or all functions in a context')
+        .option('--changed <ref>', 'select functions whose definitions differ from a Git revision')
         .option('--timeout <seconds>', 'limit each test run, including the baseline', parseMutationTimeout)
         .argument('<test-command...>')
         .addHelpText(
             'after',
             `
-Run dt generate ts first. After --, give a test command that loads the generated context module directly through
-Bun or Node. dt mutate runs it once against the original model, then once per valid mutation. By default, each
-mutation has a timeout of 30 seconds or three times the baseline duration, whichever is greater.
+Use --only, --changed, or both to select their intersection. --changed compares the exact commit with the working
+tree, including uncommitted changes. If the base branch has moved on, comparing its tip can include other people's
+changes. Use a merge base as shown below for a branch comparison.
+
+Run dt generate ts first. After --, give a test command that loads the generated module for each context with mutations
+directly through Bun or Node. dt mutate runs a baseline for each of those contexts, then once per valid mutation.
+By default, a mutation times out after 30 seconds or three times its context's baseline duration, whichever is greater.
 
 Verdicts
   killed          The tests failed against the changed model.
@@ -736,6 +741,7 @@ Verdicts
 
 Exit codes
   0  No survivors, stale claims, timeouts or runner errors, with at least one valid mutation.
+     With --changed, also when no function is selected or none of the selected functions has mutations.
   1  A survivor or stale claim, even if a mutation timed out.
   2  Errors in the original model.
   3  Usage, setup, baseline or runner failure, all mutations invalid, or a timeout without a survivor or stale claim.
@@ -743,19 +749,28 @@ Exit codes
 
 Example
   dt mutate --only Review.canProceed --timeout 10 -- bun test review.test.ts
+  dt mutate --changed "$(git merge-base origin/main HEAD)" -- bun test review.test.ts
 
 See dt guide mutate for details.`,
         )
-        .action(async (command: string[], opts: { only: string; timeout?: number }) => {
+        .action(async (command: string[], opts: { only?: string; changed?: string; timeout?: number }) => {
             operationalErrorCode = 3;
             io.err('dt mutate is experimental.');
             const separator = argv.indexOf('--');
-            if (separator < 0 || !isDeepStrictEqual(command, argv.slice(separator + 1)) || !/^[^.\s]+(?:\.[^.\s]+)?$/.test(opts.only)) {
-                throw new CliError('Usage: dt mutate --only <Context[.function]> [--timeout <seconds>] -- <test command…>', 3);
+            if (
+                separator < 0 ||
+                !isDeepStrictEqual(command, argv.slice(separator + 1)) ||
+                (opts.only === undefined && opts.changed === undefined) ||
+                (opts.only !== undefined && !/^[^.\s]+(?:\.[^.\s]+)?$/.test(opts.only))
+            ) {
+                throw new CliError(
+                    'Usage: dt mutate [--only <Context[.function]>] [--changed <ref>] [--timeout <seconds>] -- <test command…> (requires --only or --changed)',
+                    3,
+                );
             }
             const cfg = await config();
             const sources = await loadCheckSources(cfg, deps);
-            exitCode = await mutate(cfg, sources, opts.only, command, opts.timeout, deps, io);
+            exitCode = await mutate(cfg, sources, opts, command, opts.timeout, deps, io);
         });
 
     program

@@ -104,8 +104,6 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
     if (process.platform === 'win32') throw new MutationTestError('dt mutate requires POSIX process groups.');
     const workspace = await realpath(options.root);
     const generated = await checkGenerated(options, workspace);
-    const target = generated.get(options.target);
-    if (!target) throw new MutationTestError('The target module is missing from the generated output.');
     const generatedTs = [...generated.values()].filter((file) => file.endsWith('.ts')).map((file) => pathToFileURL(file).href);
     const parent = await tempParent(workspace);
     let dir: string | undefined;
@@ -131,7 +129,9 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
         let sequence = 0;
         code = await use({
             interrupted: () => interrupted,
-            run: async (files, timeout) => {
+            run: async (targetFile, files, timeout) => {
+                const target = generated.get(targetFile);
+                if (!target) throw new MutationTestError('The target module is missing from the generated output.');
                 const run = sequence++;
                 const marker = path.join(path.dirname(preload), `loaded-${run}`);
                 const manifest = path.join(path.dirname(preload), `overlay-${run}.json`);

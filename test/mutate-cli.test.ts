@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
+import { createGitRevisions, UnknownRevisionError } from '@domaintrail/visualization';
 
 // A fixture can start several CLI processes before it reaches the mutation assertions.
 setDefaultTimeout(15_000);
@@ -132,7 +133,16 @@ test('advertises the experimental command and rejects wrong usage, missing mutat
     expect((await run('--help')).stdout).toMatch(/^ +mutate\b[^\n]*\(experimental\)/m);
     const help = await run('mutate', '--help');
     expect(help.code).toBe(0);
-    for (const text of ['--only', '--timeout', 'Verdicts', 'stale claim', 'Exit codes', 'dt mutate --only Review.canProceed']) {
+    for (const text of [
+        '--only',
+        '--changed',
+        '--timeout',
+        'Verdicts',
+        'stale claim',
+        'Exit codes',
+        'dt mutate --only Review.canProceed',
+        'git merge-base origin/main HEAD',
+    ]) {
         expect(help.stdout).toContain(text);
     }
     expect(help.stdout).toContain('  order untested  The tests passed after swapping two first branches. This verdict has no effect on the exit code.');
@@ -150,6 +160,247 @@ test('advertises the experimental command and rejects wrong usage, missing mutat
     const wrong = await run(...mutationArgs(['node']));
     expect(wrong.code).toBe(2);
     expect(wrong.stderr).toContain('model has errors');
+});
+
+function git(workspace: string, ...args: string[]): string {
+    const result = Bun.spawnSync(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+        cwd: workspace,
+        env: process.env,
+    });
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    return result.stdout.toString().trim();
+}
+
+function revision(workspace: string): string {
+    git(workspace, 'init', '-q');
+    git(workspace, 'add', '--', '*.dt', 'light.test.mjs');
+    const commit = git(workspace, 'commit-tree', git(workspace, 'write-tree'), '-m', 'Baseline');
+    git(workspace, 'update-ref', 'HEAD', commit);
+    return commit;
+}
+
+test('selects written definition changes by qualified name and reports removals and unselected callers', async () => {
+    const original = `context Review {
+      enum Decision { Yes No }
+      value Answer { accepted: Bool }
+      function body(): Int { 1 }
+      function caller(): Int { body() }
+      function parameterName(n: Int): Int { 1 }
+      function parameterType(n: Int): Int { 1 }
+      function parameterOrder(n: Int, b: Bool): Int { 1 }
+      function returnType(): Int { 1 }
+      function stringContent(): String { "a b" }
+      function stringSpaces(): String { "a b" }
+      function oldName(): Int { 1 }
+      function removed(): Int { 1 }
+      function layout "old label"(n: Int[0..1] "old parameter label"): Int[1..1] { 1 }
+      function moved(): Int { 1 }
+    }
+    context Before { function sameName(): Int { 1 } }`;
+    const { workspace } = await project(original);
+    const commit = revision(workspace);
+    await writeFile(
+        path.join(workspace, 'lantern.dt'),
+        original
+            .replace('enum Decision { Yes No }', 'enum Decision { Yes No Maybe }')
+            .replace('value Answer { accepted: Bool }', 'value Answer { accepted: Bool count: Int }')
+            .replace('body(): Int { 1 }', 'body(): Int { 2 }')
+            .replace('parameterName(n:', 'parameterName(y:')
+            .replace('parameterType(n: Int)', 'parameterType(n: Bool)')
+            .replace('parameterOrder(n: Int, b: Bool)', 'parameterOrder(b: Bool, n: Int)')
+            .replace('returnType(): Int { 1 }', 'returnType(): Bool { true }')
+            .replace('stringContent(): String { "a b" }', 'stringContent(): String { "a c" }')
+            .replace('stringSpaces(): String { "a b" }', 'stringSpaces(): String { "a  b" }')
+            .replace('oldName', 'newName')
+            .replace('function removed(): Int { 1 }', 'function added(): Int { 1 }')
+            .replace(
+                'function layout "old label"(n: Int[0..1] "old parameter label"): Int[1..1] { 1 }',
+                '/// Description\n function layout "new label"(n: Int? "new parameter label"): Int { /* note */\n 1\n }',
+            )
+            .replace('function moved(): Int { 1 }', '')
+            .replace('context Before', 'context After'),
+    );
+    await writeFile(path.join(workspace, 'moved.dt'), 'context Review { function moved(): Int { 1 } }');
+    await writeFile(path.join(workspace, 'light.test.mjs'), 'throw new Error("this command must never run");');
+    const result = await finished(spawn(workspace, ['mutate', '--changed', 'HEAD', '--', 'node', 'light.test.mjs']));
+    expect(result.code, result.stderr).toBe(0);
+    const selected =
+        'After.sameName, Review.added, Review.body, Review.newName, Review.parameterName, Review.parameterOrder, Review.parameterType, Review.returnType, Review.stringContent, Review.stringSpaces';
+    expect(result.stdout).toContain(`Mutation baseline commit: ${commit}\nSelected functions: ${selected}\n`);
+    expect(result.stdout).toContain('Removed functions: Before.sameName, Review.oldName, Review.removed\n');
+    expect(result.stdout).toMatch(/Review\.caller \(lantern\.dt:[\d:]+\) → Review\.body/);
+    expect(result.stdout).toContain(`Functions with no mutations: ${selected}\nNothing was tested.`);
+    expect(result.stdout).toContain('gives no proof about the rest of the model');
+    const intersection = await finished(spawn(workspace, ['mutate', '--changed', commit, '--only', 'Review.caller', '--', 'node', 'light.test.mjs']));
+    expect(intersection.code).toBe(0);
+    expect(intersection.stdout).toContain('Selected functions: none\n');
+    expect(intersection.stdout).toContain('No functions selected. Nothing was tested.');
+    const unknown = await finished(spawn(workspace, ['mutate', '--changed', commit, '--only', 'Review.missing', '--', 'node', 'light.test.mjs']));
+    expect(unknown.code).toBe(3);
+    expect(unknown.stderr).toContain('Review.missing');
+});
+
+test('ignores formatter edits, function position, command edits and test changes while reporting a removal', async () => {
+    const original = `context Shop {
+      id OrderId: UUID
+      event Opened {}
+      error InvalidCount {}
+      aggregate Order {
+        id: OrderId
+        state Open
+        create command open(id: OrderId, count: Int) -> Open
+          requires positive { count > 0 } else InvalidCount
+          changes id = id emits Opened
+      }
+      function stays(n: Int[0..1]): Int[1..1] { 1 }
+      function gone(): Bool { true }
+    }`;
+    const { workspace } = await project(original);
+    revision(workspace);
+    await writeFile(
+        path.join(workspace, 'lantern.dt'),
+        original
+            .replace('aggregate Order', 'function stays(n: Int[0..1]): Int[1..1] { 1 }\n aggregate Order')
+            .replace('count > 0', 'count >= 1')
+            .replace('      function stays(n: Int[0..1]): Int[1..1] { 1 }\n      function gone(): Bool { true }', ''),
+    );
+    await writeFile(path.join(workspace, 'light.test.mjs'), 'throw new Error("this command must never run");');
+    const formatted = await finished(spawn(workspace, ['fmt']));
+    expect(formatted.code, formatted.stderr).toBe(0);
+    const result = await finished(spawn(workspace, ['mutate', '--changed', 'HEAD', '--', 'node', 'light.test.mjs']));
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toContain('Selected functions: none\nRemoved functions: Shop.gone\n');
+    expect(result.stdout).toContain('No functions selected. Nothing was tested.');
+});
+
+test('selects additions, removals and reason changes of equivalent mutation claims', async () => {
+    const model = (add: string, remove: string, change: string) => `context Review {
+      enum Decision { Yes No }
+      function add(d: Decision): Bool { match(d) { ${add} Yes => true, No => false } }
+      function remove(d: Decision): Bool { match(d) { ${remove} Yes => true, No => false } }
+      function change(d: Decision): Bool { match(d) { ${change} Yes => true, No => false } }
+    }`;
+    const old = '@equivalentMutation("old reason")';
+    const { workspace } = await project(model('', old, old));
+    revision(workspace);
+    await writeFile(path.join(workspace, 'lantern.dt'), model(old, '', '@equivalentMutation("new reason")'));
+    const generated = await finished(spawn(workspace, ['generate', 'ts']));
+    expect(generated.code, generated.stderr).toBe(0);
+    const result = await finished(
+        spawn(workspace, ['mutate', '--changed', 'HEAD', '--', 'node', '--input-type=module', '-e', 'import "./generated/Review.ts"']),
+    );
+    expect(result.code, result.stderr).toBe(1);
+    expect(result.stdout).toContain('Selected functions: Review.add, Review.change, Review.remove\n');
+    expect(result.stdout).toContain('4 survived, 0 order untested, 2 claimed');
+});
+
+test('reports a missing repository, an unknown revision, a Git failure and unreadable historical syntax', async () => {
+    const { dir, workspace } = await project();
+    const args = (ref: string) => ['mutate', '--changed', ref, '--', 'node', 'missing.mjs'];
+    const missing = await finished(spawn(workspace, args('HEAD')));
+    expect(missing.code).toBe(3);
+    expect(missing.stderr).toContain('requires a Git repository');
+    expect(missing.stderr).toContain('Use --only');
+    const legacyError = await createGitRevisions(workspace)
+        .resolveCommit('HEAD')
+        .catch((error: unknown) => error);
+    expect(legacyError).toBeInstanceOf(UnknownRevisionError);
+
+    await writeFile(path.join(workspace, 'lantern.dt'), 'context Noctil { function broken(');
+    revision(workspace);
+    await writeFile(path.join(workspace, 'lantern.dt'), MODEL);
+    const unknown = await finished(spawn(workspace, args('missing-revision')));
+    expect(unknown.code).toBe(3);
+    expect(unknown.stderr).toContain("Unknown Git revision 'missing-revision'");
+    expect(unknown.stderr).toContain('Use --only');
+    const syntax = await finished(spawn(workspace, args('HEAD')));
+    expect(syntax.code).toBe(3);
+    expect(syntax.stderr).toContain("Could not read the model at 'HEAD': lantern.dt:");
+    expect(syntax.stderr).toContain('Use --only');
+
+    const tools = path.join(dir, 'tools');
+    await mkdir(tools);
+    await writeFile(
+        path.join(tools, 'git'),
+        '#!/bin/sh\nif [ "$1:$2" = "$DT_TEST_GIT_FAIL" ]; then echo "fixture Git failure" >&2; exit 42; fi\nexec "$DT_TEST_GIT" "$@"\n',
+        { mode: 0o755 },
+    );
+    for (const failurePoint of ['rev-parse:--verify', '--literal-pathspecs:ls-tree']) {
+        const failure = await finished(
+            spawn(workspace, args('HEAD'), {
+                ...process.env,
+                DT_TEST_GIT: Bun.which('git')!,
+                DT_TEST_GIT_FAIL: failurePoint,
+                PATH: `${tools}${path.delimiter}${process.env.PATH}`,
+            }),
+        );
+        expect(failure.code).toBe(3);
+        expect(failure.stderr).toContain('fixture Git failure');
+        expect(failure.stderr).toContain('Use --only');
+    }
+});
+
+test('runs mutations when the test command skips a selected context with no mutations', async () => {
+    const current = `context First { function score(b: Bool): Int { b ? 2 : 1 } }
+    context Second { function constant(): Int { 4 } }`;
+    const { workspace } = await project(current);
+    await writeFile(path.join(workspace, 'lantern.dt'), current.replace('b ? 2 : 1', '0').replace('{ 4 }', '{ 3 }'));
+    revision(workspace);
+    await writeFile(path.join(workspace, 'lantern.dt'), current);
+    await writeFile(
+        path.join(workspace, 'runner.mjs'),
+        `
+import assert from 'node:assert/strict';
+import { score } from './generated/First.ts';
+assert.equal(score(true), 2);
+assert.equal(score(false), 1);
+`,
+    );
+    const result = await finished(spawn(workspace, ['mutate', '--changed', 'HEAD', '--', 'node', 'runner.mjs']));
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toContain('Selected functions: First.score, Second.constant\n');
+    expect(result.stdout).toContain('Functions with no mutations: Second.constant\n');
+    expect(verdicts(result.stdout)).toEqual([expect.stringMatching(/First\.score.*killed$/), expect.stringMatching(/First\.score.*killed$/)]);
+    expect(result.stdout).toContain('Mutation summary: 2 killed, 0 survived');
+});
+
+test.each([
+    ['counts both contexts in one summary', true],
+    ['rejects the baseline when the second context is missing', false],
+] as const)('%s', async (_description, loadSecond) => {
+    const current = `context First { function score(b: Bool): Int { b ? 2 : 1 } }
+    context Second { function score(b: Bool): Int { b ? 3 : 1 } }`;
+    const { workspace } = await project(current);
+    await writeFile(path.join(workspace, 'lantern.dt'), current.replace('b ? 2 : 1', 'unknownFunction()').replace('b ? 3 : 1', '0'));
+    revision(workspace);
+    await writeFile(path.join(workspace, 'lantern.dt'), current);
+    await writeFile(
+        path.join(workspace, 'runner.mjs'),
+        `
+import assert from 'node:assert/strict';
+import { score } from './generated/First.ts';
+${loadSecond ? 'import "./generated/Second.ts";' : ''}
+assert.equal(score(true), 2);
+assert.equal(score(false), 1);
+`,
+    );
+    const result = await finished(spawn(workspace, ['mutate', '--changed', 'HEAD', '--', 'node', 'runner.mjs']));
+    expect(result.stdout).toContain('Selected functions: First.score, Second.score\n');
+    if (loadSecond) {
+        expect(result.code, result.stderr).toBe(1);
+        expect(verdicts(result.stdout)).toEqual([
+            expect.stringMatching(/First\.score.*killed$/),
+            expect.stringMatching(/First\.score.*killed$/),
+            expect.stringMatching(/Second\.score.*survived$/),
+            expect.stringMatching(/Second\.score.*survived$/),
+        ]);
+        expect(result.stdout.match(/Mutation summary:/g)).toHaveLength(1);
+        expect(result.stdout).toContain('Mutation summary: 2 killed, 2 survived');
+    } else {
+        expect(result.code, result.stdout).toBe(3);
+        expect(result.stderr).toContain('the preload did not serve generated/Second.ts');
+        expect(verdicts(result.stdout)).toEqual([]);
+    }
 });
 
 test('reports a removed presence check as invalid and tests the next operand', async () => {

@@ -9,7 +9,7 @@ async function changesFor(text: string, only: string) {
     ];
     const analysis = await analyze(sources);
     expect(analysis.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-    const mutations = findMutations(analysis.sourceModel!, analysis.expressionFacts, only);
+    const mutations = findMutations(analysis.sourceModel!, analysis.expressionFacts, new Set([only]));
     const changes = mutations.map((mutation) => ({ mutation, ...applyMutation(sources, mutation) }));
     expect(new Set(changes.map(({ changed }) => changed.text)).size).toBe(changes.length);
     for (const change of changes) {

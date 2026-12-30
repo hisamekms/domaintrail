@@ -48,9 +48,15 @@ async function rulesAt(root: string, commit: string, start: string, explicit?: s
     return resolveRuleFiles(file ? configs.get(file) : undefined, local ? configs.get(local) : undefined);
 }
 
-export async function resolveModelRevision(cfg: ResolvedConfig, ref: string, option: '--base' | '--rev' = '--base') {
-    const git = createGitRevisions(cfg.root);
-    if (!(await git.gitDirs())) throw new QuestionBaselineError(`${option} requires a Git repository (workspace: ${cfg.root}).`);
+export async function resolveModelRevision(cfg: ResolvedConfig, ref: string, option: '--base' | '--rev' | '--changed' = '--base') {
+    const git = createGitRevisions(cfg.root, { reportResolveFailures: option === '--changed' });
+    if (option === '--changed') {
+        // Unlike the ref watcher, this command needs the cause if Git itself is unavailable or fails.
+        await gitRoot(cfg.root).catch((error: unknown) => {
+            const message = error instanceof Error ? error.message : String(error);
+            throw new QuestionBaselineError(`${option} requires a Git repository (workspace: ${cfg.root}). ${message}`);
+        });
+    } else if (!(await git.gitDirs())) throw new QuestionBaselineError(`${option} requires a Git repository (workspace: ${cfg.root}).`);
     const { hash } = await git.resolveCommit(ref).catch((error: unknown) => {
         if (error instanceof UnknownRevisionError) throw new QuestionBaselineError(`Unknown Git revision '${ref}'.`);
         const message = error instanceof Error ? error.message : String(error);

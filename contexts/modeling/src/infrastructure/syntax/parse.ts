@@ -4,7 +4,7 @@
 // written.
 import { LEGACY_SPELLINGS, legacyTokens } from './migrate.js';
 import { methodForm, nullComparison } from './methods.js';
-import { MATCH_USAGE, matchSpellingOf, trialArm, type MatchSpelling } from './trial-arm.js';
+import { matchSpellingOf, matchSyntaxError, trialArm } from './trial-arm.js';
 import { checkFirstBranches } from './first.js';
 import { AstUtils, URI, isCompositeCstNode, type AstNode, type LangiumDocument } from 'langium';
 import { didYouMean, suggestFrom, type Candidate, type Diagnostic, type SourceFile } from '@domaintrail/kernel';
@@ -220,11 +220,9 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                 const report = (n: AstNode, code: 'SYNTAX' | 'M009', message: string) =>
                     diagnostics.push({ file: resolveFile(doc.uri.toString()), ...at(n), severity: 'error', code, message, elementId: elementIdOf(n) });
                 // one spelling of `match` per arm of the AI trial; A0's without one (trial-arm.ts)
-                const written: MatchSpelling = node.whenCases.length ? 'M2' : node.withCases.length ? 'M3' : 'A0';
-                const allowed = matchSpellingOf(trialArm());
-                if (written !== allowed) report(node, 'SYNTAX', `This form of 'match' is not DomainTrail syntax: write ${MATCH_USAGE[allowed]}.`);
-                else if (written === 'M3') {
-                    if (node.end !== 'exhaustive') report(node, 'SYNTAX', "A 'match(x).with(…)' chain ends with '.exhaustive()'.");
+                const syntax = matchSyntaxError(node);
+                if (syntax) report(node, 'SYNTAX', syntax);
+                if (node.withCases.length && matchSpellingOf(trialArm()) === 'M3') {
                     for (const c of node.withCases)
                         for (const n of AstUtils.streamAst(c.body))
                             if (

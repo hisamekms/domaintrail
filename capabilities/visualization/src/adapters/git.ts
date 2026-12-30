@@ -29,11 +29,12 @@ export async function gitDirs(root: string): Promise<string[] | undefined> {
 }
 
 /** Resolves `ref` to a commit; throws `UnknownRevisionError` when it names none. */
-export async function resolveCommit(root: string, ref: string): Promise<GitCommit> {
+export async function resolveCommit(root: string, ref: string, reportResolveFailures = false): Promise<GitCommit> {
     let hash: string;
     try {
         hash = (await git(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`])).trim();
-    } catch {
+    } catch (error) {
+        if (reportResolveFailures && !(error instanceof Error && 'code' in error && error.code === 1)) throw error;
         throw new UnknownRevisionError(`Unknown revision '${ref}'`);
     }
     const [subject = '', date = ''] = (await git(root, ['log', '--no-show-signature', '-1', '--format=%s%x00%cI', hash])).trimEnd().split('\0');
@@ -123,9 +124,9 @@ function catBlobs(cwd: string, oids: string[]): Promise<string[]> {
 }
 
 /** The `GitRevisions` of the repository around `root` (see the functions above). */
-export function createGitRevisions(root: string): GitRevisions {
+export function createGitRevisions(root: string, { reportResolveFailures = false } = {}): GitRevisions {
     return {
-        resolveCommit: (ref) => resolveCommit(root, ref),
+        resolveCommit: (ref) => resolveCommit(root, ref, reportResolveFailures),
         sourcesAt: (commit, sources) => sourcesAt(root, commit, sources),
         listRefs: () => listRefs(root),
         gitDirs: () => gitDirs(root),

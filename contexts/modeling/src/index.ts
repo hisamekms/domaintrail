@@ -195,6 +195,7 @@ export { completeChanges, type CompletedChanges } from './infrastructure/syntax/
 
 // ---- use cases: formatting -------------------------------------------------------------------------------------
 export { formatDomain, FormatError } from './infrastructure/syntax/format.js';
+export { functionDefinitions, readFunctionDefinitions } from './infrastructure/syntax/function-definitions.js';
 export {
     DOMAIN_LANGUAGE,
     LEGACY_SPELLINGS,
