@@ -711,11 +711,40 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
         });
 
     program
-        .command('mutate', { hidden: true })
+        .command('mutate')
+        .description('Find gaps in model tests (experimental).')
         .exitOverride(usageErrorWithExitThree)
-        .requiredOption('--only <Context[.function]>', 'the context or function to mutate')
-        .option('--timeout <seconds>', 'time limit per test run in seconds', parseMutationTimeout)
+        .requiredOption('--only <Context[.function]>', 'select one function or all functions in a context')
+        .option('--timeout <seconds>', 'limit each test run, including the baseline', parseMutationTimeout)
         .argument('<test-command...>')
+        .addHelpText(
+            'after',
+            `
+Run dt generate ts first. After --, give a test command that loads the generated context module directly through
+Bun or Node. dt mutate runs it once against the original model, then once per valid mutation. By default, each
+mutation has a timeout of 30 seconds or three times the baseline duration, whichever is greater.
+
+Verdicts
+  killed       The tests failed against the changed model.
+  survived     The tests still passed.
+  claimed      The tests passed and the arm has an @equivalentMutation claim to review.
+  stale claim  The tests failed despite the claim. Remove the annotation.
+  invalid      The changed model failed validation and was skipped.
+  timeout      The test command exceeded its time limit.
+  error        The runner could not complete or confirm the test run.
+
+Exit codes
+  0  No survivors, stale claims, timeouts or runner errors, with at least one valid mutation.
+  1  A survivor or stale claim, even if a mutation timed out.
+  2  Errors in the original model.
+  3  Usage, setup, baseline or runner failure, all mutations invalid, or a timeout without a survivor or stale claim.
+  130  Interrupted with Ctrl+C.
+
+Example
+  dt mutate --only Review.canProceed --timeout 10 -- bun test review.test.ts
+
+See dt guide mutate for details.`,
+        )
         .action(async (command: string[], opts: { only: string; timeout?: number }) => {
             operationalErrorCode = 3;
             io.err('dt mutate is experimental.');
