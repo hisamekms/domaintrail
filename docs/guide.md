@@ -3263,6 +3263,12 @@ results have the same text or when both conditions use `==` to compare the same 
 enum values. It also negates each Bool-valued enum or union match arm for one matched value at a time. The model and
 generated files stay on disk as written. The test command can still make its own writes.
 
+`dt mutate` does not try replacing enum-valued match arms. A `Not tried` line gives their count and the selected
+functions that contain them, even when no mutations run. The count includes nested matches and counts one arm per
+matched value in a group. If an arm's result is another match, a ternary or a `first`, only the eligible match arms
+inside it count. Enum results of ternaries and `first` do not count, since the command already tries their conditions.
+The line has no effect on verdicts, summary counts or the exit code.
+
 Generate TypeScript, then pass a test command that loads the generated context module directly through Bun or Node.
 For example, use the tests for `Review.canProceed` from [Enum matches and grouped cases](#enum-matches-and-grouped-cases),
 or select every function in `Review`:

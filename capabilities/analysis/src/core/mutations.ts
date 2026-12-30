@@ -82,16 +82,18 @@ function canSwap(branch: Conditional, next: Conditional, facts: ReadonlyMap<Expr
     return !earlier.some((a) => later.some((b) => a.subject === b.subject && a.value !== b.value));
 }
 
-/** Find condition edits, neighbouring branch swaps and negations of Bool match values. */
-export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, ExpressionFact>, selected: ReadonlySet<string>): ModelMutation[] {
-    const found: ModelMutation[] = [];
+/** Find mutation candidates and count untried enum-valued match arms by function. */
+export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, ExpressionFact>, selected: ReadonlySet<string>) {
+    const mutations: ModelMutation[] = [];
+    const untriedEnumArms = new Map<string, number>();
     for (const fragment of model.fragments) {
         for (const fn of fragment.functions) {
             if (!selected.has(fn.id)) continue;
             const owner = { context: fn.context, functionId: fn.id };
+            let enumArms = 0;
             const replaceCondition = (expression: Expr, kind: ConditionKind, value: boolean): void => {
                 if (expression.k === 'bool' && expression.value === value) return;
-                found.push({ ...owner, site: expression.at, kind, value });
+                mutations.push({ ...owner, site: expression.at, kind, value });
             };
             const visit = (expression: Expr, parentOp?: LogicalOperator): void => {
                 const op = logicalOperator(expression);
@@ -108,7 +110,7 @@ export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, Expre
                     }
                     const next = expression.ifFalse;
                     if (branch?.hasNext && next.k === 'conditional' && next.firstBranch && canSwap(expression, next, facts)) {
-                        found.push({ ...owner, kind: 'first branch swap', site: branch.at, nextSite: next.firstBranch.at });
+                        mutations.push({ ...owner, kind: 'first branch swap', site: branch.at, nextSite: next.firstBranch.at });
                     }
                 }
                 if (expression.k === 'match') {
@@ -128,7 +130,7 @@ export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, Expre
                                                   .join(' | '),
                                           }
                                         : undefined;
-                                found.push({
+                                mutations.push({
                                     ...owner,
                                     site: name.at,
                                     kind: 'match arm',
@@ -140,13 +142,19 @@ export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, Expre
                             }
                         }
                     }
+                    for (const { names, body } of expression.cases) {
+                        if (body.k !== 'match' && body.k !== 'conditional' && facts.get(body)?.type?.k === 'enum') {
+                            enumArms += names.length;
+                        }
+                    }
                 }
                 for (const child of childExprs(expression)) visit(child, op);
             };
             visit(fn.expr);
+            if (enumArms) untriedEnumArms.set(fn.id, enumArms);
         }
     }
-    return found;
+    return { mutations, untriedEnumArms };
 }
 
 /** Langium reports one-based lines and columns. String indices and columns both count UTF-16 code units. */

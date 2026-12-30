@@ -38,6 +38,12 @@ and exits 0. With `--only` alone, finding no mutations remains exit 3.
 - Negate each arm of a Bool-valued match on an enum or union, including arms with field bindings. For a grouped arm,
   each mutation negates the body for one value and keeps the original body for the remaining values.
 
+Leave enum-valued match arms untried. With either selection mode, report the count and affected functions on one
+`Not tried` line when there are such arms, including when no mutations run. Count arms inside nested expressions
+and count each matched value in a grouped arm. A match, ternary or `first` used as an arm's result does not count
+as an arm itself. The conditions of ternaries and `first` already have mutations, so their enum results are outside
+this report. The notice has no effect on verdicts, summary counts or the exit code.
+
 Analysis selects the edits from the written expression tree and its type facts, including nested expressions. It uses
 the original UTF-16 source ranges to splice parenthesized replacements into a fresh set of in-memory sources for
 each run. It skips replacements of a literal with the same value and tries each resulting model text once. The CLI
@@ -100,6 +106,10 @@ The median was 497 ms. The measurement excludes the test command.
 - Swapping the output directory would expose mutants to concurrent readers and could leave them in place after SIGKILL.
 - A separate exclusions file would require reviewers to match each claim to its arm in another file.
 - A comment would allow a misspelled claim or a claim in the wrong place to pass silently.
+- Replacing 63 enum results on one real model found no missing test beyond those the existing mutations had already
+  identified. Some replacements were indistinguishable to every caller. Only 5 of the 63 results were match arms,
+  so the measurement gives little evidence about them. Reconsider replacements for match arms only if a real mix-up
+  in a match arm passes both the existing mutations and the tests.
 
 ## Open questions
 
