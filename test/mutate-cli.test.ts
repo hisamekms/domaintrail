@@ -122,6 +122,7 @@ test.each([
     expect(result.stdout.trimEnd().split('\n').at(-1)).toBe(
         'Mutation summary: 1 killed, 2 survived, 0 order untested, 0 claimed, 0 stale claim, 0 invalid, 0 timeout, 0 error.',
     );
+    expect(result.stdout).not.toContain('Not tried:');
     expect(result.code).toBe(1);
     await expectTempRemoved(await readFile(probe, 'utf8'));
     expect(await hashes(workspace)).toEqual(before);
@@ -152,6 +153,7 @@ test('advertises the experimental command and rejects wrong usage, missing mutat
     for (const target of ['Noctil.absent', 'Noctil.plain']) {
         const empty = await run('mutate', '--only', target, '--', 'node');
         expect(empty.code).toBe(3);
+        expect(empty.stdout).not.toContain('Not tried:');
         expect(empty.stderr).toContain(
             `No mutations found in ${target}. Looked for && and || operands, ternary and first conditions, first branch swaps, and Bool-valued enum or union match arms.`,
         );
@@ -178,6 +180,58 @@ function revision(workspace: string): string {
     git(workspace, 'update-ref', 'HEAD', commit);
     return commit;
 }
+
+test.each(['--only', '--changed'] as const)('reports untried enum-valued arms with %s', async (mode) => {
+    const declarations = `context Signal {
+      enum Code { Red Amber Green Blue }
+      enum Decision { Stop Go }
+      union Switch { On Off }
+      function unchanged(code: Code): Decision {
+        match (code) { Red | Amber | Green | Blue => Decision.Stop }
+      }`;
+    const current = `${declarations}
+      function nested(code: Code, input: Switch, flag: Bool): Decision {
+        match (code) {
+          Red => match (input) { On => Decision.Stop, Off => Decision.Go },
+          Amber => flag ? Decision.Stop : match (input) { On => Decision.Go, Off => Decision.Stop },
+          Green => first { flag => match (input) { On => Decision.Stop, Off => Decision.Go }, else => Decision.Go },
+          Blue => Decision.Go
+        }
+      }
+      function classify(code: Code): Decision {
+        match (code) { Red | Amber => Decision.Stop, Green | Blue => Decision.Go }
+      }
+    }`;
+    const { workspace } = await project(current);
+    const file = path.join(workspace, 'lantern.dt');
+    await writeFile(file, `${declarations}\n}`);
+    const commit = revision(workspace);
+    await writeFile(file, current);
+
+    const selection = mode === '--changed' ? ['--changed', commit] : [];
+    const run = (only: string[], script: string) =>
+        finished(spawn(workspace, ['mutate', ...selection, ...only, '--', 'node', '--input-type=module', '-e', script]));
+    const notices = (stdout: string) => stdout.split('\n').filter((line) => line.startsWith('Not tried:'));
+    const mixed = await run(mode === '--only' ? ['--only', 'Signal'] : [], 'import "./generated/Signal.ts"');
+    expect(mixed.code, mixed.stderr).toBe(1);
+    expect(notices(mixed.stdout)).toEqual([
+        mode === '--only'
+            ? 'Not tried: 15 enum-valued match arms in Signal.classify, Signal.nested, Signal.unchanged.'
+            : 'Not tried: 11 enum-valued match arms in Signal.classify, Signal.nested.',
+    ]);
+    expect(verdicts(mixed.stdout)).toEqual([
+        expect.stringMatching(/Signal\.nested ternary condition: .*: survived$/),
+        expect.stringMatching(/Signal\.nested ternary condition: .*: survived$/),
+        expect.stringMatching(/Signal\.nested first condition: .*: survived$/),
+        expect.stringMatching(/Signal\.nested first condition: .*: survived$/),
+    ]);
+    expect(mixed.stdout).toContain('Mutation summary: 0 killed, 4 survived, 0 order untested, 0 claimed, 0 stale claim, 0 invalid, 0 timeout, 0 error.');
+
+    const onlyEnum = await run(['--only', 'Signal.classify'], 'throw new Error("this command must never run")');
+    expect(onlyEnum.code, onlyEnum.stderr).toBe(mode === '--only' ? 3 : 0);
+    expect(notices(onlyEnum.stdout)).toEqual(['Not tried: 4 enum-valued match arms in Signal.classify.']);
+    expect(onlyEnum.stdout).not.toContain('Mutation summary:');
+});
 
 test('selects written definition changes by qualified name and reports removals and unselected callers', async () => {
     const original = `context Review {

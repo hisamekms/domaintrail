@@ -88,7 +88,13 @@ export async function mutate(
     const functions = sourceModel?.fragments.flatMap((fragment) => fragment.functions) ?? [];
     const selected = await selectMutationFunctions(cfg, initial, functions, selection, io);
     const ids = new Set(selected.map(({ id }) => id));
-    const mutations = sourceModel ? findMutations(sourceModel, initial.expressionFacts, ids) : [];
+    const { mutations, untriedEnumArms } = sourceModel
+        ? findMutations(sourceModel, initial.expressionFacts, ids)
+        : { mutations: [], untriedEnumArms: new Map<string, number>() };
+    if (untriedEnumArms.size) {
+        const count = [...untriedEnumArms.values()].reduce((sum, arms) => sum + arms, 0);
+        io.out(`Not tried: ${count} enum-valued match arm${count === 1 ? '' : 's'} in ${[...untriedEnumArms.keys()].sort().join(', ')}.`);
+    }
     if (selection.changed !== undefined) {
         if (!selected.length) {
             io.out('No functions selected. Nothing was tested.');
