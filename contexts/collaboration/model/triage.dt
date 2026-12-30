@@ -118,7 +118,8 @@ context Collaboration {
       } else InvalidTriageStep
       /// 機械的な判定は「AI 宛てでない」だけを決める（相談と依頼を言葉で分けない）。
       requires mechanicalDecidesNeither "機械的な判定は AI 宛てでないだけ" {
-        !(step.stage == TriageStage.Mechanical) || (step.verdict == TriageVerdict.NotForAi || step.verdict == TriageVerdict.Unknown)
+        !(step.stage == TriageStage.Mechanical)
+          || (step.verdict == TriageVerdict.NotForAi || step.verdict == TriageVerdict.Unknown)
       } else InvalidTriageStep
       /// 段は前の段より後（機械的な判定 → Clef → 軽いモデル）で、同じ段は1回。
       requires inOrder "段の順" @externalCheck("段の順序と重複を、既存の段の記録を参照して判定する") else TriageStepOutOfOrder
@@ -141,7 +142,17 @@ context Collaboration {
     command override(step: TriageStep, overriddenAt: Timestamp) "結論を訂正する"
       Decided -> Decided
       requires overridable "訂正できる結論" {
-        (step.stage == TriageStage.Answerer && kind == TriageVerdict.Consultation && outcome == null && (step.verdict == TriageVerdict.ChangeRequest || step.verdict == TriageVerdict.NotForAi)) || (step.stage == TriageStage.Runner && kind == TriageVerdict.ChangeRequest && step.verdict == TriageVerdict.Consultation)
+        (
+          step.stage == TriageStage.Answerer
+            && kind == TriageVerdict.Consultation
+            && outcome == null
+            && (step.verdict == TriageVerdict.ChangeRequest || step.verdict == TriageVerdict.NotForAi)
+        )
+          || (
+            step.stage == TriageStage.Runner
+              && kind == TriageVerdict.ChangeRequest
+              && step.verdict == TriageVerdict.Consultation
+          )
       } else TriageNotOverridable
       changes steps, kind, decidedBy, decidedAt
       emits TriageOverridden

@@ -159,7 +159,14 @@ context Stock "在庫" {
 
   rule DispatchConsumesRemainingLines "出荷した注文は残った明細だけを出庫する" {
     for o: Ordering.PurchaseOrder, s: Dispatch.Shipment by order, a: Allocation by order
-    settled (!(s is Dispatched) || (a is Consumed && a.lines.length == o.lines.length && a.lines.every(l => o.lines.some(ol => ol.sku == l.sku && ol.quantity + ol.freeQuantity == l.quantity))))
+    settled (
+      !(s is Dispatched)
+        || (
+          a is Consumed
+            && a.lines.length == o.lines.length
+            && a.lines.every(l => o.lines.some(ol => ol.sku == l.sku && ol.quantity + ol.freeQuantity == l.quantity))
+        )
+    )
   }
 
   /// 出荷した注文の引当を出庫にする。

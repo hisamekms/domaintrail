@@ -8,7 +8,7 @@ exports[`dt generate ts writes the same files with the same contents for the exa
   "Common.dependencies.ts": "bc267eed2902a42ba41e077d54fb66fb3f95b7f24b80762fa2169a878750e7a4",
   "Common.ts": "119840446e87da08a60115d088c83da1f6f5a0a0223ae96fb7fce0be4c46b22f",
   "Sales.dependencies.ts": "bd2cbea219e25c013693921f79353ebac9dd3ec2e22e5bebaaa65b973712d365",
-  "Sales.ts": "b17e1555d84f59be04e975fba7cd70f7e01e293ba5bf1e94870700ab850fce9e",
+  "Sales.ts": "5e86cf78a23fe5e1a81247095054cfc71f18dcf5c8ff1dd98fa0964258db9e56",
   "_runtime.ts": "399dc0952e257294b38e4517ed1be5b2e27c1989b257b293962c6cc3a5eeb979",
   "index.ts": "33a0464ca5422390b4c389d0ceb69a7fcb199cf7bcb1f6221dfbbd42d4eaecf4",
   "tests/Billing.ts": "b9da4480e4770943fc03186b649506be5b94d0068118c1932dfd5044f454db6c",

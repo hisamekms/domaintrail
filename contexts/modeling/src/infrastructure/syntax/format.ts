@@ -1,4 +1,4 @@
-import { CstUtils, isLeafCstNode, type AstNode, type CstNode, type LeafCstNode } from 'langium';
+import { AstUtils, CstUtils, isLeafCstNode, type AstNode, type CstNode, type LeafCstNode } from 'langium';
 import * as ast from './generated/ast.js';
 import { createDomainServices } from './domain-module.js';
 
@@ -12,11 +12,15 @@ import { createDomainServices } from './domain-module.js';
  *   members is kept, none after `{` or before `}`; one blank line between top-level contexts.
  * - An enum stays on one line (`{ A "a" B "b" }`) unless it has comments or does not fit in {@link LINE_WIDTH} columns.
  * - An expression body stays inline (`{ expr }`) unless it has comments or its line does not fit; then the expression
- *   goes on its own line. Matches with mutation claims lay out their arms one per line, with the annotation on its own line.
+ *   goes on its own line. Long expressions break from the outside in. Boolean chains put one operand per line,
+ *   with operators leading the continuation lines. Conditionals put `?` and `:` on continuation lines at the same
+ *   level throughout an else chain. Long matches put one arm per line and indent long results on the next line.
+ *   Mutation claims always go on their own line above the arm. Parentheses put long contents and the closing
+ *   delimiter on separate lines. Calls and lists use one item per line when wrapping their contents is insufficient.
  * - A command stays on one line when it has at most one clause (a transition, `requires`, `changes`, `emits` with one
  *   event, `errors`), no comments, and fits; otherwise every clause goes on its own line, indented one level, and the
  *   events of `emits` one per line, aligned after `emits `.
- * - Parameters, `with`, `changes` and `errors` lists stay on one line.
+ * - Parameters, `with`, `changes` and `errors` lists stay on one line, except for long expressions in assignments.
  * - A comment on the line of a token stays there, one space after it; other comments stay on their own line.
  */
 
@@ -53,6 +57,7 @@ interface Comment {
 }
 
 const FUNCTIONS = new Set(['count', 'exists', 'length', 'matches', 'unique', 'contains', 'all', 'any']);
+const BOOLEAN_CHAINS = new Set(['&&', '||']);
 
 /** The whitespace between two tokens on one line. */
 function inlineSep(a: Token, b: Token): 'none' | 'space' {
@@ -176,6 +181,7 @@ class Layout {
     readonly replace = new Map<number, string>();
     /** Closing braces of blocks: a comment on its own line before one is indented like the block's members. */
     private readonly closers = new Set<number>();
+    private readonly annotated = new Set<AstNode>();
 
     constructor(
         private readonly text: string,
@@ -243,20 +249,190 @@ class Layout {
             this.block(ctx, sorted([...ctx.elements, ...ctx.terms, ...ctx.functions]), 0);
             for (const m of [...ctx.elements, ...ctx.terms, ...ctx.functions]) this.element(m, INDENT);
         });
-        this.annotatedMatches();
         this.multiplicities();
+        this.expressions(model);
     }
 
-    private annotatedMatches(): void {
-        let indent = 0;
-        for (const [i, token] of this.tokens.entries()) {
-            indent = this.sep.get(i)?.indent ?? indent;
-            const match = token.leaf.astNode;
-            if (token.text !== 'match' || !ast.isMatchExpr(match) || !match.cases.some((arm) => arm.equivalentMutation)) continue;
-            this.block(match, match.cases, indent);
-            for (const { equivalentMutation } of match.cases) {
-                if (equivalentMutation) this.set(this.last(equivalentMutation) + 1, 'line', indent + INDENT);
+    private expressions(model: ast.Model): void {
+        const roots: ast.Expression[] = [];
+        for (const node of AstUtils.streamAllContents(model)) {
+            if (!ast.isExpression(node)) continue;
+            if (!AstUtils.getContainerOfType(node.$container, ast.isExpression)) roots.push(node);
+            if (ast.isMatchExpr(node) && node.cases.some((arm) => arm.equivalentMutation)) {
+                for (let ancestor: AstNode | undefined = node; ancestor; ancestor = ancestor.$container) this.annotated.add(ancestor);
             }
+        }
+        for (const expr of roots.sort((a, b) => this.first(a) - this.first(b))) {
+            const from = this.first(expr);
+            const to = this.last(expr);
+            const start = this.lineStart(from);
+            const indent = this.sep.get(start)?.indent ?? 0;
+            // The width of a changes list does not cause its individual assignments to wrap.
+            if (ast.isChange(expr.$container) && !this.annotated.has(expr) && indent + this.width(this.first(expr.$container), to) <= LINE_WIDTH) continue;
+            const open = this.tokens[from - 1];
+            const close = this.tokens[to + 1];
+            if (start < from && open.text === '{' && close?.text === '}' && open.leaf.astNode === expr.$container && !this.lineFits(from)) {
+                this.set(from, 'line', indent + INDENT);
+                this.set(to + 1, 'line', indent);
+                this.closers.add(to + 1);
+                this.expression(expr, indent + INDENT);
+            } else {
+                this.expression(expr, indent);
+                if (start < from && !this.lineFits(from)) {
+                    this.clearExpressionBreaks(from, to);
+                    this.set(from, 'line', indent + INDENT);
+                    this.expression(expr, indent + INDENT);
+                }
+            }
+        }
+    }
+
+    private startsLine(i: number): boolean {
+        const kind = this.sep.get(i)?.kind;
+        return kind === 'line' || kind === 'member' || kind === 'blank';
+    }
+
+    private lineStart(i: number): number {
+        while (i > 0 && !this.startsLine(i)) i--;
+        return i;
+    }
+
+    // Include the surrounding tokens on this line, such as a clause prefix, a comma or a closing delimiter.
+    // Comments use the printer's own placement rules.
+    private lineFits(i: number, through = this.tokens.length - 1): boolean {
+        const start = this.lineStart(i);
+        while (i < through && !this.startsLine(i + 1)) i++;
+        return (this.sep.get(start)?.indent ?? 0) + this.width(start, i) <= LINE_WIDTH;
+    }
+
+    private clearExpressionBreaks(from: number, to: number): void {
+        for (let i = from + 1; i <= to; i++) {
+            this.sep.delete(i);
+            this.closers.delete(i);
+        }
+    }
+
+    private expression(node: ast.Expression, indent: number, from = this.first(node), to = this.last(node)): void {
+        const long = !this.lineFits(from);
+        if (!long && !this.annotated.has(node)) return;
+
+        // Langium attaches grouping parentheses to their content rather than making an AST node.
+        const parens = this.keywords(node, '(').filter((i) => i >= from && i <= to);
+        if (this.grouped(from, to)) {
+            if (long) {
+                this.set(from + 1, 'line', indent + INDENT);
+                this.set(to, 'line', indent);
+                this.closers.add(to);
+            }
+            this.expression(node, long ? indent + INDENT : indent, from + 1, to - 1);
+        } else if (ast.isMatchExpr(node)) {
+            this.match(node, indent, long, parens[0]);
+        } else if (long && ast.isBinaryExpr(node) && BOOLEAN_CHAINS.has(node.op)) {
+            const operands: ast.Expression[] = [];
+            const flatten = (expr: ast.Expression): void => {
+                if (ast.isBinaryExpr(expr) && expr.op === node.op && (expr === node || !this.grouped(this.first(expr), this.last(expr)))) {
+                    flatten(expr.left);
+                    this.set(this.keywords(expr, expr.op)[0], 'line', indent + INDENT);
+                    flatten(expr.right);
+                } else operands.push(expr);
+            };
+            flatten(node);
+            for (const [index, operand] of operands.entries()) {
+                const nestedChain = ast.isBinaryExpr(operand) && BOOLEAN_CHAINS.has(operand.op) && !this.grouped(this.first(operand), this.last(operand));
+                this.expression(operand, index > 0 || nestedChain ? indent + INDENT : indent);
+            }
+        } else if (long && ast.isConditionalExpr(node)) {
+            this.set(this.keywords(node, '?')[0], 'line', indent + INDENT);
+            this.set(this.keywords(node, ':')[0], 'line', indent + INDENT);
+            // A chained else keeps its markers aligned, but its condition starts on the preceding colon line.
+            const conditionIndent = this.sep.get(this.lineStart(from))?.indent ?? indent;
+            this.expression(node.test, Math.max(indent, conditionIndent));
+            this.expression(node.ifTrue, indent + INDENT);
+            const otherwise = node.ifFalse;
+            const chained = ast.isConditionalExpr(otherwise) && !this.grouped(this.first(otherwise), this.last(otherwise));
+            this.expression(otherwise, chained ? indent : indent + INDENT);
+        } else {
+            const children = AstUtils.streamContents(node)
+                .map((child) => (ast.isListElement(child) ? child.value : child))
+                .filter(ast.isExpression)
+                .toArray();
+            children.forEach((child) => this.expression(child, indent));
+            if (!long) return;
+            if (ast.isListLiteral(node)) {
+                const open = this.keywords(node, '[')[0];
+                this.wrapItems(node, open, this.keywords(node, ']')[0], indent, children);
+            } else if (parens.length && (!ast.isMemberAccess(node) || node.call)) {
+                const open = parens.at(-1)!;
+                this.wrapItems(node, open, this.matchingParen(open), indent, children);
+            }
+        }
+    }
+
+    private grouped(from: number, to: number): boolean {
+        return this.tokens[from].text === '(' && this.matchingParen(from) === to;
+    }
+
+    private matchingParen(open: number): number {
+        let depth = 1;
+        for (let i = open + 1; i < this.tokens.length; i++) {
+            if (this.tokens[i].text === '(') depth++;
+            if (this.tokens[i].text === ')' && --depth === 0) return i;
+        }
+        throw new Error('internal error: unpaired expression parenthesis');
+    }
+
+    private wrapItems(node: AstNode, open: number, close: number, indent: number, children: ast.Expression[]): void {
+        if (open + 1 === close) return;
+        // A child (such as a predicate in a call) may have provided enough break points by itself.
+        if (this.linesFit(open, close)) return;
+        this.clearExpressionBreaks(open, close);
+        for (const start of [
+            open + 1,
+            ...this.keywords(node, ',')
+                .filter((i) => open < i && i < close)
+                .map((i) => i + 1),
+        ]) {
+            this.set(start, 'line', indent + INDENT);
+        }
+        this.set(close, 'line', indent);
+        this.closers.add(close);
+        for (const child of children) {
+            if (this.first(child) > open && this.last(child) < close) this.expression(child, indent + INDENT);
+        }
+    }
+
+    private linesFit(from: number, to: number): boolean {
+        if (!this.lineFits(from)) return false;
+        for (let i = from + 1; i <= to; i++) if (this.startsLine(i) && !this.lineFits(i)) return false;
+        return true;
+    }
+
+    private match(node: ast.MatchExpr, indent: number, long: boolean, subjectOpen: number): void {
+        const inner = indent + INDENT;
+        const arms = [...node.cases, ...node.whenCases, ...node.withCases];
+        const wrap = long || node.cases.some((arm) => arm.equivalentMutation);
+        const close = this.keywords(node, '}').at(-1);
+        if (wrap) {
+            for (const arm of arms) {
+                this.set(this.first(arm), 'line', inner);
+                if (ast.isMatchCase(arm) && arm.equivalentMutation) this.set(this.last(arm.equivalentMutation) + 1, 'line', inner);
+            }
+            if (close !== undefined) {
+                this.set(close, 'line', indent);
+                this.closers.add(close);
+            } else {
+                this.set(this.keywords(node, '.').at(-1)!, 'line', indent);
+            }
+        }
+        this.expression(node.subject, indent);
+        if (long) this.wrapItems(node, subjectOpen, this.matchingParen(subjectOpen), indent, [node.subject]);
+        for (const arm of arms) {
+            const body = this.first(arm.body);
+            // An annotated match already has multiline arms. Its header can still follow the arrow.
+            const nestedOpen = ast.isMatchExpr(arm.body) && arm.body.cases.some((c) => c.equivalentMutation) ? this.keywords(arm.body, '{')[0] : undefined;
+            const wrapBody = wrap && !this.lineFits(body, nestedOpen);
+            if (wrapBody) this.set(body, 'line', inner + INDENT);
+            this.expression(arm.body, wrap ? inner + (wrapBody ? INDENT : 0) : indent);
         }
     }
 

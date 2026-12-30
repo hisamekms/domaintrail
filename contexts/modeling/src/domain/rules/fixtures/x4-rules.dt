@@ -12,10 +12,14 @@ context Dispatch "出荷" {
   /// D3: 出荷するのは、その時点で注文に残っている明細の全部で、数量は有償と無償の合計。
   rule ShippedLinesMatchOrder "出荷した明細は、注文に残っている明細と数量に一致する" {
     for o: Ordering.PurchaseOrder, s: Shipment by order
-    never (s is Dispatched && (
-      s.lines.some(l => !o.lines.some(x => x.sku == l.sku && x.quantity + x.freeQuantity == l.quantity))
-      || o.lines.some(x => !s.lines.some(l => l.sku == x.sku))
-      || !s.lines.unique(l => l.sku)))
+    never (
+      s is Dispatched
+        && (
+          s.lines.some(l => !o.lines.some(x => x.sku == l.sku && x.quantity + x.freeQuantity == l.quantity))
+            || o.lines.some(x => !s.lines.some(l => l.sku == x.sku))
+            || !s.lines.unique(l => l.sku)
+        )
+    )
   }
   rule CancelledOrderHasNoLiveShipment "取り消した注文の出荷指示は、取消済みで終わる" {
     for o: Ordering.PurchaseOrder, s: Shipment by order
