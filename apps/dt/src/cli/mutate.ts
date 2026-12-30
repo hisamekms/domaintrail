@@ -173,7 +173,8 @@ export async function mutate(
                 io.err('Every mutation was invalid. Nothing was tested.');
                 return 3;
             }
-            return counts.survived || counts['stale claim'] || counts.timeout ? 1 : 0;
+            if (counts.survived || counts['stale claim']) return 1;
+            return counts.timeout ? 3 : 0;
         });
     } catch (error) {
         if (!(error instanceof MutationTestError)) throw error;
