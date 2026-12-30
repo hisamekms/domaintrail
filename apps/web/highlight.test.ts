@@ -119,7 +119,20 @@ test.each(['a && first // uses { here', 'first /* a */ => 1 /* b */ {'])('keeps 
     ).toEqual([{ kind: 'name', text: 'first' }]);
 });
 
-test.each(['state first {}', 'enum /* status */ first { Ready }', 'invariant first { true }'])('keeps a declaration name in %s', (source) => {
+test.each([
+    'state first {}',
+    'enum /* status */ first { Ready }',
+    'invariant first { true }',
+    'union Slot { first { at /* timestamp */ : Int } }',
+    'union Slot { first {} }',
+    'union Slot { first { readonly at: Int } }',
+    'union Slot { first { owns position: Position } }',
+    'union Slot { first { references order: OrderId -> Order } }',
+    'union Slot { first { invariant positive { at > 0 } } }',
+    'union Slot by /* discriminator */ first { Open Closed }',
+    'match (slot) { first { at } => at, Missing => 0 }',
+    'match (slot) { first { at, until } => at, Missing => 0 }',
+])('keeps a declaration or case name in %s', (source) => {
     expect(
         highlight(source)
             .flat()
@@ -130,6 +143,10 @@ test.each(['state first {}', 'enum /* status */ first { Ready }', 'invariant fir
 test('finds the first expression brace after line and block comments', () => {
     const source = 'first // priority\n/* branches */ { allowed => true, else => false }';
     expect(highlight(source)[0][0]).toEqual({ kind: 'keyword', text: 'first' });
+});
+
+test.each(['readonly', 'owns', 'references', 'invariant', 'readonly in 1..2'])('highlights first with a condition starting with the name %s', (condition) => {
+    expect(highlight(`first { /* condition */ ${condition} => 1, else => 0 }`)[0][0]).toEqual({ kind: 'keyword', text: 'first' });
 });
 
 test('highlights a long line of slashes after first within the subprocess timeout', () => {
