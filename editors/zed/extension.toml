@@ -9,7 +9,7 @@ repository = "https://github.com/hisamekms/domaintrail"
 [grammars.domaintrail]
 repository = "https://github.com/hisamekms/domaintrail"
 # The commit of this repository with the grammar in tree-sitter-domaintrail; update it after changing the grammar.
-rev = "8dcc75df937b41c25d6d3ae3b3437698d9b054c2"
+rev = "e05f1df39e12d8eb6d393fec7e7094b4105fc150"
 path = "tree-sitter-domaintrail"
 
 [language_servers.domaintrail]
