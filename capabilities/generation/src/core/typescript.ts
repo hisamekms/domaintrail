@@ -118,9 +118,11 @@ export interface GeneratedFile {
     /** Path relative to the output directory (`/`-separated; below the context's directory when contexts are split). */
     path: string;
     content: string;
-    /** The context name on domain and tests modules. */
+    /** The context name on domain modules and per-context contract test modules. */
     context?: string;
+    /** Contract test support files also carry the 'tests' tag. */
     module?: 'domain' | 'tests';
+    /** Export metadata for modules with an owning context. */
     exports?: GeneratedExport[];
 }
 

@@ -1,0 +1,380 @@
+import { afterEach, expect, setDefaultTimeout, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
+
+// A fixture can start several CLI processes before it reaches the mutation assertions.
+setDefaultTimeout(15_000);
+
+const ROOT = path.join(import.meta.dir, '..');
+const CLI = ['node', path.join(ROOT, 'dist', 'dt.js')];
+const BUN_CLI = ['bun', path.join(ROOT, 'bin', 'dt.ts')];
+const MODEL = `context Noctil {
+  enum Glow { Amber Jade Slate }
+  function shines(glow: Glow, label: String): Bool {
+    match (glow) {
+      Amber => label == (
+        "灯🌙"
+      ),
+      Jade | Slate => false
+    }
+  }
+  function plain(n: Int): Int { n + 1 }
+  function score(label: String?): Int { label != null && label.length > 0 ? 1 : 0 }
+  union Lantern { Lit { steady: Bool } Dim Dark }
+  function rating(lantern: Lantern): Int {
+    match (lantern) { Lit { steady } => steady, Dim | Dark => false } ? 2 : 1
+  }
+}`;
+const MODEL_TEST = `
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { Noctil } from './generated/index.js';
+
+test('amber light shines', () => {
+    writeFileSync(process.env.DT_TEST_PROBE, process.env.DT_MUTATION_OVERLAY);
+    assert.equal(globalThis.mutationUserPreload, true);
+    assert.equal(Noctil.shines('Amber', '灯🌙'), true);
+});
+`;
+const dirs: string[] = [];
+afterEach(async () => {
+    for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+
+async function project() {
+    const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'domaintrail mutation fixture-')));
+    dirs.push(dir);
+    const workspace = path.join(dir, 'workspace');
+    await mkdir(workspace);
+    await Promise.all([
+        writeFile(path.join(workspace, 'lantern.dt'), MODEL),
+        writeFile(path.join(workspace, 'package.json'), '{ "type": "module" }'),
+        writeFile(path.join(workspace, 'domaintrail.jsonc'), JSON.stringify({ generate: { ts: { out: 'generated', tests: { out: 'contracts' } } } })),
+        writeFile(path.join(workspace, 'light.test.mjs'), MODEL_TEST),
+    ]);
+    const generated = await finished(spawn(workspace, ['generate', 'ts']));
+    if (generated.code !== 0) throw new Error(generated.stderr);
+    return { dir, workspace };
+}
+
+function spawn(workspace: string, args: string[], env: NodeJS.ProcessEnv = process.env, cli = CLI) {
+    return Bun.spawn([...cli, '-r', workspace, ...args], { cwd: workspace, env, stdout: 'pipe', stderr: 'pipe' });
+}
+
+async function finished(child: ReturnType<typeof spawn>) {
+    const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    return { code, stdout, stderr };
+}
+
+const mutationArgs = (command: string[], flags: string[] = []): string[] => ['mutate', '--only', 'Noctil.shines', ...flags, '--', ...command];
+const verdicts = (out: string): string[] => out.split('\n').filter((line) => line.startsWith('lantern.dt:'));
+
+async function expectTempRemoved(overlay: string): Promise<void> {
+    expect(await readdir(path.dirname(overlay)).catch((error: unknown) => error)).toMatchObject({ code: 'ENOENT' });
+}
+
+async function hashes(root: string): Promise<Record<string, string>> {
+    const result: Record<string, string> = {};
+    for (const file of (await readdir(root, { recursive: true })).sort()) {
+        const absolute = path.join(root, file);
+        result[file] = (await stat(absolute)).isDirectory()
+            ? 'directory'
+            : createHash('sha256')
+                  .update(await readFile(absolute))
+                  .digest('hex');
+    }
+    return result;
+}
+
+test.each([
+    ['bun', ['bun', 'test']],
+    ['node', ['node', '--test']],
+] as const)('%s loads mutations through its test command and preserves the workspace', async (runtime, command) => {
+    const { dir, workspace } = await project();
+    const probe = path.join(dir, 'overlay-path.txt');
+    await writeFile(path.join(workspace, 'setup.mjs'), 'globalThis.mutationUserPreload = true;');
+    await mkdir(path.join(workspace, 'scratch'));
+    const before = await hashes(workspace);
+    const result = await finished(
+        spawn(
+            workspace,
+            mutationArgs([...command, './light.test.mjs']),
+            {
+                ...process.env,
+                BUN_OPTIONS: '--preload=./setup.mjs',
+                NODE_OPTIONS: '--import=./setup.mjs',
+                TMPDIR: path.join(workspace, 'scratch'),
+                DT_TEST_PROBE: probe,
+            },
+            runtime === 'bun' ? BUN_CLI : CLI,
+        ),
+    );
+    expect(result.stderr).toContain('dt mutate is experimental.');
+    expect(verdicts(result.stdout), result.stderr + result.stdout).toEqual([
+        expect.stringMatching(/^lantern\.dt:5:7 Noctil\.shines match arm Amber: .*灯🌙.* → .*: killed$/),
+        'lantern.dt:8:7 Noctil.shines match arm Jade: "Jade | Slate => false" → "Slate => false, Jade => !(false)": survived',
+        'lantern.dt:8:14 Noctil.shines match arm Slate: "Jade | Slate => false" → "Jade => false, Slate => !(false)": survived',
+    ]);
+    expect(result.stdout.trimEnd().split('\n').at(-1)).toBe('Mutation summary: 1 killed, 2 survived, 0 invalid, 0 timeout, 0 error.');
+    expect(result.code).toBe(1);
+    await expectTempRemoved(await readFile(probe, 'utf8'));
+    expect(await hashes(workspace)).toEqual(before);
+});
+
+test('keeps the command hidden and rejects wrong usage, missing mutations and model errors', async () => {
+    const { workspace } = await project();
+    const run = async (...args: string[]) => finished(spawn(workspace, args));
+    expect((await run('--help')).stdout).not.toContain('mutate');
+    expect((await run('mutate', '--', 'bun', 'test')).code).toBe(3);
+    expect((await run('mutate', '--only', 'Noctil.shines', 'node', './test.mjs')).code).toBe(3);
+    expect((await run(...mutationArgs(['node'], ['--timeout', '0']))).code).toBe(3);
+    for (const target of ['Noctil.absent', 'Noctil.plain']) {
+        const empty = await run('mutate', '--only', target, '--', 'node');
+        expect(empty.code).toBe(3);
+        expect(empty.stderr).toContain(
+            `No mutations found in ${target}. Looked for && and || operands, ternary conditions, and Bool-valued enum or union match arms.`,
+        );
+    }
+    await writeFile(path.join(workspace, 'lantern.dt'), MODEL.replace('Jade | Slate => false', 'Jade | Slate => 9'));
+    const wrong = await run(...mutationArgs(['node']));
+    expect(wrong.code).toBe(2);
+    expect(wrong.stderr).toContain('model has errors');
+});
+
+test('reports a removed presence check as invalid and tests the next operand', async () => {
+    const { workspace } = await project();
+    await writeFile(
+        path.join(workspace, 'runner.mjs'),
+        `
+import assert from 'node:assert/strict';
+import { score } from './generated/Noctil.ts';
+assert.equal(score(''), 0);
+`,
+    );
+    const before = await hashes(workspace);
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Noctil.score', '--', 'node', 'runner.mjs']));
+    expect(result.code, result.stderr + result.stdout).toBe(2);
+    expect(result.stderr).toContain('M009');
+    expect(verdicts(result.stdout)).toEqual([
+        expect.stringMatching(/Noctil\.score && operand: "label != null" → "\(true\)": invalid$/),
+        expect.stringMatching(/Noctil\.score && operand: "label\.length > 0" → "\(true\)": killed$/),
+    ]);
+    expect(result.stdout.trimEnd().split('\n').at(-1)).toBe('Mutation summary: 1 killed, 0 survived, 1 invalid, 0 timeout, 0 error.');
+    expect(await hashes(workspace)).toEqual(before);
+});
+
+test('tests a ternary and each value of a union match with field bindings', async () => {
+    const { workspace } = await project();
+    await writeFile(
+        path.join(workspace, 'runner.mjs'),
+        `
+import assert from 'node:assert/strict';
+import { rating } from './generated/Noctil.ts';
+assert.equal(rating({ kind: 'Lit', steady: true }), 2);
+assert.equal(rating({ kind: 'Lit', steady: false }), 1);
+assert.equal(rating({ kind: 'Dim' }), 1);
+assert.equal(rating({ kind: 'Dark' }), 1);
+`,
+    );
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Noctil.rating', '--', 'node', 'runner.mjs']));
+    expect(result.code, result.stderr + result.stdout).toBe(0);
+    expect(verdicts(result.stdout)).toEqual([
+        expect.stringMatching(/ternary condition: .* → "\(true\)": killed$/),
+        expect.stringMatching(/ternary condition: .* → "\(false\)": killed$/),
+        expect.stringMatching(/match arm Lit: "steady" → "!\(steady\)": killed$/),
+        expect.stringMatching(/match arm Dim: .* → .*: killed$/),
+        expect.stringMatching(/match arm Dark: .* → .*: killed$/),
+    ]);
+});
+
+test('refuses stale generated contract files and requires a passing baseline that loaded the target', async () => {
+    const { workspace } = await project();
+    const run = async (...command: string[]) => finished(spawn(workspace, mutationArgs(command)));
+    await writeFile(path.join(workspace, 'runner.mjs'), "import './generated/index.js'; process.exitCode = 7;");
+    const baseline = await run('node', 'runner.mjs');
+    expect(baseline.code).toBe(3);
+    expect(baseline.stderr).toContain('Mutation baseline failed: the test command exited with code 7');
+    const unloaded = await run('node', '-e', 'process.exit(0)');
+    expect(unloaded.code).toBe(3);
+    expect(unloaded.stderr).toContain('the preload did not serve generated/Noctil.ts');
+    expect(verdicts(unloaded.stdout)).toEqual([]);
+    const missingCommand = await run('missing-domaintrail-test-command');
+    expect(missingCommand.code).toBe(3);
+    expect(missingCommand.stderr).toContain('could not start missing-domaintrail-test-command');
+    const contract = path.join(workspace, 'contracts', 'index.ts');
+    await writeFile(contract, (await readFile(contract, 'utf8')) + '\n');
+    const stale = await run('node', 'runner.mjs');
+    expect(stale.code).toBe(3);
+    expect(stale.stderr).toContain('stale: contracts/index.ts');
+    expect(stale.stderr).toContain('Run dt generate ts');
+    expect(verdicts(stale.stdout)).toEqual([]);
+});
+
+test('reports a signal as an error, continues to the next mutation, and gives errors precedence', async () => {
+    const { workspace } = await project();
+    await writeFile(
+        path.join(workspace, 'runner.mjs'),
+        `
+import { shines } from './generated/Noctil.ts';
+if (!shines('Amber', '灯🌙')) process.kill(process.pid, 'SIGTERM');
+`,
+    );
+    const result = await finished(spawn(workspace, mutationArgs(['node', 'runner.mjs'])));
+    expect(result.code).toBe(3);
+    expect(verdicts(result.stdout), result.stderr + result.stdout).toEqual([
+        expect.stringMatching(/: error \(the test command died from SIGTERM\)$/),
+        expect.stringMatching(/: survived$/),
+        expect.stringMatching(/: survived$/),
+    ]);
+    expect(result.stdout.trimEnd().split('\n').at(-1)).toBe('Mutation summary: 0 killed, 2 survived, 0 invalid, 0 timeout, 1 error.');
+});
+
+test('exits zero when every mutant is killed and never counts a run that skipped the module', async () => {
+    const { dir, workspace } = await project();
+    const runner = path.join(workspace, 'runner.mjs');
+    await writeFile(
+        runner,
+        `
+import assert from 'node:assert/strict';
+import { shines } from './generated/Noctil.ts';
+assert.equal(shines('Amber', '灯🌙'), true);
+assert.equal(shines('Jade', '灯🌙'), false);
+assert.equal(shines('Slate', '灯🌙'), false);
+`,
+    );
+    const killed = await finished(spawn(workspace, mutationArgs(['node', 'runner.mjs'])));
+    expect(killed.code).toBe(0);
+    expect(verdicts(killed.stdout)).toEqual(Array.from({ length: 3 }, () => expect.stringMatching(/: killed$/)));
+    await writeFile(
+        runner,
+        `
+import { existsSync, writeFileSync } from 'node:fs';
+const ran = process.env.DT_TEST_PROBE;
+if (existsSync(ran)) {
+    process.exitCode = 1;
+} else {
+    await import('./generated/Noctil.ts');
+    writeFileSync(ran, '');
+}
+`,
+    );
+    const skipped = await finished(spawn(workspace, mutationArgs(['node', 'runner.mjs']), { ...process.env, DT_TEST_PROBE: path.join(dir, 'baseline-ran') }));
+    expect(skipped.code).toBe(3);
+    expect(verdicts(skipped.stdout)).toEqual([
+        expect.stringMatching(/: error \(the preload did not serve generated\/Noctil\.ts/),
+        expect.stringMatching(/: error \(the preload did not serve generated\/Noctil\.ts/),
+        expect.stringMatching(/: error \(the preload did not serve generated\/Noctil\.ts/),
+    ]);
+});
+
+async function waitingProject() {
+    const { dir, workspace } = await project();
+    const probe = path.join(dir, 'running.json');
+    await writeFile(
+        path.join(workspace, 'runner.mjs'),
+        `
+import { spawn } from 'node:child_process';
+import { renameSync, writeFileSync } from 'node:fs';
+import { shines } from './generated/Noctil.ts';
+if (!shines('Amber', '灯🌙')) {
+    spawn(process.execPath, ['-e', ${JSON.stringify(`
+        const { writeFileSync } = require('node:fs');
+        const probe = process.env.DT_TEST_PROBE;
+        writeFileSync(probe + '.descendant-ready', '');
+        setTimeout(() => writeFileSync(probe + '.descendant-survived', ''), 1600);
+    `)}], { stdio: 'ignore' });
+    const probe = process.env.DT_TEST_PROBE;
+    writeFileSync(probe + '.tmp', JSON.stringify({ pid: process.pid, overlay: process.env.DT_MUTATION_OVERLAY }));
+    renameSync(probe + '.tmp', probe);
+    setInterval(() => {}, 1000);
+}
+`,
+    );
+    return { workspace, probe };
+}
+
+interface RunningTest {
+    pid: number;
+    overlay: string;
+}
+
+function killGroup(pid: number): void {
+    try {
+        process.kill(-pid, 'SIGKILL');
+    } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+    }
+}
+
+const readProbe = async (probe: string): Promise<RunningTest> => JSON.parse(await readFile(probe, 'utf8'));
+
+async function waitFor(check: () => boolean | Promise<boolean>, timeout: number): Promise<boolean> {
+    const deadline = performance.now() + timeout;
+    do {
+        if (await check()) return true;
+        await Bun.sleep(25);
+    } while (performance.now() < deadline);
+    return false;
+}
+
+test('times out the entire process group and removes the temporary overlay', async () => {
+    const { workspace, probe } = await waitingProject();
+    const before = await hashes(workspace);
+    const result = await finished(
+        spawn(workspace, mutationArgs(['node', 'runner.mjs'], ['--timeout', '1']), {
+            ...process.env,
+            DT_TEST_PROBE: probe,
+        }),
+    );
+    expect(await Bun.file(probe).exists(), result.stderr + result.stdout).toBe(true);
+    const running = await readProbe(probe);
+    try {
+        expect(result.code).toBe(1);
+        expect(verdicts(result.stdout)).toEqual([
+            expect.stringMatching(/: timeout$/),
+            expect.stringMatching(/: survived$/),
+            expect.stringMatching(/: survived$/),
+        ]);
+        expect(result.stdout.trimEnd().split('\n').at(-1)).toBe('Mutation summary: 0 killed, 2 survived, 0 invalid, 1 timeout, 0 error.');
+        expect(await Bun.file(`${probe}.descendant-ready`).exists()).toBe(true);
+        const ready = await stat(`${probe}.descendant-ready`);
+        await Bun.sleep(Math.max(0, ready.mtimeMs + 1850 - Date.now()));
+        expect(await Bun.file(`${probe}.descendant-survived`).exists()).toBe(false);
+        await expectTempRemoved(running.overlay);
+        expect(await hashes(workspace)).toEqual(before);
+    } finally {
+        killGroup(running.pid);
+    }
+});
+
+test.each(['SIGINT', 'SIGKILL'] as const)('leaves workspace hashes unchanged after %s during a mutation', async (signal) => {
+    const { workspace, probe } = await waitingProject();
+    const before = await hashes(workspace);
+    const child = spawn(workspace, mutationArgs(['node', 'runner.mjs']), { ...process.env, DT_TEST_PROBE: probe });
+    const done = finished(child);
+    let running: RunningTest | undefined;
+    try {
+        expect(await waitFor(() => Bun.file(probe).exists(), 10_000)).toBe(true);
+        running = await readProbe(probe);
+        child.kill(signal);
+        const code = await child.exited;
+        if (signal === 'SIGINT') {
+            expect(code).toBe(130);
+            await expectTempRemoved(running.overlay);
+        } else {
+            expect(child.signalCode).toBe('SIGKILL');
+        }
+        expect(await hashes(workspace)).toEqual(before);
+    } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        running ??= await readProbe(probe).catch(() => undefined);
+        if (running) {
+            killGroup(running.pid);
+            await rm(path.dirname(running.overlay), { recursive: true, force: true });
+        }
+        await done;
+    }
+});
