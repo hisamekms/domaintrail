@@ -278,7 +278,7 @@ export async function mutate(
             );
             if (!overlay || tests.interrupted()) return 130;
             const { files: sharedFiles, diagnostics, standalone } = overlay;
-            return tests.withOverlay(sharedFiles, true, async (run) => {
+            const result = tests.withOverlay(sharedFiles, true, async (run) => {
                 const baselines = new Map<string, Baseline[]>();
                 let coverage: ReadonlyMap<string, Baseline[]> | undefined;
                 if (testSelection) {
@@ -394,6 +394,14 @@ export async function mutate(
                 }
                 if (needsReview) return 1;
                 return counts.timeout ? 3 : 0;
+            });
+            return result.finally(() => {
+                const files = tests.skippedGeneratedSuites();
+                if (files) {
+                    const names = files.map((file) => file.replaceAll('\r', '\\r').replaceAll('\n', '\\n'));
+                    const location = names.length ? ` in ${names.join(', ')}` : '';
+                    io.out(`Skipped generated contract and rule scenario suites${location} because their expectations follow the changed model.`);
+                }
             });
         });
     } catch (error) {

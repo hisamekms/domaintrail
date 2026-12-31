@@ -41,6 +41,38 @@ async function checkGenerated(options: MutationTestOptions, workspace: string): 
     return paths;
 }
 
+// Only instrument verified generator output. The per-context modules return the contract and scenario roots
+// through testing.suite. The generated runner adapter is the only consumer of the case marks.
+async function instrumentGeneratedSuites(
+    files: MutationTestOptions['generated'],
+    generated: ReadonlyMap<string, string>,
+    preload: string,
+): Promise<[string, string][]> {
+    const modules: [string, string][] = [];
+    const specifier = JSON.stringify(pathToFileURL(preload).href);
+    for (const { file, content, module, context } of files) {
+        if (module !== 'tests') continue;
+        let source: string;
+        if (context !== undefined) {
+            source =
+                `import { markGeneratedSuite as $dtMarkGeneratedSuite } from ${specifier};
+const $dtSuite = (...args: Parameters<typeof testing.suite>) => $dtMarkGeneratedSuite(testing.suite(...args));
+` + content.replaceAll(/^    return testing\.suite\(/gm, '    return $dtSuite(');
+        } else if (path.basename(file) === '_register.ts') {
+            source =
+                `import { skipGeneratedCase as $dtSkipGeneratedCase } from ${specifier};\n` +
+                content.replace(
+                    '            else if (c.skip) {',
+                    '            else if ($dtSkipGeneratedCase(c)) test.skip(c.name, () => c.run());\n            else if (c.skip) {',
+                );
+        } else continue;
+        const copy = path.join(path.dirname(preload), `suite-${modules.length}.ts`);
+        await writeFile(copy, source, { mode: 0o600 });
+        modules.push([generated.get(file) ?? file, copy]);
+    }
+    return modules;
+}
+
 async function generatedMismatch(workspace: string, relative: string, content: string): Promise<'missing' | 'linked' | 'stale' | undefined> {
     const expected = path.join(workspace, relative);
     let current = workspace;
@@ -157,6 +189,8 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
     const parent = await tempParent(workspace);
     let dir: string | undefined;
     let interrupted = false;
+    const skippedFiles = new Set<string>();
+    let skipped = false;
     const active = new Set<ReturnType<typeof startTest>>();
     let pendingRetries = 0;
     let activity = Promise.withResolvers<void>();
@@ -176,6 +210,7 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
         const preload = path.join(dir, 'preload.mjs');
         const nodeRunner = path.join(dir, 'node-test.mjs');
         await copyFile(new URL('./mutation-preload.mjs', import.meta.url), preload);
+        const suiteModules = await instrumentGeneratedSuites(options.generated, generated, preload);
         if (options.selection?.runner === 'node') await writeFile(nodeRunner, NODE_TEST_FILE);
         const bun = `--preload=${preload}`;
         const node = `--import=${pathToFileURL(preload).href}`;
@@ -187,6 +222,7 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
         code = await use({
             interrupted: () => interrupted,
             testFiles,
+            skippedGeneratedSuites: () => (skipped ? [...skippedFiles].sort() : undefined),
             async withOverlay(files, instrumented, use) {
                 const overlay = await mkdtemp(path.join(path.dirname(preload), 'overlay-'));
                 try {
@@ -199,7 +235,8 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
                         await writeFile(copy, hooks + content, { mode: 0o600 });
                         modules.push([generated.get(file) ?? file, copy]);
                     }
-                    return await use((invocation, timeout, variant) => run(invocation, timeout, variant, modules));
+                    const overlaid = [...modules, ...suiteModules];
+                    return await use((invocation, timeout, variant) => run(invocation, timeout, variant, overlaid));
                 } finally {
                     await rm(overlay, { recursive: true, force: true });
                 }
@@ -221,12 +258,13 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
                 const marker = target && `${run}.loaded`;
                 const calls = baseline ? `${run}.calls` : undefined;
                 const manifest = `${run}.json`;
+                const skippedSuites = `${run}.skipped`;
                 const output = invocation.kind === 'file' ? `${run}.log` : undefined;
                 let log: FileHandle | undefined;
                 async function runTest(): Promise<MutationTestResult> {
                     const command = await testCommand(invocation, workspace, nodeRunner, timeout);
                     if (calls) await writeFile(calls, '', { mode: 0o600 });
-                    await writeFile(manifest, JSON.stringify({ target, marker, calls, modules, generatedTs }), { mode: 0o600 });
+                    await writeFile(manifest, JSON.stringify({ target, marker, calls, skippedSuites, modules, generatedTs }), { mode: 0o600 });
                     if (output) log = await open(output, 'w+', 0o600);
                     // Wait at the point of spawning so preparation and cleanup do not count as test processes.
                     while (!interrupted && (alone ? active.size : pendingRetries)) await activity.promise;
@@ -247,6 +285,14 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
                     }
                     active.delete(child);
                     notify();
+                    if (
+                        await stat(skippedSuites).catch((error: unknown) => {
+                            if (!isMissing(error)) throw error;
+                        })
+                    ) {
+                        skipped = true;
+                        if (invocation.kind === 'file') skippedFiles.add(invocation.file);
+                    }
                     if (result.kind !== 'exit') return result;
                     if (calls && result.code === 0) return { ...result, reached: [...new Set((await readFile(calls, 'utf8')).split('\n').filter(Boolean))] };
                     if (!marker || !target) return result;
@@ -271,7 +317,9 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
                     return log && showOutput && !interrupted ? { ...result, output: await readTestOutput(log) } : result;
                 } finally {
                     await log?.close();
-                    await Promise.all([manifest, marker, calls, output].filter((file) => file !== undefined).map((file) => rm(file, { force: true })));
+                    await Promise.all(
+                        [manifest, marker, calls, skippedSuites, output].filter((file) => file !== undefined).map((file) => rm(file, { force: true })),
+                    );
                 }
             }
             try {
