@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
-import { copyFile, lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { copyFile, glob, lstat, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { MutationTestError, type MutationTestOptions, type MutationTestResult, type MutationTests } from '../cli/ports.js';
+import { MutationTestError, type MutationTestInvocation, type MutationTestOptions, type MutationTestResult, type MutationTests } from '../cli/ports.js';
 
 const isMissing = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ENOENT';
 const inside = (root: string, file: string): boolean => {
@@ -58,6 +59,43 @@ async function generatedMismatch(workspace: string, relative: string, content: s
     }
 }
 
+async function workspaceTestPath(workspace: string, file: string): Promise<string> {
+    const absolute = path.resolve(workspace, file);
+    if (inside(workspace, absolute)) {
+        const resolved = await realpath(absolute);
+        if (inside(workspace, resolved)) return resolved;
+    }
+    throw new MutationTestError(`Test file resolves outside the workspace: ${file}`);
+}
+
+async function discoverTestFiles(workspace: string, patterns: readonly string[]): Promise<string[]> {
+    const files: string[] = [];
+    for await (const file of glob([...patterns], { cwd: workspace })) {
+        const absolute = await workspaceTestPath(workspace, file);
+        if ((await stat(absolute)).isFile()) files.push(file);
+    }
+    if (!files.length) throw new MutationTestError("No test files match 'mutate.tests'.");
+    return files.sort();
+}
+
+// Node's CLI expands glob syntax even in an absolute filename. Its runner API accepts literal paths.
+const NODE_TEST_FILE = `
+import { run } from 'node:test';
+import { tap } from 'node:test/reporters';
+run({ files: [process.argv[2]] })
+    .on('test:summary', ({ success }) => { if (!success) process.exitCode = 1; })
+    .compose(tap)
+    .pipe(process.stdout);
+`;
+
+async function testCommand(invocation: MutationTestInvocation, workspace: string, nodeRunner: string, timeout?: number): Promise<readonly string[]> {
+    if (invocation.kind === 'command') return invocation.command;
+    const file = await workspaceTestPath(workspace, invocation.file);
+    if (!(await stat(file)).isFile()) throw new MutationTestError(`Test path is no longer a file: ${invocation.file}`);
+    // The default file limit depends on the baseline duration, so let that first run measure slow tests.
+    return invocation.runner === 'bun' ? ['bun', 'test', '--timeout', String(Math.ceil(timeout ?? 2 ** 31 - 1)), file] : ['node', nodeRunner, file];
+}
+
 function startTest(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv, timeout?: number) {
     const [program, ...args] = command;
     const start = performance.now();
@@ -99,26 +137,29 @@ function startTest(command: readonly string[], cwd: string, env: NodeJS.ProcessE
     return { done, stop };
 }
 
-/** Gives one mutation command its own overlay directory and runs a fresh process group for each test invocation. */
+/** Each invocation has its own overlay, records and process group. */
 export async function withMutationTests(options: MutationTestOptions, use: (tests: MutationTests) => Promise<number>): Promise<number> {
     if (process.platform === 'win32') throw new MutationTestError('dt mutate requires POSIX process groups.');
     const workspace = await realpath(options.root);
     const generated = await checkGenerated(options, workspace);
+    const testFiles = options.selection ? await discoverTestFiles(workspace, options.selection.tests) : [];
     const generatedTs = [...generated.values()].filter((file) => file.endsWith('.ts')).map((file) => pathToFileURL(file).href);
     const parent = await tempParent(workspace);
     let dir: string | undefined;
     let interrupted = false;
-    let active: ReturnType<typeof startTest> | undefined;
+    const active = new Set<ReturnType<typeof startTest>>();
     const interrupt = () => {
         interrupted = true;
-        active?.stop();
+        for (const invocation of active) invocation.stop();
     };
     process.on('SIGINT', interrupt);
     let code: number;
     try {
         dir = await mkdtemp(path.join(parent, 'domaintrail-mutate-'));
         const preload = path.join(dir, 'preload.mjs');
+        const nodeRunner = path.join(dir, 'node-test.mjs');
         await copyFile(new URL('./mutation-preload.mjs', import.meta.url), preload);
+        if (options.selection?.runner === 'node') await writeFile(nodeRunner, NODE_TEST_FILE);
         const bun = `--preload=${preload}`;
         const node = `--import=${pathToFileURL(preload).href}`;
         const env = {
@@ -126,23 +167,31 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
             BUN_OPTIONS: [bun, process.env.BUN_OPTIONS].filter(Boolean).join(' '),
             NODE_OPTIONS: [node, process.env.NODE_OPTIONS].filter(Boolean).join(' '),
         };
-        let sequence = 0;
         code = await use({
             interrupted: () => interrupted,
-            run: async (targetFile, files, timeout) => {
-                const target = generated.get(targetFile);
-                if (!target) throw new MutationTestError('The target module is missing from the generated output.');
-                const run = sequence++;
-                const marker = path.join(path.dirname(preload), `loaded-${run}`);
-                const manifest = path.join(path.dirname(preload), `overlay-${run}.json`);
-                const modules = files.map(({ file, content }) => [generated.get(file) ?? file, content]);
+            testFiles,
+            run: async (invocation, files, timeout) => {
+                const target = invocation.kind === 'command' ? generated.get(invocation.target) : undefined;
+                if (invocation.kind === 'command' && !target) throw new MutationTestError('The target module is missing from the generated output.');
+                const run = path.join(path.dirname(preload), randomUUID());
+                const marker = target && `${run}.loaded`;
+                const calls = invocation.kind === 'file' && invocation.recordCalls ? `${run}.calls` : undefined;
+                const manifest = `${run}.json`;
+                const modules = files.map(({ file, content }) => [
+                    generated.get(file) ?? file,
+                    calls ? `import { recordCall as $dtRecordFunctionCall } from ${JSON.stringify(preload)};\n${content}` : content,
+                ]);
                 try {
-                    await writeFile(manifest, JSON.stringify({ target, marker, modules, generatedTs }), { mode: 0o600 });
+                    const command = await testCommand(invocation, workspace, nodeRunner, timeout);
+                    if (calls) await writeFile(calls, '', { mode: 0o600 });
+                    await writeFile(manifest, JSON.stringify({ target, marker, calls, modules, generatedTs }), { mode: 0o600 });
                     if (interrupted) return { kind: 'error', message: 'interrupted' };
-                    active = startTest(options.command, options.root, { ...env, DT_MUTATION_OVERLAY: manifest }, timeout);
-                    const result = await active.done;
-                    active = undefined;
+                    const child = startTest(command, options.root, { ...env, DT_MUTATION_OVERLAY: manifest }, timeout);
+                    active.add(child);
+                    const result = await child.done.finally(() => active.delete(child));
                     if (result.kind !== 'exit') return result;
+                    if (calls) return { ...result, reached: [...new Set((await readFile(calls, 'utf8')).split('\n').filter(Boolean))] };
+                    if (!marker || !target) return result;
                     const loaded = await lstat(marker).catch((error: unknown) => {
                         if (!isMissing(error)) throw error;
                         return undefined;
@@ -153,8 +202,12 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
                               kind: 'error',
                               message: `the preload did not serve ${path.relative(workspace, target)}. Use a test command that loads this generated module directly through Bun or Node`,
                           };
+                } catch (error) {
+                    if (error instanceof MutationTestError) return { kind: 'error', message: error.message };
+                    if (invocation.kind === 'file' && isMissing(error)) return { kind: 'error', message: 'a test file or its overlay disappeared' };
+                    throw error;
                 } finally {
-                    await Promise.all([rm(manifest, { force: true }), rm(marker, { force: true })]);
+                    await Promise.all([manifest, ...(marker ? [marker] : []), ...(calls ? [calls] : [])].map((file) => rm(file, { force: true })));
                 }
             },
         });

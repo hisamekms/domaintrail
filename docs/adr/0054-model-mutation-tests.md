@@ -13,8 +13,10 @@ through the ordinary analysis and generation pipeline.
 ## Decision
 
 Publish `dt mutate` as an experimental command in the CLI help. Its output, set of mutations and options may change
-in a minor version. `dt mutate --only Context.function -- <test command…>` tries one change at a time in
-the selected function, regardless of its return type. `--only Context` selects every function of that context.
+in a minor version. With `"mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }` in `domaintrail.jsonc`,
+`dt mutate --only Context.function` tries one change at a time in the selected function, regardless of its return
+type. `--only Context` selects every function of that context. The runner is either `bun` or `node`, and test files
+must resolve inside the workspace. An explicit command after `--` overrides the configured test selection.
 
 `--changed <ref>` compares the working tree, including uncommitted changes, with the exact Git commit. Pass a merge
 base explicitly when the base branch has moved on. At least one of `--only` and `--changed` is required. Together they
@@ -63,16 +65,30 @@ function, value, edit, reason, verdict and the call sites the model resolves to 
 limits of the caller list so the report can be reviewed in a pull request.
 
 The CLI requires a byte-for-byte match at the paths of a fresh generation. Before running the baseline, it lists any
-missing, linked or stale files and directs the user to run `dt generate ts`. Each context with mutations has a baseline that
-must pass and load its generated module. A preload serves TypeScript at the generated files' original absolute paths.
+missing, linked or stale files and directs the user to run `dt generate ts`. A preload serves TypeScript at the
+generated files' original absolute paths.
 It uses Bun's `onLoad` plugin or Node's synchronous `registerHooks`. Node can also resolve the generator's relative
-`.js` specifiers to known generated `.ts` files when no `.js` file resolves. The preload marks each run when it serves
-the selected module. A failed command counts as a kill only if it exited normally and that mark exists. Generated
-contract tests are loaded from disk so their expectations do not follow the changed model.
+`.js` specifiers to known generated `.ts` files when no `.js` file resolves. Generated contract tests are loaded from
+disk so their expectations do not follow the changed model.
+
+With configured selection, the baseline runs every matching file once against the unmutated model. Instrumentation
+at the entry to each selected function records calls in the overlay, including calls through model functions or
+in children that inherit the preload environment. Loading a module records no calls. The baseline reports every
+failed or timed-out file before returning exit 3. Each mutation runs the files that reached its function, in
+increasing order of baseline duration, and stops at the first failure. A mutation with no reaching file is skipped
+and reported as `no coverage`. The report gives the baseline file count and duration and names the file that killed
+each mutation. Use whole files because separate processes do not share state and the same selection works with
+Bun and Node.
+
+With an explicit command, each context with mutations has a baseline that must pass and load its generated module.
+The preload marks each run when it serves the selected module. A failed command counts as a kill only if it exits
+normally and that mark exists.
 
 The process adapter keeps overlays and marks in a private system temporary directory outside the workspace, runs one
 POSIX process group at a time, and stops the group on timeout or interrupt. The default mutation timeout is the larger
-of 30 seconds and three times the context's baseline duration. With `--timeout`, the specified limit also bounds each baseline.
+of 30 seconds and three times the baseline duration of the file (or context for an explicit command). With
+`--timeout`, the specified limit also bounds each baseline. The Bun runner raises Bun's per-test timeout to the
+file's limit. Timeouts set by the tests themselves still apply.
 Normal completion and SIGINT clean up the directory. SIGKILL can leave the directory and current process group behind.
 The test command runs in the workspace and controls its own writes.
 
@@ -81,13 +97,13 @@ A completed run counts every verdict in one summary across contexts. A timeout c
 A swap that fails a test has verdict `killed`. A passing swap counts as `order untested` without affecting the exit
 code, since conditions that never hold together can be swapped without changing the result for any input.
 
-- Exit 0 when at least one mutation was valid and the run had no survivors, stale claims, timeouts or runner errors.
+- Exit 0 when at least one mutation was valid and the run had no survivors, uncovered mutations, stale claims, timeouts or runner errors.
   With `--changed`, also when no selected function has mutations.
-- Exit 1 when a mutation survived or a claim was stale. This takes precedence over mutation timeouts, which still
+- Exit 1 when a mutation survived, had no coverage or had a stale claim. This takes precedence over mutation timeouts, which still
   appear in the summary.
 - Exit 2 when the original model has errors.
 - Exit 3 for usage, setup, baseline or runner failures, when all mutations are invalid, or when a timeout occurs
-  without a survivor or stale claim. Runner failures take precedence over mutation verdicts.
+  with no exit-1 verdict. Runner failures take precedence over mutation verdicts.
 - Exit 130 on interrupt.
 
 ## Spike results

@@ -21,6 +21,8 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 ### 追加
 
 - モデルの関数に対するテストの抜けを見つける実験的なコマンド `dt mutate` を公開しました。
+  `domaintrail.jsonc` で Bun または Node とテストファイルの glob を指定すると、変異させた関数を呼び出す
+  ファイルだけを実行します。従来どおり `--` の後にテストコマンドを渡すこともできます。
   `--changed <ref>` を使うと、未コミットの編集も含めて、Git リビジョンと定義が異なる関数を選べます。
   [ガイド](docs/guide.md#mutation-testing-with-dt-mutate)を参照してください。
 - `first { condition => result, …, else => fallback }` で、条件を優先順に試すルールを書けます。

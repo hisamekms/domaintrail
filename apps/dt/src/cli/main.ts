@@ -716,8 +716,8 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
         .exitOverride(usageErrorWithExitThree)
         .option('--only <Context[.function]>', 'select one function or all functions in a context')
         .option('--changed <ref>', 'select functions whose definitions differ from a Git revision')
-        .option('--timeout <seconds>', 'limit each test run, including the baseline', parseMutationTimeout)
-        .argument('<test-command...>')
+        .option('--timeout <seconds>', 'limit each test file run, including its baseline', parseMutationTimeout)
+        .argument('[test-command...]')
         .addHelpText(
             'after',
             `
@@ -725,13 +725,18 @@ Use --only, --changed, or both to select their intersection. --changed compares 
 tree, including uncommitted changes. If the base branch has moved on, comparing its tip can include other people's
 changes. Use a merge base as shown below for a branch comparison.
 
-Run dt generate ts first. After --, give a test command that loads the generated module for each context with mutations
-directly through Bun or Node. dt mutate runs a baseline for each of those contexts, then once per valid mutation.
-By default, a mutation times out after 30 seconds or three times its context's baseline duration, whichever is greater.
+Run dt generate ts first. In domaintrail.jsonc, set "mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }
+with runner "bun" or "node". Each matching file runs in its own process during the baseline. Each mutation runs
+only the files that called its function, fastest first. The first failure stops the run for that mutation.
+By default, a mutation's test file times out after 30 seconds or three times its baseline duration, whichever is greater.
+
+An explicit test command after -- overrides the configuration and runs in full for each mutation. It must load the
+generated context module directly through Bun or Node. Its default limit uses the context's baseline duration.
 
 Verdicts
   killed          The tests failed against the changed model.
   survived        The tests still passed.
+  no coverage     No test file called the function in the baseline.
   order untested  The tests passed after swapping two first branches. This verdict has no effect on the exit code.
   claimed         The tests passed and the arm has an @equivalentMutation claim to review.
   stale claim     The tests failed despite the claim. Remove the annotation.
@@ -740,16 +745,17 @@ Verdicts
   error           The runner could not complete or confirm the test run.
 
 Exit codes
-  0  No survivors, stale claims, timeouts or runner errors, with at least one valid mutation.
+  0  No survivors, uncovered mutations, stale claims, timeouts or runner errors, with at least one valid mutation.
      With --changed, also when no function is selected or none of the selected functions has mutations.
-  1  A survivor or stale claim, even if a mutation timed out.
+  1  A survivor, uncovered mutation or stale claim, even if a mutation timed out.
   2  Errors in the original model.
-  3  Usage, setup, baseline or runner failure, all mutations invalid, or a timeout without a survivor or stale claim.
+  3  Usage, setup, baseline or runner failure, all mutations invalid, or a timeout with no exit-1 verdict.
   130  Interrupted with Ctrl+C.
 
 Example
+  dt mutate --only Review.canProceed
+  dt mutate --changed "$(git merge-base origin/main HEAD)"
   dt mutate --only Review.canProceed --timeout 10 -- bun test review.test.ts
-  dt mutate --changed "$(git merge-base origin/main HEAD)" -- bun test review.test.ts
 
 See dt guide mutate for details.`,
         )
@@ -758,13 +764,12 @@ See dt guide mutate for details.`,
             io.err('dt mutate is experimental.');
             const separator = argv.indexOf('--');
             if (
-                separator < 0 ||
-                !isDeepStrictEqual(command, argv.slice(separator + 1)) ||
+                (command.length > 0 && (separator < 0 || !isDeepStrictEqual(command, argv.slice(separator + 1)))) ||
                 (opts.only === undefined && opts.changed === undefined) ||
                 (opts.only !== undefined && !/^[^.\s]+(?:\.[^.\s]+)?$/.test(opts.only))
             ) {
                 throw new CliError(
-                    'Usage: dt mutate [--only <Context[.function]>] [--changed <ref>] [--timeout <seconds>] -- <test command…> (requires --only or --changed)',
+                    'Usage: dt mutate [--only <Context[.function]>] [--changed <ref>] [--timeout <seconds>] [-- <test command…>] (requires --only or --changed)',
                     3,
                 );
             }

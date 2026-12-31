@@ -128,6 +128,137 @@ test.each([
     expect(await hashes(workspace)).toEqual(before);
 });
 
+async function configureSelection(workspace: string, runner: 'bun' | 'node', tests = ['test/**/*.test.ts']): Promise<void> {
+    const file = path.join(workspace, 'domaintrail.jsonc');
+    const config: unknown = JSON.parse(await readFile(file, 'utf8'));
+    await writeFile(file, JSON.stringify(Object.assign({}, config, { mutate: { runner, tests } })));
+}
+
+test.each(['bun', 'node'] as const)(
+    '%s selects files by function calls across modules and processes',
+    async (runner) => {
+        const model =
+            MODEL.replace('  function plain', '  function forwards(glow: Glow, label: String): Bool { shines(glow, label) }\n  function plain') +
+            '\ncontext Other { function covered(n: Int): Bool { n > 0 ? true : false } }';
+        const { workspace } = await project(model);
+        await writeFile(path.join(workspace, 'lantern.dt'), 'context Noctil {}');
+        const before = revision(workspace);
+        await writeFile(path.join(workspace, 'lantern.dt'), model);
+        await configureSelection(workspace, runner, ['test/**/*.test.ts', 'test/fast*.test.ts']);
+        await mkdir(path.join(workspace, 'test'));
+        const run = (file: string, scenario: string) =>
+            writeFile(
+                path.join(workspace, 'test', `${file}.test.ts`),
+                `import assert from 'node:assert/strict';
+import { appendFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { test } from '${runner === 'bun' ? 'bun:test' : 'node:test'}';
+import { Noctil, Other } from '../generated/index.js';
+test(${JSON.stringify(file)}, async () => {
+    appendFileSync('runs.txt', ${JSON.stringify(file + '\n')});
+    ${scenario}
+});`,
+            );
+        await run('imports', 'assert.equal(typeof Noctil.rating, "function");');
+        await run('slow', 'await new Promise(resolve => setTimeout(resolve, 800)); assert.equal(Noctil.shines("Amber", "灯🌙"), true);');
+        await run('fast[1]', 'assert.equal(Noctil.forwards("Amber", "灯🌙"), true);');
+        await writeFile(
+            path.join(workspace, 'child.mjs'),
+            `import assert from 'node:assert/strict';
+import { Other } from './generated/index.js';
+assert.equal(Other.covered(1), true);
+assert.equal(Other.covered(0), false);`,
+        );
+        await run('child', 'execFileSync(process.execPath, ["child.mjs"], { env: process.env });');
+        const result = await finished(spawn(workspace, ['mutate', '--changed', before], process.env, runner === 'bun' ? BUN_CLI : CLI));
+        expect(result.code, result.stderr + result.stdout).toBe(1);
+        expect(result.stdout).toMatch(/Mutation baseline: 4 test files in [\d.]+ s\./);
+        expect(result.stdout).toMatch(/Noctil\.shines match arm Amber: .*: killed \(test\/fast\[1\]\.test\.ts\)/);
+        expect(result.stdout).toMatch(/Noctil\.shines match arm Jade: .*: survived/);
+        expect(result.stdout).toMatch(/Noctil\.rating .*: no coverage/);
+        expect(result.stdout.match(/Other\.covered ternary condition: .*: killed \(test\/child\.test\.ts\)/g)).toHaveLength(2);
+        expect(result.stdout).toContain('7 no coverage');
+        const runs = (await readFile(path.join(workspace, 'runs.txt'), 'utf8')).trimEnd().split('\n');
+        expect(runs.slice(0, 4)).toEqual(['child', 'fast[1]', 'imports', 'slow']);
+        expect(runs.slice(4)).toEqual(['fast[1]', 'fast[1]', 'slow', 'fast[1]', 'slow', 'child', 'child']);
+    },
+    25_000,
+);
+
+test.each(['bun', 'node'] as const)('%s names all failing baseline files and skips mutations', async (runner) => {
+    const { workspace } = await project();
+    await configureSelection(workspace, runner, ['*.test.ts']);
+    await writeFile(path.join(workspace, 'assertion.test.ts'), 'throw new Error("broken test");');
+    await writeFile(path.join(workspace, 'hang.test.ts'), 'await new Promise(resolve => setTimeout(resolve, 10_000));');
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Noctil.shines', '--timeout', '1']));
+    expect(result.code, result.stderr + result.stdout).toBe(3);
+    expect(result.stderr).toContain('Mutation baseline failed for assertion.test.ts: the test command exited with code 1.');
+    expect(result.stderr).toContain('Mutation baseline failed for hang.test.ts: the test command timed out.');
+    expect(verdicts(result.stdout)).toEqual([]);
+});
+
+test('exits one when an import-only baseline leaves every mutation uncovered', async () => {
+    const { workspace } = await project();
+    await configureSelection(workspace, 'node', ['imports.test.ts']);
+    await writeFile(
+        path.join(workspace, 'imports.test.ts'),
+        `import './generated/Noctil.ts';
+import { appendFileSync } from 'node:fs';
+appendFileSync('runs.txt', 'baseline');`,
+    );
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Noctil.shines']));
+    expect(result.code, result.stderr + result.stdout).toBe(1);
+    expect(verdicts(result.stdout)).toEqual(Array.from({ length: 3 }, () => expect.stringMatching(/: no coverage$/)));
+    expect(await readFile(path.join(workspace, 'runs.txt'), 'utf8')).toBe('baseline');
+});
+
+test('Bun raises its default per-test timeout during baseline and mutations', async () => {
+    const { workspace } = await project('context Clock { function accepts(n: Int): Bool { n > 0 && n < 3 } }');
+    await configureSelection(workspace, 'bun', ['slow.test.ts']);
+    await writeFile(
+        path.join(workspace, 'slow.test.ts'),
+        `import { expect, test } from 'bun:test';
+import { accepts } from './generated/Clock.ts';
+test('slow and passing', async () => {
+    await Bun.sleep(5200);
+    expect(accepts(1)).toBe(true);
+});`,
+    );
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Clock.accepts']));
+    expect(result.code, result.stderr + result.stdout).toBe(1);
+    expect(verdicts(result.stdout)).toEqual([expect.stringMatching(/: survived$/), expect.stringMatching(/: survived$/)]);
+}, 25_000);
+
+test('Bun keeps an explicit timeout set by an individual test', async () => {
+    const { workspace } = await project();
+    await configureSelection(workspace, 'bun', ['limited.test.ts']);
+    await writeFile(
+        path.join(workspace, 'limited.test.ts'),
+        `import { test } from 'bun:test';
+test('explicit limit', async () => { await Bun.sleep(300); }, 20);`,
+    );
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Noctil.shines', '--timeout', '3']));
+    expect(result.code, result.stderr + result.stdout).toBe(3);
+    expect(result.stderr).toContain('Mutation baseline failed for limited.test.ts: the test command exited with code 1.');
+    expect(verdicts(result.stdout)).toEqual([]);
+});
+
+test('rejects external test symlinks before the baseline and gives the explicit command precedence', async () => {
+    const { dir, workspace } = await project();
+    await configureSelection(workspace, 'node', ['*.test.ts']);
+    const external = path.join(dir, 'outside.test.ts');
+    await writeFile(external, 'throw new Error("external file ran");');
+    await symlink(external, path.join(workspace, 'link.test.ts'));
+    const configured = await finished(spawn(workspace, ['mutate', '--only', 'Noctil.shines']));
+    expect(configured.code).toBe(3);
+    expect(configured.stderr).toContain('Test file resolves outside the workspace: link.test.ts');
+    expect(configured.stdout).toBe('');
+    await writeFile(path.join(workspace, 'runner.mjs'), 'import { shines } from "./generated/Noctil.ts"; shines("Amber", "灯🌙");');
+    const explicit = await finished(spawn(workspace, mutationArgs(['node', 'runner.mjs'])));
+    expect(explicit.code, explicit.stderr + explicit.stdout).toBe(1);
+    expect(verdicts(explicit.stdout)).toHaveLength(3);
+});
+
 test('advertises the experimental command and rejects wrong usage, missing mutations and model errors', async () => {
     const { workspace } = await project();
     const run = async (...args: string[]) => finished(spawn(workspace, args));
@@ -147,6 +278,9 @@ test('advertises the experimental command and rejects wrong usage, missing mutat
         expect(help.stdout).toContain(text);
     }
     expect(help.stdout).toContain('  order untested  The tests passed after swapping two first branches. This verdict has no effect on the exit code.');
+    const missingConfig = await run('mutate', '--only', 'Noctil.shines');
+    expect(missingConfig.code).toBe(3);
+    expect(missingConfig.stderr).toContain('"mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }');
     expect((await run('mutate', '--', 'bun', 'test')).code).toBe(3);
     expect((await run('mutate', '--only', 'Noctil.shines', 'node', './test.mjs')).code).toBe(3);
     expect((await run(...mutationArgs(['node'], ['--timeout', '0']))).code).toBe(3);

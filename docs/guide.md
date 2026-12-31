@@ -3269,15 +3269,26 @@ matched value in a group. If an arm's result is another match, a ternary or a `f
 inside it count. Enum results of ternaries and `first` do not count, since the command already tries their conditions.
 The line has no effect on verdicts, summary counts or the exit code.
 
-Generate TypeScript, then pass a test command that loads the generated context module directly through Bun or Node.
-For example, use the tests for `Review.canProceed` from [Enum matches and grouped cases](#enum-matches-and-grouped-cases),
-or select every function in `Review`:
+Add a `mutate` section to `domaintrail.jsonc`:
+
+```jsonc
+{
+  "mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }
+}
+```
+
+Set `runner` to `bun` for Bun's test runner or `node` for Node's test runner. The `tests` list contains globs relative to the
+workspace. A file that resolves outside the workspace, including through a symlink, is rejected.
+`dt mutate` runs the workspace's test files. Running it on changes you do not trust executes their code, just as
+`bun test` does. The command asks for no workspace approval.
+
+Generate TypeScript, then select a function, a context, or the functions changed since a Git revision:
 
 ```sh
 dt generate ts
-dt mutate --only Review.canProceed -- bun test review.test.ts
-dt mutate --only Review --timeout 10 -- bun test
-dt mutate --changed "$(git merge-base origin/main HEAD)" -- bun test review.test.ts
+dt mutate --only Review.canProceed
+dt mutate --only Review --timeout 10
+dt mutate --changed "$(git merge-base origin/main HEAD)"
 ```
 
 Use `--only`, `--changed`, or both. Together they select the intersection. `--changed <ref>` compares the exact Git
@@ -3295,20 +3306,35 @@ With `--changed`, the report lists selected functions with no mutations. The com
 running tests if it selects no functions or if none of the selected functions has mutations.
 
 The command checks that each expected generated file matches a fresh generation before running any tests. It lists
-missing, symlinked or stale files. Fix any output path symlinks and rerun `dt generate ts`. For each context with
-mutations, the baseline must pass and load its generated module. By default, each mutation gets 30 seconds or three times its
-context's baseline duration, whichever is greater. `--timeout` sets a limit in seconds for each baseline and mutation run.
+missing, symlinked or stale files. Fix any output path symlinks and rerun `dt generate ts`.
+
+The baseline runs each matching file in its own process against the original model. It records the duration and
+which selected functions the file calls, including calls through other model functions or child processes that
+inherit the environment. Simply importing a module is insufficient. If any files fail or time out, the command
+names them and exits before trying mutations. For each mutation, it runs the files that reached the function,
+fastest first, and stops at the first failure. The report includes the number of files, the baseline duration and
+the file responsible for each kill.
+
+`--timeout` sets the limit in seconds for one file in either phase. By default, each mutation uses 30 seconds
+or three times that file's baseline duration, whichever is greater. With Bun, the per-test timeout is raised to
+the file's limit. Timeout limits set in individual tests still apply.
+
+To run a whole test command for every mutation, pass it after `--`, for example
+`dt mutate --only Review.canProceed -- bun test review.test.ts`. This form overrides the configuration.
+For each context with mutations, the baseline must pass and load its generated module directly through Bun or
+Node. The default timeout is the larger of 30 seconds and three times the context's baseline duration.
 
 | Verdict | Meaning |
 | --- | --- |
-| `killed` | The test command failed after loading the changed module. |
-| `survived` | The tests passed after loading the changed module. Look for a missing assertion or input. |
+| `killed` | A test run against the changed model failed. |
+| `survived` | All the selected tests passed. Look for a missing assertion or input. |
+| `no coverage` | No test file called the mutated function in the baseline. The mutation was skipped. |
 | `order untested` | The tests passed after swapping two `first` branches. The swap may be equivalent if the conditions never hold together. This verdict has no effect on the exit code. |
 | `claimed` | The tests passed for a negated arm marked with `@equivalentMutation`. Review the reason and callers. |
 | `stale claim` | The tests failed for a negated arm marked with `@equivalentMutation`. Remove the annotation. |
 | `invalid` | The edit caused model errors and the tests were skipped for that mutation. |
-| `timeout` | The test command exceeded its limit. The summary counts this separately from kills and survivors. |
-| `error` | The runner failed, for example when the command exited without loading the selected module. |
+| `timeout` | The test file or explicit command exceeded its limit. |
+| `error` | The runner failed, for example when the explicit command exited without loading the selected module. |
 
 Use `@equivalentMutation("reason")` on its own line before a single Bool-valued enum or union match arm in a function
 when negating that arm has no observable effect for its callers. Split a grouped arm before annotating one value.
@@ -3323,15 +3349,14 @@ installations and CI, and update the project lockfile.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | At least one mutation was valid, with no survivors, stale claims, timeouts or runner errors. With `--changed`, also when no selected function has mutations. |
-| 1 | A mutation survived or a claim was stale. Any mutation timeouts still appear in the summary. |
+| 0 | At least one mutation was valid, with no survivors, uncovered mutations, stale claims, timeouts or runner errors. With `--changed`, also when no selected function has mutations. |
+| 1 | A mutation survived, had no coverage or had a stale claim. Any mutation timeouts still appear in the summary. |
 | 2 | The original model has errors. |
-| 3 | Usage, setup, baseline or runner failure, every mutation invalid, or a timeout without a survivor or stale claim. Runner errors take precedence. |
+| 3 | Usage, setup, baseline or runner failure, every mutation invalid, or a timeout with no exit-1 verdict. Runner errors take precedence. |
 | 130 | Interrupted with Ctrl+C. |
 
 The command is POSIX only and changes model expressions only. It leaves calling code outside the mutation scope.
-Test time grows with the number of mutations multiplied by the duration of the test command. `dt mutate` is
-experimental. Its output, set of mutations and options may change in a minor version.
+`dt mutate` is experimental. Its output, set of mutations and options may change in a minor version.
 
 <!-- topic: validate-transition -->
 ### Validate one transition
@@ -5620,6 +5645,8 @@ without your seeing it.
   "rules": { "default": "questions", "contexts": { "Billing": { "level": "tests", "open": "fail" } } },
   // print a hint on generate when no lint rule against casts to domain types is found (dt guide lint)
   "lintHint": true,                                         // default: true
+  // dt mutate uses only the test files that call each mutated function
+  "mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] },
   "generate": {
     "ts": {
       "out": "src/domain/generated",                        // default: "generated/domain"
