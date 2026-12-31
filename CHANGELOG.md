@@ -28,6 +28,7 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ### Changed
 
+- Update the `ws` dependency to 8.23.4 to fix denial-of-service advisories.
 - `dt fmt` wraps long expressions to make conditions easier to review. Running it again will reformat `.dt` files
   with long expressions.
 
