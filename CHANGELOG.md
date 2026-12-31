@@ -20,8 +20,11 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 ### Added
 
 - Experimental `dt mutate` finds gaps in tests of model functions. Configure the Bun or Node runner and test file globs in
-  `domaintrail.jsonc` to run only the files that call each mutated function. An explicit command after `--` remains
-  available. Use `--changed <ref>` to select functions changed since a Git revision, including uncommitted edits. See
+  `domaintrail.jsonc` to run only the files that call each mutated function. The baseline and mutations run test files
+  in parallel with `--jobs <n>`, defaulting to half the available logical cores (rounded down, minimum one). Verdicts
+  appear in mutation order, and passing runs and kills stay quiet. Concurrent file timeouts and baseline failures are
+  retried alone. An explicit command after `--` runs sequentially and streams its output.
+  Use `--changed <ref>` to select functions changed since a Git revision, including uncommitted edits. See
   [Mutation testing with `dt mutate`](docs/guide.md#mutation-testing-with-dt-mutate).
 - Write `first { condition => result, …, else => fallback }` for priority rules that try conditions in order.
   `dt check` suggests this form for nested `? :` chains. dt 0.21.0 and older cannot read a file with `first` expressions.

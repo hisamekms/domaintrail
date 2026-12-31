@@ -71,7 +71,7 @@ It uses Bun's `onLoad` plugin or Node's synchronous `registerHooks`. Node can al
 `.js` specifiers to known generated `.ts` files when no `.js` file resolves. Generated contract tests are loaded from
 disk so their expectations do not follow the changed model.
 
-With configured selection, the baseline runs every matching file once against the unmutated model. Instrumentation
+With configured selection, the baseline starts with one run of every matching file against the unmutated model. Instrumentation
 at the entry to each selected function records calls in the overlay, including calls through model functions or
 in children that inherit the preload environment. Loading a module records no calls. The baseline reports every
 failed or timed-out file before returning exit 3. Each mutation runs the files that reached its function, in
@@ -80,16 +80,30 @@ and reported as `no coverage`. The report gives the baseline file count and dura
 each mutation. Use whole files because separate processes do not share state and the same selection works with
 Bun and Node.
 
+The baseline and the mutations each run up to `--jobs <n>` test processes at once. The default is half of
+`os.availableParallelism()`, rounded down, with a minimum of one. The limit is a positive integer supplied on the
+command line because it depends on the machine. A mutation runs its files sequentially, and analysis and generation
+advance only when there is a free job. Verdicts are printed as soon as all preceding verdicts are ready.
+
+If a file times out after overlapping another test process in this command, pause new runs, let active processes
+finish and retry that file once alone. Use the second result. Also retry an overlapping baseline file that exited
+with a failure. If it passes alone, name the file, suggest `--jobs 1` and fail the baseline with exit 3. Report all
+such files. Files that share resources with other runs can use `--jobs 1`. A limit set in a test itself can still
+fail under load and count as a kill.
+
 With an explicit command, each context with mutations has a baseline that must pass and load its generated module.
 The preload marks each run when it serves the selected module. A failed command counts as a kill only if it exits
-normally and that mark exists.
+normally and that mark exists. Explicit commands run sequentially, stream their output and reject `--jobs`.
 
-The process adapter keeps overlays and marks in a private system temporary directory outside the workspace, runs one
-POSIX process group at a time, and stops the group on timeout or interrupt. The default mutation timeout is the larger
+The process adapter keeps each run's overlay, records and output file in a private system temporary directory outside
+the workspace. Each run gets a POSIX process group. The adapter stops the group on timeout or exit and stops all
+active groups on interrupt before removing the directory. Configured runs only show captured output for baseline
+failures, baseline timeouts and runner errors. A bounded tail of the output file can be read on process exit
+without waiting for descendants to close inherited streams. The default mutation timeout is the larger
 of 30 seconds and three times the baseline duration of the file (or context for an explicit command). With
 `--timeout`, the specified limit also bounds each baseline. The Bun runner raises Bun's per-test timeout to the
 file's limit. Timeouts set by the tests themselves still apply.
-Normal completion and SIGINT clean up the directory. SIGKILL can leave the directory and current process group behind.
+Normal completion and SIGINT clean up the directory. SIGKILL can leave the directory and active process groups behind.
 The test command runs in the workspace and controls its own writes.
 
 The experiment reports the location, mutation kind, original and replacement text, and verdict for each mutation.

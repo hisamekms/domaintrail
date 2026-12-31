@@ -3287,7 +3287,7 @@ Generate TypeScript, then select a function, a context, or the functions changed
 ```sh
 dt generate ts
 dt mutate --only Review.canProceed
-dt mutate --only Review --timeout 10
+dt mutate --only Review --timeout 10 --jobs 4
 dt mutate --changed "$(git merge-base origin/main HEAD)"
 ```
 
@@ -3313,14 +3313,25 @@ which selected functions the file calls, including calls through other model fun
 inherit the environment. Simply importing a module is insufficient. If any files fail or time out, the command
 names them and exits before trying mutations. For each mutation, it runs the files that reached the function,
 fastest first, and stops at the first failure. The report includes the number of files, the baseline duration and
-the file responsible for each kill.
+the file responsible for each kill. Each verdict is printed as soon as it and all preceding verdicts are known.
+
+The baseline and different mutations can run test processes in parallel. Set `--jobs <n>` to a positive integer
+to limit how many processes `dt mutate` starts at once. The default is half the available logical cores
+(`os.availableParallelism()`), rounded down, with a minimum of one. The same test file can run several times at once
+against different mutations. Use `--jobs 1` if your tests share a port, a fixed file or a database.
+
+A file that times out after running concurrently with another test process is retried once with no other test process
+from the command active. The retry determines the result. A failing baseline file is also retried under these conditions.
+If it passes alone, the baseline names it, suggests `--jobs 1` and exits 3 before any mutations run. Test output is
+shown for baseline failures, baseline timeouts and runner errors. Long output is truncated.
 
 `--timeout` sets the limit in seconds for one file in either phase. By default, each mutation uses 30 seconds
 or three times that file's baseline duration, whichever is greater. With Bun, the per-test timeout is raised to
-the file's limit. Timeout limits set in individual tests still apply.
+the file's limit. A timeout set in an individual test can be hit under load and count as a kill.
 
 To run a whole test command for every mutation, pass it after `--`, for example
-`dt mutate --only Review.canProceed -- bun test review.test.ts`. This form overrides the configuration.
+`dt mutate --only Review.canProceed -- bun test review.test.ts`. This form overrides the configuration,
+runs sequentially and streams the command's output. It cannot be combined with `--jobs`.
 For each context with mutations, the baseline must pass and load its generated module directly through Bun or
 Node. The default timeout is the larger of 30 seconds and three times the context's baseline duration.
 

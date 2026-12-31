@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { availableParallelism } from 'node:os';
 import { InvalidArgumentError } from 'commander';
 import { analyze, applyMutation, findMutations, type Analysis } from '@domaintrail/analysis';
 import { targetCapabilityDiagnostics } from '@domaintrail/generation';
@@ -23,6 +25,14 @@ export function parseMutationTimeout(value: string): number {
         throw new InvalidArgumentError('expected seconds between 0.001 and 2147483.647');
     }
     return ms;
+}
+
+export function parseMutationJobs(value: string): number {
+    const jobs = Number(value);
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(jobs) || jobs < 1) {
+        throw new InvalidArgumentError('expected a positive integer');
+    }
+    return jobs;
 }
 
 function modelErrors(analysis: Analysis) {
@@ -86,32 +96,84 @@ function mutationLimit(timeout: number | undefined, duration: number): number {
     return timeout ?? Math.min(2 ** 31 - 1, Math.max(30_000, Math.ceil(3 * duration)));
 }
 
+// Each worker takes more work as soon as it finishes. Keep only completed reports waiting for earlier results.
+async function runInOrder<T, R>(
+    items: readonly T[],
+    jobs: number,
+    tests: MutationTests,
+    run: (item: T) => Promise<R>,
+    report: (result: R, item: T) => void,
+): Promise<void> {
+    let next = 0;
+    let toReport = 0;
+    let failed = false;
+    const ready = new Map<number, { result: R }>();
+    const workers = Array.from({ length: Math.min(jobs, items.length) }, async () => {
+        try {
+            while (!failed && !tests.interrupted() && next < items.length) {
+                const index = next++;
+                const result = await run(items[index]);
+                if (tests.interrupted()) return;
+                ready.set(index, { result });
+                for (let entry = ready.get(toReport); entry; entry = ready.get(toReport)) {
+                    report(entry.result, items[toReport]);
+                    ready.delete(toReport++);
+                }
+            }
+        } catch (error) {
+            failed = true;
+            throw error;
+        }
+    });
+    for (const result of await Promise.allSettled(workers)) {
+        if (result.status === 'rejected') throw result.reason;
+    }
+}
+
+function testOutput(file: string, output: string): string {
+    return `Test output for ${file}:\n${output}`;
+}
+
 async function recordCoverage(
     tests: MutationTests,
     runner: MutateConfig['runner'],
     files: MutationTestOptions['generated'],
     timeout: number | undefined,
+    jobs: number,
     io: CliIO,
 ): Promise<ReadonlyMap<string, Baseline[]> | undefined> {
     const start = performance.now();
     const coverage = new Map<string, Baseline[]>();
     let failed = false;
-    for (const file of tests.testFiles) {
-        const invocation = { kind: 'file', runner, file } as const;
-        const result = await tests.run({ ...invocation, recordCalls: true }, files, timeout);
-        if (tests.interrupted()) return undefined;
-        if (result.kind !== 'exit' || result.code !== 0) {
-            io.err(`Mutation baseline failed for ${file}: ${testFailure(result)}.`);
-            failed = true;
-            continue;
-        }
-        const baseline = { invocation, duration: result.duration, limit: mutationLimit(timeout, result.duration) };
-        for (const id of result.reached ?? []) {
-            const reaching = coverage.get(id);
-            if (reaching) reaching.push(baseline);
-            else coverage.set(id, [baseline]);
-        }
-    }
+    await runInOrder(
+        tests.testFiles,
+        jobs,
+        tests,
+        async (file) => {
+            const invocation = { kind: 'file', runner, file } as const;
+            const result = await tests.run({ ...invocation, recordCalls: true }, files, timeout);
+            return { invocation, result };
+        },
+        ({ invocation, result }, file) => {
+            if (result.failedAlongside || result.kind !== 'exit' || result.code !== 0) {
+                io.err(
+                    result.failedAlongside
+                        ? `Mutation baseline failed for ${file}: it fails next to other test files but passes alone. Use --jobs 1.`
+                        : `Mutation baseline failed for ${file}: ${testFailure(result)}.`,
+                );
+                if (result.output) io.err(testOutput(file, result.output));
+                failed = true;
+                return;
+            }
+            const baseline = { invocation, duration: result.duration, limit: mutationLimit(timeout, result.duration) };
+            for (const id of result.reached ?? []) {
+                const reaching = coverage.get(id);
+                if (reaching) reaching.push(baseline);
+                else coverage.set(id, [baseline]);
+            }
+        },
+    );
+    if (tests.interrupted()) return undefined;
     io.out(
         `Mutation baseline: ${tests.testFiles.length} test file${tests.testFiles.length === 1 ? '' : 's'} in ${((performance.now() - start) / 1000).toFixed(2)} s.`,
     );
@@ -129,13 +191,14 @@ async function runMutation(tests: MutationTests, baselines: readonly Baseline[],
 export async function mutate(
     cfg: ResolvedConfig,
     sources: readonly SourceFile[],
-    selection: { only?: string; changed?: string },
+    selection: { only?: string; changed?: string; timeout?: number; jobs?: number },
     command: readonly string[],
-    timeout: number | undefined,
     deps: CliDeps,
     io: CliIO,
 ): Promise<number> {
     const testSelection = command.length ? undefined : cfg.mutate;
+    const { timeout } = selection;
+    const jobs = testSelection ? (selection.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2))) : 1;
     if (!command.length && !testSelection) {
         io.err('Configure "mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] } in domaintrail.jsonc, or pass -- <test command…>.');
         return 3;
@@ -207,7 +270,7 @@ export async function mutate(
                 const instrumented = tsFiles(cfg, initial, model, output, undefined, ids).filter(
                     (file) => file.module === 'domain' && file.content !== original.get(file.file),
                 );
-                coverage = await recordCoverage(tests, testSelection.runner, instrumented, timeout, io);
+                coverage = await recordCoverage(tests, testSelection.runner, instrumented, timeout, jobs, io);
                 if (!coverage) return tests.interrupted() ? 130 : 3;
             } else {
                 for (const target of targets) {
@@ -235,52 +298,69 @@ export async function mutate(
                 error: 0,
             };
             const claims: ClaimReport[] = [];
-            for (const mutation of mutations) {
+            async function testMutation(mutation: (typeof mutations)[number]) {
                 const change = applyMutation(sources, mutation);
-                const key = `${change.changed.path}\0${change.changed.text}`;
-                if (seen.has(key)) continue;
+                // Keep a digest per edit so completed mutations do not retain whole copies of the source.
+                const key = `${change.changed.path}\0${createHash('sha256').update(change.changed.text, 'utf16le').digest('hex')}`;
+                if (seen.has(key)) return;
                 seen.add(key);
                 const claimReason = mutation.kind === 'match arm' ? mutation.claimReason : undefined;
                 const reaching = coverage ? coverage.get(mutation.functionId) : baselines.get(mutation.context);
                 let verdict: Verdict = 'no coverage';
                 let detail = '';
+                let messages: string[] = [];
                 if (reaching) {
                     const analyzed = await analyze(change.sources, cfg);
-                    if (tests.interrupted()) return 130;
+                    if (tests.interrupted()) return;
                     const diagnostics = modelErrors(analyzed);
                     if (!analyzed.model || diagnostics.length) {
                         verdict = 'invalid';
-                        for (const diagnostic of diagnostics) io.err(formatDiagnostic(diagnostic));
+                        messages = diagnostics.map(formatDiagnostic);
                     } else {
                         const target = targetByContext.get(mutation.context);
                         const files = tsFiles(cfg, analyzed, analyzed.model, output).filter(
                             (file) => file.module !== 'tests' && (file.file === target || file.content !== original.get(file.file)),
                         );
                         const failed = await runMutation(tests, reaching, files);
-                        if (tests.interrupted()) return 130;
+                        if (tests.interrupted()) return;
                         if (!failed) verdict = mutation.kind === 'first branch swap' ? 'order untested' : claimReason === undefined ? 'survived' : 'claimed';
                         else if (failed.result.kind === 'exit') verdict = claimReason === undefined ? 'killed' : 'stale claim';
                         else verdict = failed.result.kind;
-                        if (failed?.invocation.kind === 'file') detail = ` (${failed.invocation.file})`;
+                        if (failed?.invocation.kind === 'file') {
+                            detail = ` (${failed.invocation.file})`;
+                            if (failed.result.kind === 'error' && failed.result.output) {
+                                messages.push(testOutput(failed.invocation.file, failed.result.output));
+                            }
+                        }
                         if (failed?.result.kind === 'error') detail += ` (${failed.result.message})`;
                     }
                 }
                 const kind = mutation.kind === 'match arm' ? `match arm ${mutation.caseName}` : mutation.kind;
-                io.out(
-                    `${siteLabel(mutation.site)} ${mutation.functionId} ${kind}: ${JSON.stringify(change.before)} → ${JSON.stringify(change.after)}: ${verdict}${detail}`,
-                );
-                counts[verdict]++;
-                if (mutation.kind === 'match arm' && claimReason !== undefined) {
-                    claims.push({
-                        functionId: mutation.functionId,
-                        value: mutation.caseName,
-                        reason: claimReason,
-                        before: change.before,
-                        after: change.after,
-                        verdict,
-                    });
-                }
+                return {
+                    line: `${siteLabel(mutation.site)} ${mutation.functionId} ${kind}: ${JSON.stringify(change.before)} → ${JSON.stringify(change.after)}: ${verdict}${detail}`,
+                    messages,
+                    verdict,
+                    claim:
+                        mutation.kind === 'match arm' && claimReason !== undefined
+                            ? {
+                                  functionId: mutation.functionId,
+                                  value: mutation.caseName,
+                                  reason: claimReason,
+                                  before: change.before,
+                                  after: change.after,
+                                  verdict,
+                              }
+                            : undefined,
+                };
             }
+            await runInOrder(mutations, jobs, tests, testMutation, (report) => {
+                if (!report) return;
+                for (const message of report.messages) io.err(message);
+                io.out(report.line);
+                counts[report.verdict]++;
+                if (report.claim) claims.push(report.claim);
+            });
+            if (tests.interrupted()) return 130;
             io.out(
                 `Mutation summary: ${Object.entries(counts)
                     .filter(([verdict]) => coverage || verdict !== 'no coverage')

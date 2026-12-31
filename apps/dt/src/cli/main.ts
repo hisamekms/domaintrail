@@ -84,7 +84,7 @@ import guide from '../../../../docs/guide.md' with { type: 'text' };
 import { designLevelAdvice } from './storming-advice.js';
 import { applyInitPlan, initPlan, initPlanText } from './init.js';
 import { registerKnowledgeCommand } from './knowledge.js';
-import { mutate, parseMutationTimeout } from './mutate.js';
+import { mutate, parseMutationJobs, parseMutationTimeout } from './mutate.js';
 import { tsFiles, tsOutputs } from './typescript-output.js';
 
 export interface CliIO {
@@ -717,6 +717,11 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
         .option('--only <Context[.function]>', 'select one function or all functions in a context')
         .option('--changed <ref>', 'select functions whose definitions differ from a Git revision')
         .option('--timeout <seconds>', 'limit each test file run, including its baseline', parseMutationTimeout)
+        .option(
+            '--jobs <n>',
+            'run up to n configured test files at once (default: half the available logical cores, rounded down, at least 1)',
+            parseMutationJobs,
+        )
         .argument('[test-command...]')
         .addHelpText(
             'after',
@@ -728,10 +733,14 @@ changes. Use a merge base as shown below for a branch comparison.
 Run dt generate ts first. In domaintrail.jsonc, set "mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }
 with runner "bun" or "node". Each matching file runs in its own process during the baseline. Each mutation runs
 only the files that called its function, fastest first. The first failure stops the run for that mutation.
+Both phases use --jobs. A file that times out during concurrent runs is retried alone, as is a failing baseline
+file. If the baseline passes only when run alone, use --jobs 1. Test output is shown for baseline failures and
+runner errors. Verdicts appear in mutation order.
 By default, a mutation's test file times out after 30 seconds or three times its baseline duration, whichever is greater.
 
 An explicit test command after -- overrides the configuration and runs in full for each mutation. It must load the
-generated context module directly through Bun or Node. Its default limit uses the context's baseline duration.
+generated context module directly through Bun or Node. It runs sequentially, streams its output and cannot use
+--jobs. Its default limit uses the context's baseline duration.
 
 Verdicts
   killed          The tests failed against the changed model.
@@ -759,7 +768,7 @@ Example
 
 See dt guide mutate for details.`,
         )
-        .action(async (command: string[], opts: { only?: string; changed?: string; timeout?: number }) => {
+        .action(async (command: string[], opts: { only?: string; changed?: string; timeout?: number; jobs?: number }) => {
             operationalErrorCode = 3;
             io.err('dt mutate is experimental.');
             const separator = argv.indexOf('--');
@@ -769,13 +778,16 @@ See dt guide mutate for details.`,
                 (opts.only !== undefined && !/^[^.\s]+(?:\.[^.\s]+)?$/.test(opts.only))
             ) {
                 throw new CliError(
-                    'Usage: dt mutate [--only <Context[.function]>] [--changed <ref>] [--timeout <seconds>] [-- <test command…>] (requires --only or --changed)',
+                    'Usage: dt mutate [--only <Context[.function]>] [--changed <ref>] [--timeout <seconds>] [--jobs <n>] [-- <test command…>] (requires --only or --changed)',
                     3,
                 );
             }
+            if (command.length && opts.jobs !== undefined) {
+                throw new CliError('--jobs applies only to configured test files because an explicit command after -- runs sequentially.', 3);
+            }
             const cfg = await config();
             const sources = await loadCheckSources(cfg, deps);
-            exitCode = await mutate(cfg, sources, opts, command, opts.timeout, deps, io);
+            exitCode = await mutate(cfg, sources, opts, command, deps, io);
         });
 
     program
