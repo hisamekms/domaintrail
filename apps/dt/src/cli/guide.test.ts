@@ -147,4 +147,13 @@ describe('dt guide topics', () => {
         expect(workflow).toContain('`dt guide storming-practice`');
         expect(workflow).toContain('`dt guide modeling-practice`');
     });
+
+    test('lists mutation testing practice next to the command reference', async () => {
+        expect((await runGuide()).out).toMatch(/\bmutate, mutate-practice\b/);
+        const practice = await runGuide('mutate-practice');
+        expect(practice.code).toBe(0);
+        expect(practice.out).toStartWith('### Mutation testing in practice\n\n');
+        expect(practice.out).toContain('dt mutate --only Admission.canEnter');
+        expect(practice.out).toContain('git merge-base');
+    });
 });

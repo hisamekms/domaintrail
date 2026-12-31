@@ -385,12 +385,14 @@ export async function mutate(
                         .join(', ')}.`,
                 );
                 reportClaims(claims, initial, io);
+                const needsReview = counts.survived || counts['stale claim'] || counts['no coverage'];
+                if (needsReview) io.out('See dt guide mutate-practice for help choosing tests and reviewing the results.');
                 if (counts.error) return 3;
                 if (counts.invalid === edits.length) {
                     io.err('Every mutation was invalid. Nothing was tested.');
                     return 3;
                 }
-                if (counts.survived || counts['stale claim'] || counts['no coverage']) return 1;
+                if (needsReview) return 1;
                 return counts.timeout ? 3 : 0;
             });
         });

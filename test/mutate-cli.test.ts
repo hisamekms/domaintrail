@@ -72,6 +72,7 @@ async function finished(child: ReturnType<typeof spawn>) {
 
 const mutationArgs = (command: string[], flags: string[] = []): string[] => ['mutate', '--only', 'Noctil.shines', ...flags, '--', ...command];
 const verdicts = (out: string): string[] => out.split('\n').filter((line) => line.startsWith('lantern.dt:'));
+const practiceHint = 'See dt guide mutate-practice for help choosing tests and reviewing the results.';
 
 async function expectTempRemoved(overlay: string): Promise<void> {
     expect(await readdir(path.dirname(overlay)).catch((error: unknown) => error)).toMatchObject({ code: 'ENOENT' });
@@ -120,9 +121,10 @@ test.each([
         'lantern.dt:8:7 Noctil.shines match arm Jade: "Jade | Slate => false" → "Slate => false, Jade => !(false)": survived',
         'lantern.dt:8:14 Noctil.shines match arm Slate: "Jade | Slate => false" → "Jade => false, Slate => !(false)": survived',
     ]);
-    expect(result.stdout.trimEnd().split('\n').at(-1)).toBe(
+    expect(result.stdout.trimEnd().split('\n').slice(-2)).toEqual([
         'Mutation summary: 1 killed, 2 survived, 0 order untested, 0 claimed, 0 stale claim, 0 invalid, 0 timeout, 0 error.',
-    );
+        practiceHint,
+    ]);
     expect(result.stdout).not.toContain('Not tried:');
     expect(result.code).toBe(1);
     await expectTempRemoved(await readFile(probe, 'utf8'));
@@ -343,6 +345,7 @@ appendFileSync('runs.txt', 'baseline');`,
     const result = await finished(spawn(workspace, ['mutate', '--only', 'Noctil.shines']));
     expect(result.code, result.stderr + result.stdout).toBe(1);
     expect(verdicts(result.stdout)).toEqual(Array.from({ length: 3 }, () => expect.stringMatching(/: no coverage$/)));
+    expect(result.stdout.trimEnd().split('\n').at(-1)).toBe(practiceHint);
     expect(await readFile(path.join(workspace, 'runs.txt'), 'utf8')).toBe('baseline');
 });
 
@@ -412,6 +415,8 @@ test('advertises the experimental command and rejects wrong usage, missing mutat
     ]) {
         expect(help.stdout).toContain(text);
     }
+    const practice = /^In practice\n([^\n]+(?:\n[^\n]+){0,5})\n\nExample$/m.exec(help.stdout);
+    expect(practice?.[1]).toContain('dt guide mutate-practice');
     expect(help.stdout).toContain('  order untested  The tests passed after swapping two first branches. This verdict has no effect on the exit code.');
     const missingConfig = await run('mutate', '--only', 'Noctil.shines');
     expect(missingConfig.code).toBe(3);
@@ -964,6 +969,7 @@ assert.equal(routes({ kind: 'Hidden' }, true), false);`,
     expect(accepts.stdout).toContain('Reason: `"Incoming inspections exclude faded trails"`');
     expect(accepts.stdout).toContain('Verdict: **claimed**');
     expect(accepts.stdout).toContain('Model callers: `lantern.dt:18:43`, `lantern.dt:21:26`');
+    expect(accepts.stdout).not.toContain(practiceHint);
     expect(await readFile(path.join(workspace, 'runs.txt'), 'utf8')).toBe('run '.repeat(3));
     await writeFile(path.join(workspace, 'runs.txt'), '');
     const context = await run('Mycel');
@@ -984,6 +990,7 @@ assert.equal(routes({ kind: 'Hidden' }, true), false);`,
     const stale = await run('Mycel.accepts', 'faded');
     expect(stale.code, stale.stderr + stale.stdout).toBe(1);
     expect(stale.stdout).toContain('Mutation summary: 1 killed, 0 survived, 0 order untested, 0 claimed, 1 stale claim, 0 invalid, 0 timeout, 0 error.');
+    expect(stale.stdout.trimEnd().split('\n').at(-1)).toBe(practiceHint);
 });
 
 test('tests a ternary and each value of a union match with field bindings', async () => {

@@ -1,6 +1,6 @@
 # DomainTrail guide
 
-DomainTrail checks `.dt` models and generates TypeScript contracts. Write business logic in code.
+DomainTrail checks models and generates TypeScript contracts. Write business logic in code.
 
 <!-- topic: quick -->
 ## Quick reference
@@ -3279,8 +3279,7 @@ Add a `mutate` section to `domaintrail.jsonc`:
 
 Set `runner` to `bun` for Bun's test runner or `node` for Node's test runner. The `tests` list contains globs relative to the
 workspace. A file that resolves outside the workspace, including through a symlink, is rejected.
-Tests that call the model in memory are fast and catch most mutations. Leave out tests that use a database,
-network or other processes unless a mutation is only visible through them.
+See [Mutation testing in practice](#mutation-testing-in-practice) for choosing tests and reviewing the results.
 
 `dt mutate` runs the workspace's test files. Running it on changes you do not trust executes their code, just as
 `bun test` does. The command asks for no workspace approval.
@@ -3372,6 +3371,80 @@ installations and CI, and update the project lockfile.
 
 The command is POSIX only and changes model expressions only. It leaves calling code outside the mutation scope.
 `dt mutate` is experimental. Its output, set of mutations and options may change in a minor version.
+
+<!-- topic: mutate-practice -->
+### Mutation testing in practice
+
+**Choose tests that call the model in memory.** Point `mutate.tests` at those files. Include a test that uses a
+database, the network or another process only if that test is the only way to observe a mutation. If a run is slow,
+time the matched test files individually to find slow files first.
+
+**Run at the scope of the change.** Use `--only Context.function` while editing a function and `--changed` with
+the pull request's merge base for review. Run a whole context with `--only Context` after larger test changes and
+before a release. `--changed` compares model function definitions, so a change that only weakens tests selects nothing.
+Run `dt generate ts` first so the generated files match the model.
+
+**Start with `no coverage`.** Add a test that calls the uncovered function through a real use case. Then look at
+survivors that surprise you for an important rule. A survivor can uncover a missing test, a condition nobody needs,
+or a condition that encodes the wrong rule.
+
+**Test the outcome the business rule demands.** Use values at the boundary and change one condition at a time
+from a passing case. A member must be at least 18 and have signed a waiver to enter:
+
+```dt
+// admission.dt
+context Admission {
+  function canEnter(age: Int, waiverSigned: Bool): Bool { age >= 18 && waiverSigned }
+}
+```
+
+Suppose the tests admit an 18-year-old with a signed waiver and deny an 18-year-old without one. In
+`dt mutate --only Admission.canEnter`, replacing `age >= 18` with `true` survives because both tests use age 18.
+Add this test to the same file, here `test/model/admission.test.ts` with the default generation output:
+
+```ts
+import { expect, test } from 'bun:test';
+import { canEnter } from '../../generated/domain/Admission.ts';
+
+test('a signed waiver does not admit a 17-year-old', () => {
+    expect(canEnter(17, true)).toBe(false);
+});
+```
+
+The mutation now fails the test because it admits the 17-year-old, so the report marks it `killed`.
+
+**Explain equivalent mutations.** Use `@equivalentMutation("reason")` on an eligible match arm and give a reason
+a reviewer can check against the rule and its callers. Where the annotation is unavailable, explain why the
+mutation is equivalent in the pull request. Avoid adding a test that invents a distinction. Agents must preserve
+the model's meaning when addressing survivors and provide evidence for any equivalence claim. Reviewers should
+read the added tests and check the reasons for the claims.
+
+**Use the results to find gaps.** Killing every mutation cannot show that the tests are sufficient. The command
+never tries substituting another comparison operator, shifting a numeric boundary or replacing an enum result.
+Prioritize the business impact of a survivor over reaching a count of zero.
+
+**Introduce CI as feedback first.** Survivors, `no coverage` and stale claims cause exit 1 on completed runs without
+runner errors. In a GitHub Actions job triggered by `pull_request`, fetch full history to compute the merge base:
+
+```yaml
+steps:
+  - uses: actions/checkout@v6
+    with:
+      ref: ${{ github.event.pull_request.head.sha }}
+      fetch-depth: 0
+  # Set up the runtime and install the project's pinned dependencies here.
+  - name: Check mutations in changed model functions
+    continue-on-error: true
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    run: |
+      base=$(git merge-base "$BASE_SHA" HEAD)
+      bun run dt generate ts
+      bun run dt mutate --changed "$base"
+```
+
+With `continue-on-error: true`, the step shows the result in the job log. Once the team can keep the run clean,
+remove that setting and make the job a required check in the branch rules.
 
 <!-- topic: validate-transition -->
 ### Validate one transition

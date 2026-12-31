@@ -27,6 +27,7 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
   retried alone. An explicit command after `--` runs sequentially and streams its output.
   Use `--changed <ref>` to select functions changed since a Git revision, including uncommitted edits. See
   [Mutation testing with `dt mutate`](docs/guide.md#mutation-testing-with-dt-mutate).
+  See [Mutation testing in practice](docs/guide.md#mutation-testing-in-practice) for choosing tests, reviewing survivors and setting up CI.
 - Write `first { condition => result, …, else => fallback }` for priority rules that try conditions in order.
   `dt check` suggests this form for nested `? :` chains. dt 0.21.0 and older cannot read a file with `first` expressions.
 

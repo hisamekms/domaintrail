@@ -717,30 +717,18 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
         .option('--only <Context[.function]>', 'select one function or all functions in a context')
         .option('--changed <ref>', 'select functions whose definitions differ from a Git revision')
         .option('--timeout <seconds>', 'limit each test file run, including its baseline', parseMutationTimeout)
-        .option(
-            '--jobs <n>',
-            'run up to n configured test files at once (default: half the available logical cores, rounded down, at least 1)',
-            parseMutationJobs,
-        )
+        .option('--jobs <n>', 'limit concurrent configured test runs', parseMutationJobs)
         .argument('[test-command...]')
         .addHelpText(
             'after',
             `
-Use --only, --changed, or both to select their intersection. --changed compares the exact commit with the working
-tree, including uncommitted changes. If the base branch has moved on, comparing its tip can include other people's
-changes. Use a merge base as shown below for a branch comparison.
+Use --only, --changed, or both for their intersection. --changed compares the exact commit with the working tree.
 
 Run dt generate ts first. In domaintrail.jsonc, set "mutate": { "runner": "bun", "tests": ["test/model/**/*.test.ts"] }
-with runner "bun" or "node". Each matching file runs in its own process during the baseline. Each mutation runs
-only the files that called its function, fastest first. The first failure stops the run for that mutation.
-Both phases use --jobs. A file that times out during concurrent runs is retried alone, as is a failing baseline
-file. If the baseline passes only when run alone, use --jobs 1. Test output is shown for baseline failures and
-runner errors. Verdicts appear in mutation order.
-By default, a mutation's test file times out after 30 seconds or three times its baseline duration, whichever is greater.
+with runner "bun" or "node". Each mutation runs only the files that called its function in the baseline.
 
 An explicit test command after -- overrides the configuration and runs in full for each mutation. It must load the
-generated context module directly through Bun or Node. It runs sequentially, streams its output and cannot use
---jobs. Its default limit uses the context's baseline duration.
+generated context module directly through Bun or Node and cannot use --jobs.
 
 Verdicts
   killed          The tests failed against the changed model.
@@ -760,6 +748,14 @@ Exit codes
   2  Errors in the original model.
   3  Usage, setup, baseline or runner failure, all mutations invalid, or a timeout with no exit-1 verdict.
   130  Interrupted with Ctrl+C.
+
+In practice
+  Point mutate.tests at in-memory model tests. Use I/O tests only for changes visible through I/O alone.
+  Use --only while editing, --changed with a PR merge base, and --only Context after test changes and before releases.
+  Start with no coverage, then surprising survivors on important rules. Check the rule itself too.
+  Assert business outcomes at boundaries and vary one condition at a time.
+  Give @equivalentMutation a checkable reason, or explain equivalence in the PR where it cannot be annotated.
+  Some changes are never tried. Use survivors to find gaps. See dt guide mutate-practice.
 
 Example
   dt mutate --only Review.canProceed
