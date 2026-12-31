@@ -1,9 +1,11 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const { target, marker, calls, modules, generatedTs } = JSON.parse(readFileSync(process.env.DT_MUTATION_OVERLAY, 'utf8'));
+const { target, marker, calls, skippedSuites, modules, generatedTs } = JSON.parse(readFileSync(process.env.DT_MUTATION_OVERLAY, 'utf8'));
 const overlay = new Map(modules);
 const reached = new Set();
+const generatedRuns = new WeakSet();
+let recordedSkip = false;
 
 export const activeMutation = process.env.DT_MUTATION_VARIANT;
 
@@ -12,6 +14,24 @@ export function recordCall(id) {
     // Each process records its first call in the same per-invocation file.
     appendFileSync(calls, id + '\n');
     reached.add(id);
+}
+
+export function markGeneratedSuite(suite) {
+    for (const child of suite.children) {
+        if ('children' in child) markGeneratedSuite(child);
+        // cases() copies cases but keeps each run function.
+        else generatedRuns.add(child.run);
+    }
+    return suite;
+}
+
+export function skipGeneratedCase(testCase) {
+    if (!generatedRuns.has(testCase.run)) return false;
+    if (!recordedSkip) {
+        writeFileSync(skippedSuites, '', { mode: 0o600 });
+        recordedSkip = true;
+    }
+    return true;
 }
 
 function load(file) {

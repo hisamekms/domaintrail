@@ -2,6 +2,7 @@ import type { SourceFile } from '@domaintrail/kernel';
 import type { AnswerConfig, ExtractConfig, Practice, RunConfig, TriageConfig } from '@domaintrail/agent';
 import type { ResolvedClassifierConfig, ResolvedCollabConfig, ResolvedConfig, ResolvedKnowledgeConfig } from '../config/config.js';
 import type { MessageTemplateConfig } from '@domaintrail/collaboration';
+import type { GeneratedFile as GeneratedTypeScriptFile } from '@domaintrail/generation';
 import type { LanguageServerOptions } from '../lsp/server.js';
 import type { SettingsApproval, TrustStore } from './trust.js';
 import type { LaidOutGraph, StructureLevel } from '@domaintrail/visualization';
@@ -124,7 +125,7 @@ export interface SourcesExportOptions {
 export interface MutationTestOptions {
     root: string;
     selection?: MutateConfig;
-    generated: readonly { file: string; content: string }[];
+    generated: readonly (Pick<GeneratedTypeScriptFile, 'content' | 'module' | 'context'> & { file: string })[];
 }
 
 export type MutationTestInvocation =
@@ -136,6 +137,8 @@ export type RunMutationTest = (invocation: MutationTestInvocation, timeout?: num
 export interface MutationTests {
     interrupted(): boolean;
     testFiles: readonly string[];
+    /** Undefined if nothing was skipped, or an empty list for an explicit command. */
+    skippedGeneratedSuites(): readonly string[] | undefined;
     withOverlay<T>(files: MutationTestOptions['generated'], instrumented: boolean, use: (run: RunMutationTest) => Promise<T>): Promise<T>;
 }
 

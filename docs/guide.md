@@ -3279,9 +3279,11 @@ Add a `mutate` section to `domaintrail.jsonc`:
 
 Set `runner` to `bun` for Bun's test runner or `node` for Node's test runner. The `tests` list contains globs relative to the
 workspace. A file that resolves outside the workspace, including through a symlink, is rejected.
-Use files with their own expected results; leave files that register generated contract tests or scenario tests out,
-because their generated expectations can follow the changed model. See [Mutation testing in practice](#mutation-testing-in-practice)
-for choosing tests and reviewing the results.
+Use files with their own expected results. During the baseline and every mutation run, Bun and Node skip generated
+contract and rule scenario cases registered through the generated `register`. Other tests in the same file still run.
+The report names the configured files where it skipped cases and explains that their expectations follow the changed
+model. With an explicit command after `--`, it reports the skip without file names. See
+[Mutation testing in practice](#mutation-testing-in-practice) for choosing tests and reviewing the results.
 
 `dt mutate` runs the workspace's test files. Running it on changes you do not trust executes their code, just as
 `bun test` does. The command asks for no workspace approval.
@@ -3339,6 +3341,8 @@ To run a whole test command for every mutation, pass it after `--`, for example
 runs sequentially and streams the command's output. It cannot be combined with `--jobs`.
 For each context with mutations, the baseline must pass and load its generated module directly through Bun or
 Node. The default timeout is the larger of 30 seconds and three times the context's baseline duration.
+This form runs for every mutation without selecting files by coverage, so a passing command can report
+`survived` even if all the generated cases were skipped.
 
 | Verdict | Meaning |
 | --- | --- |
@@ -3381,9 +3385,12 @@ The command is POSIX only and changes model expressions only. It leaves calling 
 database, the network or another process only if that test is the only way to observe a mutation. If a run is slow,
 time the matched test files individually to find slow files first.
 
-Leave out test files that register generated contract suites or scenario suites. Their generated checks and rule
-conditions call functions from the model module, so expectations that depend on a mutated function can change along
-with the model. Use tests with their own expected results to detect those changes.
+You can include files that use the generated `register` for contract or rule scenario suites alongside your own
+tests. `dt mutate` skips those generated cases because their expectations can change with the model. A file whose
+only tests are skipped contributes no coverage unless other code in the file calls the model. Importing generated
+arbitraries or other helpers is fine. If you run the generated cases yourself, for example by looping over `cases`,
+leave those files out of `mutate.tests` so their expectations cannot decide a verdict. Ordinary test runs still run
+the generated suites.
 
 **Run at the scope of the change.** Use `--only Context.function` while editing a function and `--changed` with
 the pull request's merge base for review. Run a whole context with `--only Context` after larger test changes and

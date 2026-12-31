@@ -45,7 +45,7 @@ afterEach(async () => {
     for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
-async function project(model = MODEL) {
+async function project(model = MODEL, runner?: 'bun' | 'node') {
     const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'domaintrail mutation fixture-')));
     dirs.push(dir);
     const workspace = path.join(dir, 'workspace');
@@ -53,7 +53,18 @@ async function project(model = MODEL) {
     await Promise.all([
         writeFile(path.join(workspace, 'lantern.dt'), model),
         writeFile(path.join(workspace, 'package.json'), '{ "type": "module" }'),
-        writeFile(path.join(workspace, 'domaintrail.jsonc'), JSON.stringify({ generate: { ts: { out: 'generated', tests: { out: 'contracts' } } } })),
+        writeFile(
+            path.join(workspace, 'domaintrail.jsonc'),
+            JSON.stringify({
+                generate: {
+                    ts: {
+                        out: 'generated',
+                        tests: { out: 'contracts', runner },
+                    },
+                },
+                ...(runner && { rules: { contexts: { Noctil: 'tests' } } }),
+            }),
+        ),
         writeFile(path.join(workspace, 'light.test.mjs'), MODEL_TEST),
     ]);
     const generated = await finished(spawn(workspace, ['generate', 'ts']));
@@ -136,6 +147,140 @@ async function configureSelection(workspace: string, runner: 'bun' | 'node', tes
     const config: unknown = JSON.parse(await readFile(file, 'utf8'));
     await writeFile(file, JSON.stringify(Object.assign({}, config, { mutate: { runner, tests } })));
 }
+
+const SUITE_MODEL = `context Noctil {
+  function positive(n: Int): Bool { n > 0 ? true : false }
+  primitive Level: Int {
+    invariant positive { positive(value) }
+  }
+  id OrderId: UUID
+  id ShipmentId: UUID
+  aggregate Order {
+    id: OrderId
+    state Open
+    state Cancelled
+    initial Open
+    command cancel() Open -> Cancelled emits OrderCancelled
+  }
+  event OrderCancelled { references order: OrderId -> Order from emitter }
+  aggregate Shipment {
+    id: ShipmentId
+    references order: OrderId -> Order unique
+    state Waiting
+    state Sent
+    state Cancelled
+    initial Waiting
+    command send() Waiting -> Sent
+    command cancel() Waiting -> Cancelled
+  }
+  policy CancelShipment when OrderCancelled -> Shipment.cancel
+  rule NoCancelledShipment "Cancelled orders never ship" {
+    for o: Order, s: Shipment by order
+    never (o is Cancelled && s is Sent)
+  }
+}`;
+const skippedSuites = 'Skipped generated contract and rule scenario suites';
+
+test.each(['bun', 'node'] as const)(
+    '%s skips only generated suite cases during mutation testing',
+    async (runner) => {
+        const { workspace } = await project(SUITE_MODEL, runner);
+        const modules = path.join(workspace, 'node_modules');
+        await mkdir(modules);
+        await Promise.all([
+            symlink(ROOT, path.join(modules, 'domaintrail')),
+            symlink(path.join(ROOT, 'node_modules', 'fast-check'), path.join(modules, 'fast-check')),
+        ]);
+        await configureSelection(workspace, runner, ['*.test.mjs']);
+        await rm(path.join(workspace, 'light.test.mjs'));
+        const file = path.join(workspace, 'suites.test.mjs');
+        const testImport = `import { test } from '${runner === 'bun' ? 'bun:test' : 'node:test'}';`;
+        const contract = `
+import assert from 'node:assert/strict';
+import { appendFileSync } from 'node:fs';
+import { Noctil, register } from './contracts/index.js';
+import { positive } from './generated/Noctil.js';
+import { cases, suite } from 'domaintrail/testing';
+${testImport}
+appendFileSync('runs.txt', 'contract file\\n');
+const generated = Noctil.contract({ make: { Level: (value) => {
+    appendFileSync('runs.txt', 'constructor\\n');
+    if (Number.isInteger(value) && value > 0) return { ok: true, value };
+    return { ok: false, error: { type: 'Noctil.InvalidLevel', value, invariant: Number.isInteger(value) ? 'positive' : 'integer' } };
+} } }, { runs: 10 });
+register(suite('combined', [generated]));
+`;
+        await writeFile(file, contract);
+        const command = runner === 'bun' ? ['bun', 'test'] : ['node', '--test', '--test-reporter=tap'];
+        const cli = runner === 'bun' ? BUN_CLI : CLI;
+        const run = (...args: string[]) => finished(spawn(workspace, ['mutate', '--only', 'Noctil.positive', ...args], process.env, cli));
+        const explicit = () => run('--', ...command, './suites.test.mjs');
+        const log = path.join(workspace, 'runs.txt');
+
+        const uncovered = await run();
+        expect(uncovered.code, uncovered.stderr + uncovered.stdout).toBe(1);
+        expect(verdicts(uncovered.stdout)).toEqual(Array.from({ length: 2 }, () => expect.stringMatching(/: no coverage$/)));
+        expect(uncovered.stdout).toContain(`${skippedSuites} in suites.test.mjs because their expectations follow the changed model.`);
+        expect(await readFile(log, 'utf8')).toBe('contract file\n');
+
+        const flattened = contract.replace("register(suite('combined', [generated]));", "register(suite('combined', cases(generated)));");
+        await writeFile(file, flattened);
+        const commandOnly = await explicit();
+        expect(commandOnly.code, commandOnly.stderr + commandOnly.stdout).toBe(1);
+        expect(verdicts(commandOnly.stdout)).toEqual(Array.from({ length: 2 }, () => expect.stringMatching(/: survived$/)));
+        expect(commandOnly.stdout).toContain(`${skippedSuites} because their expectations follow the changed model.`);
+        expect(commandOnly.stdout + commandOnly.stderr).toMatch(/skip.*makeLevel|makeLevel.*# SKIP/);
+        expect(await readFile(log, 'utf8')).toBe('contract file\n'.repeat(4));
+
+        await writeFile(
+            path.join(workspace, 'scenario.test.mjs'),
+            `import { Noctil, register } from './contracts/index.js';
+register(Noctil.scenarios({ open() { throw new Error('scenario ran'); } }));`,
+        );
+        await writeFile(
+            path.join(workspace, 'helpers.test.mjs'),
+            `import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { Noctil, register } from './contracts/index.js';
+import { suite } from 'domaintrail/testing';
+register(suite('arbitrary helpers', [{ name: 'uses generated helpers', run() {
+    assert.ok(Noctil.arbitraries().Level);
+    writeFileSync('helpers-ran', '');
+} }]));`,
+        );
+        const independent = `test('accepts positive levels', () => assert.equal(positive(1), true));
+register(suite('hand-written', [{ ...cases(generated)[0], name: 'rejects zero', run: () => assert.equal(positive(0), false) }]));\n`;
+        await writeFile(file, flattened + independent);
+        const covered = await run();
+        expect(covered.code, covered.stderr + covered.stdout).toBe(0);
+        expect(verdicts(covered.stdout)).toEqual(Array.from({ length: 2 }, () => expect.stringMatching(/: killed \(suites.test.mjs\)$/)));
+        expect(covered.stdout.split('\n').filter((line) => line.startsWith(skippedSuites))).toEqual([
+            `${skippedSuites} in scenario.test.mjs, suites.test.mjs because their expectations follow the changed model.`,
+        ]);
+        expect(await Bun.file(path.join(workspace, 'helpers-ran')).exists()).toBe(true);
+        expect(await readFile(log, 'utf8')).toBe('contract file\n'.repeat(7));
+        const commandCovered = await explicit();
+        expect(commandCovered.code, commandCovered.stderr + commandCovered.stdout).toBe(0);
+        expect(verdicts(commandCovered.stdout)).toEqual(Array.from({ length: 2 }, () => expect.stringMatching(/: killed$/)));
+        expect(await readFile(log, 'utf8')).toBe('contract file\n'.repeat(10));
+
+        // The generator's .js imports also work outside the mutation preload when the test is compiled.
+        const normalFile = path.join(workspace, 'ordinary.mjs');
+        const normal = await Bun.build({ entrypoints: [file], target: runner, external: ['domaintrail/testing', 'fast-check'] });
+        await Bun.write(normalFile, normal.outputs[0]!);
+        const ordinary = await finished(Bun.spawn([...command, normalFile], { cwd: workspace, env: process.env, stdout: 'pipe', stderr: 'pipe' }));
+        expect(ordinary.code, ordinary.stderr + ordinary.stdout).toBe(0);
+        expect(ordinary.stdout + ordinary.stderr).not.toContain(skippedSuites);
+        expect(await readFile(log, 'utf8')).toContain('constructor\n');
+
+        await writeFile(file, contract.replace("register(suite('combined', [generated]));", 'for (const c of cases(generated)) test(c.name, c.run);'));
+        const manual = await explicit();
+        expect(manual.code, manual.stderr + manual.stdout).toBe(0);
+        expect(verdicts(manual.stdout)).toEqual(Array.from({ length: 2 }, () => expect.stringMatching(/: killed$/)));
+        expect(manual.stdout).not.toContain(skippedSuites);
+    },
+    25_000,
+);
 
 test.each(['bun', 'node'] as const)(
     '%s selects files by function calls across modules and processes',
