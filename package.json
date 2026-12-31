@@ -83,12 +83,12 @@
     "langium": "4.5.0",
     "picomatch": "4.0.7",
     "vscode-languageserver": "11.0.2",
-    "ws": "8.23.2"
+    "ws": "8.23.4"
   },
   "overrides": {
     "undici": "7.30.5",
     "sharp": "0.35.6",
-    "ws": "8.23.2"
+    "ws": "8.23.4"
   },
   "peerDependencies": {
     "fast-check": "^4.0.0"
