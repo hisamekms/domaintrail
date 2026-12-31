@@ -49,6 +49,10 @@ and exits 0. With `--only` alone, finding no mutations remains exit 3.
 - Apply the same condition edits to each conditional branch of `first`, at the written condition or operand.
   Also swap neighbouring conditional branches, leaving `else` last. Skip a swap if the results use the same text
   or if both conditions compare the same expression with distinct literals or enum values using `==`.
+- Toggle equality in each `<`, `<=`, `>` and `>=` comparison by replacing only the operator token. Report the edit
+  as `comparison boundary`. Skip a comparison that forms the entire condition of a ternary, including one enclosed
+  in parentheses. Ternaries that select the smaller or larger operand produce the same result at equality. Comparisons
+  in `first` conditions and inside larger ternary expressions remain eligible.
 - Negate each arm of a Bool-valued match on an enum or union, including arms with field bindings. For a grouped arm,
   each mutation negates the body for one value and keeps the original body for the remaining values.
 
@@ -59,7 +63,7 @@ as an arm itself. The conditions of ternaries and `first` already have mutations
 this report. The notice has no effect on verdicts, summary counts or the exit code.
 
 Analysis selects the edits from the written expression tree and its type facts, including nested expressions. It uses
-the original UTF-16 source ranges to splice parenthesized replacements into in-memory copies of the written
+the original UTF-16 source ranges to splice edits into in-memory copies of the written
 functions. It skips replacements of a literal with the same value and tries each resulting model text once.
 
 Add the variants to their original contexts under fresh names. Analyze the extended model in one pass. Attribute

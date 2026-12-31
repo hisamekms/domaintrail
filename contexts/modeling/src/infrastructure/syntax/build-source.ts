@@ -229,6 +229,7 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
                 ...base,
                 k: 'binary',
                 op: e.op === '&&' ? 'and' : e.op === '||' ? 'or' : e.op,
+                opAt: site(e, 'op'),
                 left: expr(e.left),
                 right: expr(e.right),
                 leftAt: site(e, 'left'),

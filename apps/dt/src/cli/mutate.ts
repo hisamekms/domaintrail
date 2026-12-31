@@ -244,7 +244,7 @@ export async function mutate(
     }
     if (!model || !sourceModel || !mutations.length) {
         io.err(
-            `No mutations found in ${selection.only}. Looked for && and || operands, ternary and first conditions, first branch swaps, and Bool-valued enum or union match arms.`,
+            `No mutations found in ${selection.only}. Looked for && and || operands, ternary and first conditions, first branch swaps, comparison boundaries, and Bool-valued enum or union match arms.`,
         );
         return 3;
     }
