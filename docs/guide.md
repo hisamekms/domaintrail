@@ -3279,7 +3279,9 @@ Add a `mutate` section to `domaintrail.jsonc`:
 
 Set `runner` to `bun` for Bun's test runner or `node` for Node's test runner. The `tests` list contains globs relative to the
 workspace. A file that resolves outside the workspace, including through a symlink, is rejected.
-See [Mutation testing in practice](#mutation-testing-in-practice) for choosing tests and reviewing the results.
+Use files with their own expected results; leave files that register generated contract tests or scenario tests out,
+because their generated expectations can follow the changed model. See [Mutation testing in practice](#mutation-testing-in-practice)
+for choosing tests and reviewing the results.
 
 `dt mutate` runs the workspace's test files. Running it on changes you do not trust executes their code, just as
 `bun test` does. The command asks for no workspace approval.
@@ -3378,6 +3380,10 @@ The command is POSIX only and changes model expressions only. It leaves calling 
 **Choose tests that call the model in memory.** Point `mutate.tests` at those files. Include a test that uses a
 database, the network or another process only if that test is the only way to observe a mutation. If a run is slow,
 time the matched test files individually to find slow files first.
+
+Leave out test files that register generated contract suites or scenario suites. Their generated checks and rule
+conditions call functions from the model module, so expectations that depend on a mutated function can change along
+with the model. Use tests with their own expected results to detect those changes.
 
 **Run at the scope of the change.** Use `--only Context.function` while editing a function and `--changed` with
 the pull request's merge base for review. Run a whole context with `--only Context` after larger test changes and

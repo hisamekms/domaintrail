@@ -18,6 +18,16 @@ in a minor version. With `"mutate": { "runner": "bun", "tests": ["test/model/**/
 type. `--only Context` selects every function of that context. The runner is either `bun` or `node`, and test files
 must resolve inside the workspace. An explicit command after `--` overrides the configured test selection.
 
+The runner loads selected generated domain modules through an in-memory overlay; generated test files remain fixed on
+disk. Literal test data such as outcome names, source and target states, requirement names and error names therefore
+stays fixed. Contract suites obtain expected results by calling generated requirement, postcondition, choice and
+invariant checks from the overlaid domain module. Scenario suites call generated requirement checks and rule
+predicates, including `when`, `while` and commit guards, from that module. If any such check or predicate calls a
+mutated function, that part of the expectation follows the mutation. A generated
+`decide…` implementation that calls the same mutated function can therefore agree with the changed expectation and
+let the mutation survive. A hand-written implementation that does not call it can disagree with the changed
+expectation and be reported as killed even when the user's test has no independent assertion that noticed the change.
+
 `--changed <ref>` compares the working tree, including uncommitted changes, with the exact Git commit. Pass a merge
 base explicitly when the base branch has moved on. At least one of `--only` and `--changed` is required. Together they
 select the intersection, and an unknown `--only` target is a usage error. Compare whole written function declarations
@@ -87,7 +97,7 @@ generated files' original absolute paths.
 Each test process and its children inherit the same overlay and active variant. The preload uses Bun's `onLoad`
 plugin or Node's synchronous `registerHooks`. Node can also resolve the generator's relative
 `.js` specifiers to known generated `.ts` files when no `.js` file resolves. Generated contract tests are loaded from
-disk so their expectations do not follow the changed model.
+disk and are not themselves overlaid.
 
 With configured selection, the baseline starts with one run of every matching file against the unmutated model. Instrumentation
 at the entry to each selected function records calls in the overlay, including calls through model functions or
@@ -174,5 +184,8 @@ generation that used to run for every mutation.
   How can reviewers detect such claims?
 - Callers in hand-written code are outside the model. How could the report help reviewers find them?
 - Which test runners and TypeScript build layouts can reliably load an overlay and attest to its use?
-- Should generated contract suites be excluded by default even though their files stay fixed during a run?
+- Generated contract and scenario suites can derive expectations from checks or rule predicates that follow a
+  mutated function through the overlay. A generated `decide…` implementation can agree with those changed expectations and let a mutation
+  survive, while a hand-written implementation can disagree and be reported as killed without the user's test
+  noticing the mutation. Should these suites be excluded by default?
 - Should a future process adapter support Windows and clean up runs abandoned by SIGKILL?

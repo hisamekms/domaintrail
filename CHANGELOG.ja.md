@@ -25,7 +25,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 
 ### 追加
 
-- 実験的な `dt mutate` は、モデル関数の変更をテストが見逃す箇所を見つけます。まず `domaintrail.jsonc` に `"mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }` を設定し、`dt generate ts` の後に `dt mutate --only Context.function` を実行してください。
+- 実験的な `dt mutate` は、モデル関数の変更をテストが見逃す箇所を見つけます。まず `domaintrail.jsonc` に `"mutate": { "runner": "bun", "tests": ["test/model/**/*.test.ts"] }` を設定し、`dt generate ts` の後に `dt mutate --only Context.function` を実行してください。
   `--changed <ref>` で Git リビジョン以降に変更した関数を選べます。[変異テスト](docs/guide.md#mutation-testing-with-dt-mutate)と
   [実践ガイド](docs/guide.md#mutation-testing-in-practice)を参照してください。
 - `first { condition => result, …, else => fallback }` で、条件を優先順に試すルールを書けます。
