@@ -129,7 +129,7 @@ export interface MutationTestOptions {
 }
 
 export type MutationTestInvocation =
-    | { kind: 'command'; command: readonly string[]; target: string }
+    | { kind: 'command'; command: readonly string[]; target?: string; recordCalls?: boolean }
     | { kind: 'file'; runner: MutateConfig['runner']; file: string; recordCalls?: boolean };
 
 export type RunMutationTest = (invocation: MutationTestInvocation, timeout?: number, variant?: string) => Promise<MutationTestResult>;

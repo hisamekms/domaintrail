@@ -714,29 +714,36 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
         .command('mutate')
         .description('Find gaps in model tests (experimental).')
         .exitOverride(usageErrorWithExitThree)
-        .option('--only <Context[.function]>', 'select one function or all functions in a context')
-        .option('--changed <ref>', 'select functions whose definitions differ from a Git revision')
+        .option('--only <target>', 'select a context, function, aggregate or command')
+        .option('--changed <ref>', 'select functions and commands whose definitions differ from a Git revision')
         .option('--timeout <seconds>', 'limit each test file run, including its baseline', parseMutationTimeout)
         .option('--jobs <n>', 'limit concurrent configured test runs', parseMutationJobs)
         .argument('[test-command...]')
         .addHelpText(
             'after',
             `
-Use --only, --changed, or both for their intersection. --changed compares the exact commit with the working tree.
+Use --only, --changed, or both for their intersection. --changed compares whole declarations with the exact
+commit and reports selected commands and removed clauses. It ignores formatting, display labels and descriptions.
+--only accepts Context, Context.function, Context.Aggregate and Context.Aggregate.command.
+An exact function name takes precedence over an aggregate with the same target.
 
 Run dt generate ts first. In domaintrail.jsonc, set "mutate": { "runner": "bun", "tests": ["test/model/**/*.test.ts"] }
-with runner "bun" or "node". Each mutation runs only the files that called its function in the baseline.
+with runner "bun" or "node". Each mutation runs only the files that called its function or evaluated its clause in the baseline.
 
-An explicit test command after -- overrides the configuration and runs in full for each mutation. It must load the
-generated context module directly through Bun or Node and cannot use --jobs.
+An explicit test command after -- overrides the configuration and cannot use --jobs. Function mutations require
+it to load the generated context module directly through Bun or Node. Requires mutations use its baseline records.
 
 Mutation kinds include && and || operands, ternary and first conditions, first branch swaps, comparison boundary
 edits, and Bool-valued enum or union match arms. A comparison boundary edit toggles equality in <, <=, > or >=.
+A requires clause mutation replaces its condition with true. Declared checks and literal true clauses are left out.
+When no selected test calls a command's generated check, one notice lists how many clauses were skipped.
+A hand-written implementation may enforce those rules itself. These notices do not affect the verdict counts.
 
 Verdicts
   killed          The tests failed against the changed model.
-  survived        The tests still passed.
-  no coverage     No test file called the function in the baseline.
+  survived        The tests still passed. For requires clauses, the report says whether a selected test
+                  violated the clause. If one did, check the assertion on the result.
+  no coverage     The baseline never reached the function or never evaluated the clause after calling its check.
   order untested  The tests passed after swapping two first branches. This verdict has no effect on the exit code.
   claimed         The tests passed and the arm has an @equivalentMutation claim to review.
   stale claim     The tests failed despite the claim. Remove the annotation.
@@ -746,7 +753,7 @@ Verdicts
 
 Exit codes
   0  No survivors, uncovered mutations, stale claims, timeouts or runner errors, with at least one valid mutation.
-     With --changed, also when no function is selected or none of the selected functions has mutations.
+     Also when --changed finds no mutations, or every candidate belongs to an unused generated check.
   1  A survivor, uncovered mutation or stale claim, even if a mutation timed out.
   2  Errors in the original model.
   3  Usage, setup, baseline or runner failure, all mutations invalid, or a timeout with no exit-1 verdict.
@@ -774,10 +781,10 @@ See dt guide mutate for details.`,
             if (
                 (command.length > 0 && (separator < 0 || !isDeepStrictEqual(command, argv.slice(separator + 1)))) ||
                 (opts.only === undefined && opts.changed === undefined) ||
-                (opts.only !== undefined && !/^[^.\s]+(?:\.[^.\s]+)?$/.test(opts.only))
+                (opts.only !== undefined && !/^[^.\s]+(?:\.[^.\s]+){0,2}$/.test(opts.only))
             ) {
                 throw new CliError(
-                    'Usage: dt mutate [--only <Context[.function]>] [--changed <ref>] [--timeout <seconds>] [--jobs <n>] [-- <test command…>] (requires --only or --changed)',
+                    'Usage: dt mutate [--only <target>] [--changed <ref>] [--timeout <seconds>] [--jobs <n>] [-- <test command…>] (requires --only or --changed)',
                     3,
                 );
             }

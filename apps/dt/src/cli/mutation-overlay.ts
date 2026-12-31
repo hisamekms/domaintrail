@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { mutationEdit, sourcePositions, type Analysis, type ModelMutation } from '@domaintrail/analysis';
-import type { MutationInstrumentation } from '@domaintrail/generation';
+import { requirementRecord, type MutationInstrumentation } from '@domaintrail/generation';
 import type { Diagnostic, SourceFile } from '@domaintrail/kernel';
 import { written, type DomainModel, type SourceModel } from '@domaintrail/modeling';
+import type { MutationCommand } from './mutation-selection.js';
 
 export function collectMutationEdits(
     sources: readonly SourceFile[],
@@ -60,6 +61,41 @@ export function collectMutationEdits(
         ];
     });
 }
+
+export function collectRequirementMutations(sources: readonly SourceFile[], selected: readonly MutationCommand[]) {
+    const files = new Map(sources.map(({ path, text }) => [path, { text, positions: sourcePositions(text) }]));
+    const candidates = selected.flatMap(({ command, aggregate, context, id }) => {
+        const clauses = [
+            ...command.requirements.map((clause) => ({ clause, kind: undefined })),
+            ...written
+                .kindsOf(aggregate)
+                .flatMap((kind) =>
+                    kind.cases
+                        .filter((section) => section.command.text === command.name)
+                        .flatMap(({ requirements }) => requirements.map((clause) => ({ clause, kind: kind.name }))),
+                ),
+        ];
+        return clauses.flatMap(({ clause, kind }) => {
+            if (!clause.expr || (clause.expr.k === 'bool' && clause.expr.value)) return [];
+            const site = clause.exprAt;
+            const { text, positions } = files.get(site.file)!;
+            return [
+                {
+                    commandId: command.id,
+                    command: id,
+                    context,
+                    site,
+                    name: kind === undefined ? clause.name : `${kind}.${clause.name}`,
+                    record: requirementRecord(command.id, clause.name, kind),
+                    before: text.slice(positions.offset(site.start), positions.offset(site.end)),
+                },
+            ];
+        });
+    });
+    return candidates.map((candidate, index) => ({ ...candidate, token: `requires-${index}` }));
+}
+
+export type RequirementMutation = ReturnType<typeof collectRequirementMutations>[number];
 
 export type MutationEdit = ReturnType<typeof collectMutationEdits>[number];
 
@@ -147,6 +183,7 @@ export async function buildMutationOverlay<T>(
     analyzeModel: (sources: readonly SourceFile[]) => Promise<AnalyzedMutation>,
     generate: (analysis: Analysis, model: DomainModel, mutation: MutationInstrumentation) => T,
     interrupted: () => boolean,
+    requirements?: MutationInstrumentation['requirements'],
 ) {
     const diagnostics = new Map<MutationEdit, Diagnostic[]>();
     const standalone = new Set(edits.filter((item) => item.standalone));
@@ -192,5 +229,5 @@ export async function buildMutationOverlay<T>(
         names.set(name, token);
         variants.set(mutation.functionId, names);
     }
-    return { files: generate(analysis, analysis.model, { functions, variants }), diagnostics, standalone };
+    return { files: generate(analysis, analysis.model, { functions, variants, requirements }), diagnostics, standalone };
 }

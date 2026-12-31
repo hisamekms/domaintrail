@@ -114,7 +114,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   `--scope dtes` reports only storming diagnostics, uses `.dt` for refs and skips journey and knowledge checks.
 - `dt verify` — static prerequisite only; TLA+ rule verification not yet available.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
-- `dt mutate` — find gaps in tests of model functions (experimental, `dt guide mutate`).
+- `dt mutate` — find gaps in tests of model functions and command requirements (experimental, `dt guide mutate`).
 - `dt ask` — a Markdown sheet for the requester. Use `--base <ref>` for questions about a change, `--lang ja` for
   Japanese or `--json` for structured output.
 - `dt show <name>` — look up a resolved model element, command, state or decision topic. Commands and topics
@@ -3255,7 +3255,7 @@ list or a product above `maxCombinations` (100,000 by default) fails before eith
 <!-- topic: mutate -->
 ### Mutation testing with `dt mutate`
 
-`dt mutate` finds changes to model functions that your tests would let through. It tries one edit at a time in memory.
+`dt mutate` finds changes to model functions and command requirements that your tests would let through. It tries one edit at a time in memory.
 It replaces each operand of `&&` with `true` and each operand of `||` with `false`. For a ternary, it forces the
 condition to `true` and `false`, or tries the operands when the condition is a logical chain. It applies the same edits
 to each condition in a `first` and swaps neighbouring conditional branches before `else`. It skips a swap when the
@@ -3264,6 +3264,10 @@ enum values. It also negates each Bool-valued enum or union match arm for one ma
 `comparison boundary` mutation toggles equality in `<`, `<=`, `>` or `>=`. It skips a comparison that is the
 entire condition of a ternary, even with parentheses. The model and generated files stay on disk as written.
 The test command can still make its own writes.
+
+For each written `requires` clause with a condition, a `requires clause` mutation replaces that condition with
+`true`. This includes factory commands and kind-specific `on` cases. A clause shared across states or kinds
+counts once. Clauses declared without an expression and clauses already written as `true` are left out.
 
 `dt mutate` does not try replacing enum-valued match arms. A `Not tried` line gives their count and the selected
 functions that contain them, even when no mutations run. The count includes nested matches and counts one arm per
@@ -3290,11 +3294,14 @@ model. With an explicit command after `--`, it reports the skip without file nam
 `dt mutate` runs the workspace's test files. Running it on changes you do not trust executes their code, just as
 `bun test` does. The command asks for no workspace approval.
 
-Generate TypeScript, then select a function, a context, or the functions changed since a Git revision:
+Generate TypeScript, then select a context, function, aggregate, or command with `--only`.
+Use `--changed` to select the functions and commands changed since a Git revision.
 
 ```sh
 dt generate ts
 dt mutate --only Review.canProceed
+dt mutate --only Review.Task
+dt mutate --only Review.Task.complete
 dt mutate --only Review --timeout 10 --jobs 4
 dt mutate --changed "$(git merge-base origin/main HEAD)"
 ```
@@ -3303,26 +3310,34 @@ Use `--only`, `--changed`, or both. Together they select the intersection. `--ch
 commit with the working tree, including uncommitted edits. If the base branch has moved on, comparing its tip can
 include other people's changes. Pass a merge base explicitly for a branch comparison, as in the example.
 
-The comparison uses `Context.function`. It selects new or changed declarations, including changes to signatures,
-bodies, string literals and `@equivalentMutation` claims. Formatting, changes to display labels on functions and
-parameters, changes to `///` descriptions, and moves within the same context leave the selection unchanged. A renamed
-function appears under its new name. The report gives the resolved commit, the selected and removed functions, and
-unselected model call sites that call selected functions. The selection gives no proof about the rest of the model.
-If the revision cannot be read, use `--only` to select functions directly.
+Use `--only Context` for a whole context, `--only Context.function` for one function,
+`--only Context.Aggregate` for an aggregate's commands, or `--only Context.Aggregate.command` for one
+command. If an aggregate and a function share a target, that target selects the function. Use the full
+command target to select clauses on that aggregate.
 
-With `--changed`, the report lists selected functions with no mutations. The command exits successfully without
-running tests if it selects no functions or if none of the selected functions has mutations.
+The Git comparison uses whole written declarations. Function changes include signatures, bodies, string literals
+and `@equivalentMutation` claims. A new or changed command selects every eligible clause, because checks
+run in declaration order. This includes changes in the command's kind-specific cases. Formatting,
+display labels and `///` descriptions leave the selection unchanged. The report gives the resolved commit,
+selected and removed functions, selected commands, removed clauses (including those of removed commands),
+and unselected model call sites that call selected functions. If the revision cannot be read, use `--only`.
+With `--changed`, an empty selection or one without any mutations runs no tests and exits 0.
 
 The command checks that each expected generated file matches a fresh generation before running any tests. It lists
 missing, symlinked or stale files. Fix any output path symlinks and rerun `dt generate ts`.
 
-Bun and Node load an in-memory overlay of the generated modules. The baseline uses the original functions in that
-overlay, and each mutation run activates one variant. The baseline runs each matching file in its own process and
-records the duration and which selected functions the file calls, including calls through other model functions or
-child processes that inherit the environment. Simply importing a module is insufficient. If any files fail or time out, the command
-names them and exits before trying mutations. For each mutation, it runs the files that reached the function,
-fastest first, and stops at the first failure. The report includes the number of files, the baseline duration and
-the file responsible for each kill. Each verdict is printed as soon as it and all preceding verdicts are known.
+Bun and Node load an in-memory overlay of the generated modules. The baseline uses the original model and
+runs each matching file in its own process. It records duration and the functions and generated command checks
+each file calls, including calls through other model functions or child processes that inherit the environment.
+It also records which candidate clauses the check evaluated and whether they were violated. A clause after an
+earlier refusal or outside its applicable kind or states is left unevaluated. A file that only imports the module
+records no calls. If any files fail or time out, the command names them and exits before trying mutations.
+
+Each mutation runs the files that reached the function or evaluated the clause, fastest first, and stops at the
+first failure. This includes files that evaluated the clause only with inputs that satisfy it. When no selected test
+calls a command's generated check, one `Not tried` notice gives the number of skipped clauses. A hand-written
+implementation may enforce those rules itself. The notice has no effect on counts or the exit code. If the run has
+only these notices, it exits 0 and reports that no mutation was tried.
 
 The baseline and different mutations can run test processes in parallel. Set `--jobs <n>` to a positive integer
 to limit how many processes `dt mutate` starts at once. The default is half the available logical cores
@@ -3341,16 +3356,16 @@ the file's limit. A timeout set in an individual test can be hit under load and 
 To run a whole test command for every mutation, pass it after `--`, for example
 `dt mutate --only Review.canProceed -- bun test review.test.ts`. This form overrides the configuration,
 runs sequentially and streams the command's output. It cannot be combined with `--jobs`.
-For each context with mutations, the baseline must pass and load its generated module directly through Bun or
-Node. The default timeout is the larger of 30 seconds and three times the context's baseline duration.
-This form runs for every mutation without selecting files by coverage, so a passing command can report
-`survived` even if all the generated cases were skipped.
+For each context with function mutations, the baseline must pass and load its generated module directly through
+Bun or Node. The default timeout is the larger of 30 seconds and three times the context's baseline duration.
+Function mutations run the whole command. Requires mutations use that command's baseline records for the same
+coverage and survivor reasons as configured runs.
 
 | Verdict | Meaning |
 | --- | --- |
 | `killed` | A test run against the changed model failed. |
-| `survived` | All the selected tests passed. Look for a missing assertion or input. |
-| `no coverage` | No eligible test reached the mutated function. The mutation was skipped. |
+| `survived` | All the selected tests passed. For a requires clause, the report says whether a selected test violated it. If a test violated it and still passed, check its assertion on the result. |
+| `no coverage` | No eligible test reached the function, or a generated check was called but never evaluated the clause. |
 | `order untested` | The tests passed after swapping two `first` branches. The swap may be equivalent if the conditions never hold together. This verdict has no effect on the exit code. |
 | `claimed` | The tests passed for a negated arm marked with `@equivalentMutation`. Review the reason and callers. |
 | `stale claim` | The tests failed for a negated arm marked with `@equivalentMutation`. Remove the annotation. |
@@ -3371,7 +3386,7 @@ installations and CI, and update the project lockfile.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | At least one mutation was valid, with no survivors, uncovered mutations, stale claims, timeouts or runner errors. With `--changed`, also when no selected function has mutations. |
+| 0 | At least one mutation was valid, with no survivors, uncovered mutations, stale claims, timeouts or runner errors. Also when `--changed` finds no mutations or all candidate clauses belong to unused generated checks. |
 | 1 | A mutation survived, had no coverage or had a stale claim. Any mutation timeouts still appear in the summary. |
 | 2 | The original model has errors. |
 | 3 | Usage, setup, baseline or runner failure, every mutation invalid, or a timeout with no exit-1 verdict. Runner errors take precedence. |
@@ -3407,13 +3422,19 @@ when the explicit command was affected. Use a compatible version of `domaintrail
 `modelBased`. The runner reports incompatible support when it loads an instrumented generated spec.
 
 **Run at the scope of the change.** Use `--only Context.function` while editing a function and `--changed` with
-the pull request's merge base for review. Run a whole context with `--only Context` after larger test changes and
-before a release. `--changed` compares model function definitions, so a change that only weakens tests selects nothing.
+the pull request's merge base for review. Select one command with `--only Context.Aggregate.command` or all
+commands on an aggregate with `--only Context.Aggregate`. Run a whole context with `--only Context` after larger
+test changes and before a release. `--changed` compares written functions and commands, so test edits alone
+select no mutations.
 Run `dt generate ts` first so the generated files match the model.
 
-**Start with `no coverage`.** Add a test that calls the uncovered function through a real use case. Then look at
-survivors that surprise you for an important rule. A survivor can uncover a missing test, a condition nobody needs,
-or a condition that encodes the wrong rule.
+**Start with `no coverage`.** Call the uncovered function through a real use case, or use inputs that reach the
+command clause by passing any earlier requirements. For a surviving clause that no selected test violated,
+try an input that violates it. If a selected test violated it but passed without it, check that the test asserts
+the refusal. An unused-check notice can point to a hand-written implementation that enforces the rule itself.
+
+A survivor may also be a rule that the application layer already refuses earlier. A survivor alone cannot
+establish a missing test. Results cover the selected tests only.
 
 If a `comparison boundary` mutation survives, test the limit itself. For `age >= 18`, assert the expected outcome
 at age 18, since ages on either side give the same results with `>`.
@@ -3463,7 +3484,7 @@ steps:
       ref: ${{ github.event.pull_request.head.sha }}
       fetch-depth: 0
   # Set up the runtime and install the project's pinned dependencies here.
-  - name: Check mutations in changed model functions
+  - name: Check mutations in changed model functions and commands
     continue-on-error: true
     env:
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -5763,7 +5784,7 @@ without your seeing it.
   "rules": { "default": "questions", "contexts": { "Billing": { "level": "tests", "open": "fail" } } },
   // print a hint on generate when no lint rule against casts to domain types is found (dt guide lint)
   "lintHint": true,                                         // default: true
-  // dt mutate uses only the test files that call each mutated function
+  // dt mutate uses test files that reach each mutated function or requires clause
   "mutate": { "runner": "bun", "tests": ["test/model/**/*.test.ts"] },
   "generate": {
     "ts": {

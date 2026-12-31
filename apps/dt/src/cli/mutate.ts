@@ -1,14 +1,21 @@
 import { availableParallelism } from 'node:os';
 import { InvalidArgumentError } from 'commander';
 import { analyze, findMutations, type Analysis } from '@domaintrail/analysis';
-import { targetCapabilityDiagnostics } from '@domaintrail/generation';
+import { commandCheckRecord, targetCapabilityDiagnostics } from '@domaintrail/generation';
 import { formatDiagnostic, type Diagnostic, type SourceFile } from '@domaintrail/kernel';
 import { contextNames, generationGateDiagnostics, hasExternalObligations, type Site } from '@domaintrail/modeling';
 import { checkRuleContexts, checkTestsTypes, checkTsContexts, type ResolvedConfig } from '../config/config.js';
 import type { MutateConfig } from '../config/mutate.js';
 import type { CliIO } from './main.js';
-import { buildMutationOverlay, collectMutationEdits, singleMutation, type MutationEdit } from './mutation-overlay.js';
-import { selectMutationFunctions } from './mutation-selection.js';
+import {
+    buildMutationOverlay,
+    collectMutationEdits,
+    collectRequirementMutations,
+    singleMutation,
+    type MutationEdit,
+    type RequirementMutation,
+} from './mutation-overlay.js';
+import { selectMutations } from './mutation-selection.js';
 import { type CliDeps, MutationTestError, type MutationTestInvocation, type MutationTestResult, type MutationTests, type RunMutationTest } from './ports.js';
 import { tsFiles, tsOutputs } from './typescript-output.js';
 
@@ -220,8 +227,9 @@ export async function mutate(
     }
     const { model, sourceModel } = initial;
     const functions = sourceModel?.fragments.flatMap((fragment) => fragment.functions) ?? [];
-    const selected = await selectMutationFunctions(cfg, initial, functions, selection, io);
-    const ids = new Set(selected.map(({ id }) => id));
+    const selected = await selectMutations(cfg, initial, functions, selection, io);
+    const ids = new Set(selected.functions.map(({ id }) => id));
+    const clauses = collectRequirementMutations(sources, selected.commands);
     const { mutations, untriedEnumArms } = sourceModel
         ? findMutations(sourceModel, initial.expressionFacts, ids)
         : { mutations: [], untriedEnumArms: new Map<string, number>() };
@@ -230,21 +238,21 @@ export async function mutate(
         io.out(`Not tried: ${count} enum-valued match arm${count === 1 ? '' : 's'} in ${[...untriedEnumArms.keys()].sort().join(', ')}.`);
     }
     if (selection.changed !== undefined) {
-        if (!selected.length) {
-            io.out('No functions selected. Nothing was tested.');
+        if (!selected.functions.length && !selected.commands.length) {
+            io.out('No functions or commands selected. Nothing was tested.');
             return 0;
         }
         const mutated = new Set(mutations.map(({ functionId }) => functionId));
         const withoutMutations = [...ids].filter((id) => !mutated.has(id)).sort();
         if (withoutMutations.length) io.out(`Functions with no mutations: ${withoutMutations.join(', ')}`);
-        if (!mutations.length) {
+        if (!mutations.length && !clauses.length) {
             io.out('Nothing was tested.');
             return 0;
         }
     }
-    if (!model || !sourceModel || !mutations.length) {
+    if (!model || !sourceModel || (!mutations.length && !clauses.length)) {
         io.err(
-            `No mutations found in ${selection.only}. Looked for && and || operands, ternary and first conditions, first branch swaps, comparison boundaries, and Bool-valued enum or union match arms.`,
+            `No mutations found in ${selection.only}. Looked for && and || operands, ternary and first conditions, first branch swaps, comparison boundaries, and Bool-valued enum or union match arms. Also looked for requires clauses with an expression other than true.`,
         );
         return 3;
     }
@@ -262,7 +270,8 @@ export async function mutate(
     }
     const functionBodyDependencies = new Set<string>();
     const generated = tsFiles(cfg, initial, model, output, undefined, { functionBodyDependencies });
-    const mutationContexts = new Set(mutations.map(({ context }) => context));
+    const functionContexts = new Set(mutations.map(({ context }) => context));
+    const mutationContexts = new Set([...functionContexts, ...clauses.map(({ context }) => context)]);
     const targets = generated.flatMap(({ file, module, context }) =>
         module === 'domain' && context !== undefined && mutationContexts.has(context) ? [{ file, context }] : [],
     );
@@ -278,7 +287,12 @@ export async function mutate(
                 const analysis = await analyze(sources, cfg);
                 return { analysis, errors: modelErrors(analysis) };
             };
-            const selectedContexts = new Set(selected.map(({ context }) => context));
+            const requirements = new Map<string, Map<string, string>>();
+            for (const { commandId, record, token } of clauses) {
+                const records = requirements.get(commandId) ?? new Map();
+                records.set(record, token);
+                requirements.set(commandId, records);
+            }
             const overlay = await buildMutationOverlay(
                 sources,
                 { ...initial, model },
@@ -287,14 +301,16 @@ export async function mutate(
                 analyzeModel,
                 (analysis, model, mutation) =>
                     tsFiles(cfg, analysis, model, output, undefined, { mutation }).filter(
-                        ({ module, context }) => module === 'domain' && context !== undefined && selectedContexts.has(context),
+                        ({ module, context }) => module === 'domain' && context !== undefined && mutationContexts.has(context),
                     ),
                 () => tests.interrupted(),
+                requirements,
             );
             if (!overlay || tests.interrupted()) return 130;
             const { files: sharedFiles, diagnostics, standalone } = overlay;
             const result = tests.withOverlay(sharedFiles, true, async (run) => {
                 const baselines = new Map<string, Baseline[]>();
+                const commandRecords = new Map<string, ReadonlySet<string>>();
                 let coverage: ReadonlyMap<string, Baseline[]> | undefined;
                 if (testSelection) {
                     coverage = await recordCoverage(tests, testSelection.runner, run, timeout, jobs, io);
@@ -302,14 +318,44 @@ export async function mutate(
                 } else {
                     for (const target of targets) {
                         const invocation = { kind: 'command', command, target: target.file } as const;
-                        const baseline = await run(invocation, timeout);
+                        const baseline = await run(
+                            {
+                                ...invocation,
+                                target: functionContexts.has(target.context) ? target.file : undefined,
+                                recordCalls: true,
+                            },
+                            timeout,
+                        );
                         if (tests.interrupted()) return 130;
                         if (baseline.kind !== 'exit' || baseline.code !== 0) {
                             io.err(`Mutation baseline failed: ${testFailure(baseline)}.${targets.length > 1 ? ` Context: ${target.context}.` : ''}`);
                             return 3;
                         }
                         baselines.set(target.context, [{ invocation, duration: baseline.duration, limit: mutationLimit(timeout, baseline.duration) }]);
+                        if (baseline.reached) commandRecords.set(target.context, new Set(baseline.reached));
                     }
+                }
+                function reachingClause(context: string, record: string) {
+                    if (coverage) return coverage.get(record);
+                    return commandRecords.get(context)?.has(record) ? baselines.get(context) : undefined;
+                }
+                const unusedCommands = new Map<string, number>();
+                const candidates: (MutationEdit | RequirementMutation)[] = [...edits];
+                for (const clause of clauses) {
+                    if (reachingClause(clause.context, commandCheckRecord(clause.commandId))) {
+                        candidates.push(clause);
+                    } else {
+                        unusedCommands.set(clause.command, (unusedCommands.get(clause.command) ?? 0) + 1);
+                    }
+                }
+                for (const [id, count] of unusedCommands) {
+                    io.out(
+                        `Not tried: ${count} requires clause${count === 1 ? '' : 's'} in ${id}. No selected test called its generated check. A hand-written implementation may enforce the rules itself.`,
+                    );
+                }
+                if (!candidates.length) {
+                    io.out('No mutation was tried.');
+                    return 0;
                 }
                 const targetByContext = new Map(targets.map(({ context, file }) => [context, file]));
                 const counts: Record<Verdict, number> = {
@@ -339,22 +385,30 @@ export async function mutate(
                     );
                     return tests.withOverlay(files, false, (run) => runMutation(tests, reaching, run));
                 }
-                async function testMutation(item: MutationEdit) {
-                    const { mutation, edit: change } = item;
-                    const claimReason = mutation.kind === 'match arm' ? mutation.claimReason : undefined;
-                    const reaching = coverage ? coverage.get(mutation.functionId) : baselines.get(mutation.context);
+                async function testMutation(item: MutationEdit | RequirementMutation) {
+                    const clause = 'record' in item ? item : undefined;
+                    const mutation = 'mutation' in item ? item.mutation : undefined;
+                    const claimReason = mutation?.kind === 'match arm' ? mutation.claimReason : undefined;
+                    const reaching =
+                        'mutation' in item
+                            ? coverage
+                                ? coverage.get(item.mutation.functionId)
+                                : baselines.get(item.mutation.context)
+                            : reachingClause(item.context, item.record);
                     let verdict: Verdict = 'no coverage';
                     let detail = '';
                     const messages: string[] = [];
                     if (reaching) {
-                        const { errors, failed, tested } = await execute(item, reaching);
+                        const result: MutationRun & { errors?: readonly Diagnostic[] } =
+                            'mutation' in item ? await execute(item, reaching) : await runMutation(tests, reaching, run, item.token);
+                        const { errors, failed, tested } = result;
                         if (tests.interrupted()) return;
                         if (errors) {
                             verdict = 'invalid';
                             messages.push(...errors.map(formatDiagnostic));
                         } else if (tested) {
                             if (!failed)
-                                verdict = mutation.kind === 'first branch swap' ? 'order untested' : claimReason === undefined ? 'survived' : 'claimed';
+                                verdict = mutation?.kind === 'first branch swap' ? 'order untested' : claimReason === undefined ? 'survived' : 'claimed';
                             else if (failed.result.kind === 'exit') verdict = claimReason === undefined ? 'killed' : 'stale claim';
                             else verdict = failed.result.kind;
                             if (failed?.invocation.kind === 'file') {
@@ -366,13 +420,23 @@ export async function mutate(
                             if (failed?.result.kind === 'error') detail += ` (${failed.result.message})`;
                         }
                     }
-                    const kind = mutation.kind === 'match arm' ? `match arm ${mutation.caseName}` : mutation.kind;
+                    if (clause && verdict === 'survived') {
+                        detail = reachingClause(clause.context, clause.record + ':violated')
+                            ? ' (a selected test violated the clause but passed without it. Check the assertion on the result.)'
+                            : ' (no selected test violated the clause)';
+                    }
+                    const change = 'edit' in item ? item.edit : { before: item.before, after: 'true' };
+                    const kind = mutation?.kind === 'match arm' ? `match arm ${mutation.caseName}` : mutation?.kind;
+                    const label =
+                        'mutation' in item
+                            ? `${siteLabel(item.mutation.site)} ${item.mutation.functionId} ${kind}`
+                            : `${siteLabel(item.site)} ${item.command} requires clause ${item.name}`;
                     return {
-                        line: `${siteLabel(mutation.site)} ${mutation.functionId} ${kind}: ${JSON.stringify(change.before)} → ${JSON.stringify(change.after)}: ${verdict}${detail}`,
+                        line: `${label}: ${JSON.stringify(change.before)} → ${JSON.stringify(change.after)}: ${verdict}${detail}`,
                         messages,
                         verdict,
                         claim:
-                            mutation.kind === 'match arm' && claimReason !== undefined
+                            mutation?.kind === 'match arm' && claimReason !== undefined
                                 ? {
                                       functionId: mutation.functionId,
                                       value: mutation.caseName,
@@ -384,7 +448,7 @@ export async function mutate(
                                 : undefined,
                     };
                 }
-                await runInOrder(edits, jobs, tests, testMutation, (report) => {
+                await runInOrder(candidates, jobs, tests, testMutation, (report) => {
                     if (!report) return;
                     for (const message of report.messages) io.err(message);
                     io.out(report.line);
@@ -402,7 +466,7 @@ export async function mutate(
                 const needsReview = counts.survived || counts['stale claim'] || counts['no coverage'];
                 if (needsReview) io.out('See dt guide mutate-practice for help choosing tests and reviewing the results.');
                 if (counts.error) return 3;
-                if (counts.invalid === edits.length) {
+                if (counts.invalid === candidates.length) {
                     io.err('Every mutation was invalid. Nothing was tested.');
                     return 3;
                 }
