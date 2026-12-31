@@ -29,6 +29,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
   ファイルや失敗したベースラインのファイルは単独で再試行します。`--` の後に渡したテストコマンドは逐次実行し、出力をそのまま表示します。
   `--changed <ref>` を使うと、未コミットの編集も含めて、Git リビジョンと定義が異なる関数を選べます。
   [ガイド](docs/guide.md#mutation-testing-with-dt-mutate)を参照してください。
+  テストの選び方、生き残った変異の確認、CI の設定は[変異テストの実践](docs/guide.md#mutation-testing-in-practice)を参照してください。
 - `first { condition => result, …, else => fallback }` で、条件を優先順に試すルールを書けます。
   `dt check` は `? :` の連鎖にこの形式を提案します。dt 0.21.0 以前は `first` 式を含むファイルを読み込めません。
 
