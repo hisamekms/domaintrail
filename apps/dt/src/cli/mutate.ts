@@ -2,7 +2,7 @@ import { availableParallelism } from 'node:os';
 import { InvalidArgumentError } from 'commander';
 import { analyze, findMutations, type Analysis } from '@domaintrail/analysis';
 import { targetCapabilityDiagnostics } from '@domaintrail/generation';
-import { formatDiagnostic, type SourceFile } from '@domaintrail/kernel';
+import { formatDiagnostic, type Diagnostic, type SourceFile } from '@domaintrail/kernel';
 import { contextNames, generationGateDiagnostics, hasExternalObligations, type Site } from '@domaintrail/modeling';
 import { checkRuleContexts, checkTestsTypes, checkTsContexts, type ResolvedConfig } from '../config/config.js';
 import type { MutateConfig } from '../config/mutate.js';
@@ -76,6 +76,7 @@ function reportClaims(claims: ClaimReport[], initial: Analysis, io: CliIO): void
 function testFailure(result: MutationTestResult): string | undefined {
     if (result.kind === 'error') return result.message;
     if (result.kind === 'timeout') return 'the test command timed out';
+    if (result.kind === 'excluded') return 'the test command was excluded';
     return result.code === 0 ? undefined : `the test command exited with code ${result.code}`;
 }
 
@@ -174,11 +175,25 @@ async function recordCoverage(
     return failed ? undefined : coverage;
 }
 
-async function runMutation(tests: MutationTests, baselines: readonly Baseline[], run: RunMutationTest, variant?: string) {
+interface MutationRun {
+    tested: boolean;
+    failed?: { result: Exclude<MutationTestResult, { kind: 'excluded' }>; invocation: MutationTestInvocation };
+}
+
+async function runMutation(tests: MutationTests, baselines: readonly Baseline[], run: RunMutationTest, variant?: string): Promise<MutationRun> {
+    let tested = false;
     for (const { invocation, limit } of baselines) {
         const result = await run(invocation, limit, variant);
-        if (tests.interrupted() || result.kind !== 'exit' || result.code !== 0) return { result, invocation };
+        if (result.kind === 'excluded') continue;
+        tested = true;
+        if (tests.interrupted() || result.kind !== 'exit' || result.code !== 0) return { failed: { result, invocation }, tested };
     }
+    return { tested };
+}
+
+function testLocation(files: ReadonlySet<string | undefined>): string {
+    const names = [...files].filter((file) => file !== undefined).sort();
+    return names.length ? ` in ${names.map((file) => file.replaceAll('\r', '\\r').replaceAll('\n', '\\n')).join(', ')}` : ' in the explicit test command';
 }
 
 export async function mutate(
@@ -309,21 +324,20 @@ export async function mutate(
                     error: 0,
                 };
                 const claims: ClaimReport[] = [];
-                async function execute(item: MutationEdit, reaching: Baseline[]) {
+                async function execute(item: MutationEdit, reaching: Baseline[]): Promise<MutationRun & { errors?: readonly Diagnostic[] }> {
                     const errors = diagnostics.get(item);
-                    if (errors) return { errors };
-                    if (!standalone.has(item)) return { failed: await runMutation(tests, reaching, run, item.token) };
+                    if (errors) return { tested: false, errors };
+                    if (!standalone.has(item)) return runMutation(tests, reaching, run, item.token);
 
                     const change = singleMutation(sources, item);
                     const { analysis, errors: singleErrors } = await analyzeModel(change.sources);
-                    if (tests.interrupted()) return {};
-                    if (!analysis.model || singleErrors.length) return { errors: change.diagnostics(singleErrors) };
+                    if (tests.interrupted()) return { tested: false };
+                    if (!analysis.model || singleErrors.length) return { tested: false, errors: change.diagnostics(singleErrors) };
                     const target = targetByContext.get(item.mutation.context);
                     const files = tsFiles(cfg, analysis, analysis.model, output).filter(
                         (file) => file.module !== 'tests' && (file.file === target || file.content !== original.get(file.file)),
                     );
-                    const failed = await tests.withOverlay(files, false, (run) => runMutation(tests, reaching, run));
-                    return { failed };
+                    return tests.withOverlay(files, false, (run) => runMutation(tests, reaching, run));
                 }
                 async function testMutation(item: MutationEdit) {
                     const { mutation, edit: change } = item;
@@ -333,12 +347,12 @@ export async function mutate(
                     let detail = '';
                     const messages: string[] = [];
                     if (reaching) {
-                        const { errors, failed } = await execute(item, reaching);
+                        const { errors, failed, tested } = await execute(item, reaching);
                         if (tests.interrupted()) return;
                         if (errors) {
                             verdict = 'invalid';
                             messages.push(...errors.map(formatDiagnostic));
-                        } else {
+                        } else if (tested) {
                             if (!failed)
                                 verdict = mutation.kind === 'first branch swap' ? 'order untested' : claimReason === undefined ? 'survived' : 'claimed';
                             else if (failed.result.kind === 'exit') verdict = claimReason === undefined ? 'killed' : 'stale claim';
@@ -380,7 +394,7 @@ export async function mutate(
                 if (tests.interrupted()) return 130;
                 io.out(
                     `Mutation summary: ${Object.entries(counts)
-                        .filter(([verdict]) => coverage || verdict !== 'no coverage')
+                        .filter(([verdict, count]) => coverage || verdict !== 'no coverage' || count > 0)
                         .map(([verdict, count]) => `${count} ${verdict}`)
                         .join(', ')}.`,
                 );
@@ -396,11 +410,20 @@ export async function mutate(
                 return counts.timeout ? 3 : 0;
             });
             return result.finally(() => {
-                const files = tests.skippedGeneratedSuites();
-                if (files) {
-                    const names = files.map((file) => file.replaceAll('\r', '\\r').replaceAll('\n', '\\n'));
-                    const location = names.length ? ` in ${names.join(', ')}` : '';
+                const { skippedSuites, modelBasedRuns, standaloneExclusions } = tests.generatedTestActivity();
+                if (skippedSuites.size) {
+                    const location = skippedSuites.has(undefined) ? '' : testLocation(skippedSuites);
                     io.out(`Skipped generated contract and rule scenario suites${location} because their expectations follow the changed model.`);
+                }
+                if (modelBasedRuns.size) {
+                    io.out(
+                        `Ran generated model-based checks on the unchanged model${testLocation(modelBasedRuns)} because their expectations follow the changed model.`,
+                    );
+                }
+                if (standaloneExclusions.size) {
+                    io.out(
+                        `Excluded tests${testLocation(standaloneExclusions)} from standalone mutations because those mutations cannot suspend changed artifacts during generated model-based checks.`,
+                    );
                 }
             });
         });

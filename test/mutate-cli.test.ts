@@ -180,17 +180,151 @@ const SUITE_MODEL = `context Noctil {
   }
 }`;
 const skippedSuites = 'Skipped generated contract and rule scenario suites';
+const ranModelBased = 'Ran generated model-based checks on the unchanged model';
+
+async function linkTesting(workspace: string): Promise<void> {
+    const modules = path.join(workspace, 'node_modules');
+    await mkdir(modules);
+    await Promise.all([
+        symlink(ROOT, path.join(modules, 'domaintrail')),
+        symlink(path.join(ROOT, 'node_modules', 'fast-check'), path.join(modules, 'fast-check')),
+    ]);
+}
+
+const MODEL_BASED_MODEL = `context Noctil {
+  function positive(n: Int): Bool { n > 0 ? true : false }
+  id OrderId: UUID
+  aggregate Order {
+    id: OrderId
+    state Open
+    state Closed
+    create command open(id: OrderId) -> Open
+      changes id = id
+      ensures { positive(1) }
+    command close() Open -> Closed
+  }
+}`;
+
+test('reports when the workspace testing package cannot suspend generated model-based checks', async () => {
+    const { workspace } = await project(MODEL_BASED_MODEL);
+    const pkg = path.join(workspace, 'node_modules', 'domaintrail');
+    await mkdir(pkg, { recursive: true });
+    await Promise.all([
+        symlink(path.join(ROOT, 'node_modules', 'fast-check'), path.join(path.dirname(pkg), 'fast-check')),
+        writeFile(path.join(pkg, 'package.json'), JSON.stringify({ type: 'module', exports: { './testing': './testing.js' } })),
+        writeFile(path.join(pkg, 'testing.js'), 'export function checkVersion() {}\nexport async function modelBased() {}\n'),
+        writeFile(path.join(workspace, 'runner.mjs'), "import './generated/Noctil.ts';\nimport './contracts/Noctil.ts';\n"),
+    ]);
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Noctil.positive', '--', 'node', 'runner.mjs']));
+    expect(result.code, result.stdout + result.stderr).toBe(3);
+    expect(result.stderr).toContain('update the workspace domaintrail/testing to support suspending generated model-based checks');
+    expect(verdicts(result.stdout)).toEqual([]);
+});
+
+test.each([
+    ['bun', 'bun:test'],
+    ['node', 'node:test'],
+    ['bun', 'node:test'],
+] as const)(
+    '%s suspends generated model-based checks in a %s file',
+    async (runner, testModule) => {
+        const { workspace } = await project(MODEL_BASED_MODEL);
+        await linkTesting(workspace);
+        const name = 'model-based.test.mjs';
+        const file = path.join(workspace, name);
+        await configureSelection(workspace, runner, [name]);
+        const source = `
+import assert from 'node:assert/strict';
+import { test } from '${testModule}';
+import { modelBased, pureAdapter } from 'domaintrail/testing';
+import { Noctil } from './contracts/index.js';
+import { positive } from './generated/Noctil.js';
+const generated = Noctil.OrderModelSpec;
+const extended = {
+    ...generated,
+    commands: { ...generated.commands, extra: generated.commands.open },
+    validate(transition) { return generated.validate(transition); },
+};
+const adapter = pureAdapter({ open({ id }) {
+    assert.equal(positive(1), true);
+    return { ok: true, value: { Open: { aggregate: { id, state: 'Open' }, events: {} } } };
+}, close(before) {
+    return { ok: true, value: { Closed: { aggregate: { ...before, state: 'Closed' }, events: {} } } };
+} }, extended);
+const options = { runs: 10, maxCommands: 3, weights: { extra: 0 }, property: 'sequences' };
+test('generated', async () => {
+    const report = await modelBased(extended, adapter, options);
+    assert.ok(report.properties.sequences.details.sequenceSteps > 0);
+});
+`;
+        const run = (...args: string[]) => finished(spawn(workspace, ['mutate', '--only', 'Noctil.positive', ...args]));
+        await writeFile(file, source);
+        const uncovered = await run();
+        expect(uncovered.code, uncovered.stdout + uncovered.stderr).toBe(1);
+        expect(verdicts(uncovered.stdout)).toEqual(Array.from({ length: 2 }, () => expect.stringMatching(/: no coverage$/)));
+        expect(uncovered.stdout).toContain(`${ranModelBased} in ${name} because their expectations follow the changed model.`);
+
+        const command = runner === 'bun' ? ['bun', 'test'] : ['node', '--test'];
+        const explicit = await run('--', ...command, `./${name}`);
+        expect(explicit.code, explicit.stdout + explicit.stderr).toBe(1);
+        expect(verdicts(explicit.stdout)).toEqual(Array.from({ length: 2 }, () => expect.stringMatching(/: survived$/)));
+        expect(explicit.stdout).toContain(`${ranModelBased} in the explicit test command`);
+
+        const concurrent = `
+test('the mutation stays active in a concurrent async context and after rejection', async () => {
+    const before = positive(1);
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const failed = modelBased(extended, { ...adapter, async reset() {
+        entered.resolve();
+        await resume.promise;
+        assert.equal(positive(1), true);
+        throw new Error('adapter rejected');
+    } }, { ...options, endOnFailure: true });
+    const rejection = assert.rejects(failed, /adapter rejected/);
+    await entered.promise;
+    const during = positive(1);
+    resume.resolve();
+    await rejection;
+    assert.deepEqual([during, positive(1)], [before, before]);
+});
+`;
+        await writeFile(file, source + concurrent);
+        const concurrentResult = await run();
+        expect(concurrentResult.code, concurrentResult.stdout + concurrentResult.stderr).toBe(1);
+        expect(verdicts(concurrentResult.stdout)).toEqual(Array.from({ length: 2 }, () => expect.stringMatching(/: survived$/)));
+
+        await writeFile(
+            file,
+            source +
+                concurrent +
+                `
+test('independent check after the generated run', () => assert.equal(positive(1), true));
+test('hand-written model-based check', async () => {
+    const sentinel = new Error('finished manual check');
+    const handwritten = {
+        aggregate: 'Manual',
+        get commands() {
+            assert.equal(positive(0), false);
+            throw sentinel;
+        },
+    };
+    await assert.rejects(modelBased(handwritten, {}), sentinel);
+});
+`,
+        );
+        const covered = await run();
+        expect(covered.code, covered.stdout + covered.stderr).toBe(0);
+        expect(verdicts(covered.stdout)).toEqual(Array.from({ length: 2 }, () => expect.stringMatching(/: killed \(model-based.test.mjs\)$/)));
+    },
+    30_000,
+);
 
 test.each(['bun', 'node'] as const)(
     '%s skips only generated suite cases during mutation testing',
     async (runner) => {
         const { workspace } = await project(SUITE_MODEL, runner);
-        const modules = path.join(workspace, 'node_modules');
-        await mkdir(modules);
-        await Promise.all([
-            symlink(ROOT, path.join(modules, 'domaintrail')),
-            symlink(path.join(ROOT, 'node_modules', 'fast-check'), path.join(modules, 'fast-check')),
-        ]);
+        await linkTesting(workspace);
         await configureSelection(workspace, runner, ['*.test.mjs']);
         await rm(path.join(workspace, 'light.test.mjs'));
         const file = path.join(workspace, 'suites.test.mjs');
@@ -954,6 +1088,27 @@ assert.ok(commandRuleRefusals['Task.toggle']?.includes('Review.CannotFinishOpenT
     const result = await finished(spawn(workspace, ['mutate', '--only', 'Review.isOpen', '--', 'node', 'runner.mjs']));
     expect(result.code, result.stdout + result.stderr).toBe(0);
     expect(verdicts(result.stdout)).toEqual([expect.stringMatching(/Review\.isOpen && operand: "task\.open".*: killed$/)]);
+
+    await linkTesting(workspace);
+    const generated = 'generated-model.test.mjs';
+    await writeFile(
+        path.join(workspace, generated),
+        `import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { modelBased } from 'domaintrail/testing';
+import { Review } from './contracts/index.js';
+import { isOpen, commandRuleRefusals } from './generated/Review.js';
+test('checks a report and also calls the selected function', async () => {
+    assert.equal(isOpen({ open: true }), true);
+    await assert.rejects(modelBased(Review.TaskModelSpec, {}, { weights: { unknown: 1 } }), /Unknown model-based weight/);
+    assert.ok(commandRuleRefusals['Task.toggle']?.includes('Review.CannotFinishOpenTask'));
+});`,
+    );
+    await configureSelection(workspace, 'node', [generated]);
+    const excluded = await finished(spawn(workspace, ['mutate', '--only', 'Review.isOpen']));
+    expect(excluded.code, excluded.stdout + excluded.stderr).toBe(1);
+    expect(verdicts(excluded.stdout)).toEqual([expect.stringMatching(/Review\.isOpen && operand: "task\.open".*: no coverage$/)]);
+    expect(excluded.stdout).toContain(`Excluded tests in ${generated} from standalone mutations`);
 });
 
 test('keeps the transition validator source line from a multiline mutation', async () => {
