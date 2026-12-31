@@ -52,6 +52,7 @@ import {
     validateCollab,
 } from './collab.js';
 import { ConfigError, isObject, parseJsonc, validateLanguageConfig } from './model.js';
+import { type MutateConfig, MUTATE_CONFIG_KEYS, validateMutateConfig } from './mutate.js';
 
 export { ConfigError, parseJsonc } from './model.js';
 
@@ -89,6 +90,7 @@ export const CONFIG_KEYS: Readonly<Record<string, readonly string[]>> = mergeKey
     { '': ['$schema', 'language', 'rules'], rules: ['default', 'contexts', 'dependencies'] },
     SOURCES_CONFIG_KEYS,
     GENERATION_CONFIG_KEYS,
+    MUTATE_CONFIG_KEYS,
     SERVER_CONFIG_KEYS,
     ...COLLAB_AGENT_CONFIG_KEYS,
     KNOWLEDGE_CONFIG_KEYS,
@@ -106,6 +108,7 @@ export interface DomainTrailConfigFile extends SourcesConfigFile, GenerationConf
     /** The DomainTrail language version of the model, which `dt migrate domain` records (absent: 0, the oldest). */
     language?: number;
     rules?: RulesConfig;
+    mutate?: MutateConfig;
     /** Collaboration sessions (`dt collab`, ADR 0026, ADR 0030). */
     collab?: CollabSectionFile;
     /** The agent (`dt agent`, or in process): its API's port and its roles. */
@@ -131,6 +134,7 @@ export interface ResolvedConfig extends ResolvedSourcesConfig, ResolvedGeneratio
     /** The DomainTrail language version the workspace records (`DOMAIN_LANGUAGE`); absent: none, the oldest. */
     language?: number;
     rules: Required<RulesConfig>;
+    mutate?: MutateConfig;
     open: { port: number; host: string };
     collab: ResolvedCollabConfig;
     agent: ResolvedAgentSection;
@@ -243,6 +247,7 @@ function resolved(config: DomainTrailConfigFile, dir?: string, root: string | un
         ...resolveSourcesConfig(config),
         ...resolveGenerationConfig(config),
         rules: resolveRules(config.rules),
+        ...(config.mutate && { mutate: config.mutate }),
         open: resolveOpenConfig(config),
         collab: resolveCollab(config.collab),
         agent: resolveAgent(config.agent, dir),
@@ -378,6 +383,7 @@ function validate(raw: unknown, fail: (msg: string) => never): DomainTrailConfig
     validateSourcesConfig(raw, fail, path.isAbsolute);
     validateRulesConfig(raw.rules, fail);
     validateGenerationConfig(raw, fail);
+    validateMutateConfig(raw.mutate, fail);
     validateOpenConfig(raw, fail);
     if (raw.collab !== undefined) validateCollab(raw.collab, CONFIG_KEYS, fail);
     if (raw.agent !== undefined) validateAgent(raw.agent, CONFIG_KEYS, fail);

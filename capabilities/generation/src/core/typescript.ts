@@ -853,7 +853,7 @@ export function generateTypeScript(
     tests?: TestsOptions,
     policies: Readonly<Record<string, PolicyMode>> = {},
     modules: Readonly<Record<string, string>> = {},
-    options: { ir?: SemanticIR; source?: SourceModel; directlyIssued?: ReadonlySet<string>; dependencies?: boolean } = {},
+    options: { ir?: SemanticIR; source?: SourceModel; directlyIssued?: ReadonlySet<string>; dependencies?: boolean; functionProbes?: ReadonlySet<string> } = {},
 ): GeneratedFile[] {
     if (!options.ir) throw new Error('generateTypeScript needs the Semantic IR (options.ir)');
     const ir = options.ir;
@@ -876,6 +876,7 @@ export function generateTypeScript(
                 !!tests?.ruleContexts?.length,
                 ir,
                 rules,
+                options.functionProbes,
             ).emit();
             files.push({
                 path: posix.join(dir, `${ctx}.ts`),
@@ -1051,6 +1052,7 @@ class ContextEmitter {
         private readonly scenarioChecks: boolean,
         private readonly ir: SemanticIR,
         private readonly rules: ReturnType<typeof ruleGeneration>,
+        private readonly functionProbes?: ReadonlySet<string>,
     ) {
         this.element = ctx;
         this.checkEnv = {
@@ -1153,8 +1155,10 @@ class ContextEmitter {
                 this.out.push('');
             });
         // the functions of the context (pure, expression-bodied; M032)
-        for (const f of this.model.contexts.find((c) => c.name === this.ctx)?.functions ?? [])
-            this.withElement(`${this.ctx}.${f.name}`, () => this.push(this.checks.fn(f)));
+        for (const f of this.model.contexts.find((c) => c.name === this.ctx)?.functions ?? []) {
+            const id = `${this.ctx}.${f.name}`;
+            this.withElement(id, () => this.push(this.checks.fn(f, this.functionProbes?.has(id) ? id : undefined)));
+        }
         this.persistentEvents();
         this.unions();
         this.policyHandlers();

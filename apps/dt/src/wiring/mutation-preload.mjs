@@ -1,8 +1,16 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const { target, marker, modules, generatedTs } = JSON.parse(readFileSync(process.env.DT_MUTATION_OVERLAY, 'utf8'));
+const { target, marker, calls, modules, generatedTs } = JSON.parse(readFileSync(process.env.DT_MUTATION_OVERLAY, 'utf8'));
 const overlay = new Map(modules);
+const reached = new Set();
+
+export function recordCall(id) {
+    if (reached.has(id)) return;
+    // Each process records its first call in the same per-invocation file.
+    appendFileSync(calls, id + '\n');
+    reached.add(id);
+}
 
 function load(file) {
     const source = overlay.get(file);

@@ -7,6 +7,7 @@ import type { SettingsApproval, TrustStore } from './trust.js';
 import type { LaidOutGraph, StructureLevel } from '@domaintrail/visualization';
 import type { ViewPayload } from '@domaintrail/visualization/protocol';
 import type { Knowledge, KnowledgeStore, Result } from '@domaintrail/knowledge';
+import type { MutateConfig } from '../config/mutate.js';
 
 export interface CliKnowledgeAccess {
     readonly store: KnowledgeStore;
@@ -122,16 +123,24 @@ export interface SourcesExportOptions {
 
 export interface MutationTestOptions {
     root: string;
-    command: readonly string[];
+    selection?: MutateConfig;
     generated: readonly { file: string; content: string }[];
 }
 
+export type MutationTestInvocation =
+    | { kind: 'command'; command: readonly string[]; target: string }
+    | { kind: 'file'; runner: MutateConfig['runner']; file: string; recordCalls?: boolean };
+
 export interface MutationTests {
     interrupted(): boolean;
-    run(target: string, files: readonly { file: string; content: string }[], timeout?: number): Promise<MutationTestResult>;
+    testFiles: readonly string[];
+    run(invocation: MutationTestInvocation, files: MutationTestOptions['generated'], timeout?: number): Promise<MutationTestResult>;
 }
 
-export type MutationTestResult = { kind: 'exit'; code: number; duration: number } | { kind: 'timeout' } | { kind: 'error'; message: string };
+export type MutationTestResult =
+    | { kind: 'exit'; code: number; duration: number; reached?: readonly string[] }
+    | { kind: 'timeout' }
+    | { kind: 'error'; message: string };
 
 export class MutationTestError extends Error {}
 

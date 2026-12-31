@@ -1755,7 +1755,7 @@ export class CheckWriter {
 
     /** The check of a value object or entity. */
     /** `function name(params): R { expr }` as a TypeScript function of its parameters. */
-    fn(f: FunctionModel): string[] {
+    fn(f: FunctionModel, probe?: string): string[] {
         // an aggregate parameter is the aggregate in any of its states and kinds, which `match` tests
         const scope: Scope = new Map(
             f.params.map((p) => {
@@ -1772,6 +1772,7 @@ export class CheckWriter {
         return [
             ...this.env.jsdoc([...(f.label ? [f.label] : []), ...(f.doc ? f.doc.split('\n') : []), `@returns ${f.source}`], f.location),
             `export function ${f.name}(${params}): ${returns} {`,
+            ...(probe === undefined ? [] : [`    $dtRecordFunctionCall(${JSON.stringify(probe)});`]),
             `    return ${this.compiler.compile(f.expr, scope).js};`,
             '}',
         ];

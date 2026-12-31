@@ -89,6 +89,21 @@ const KNOWLEDGE_DEFAULTS: ResolvedKnowledgeConfig = {
 };
 
 describe('config file', () => {
+    test('mutation settings accept fixed runners and workspace-relative test globs', () => {
+        for (const runner of ['bun', 'node'] as const) {
+            const mutate = { runner, tests: ['test/**/*.test.ts'] };
+            expect(resolveConfig(JSON.stringify({ mutate }), FILE).mutate).toEqual(mutate);
+        }
+        const read = (mutate: unknown) => message(JSON.stringify({ mutate }));
+        expect(read({ runner: 'bun test', tests: ['test/*.ts'] })).toContain("'mutate.runner' must be bun or node");
+        expect(read({ runner: 'node', tests: [] })).toContain("'mutate.tests' must be a non-empty array");
+        expect(read({ runner: 'node', tests: [1] })).toContain("'mutate.tests' must contain non-empty glob strings");
+        for (const pattern of ['../other/*.ts', '/somewhere/*.ts', 'test/../../outside.test.ts']) {
+            expect(read({ runner: 'node', tests: [pattern] })).toContain("'mutate.tests' must stay inside the workspace");
+        }
+        expect(read({ runner: 'node', tests: ['test/*.ts'], command: 'npm test' })).toContain("unknown key 'mutate.command'");
+    });
+
     test('JSONC: comments and trailing commas', () => {
         expect(parseJsonc('{\n // c\n "a": "x // not a comment", /* b */ "b": [1, 2,],\n}')).toEqual({ a: 'x // not a comment', b: [1, 2] });
     });
