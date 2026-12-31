@@ -24,7 +24,7 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 ### Added
 
 - Experimental `dt mutate` finds changes to model functions that tests let through. Start with
-  `"mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }` in `domaintrail.jsonc`, then run
+  `"mutate": { "runner": "bun", "tests": ["test/model/**/*.test.ts"] }` in `domaintrail.jsonc`, then run
   `dt generate ts` and `dt mutate --only Context.function`. Use `--changed <ref>` to select functions changed since a
   Git revision. See [Mutation testing with `dt mutate`](docs/guide.md#mutation-testing-with-dt-mutate) and
   [Mutation testing in practice](docs/guide.md#mutation-testing-in-practice).
