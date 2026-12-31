@@ -104,7 +104,23 @@ The generated files stay as written on disk. At load time the overlay serves tem
 test modules and the generated `_register.ts` adapter. The copies add code that marks the generated cases'
 `run` functions and uses the runner's skip operation when the adapter registers a marked function. Copies made
 by `cases` retain their original `run` functions, so registering a flattened or filtered suite still skips its
-generated cases.
+generated cases. Fail with a runner error if an expected instrumentation site in a generated test module or
+adapter cannot be found.
+
+The served copies also mark each generated `ModelSpec` with an enumerable symbol. Object spread preserves the
+mark when users extend the spec and replace its commands or validator. `domaintrail/testing` recognizes the mark
+in `modelBased` and calls the preload, which uses `AsyncLocalStorage` in Bun and Node to suspend mutation dispatch
+and coverage recording inside the call. The scope includes calls through the adapter and implementation in the
+same process. When the call returns or rejects, the caller continues with the active variant, and other concurrent
+tests retain their own context. Hand-written specs use the active variant. The runner reports when the testing
+support imported by an instrumented generated test module lacks the suspension protocol. The workspace must use
+compatible support wherever it calls `modelBased` with those specs.
+
+Standalone mutations have no dispatch to the original model and may change other artifacts. Exclude a selected
+file or explicit command from these mutations if its baseline ran a marked spec. If the mutation itself triggers
+a marked call for the first time, stop that call and discard the invocation's verdict. Report `no coverage` when
+no eligible invocation remains. Report the generated model-based checks run against the unchanged model on one
+line, with the reason and any affected configured file names. Report standalone exclusions when they occur.
 
 With configured selection, the baseline starts with one run of every matching file against the unmutated model. Instrumentation
 at the entry to each selected function records calls in the overlay, including calls through model functions or
@@ -176,6 +192,11 @@ generation that used to run for every mutation.
   own function.
 - Editing the semantic IR would bypass source analysis and tie operators to the generator's internal representation.
 - Rewriting generated TypeScript would keep the dependency on the output's syntax.
+- Skipping `modelBased` calls would break user assertions on the report.
+- A public flag for users to skip their own model-based tests would depend on them remembering to use it.
+- Binding generated expectations to the original model while mutating the implementation would let a kill indicate
+  that the implementation departed from the original model. An ordinary regeneration after a wrong model edit
+  moves those generated expectations too.
 - Copying the project changes path and package resolution and adds work proportional to the project size.
 - Swapping the output directory would expose mutants to concurrent readers and could leave them in place after SIGKILL.
 - A separate exclusions file would require reviewers to match each claim to its arm in another file.

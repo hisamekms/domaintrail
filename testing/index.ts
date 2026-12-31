@@ -518,8 +518,12 @@ function relatedParams(params: unknown, aggregate: unknown): unknown[] {
     return variants;
 }
 
+// Private protocol with the mutation preload. Ordinary generated specs have no hook.
+const mutationModelBasedHook = Symbol.for('domaintrail.mutation.modelBased.v1');
+const mutationModelBasedEnabled = Boolean(process.env.DT_MUTATION_OVERLAY);
+
 /** Runs model-based transition and persistence checks against an application adapter. */
-export async function modelBased<
+export function modelBased<
     A,
     Id,
     V,
@@ -530,6 +534,23 @@ export async function modelBased<
     spec: ModelBasedSpec<A, Id, V, Params, Checks, Transition>,
     adapter: ModelAdapter<A, Id, Transition>,
     options: ModelBasedOptions = {},
+): Promise<ModelBasedReport> {
+    if (!mutationModelBasedEnabled) return runModelBased(spec, adapter, options);
+    // Preserve the promise rejection contract if the preload refuses a standalone mutation.
+    try {
+        const hook = (spec as { [mutationModelBasedHook]?: (run: () => Promise<ModelBasedReport>) => Promise<ModelBasedReport> })[mutationModelBasedHook];
+        return hook ? hook(() => runModelBased(spec, adapter, options)) : runModelBased(spec, adapter, options);
+    } catch (error) {
+        return Promise.reject(error);
+    }
+}
+
+if (mutationModelBasedEnabled) Object.defineProperty(modelBased, mutationModelBasedHook, { value: true });
+
+async function runModelBased<A, Id, V, Params extends Record<string, unknown>, Checks, Transition extends { readonly result: { readonly ok: boolean } }>(
+    spec: ModelBasedSpec<A, Id, V, Params, Checks, Transition>,
+    adapter: ModelAdapter<A, Id, Transition>,
+    options: ModelBasedOptions,
 ): Promise<ModelBasedReport> {
     const seed = options.seed ?? DEFAULT_SEED;
     const maxCommands = options.maxCommands ?? 12;

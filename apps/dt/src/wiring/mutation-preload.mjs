@@ -1,19 +1,55 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const { target, marker, calls, skippedSuites, modules, generatedTs } = JSON.parse(readFileSync(process.env.DT_MUTATION_OVERLAY, 'utf8'));
+const { target, marker, calls, skippedSuites, modelBasedRuns, incompatibleTesting, standalone, modules, generatedTs } = JSON.parse(
+    readFileSync(process.env.DT_MUTATION_OVERLAY, 'utf8'),
+);
 const overlay = new Map(modules);
 const reached = new Set();
 const generatedRuns = new WeakSet();
 let recordedSkip = false;
+let recordedModelBased = false;
+const suspended = new AsyncLocalStorage();
+const activeMutation = process.env.DT_MUTATION_VARIANT;
+// Private protocol shared with domaintrail/testing, including when it resolves to a different installation.
+const modelBasedHook = Symbol.for('domaintrail.mutation.modelBased.v1');
 
-export const activeMutation = process.env.DT_MUTATION_VARIANT;
+export function getActiveMutation() {
+    return suspended.getStore()?.active ? undefined : activeMutation;
+}
 
 export function recordCall(id) {
-    if (!calls || reached.has(id)) return;
+    if (!calls || reached.has(id) || suspended.getStore()?.active) return;
     // Each process records its first call in the same per-invocation file.
     appendFileSync(calls, id + '\n');
     reached.add(id);
+}
+
+export function generatedModelSpecMarker(modelBased) {
+    if (modelBased?.[modelBasedHook] !== true) {
+        writeFileSync(incompatibleTesting, '', { mode: 0o600 });
+        throw new Error('dt mutate requires a workspace domaintrail/testing that supports suspending generated model-based checks.');
+    }
+    // The enumerable symbol survives a spread of the spec, even if the caller replaces its commands or validator.
+    return { [modelBasedHook]: runGeneratedModelBased };
+}
+
+function runGeneratedModelBased(run) {
+    if (!recordedModelBased) {
+        writeFileSync(modelBasedRuns, '', { mode: 0o600 });
+        recordedModelBased = true;
+    }
+    // A call may be conditional on a mutation and absent from the baseline.
+    if (standalone) throw new Error('A standalone mutation cannot suspend generated model-based checks.');
+    const scope = { active: true };
+    return suspended.run(scope, async () => {
+        try {
+            return await run();
+        } finally {
+            scope.active = false;
+        }
+    });
 }
 
 export function markGeneratedSuite(suite) {

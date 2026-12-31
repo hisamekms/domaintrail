@@ -125,7 +125,7 @@ export interface SourcesExportOptions {
 export interface MutationTestOptions {
     root: string;
     selection?: MutateConfig;
-    generated: readonly (Pick<GeneratedTypeScriptFile, 'content' | 'module' | 'context'> & { file: string })[];
+    generated: readonly (Pick<GeneratedTypeScriptFile, 'content' | 'module' | 'context' | 'exports'> & { file: string })[];
 }
 
 export type MutationTestInvocation =
@@ -137,14 +137,15 @@ export type RunMutationTest = (invocation: MutationTestInvocation, timeout?: num
 export interface MutationTests {
     interrupted(): boolean;
     testFiles: readonly string[];
-    /** Undefined if nothing was skipped, or an empty list for an explicit command. */
-    skippedGeneratedSuites(): readonly string[] | undefined;
+    /** An undefined entry represents the explicit command. */
+    generatedTestActivity(): Readonly<Record<'skippedSuites' | 'modelBasedRuns' | 'standaloneExclusions', ReadonlySet<string | undefined>>>;
     withOverlay<T>(files: MutationTestOptions['generated'], instrumented: boolean, use: (run: RunMutationTest) => Promise<T>): Promise<T>;
 }
 
 export type MutationTestResult = (
     | { kind: 'exit'; code: number; duration: number; reached?: readonly string[] }
     | { kind: 'timeout' }
+    | { kind: 'excluded' }
     | { kind: 'error'; message: string }
 ) & { output?: string; failedAlongside?: boolean };
 

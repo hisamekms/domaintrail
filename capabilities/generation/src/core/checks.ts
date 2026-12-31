@@ -1774,7 +1774,7 @@ export class CheckWriter {
             ...(probe === undefined ? [] : [`    $dtRecordFunctionCall(${JSON.stringify(probe)});`]),
             ...(variants.length
                 ? [
-                      '    switch ($dtActiveMutation) {',
+                      '    switch ($dtGetActiveMutation()) {',
                       // Keep the variant in the original entry point. Every call resolves to that same entry point.
                       ...variants.map(({ body, token }) => `        case ${JSON.stringify(token)}: return ${this.compiler.compile(body, scope).js};`),
                       '    }',

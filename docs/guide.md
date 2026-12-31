@@ -3348,7 +3348,7 @@ This form runs for every mutation without selecting files by coverage, so a pass
 | --- | --- |
 | `killed` | A test run against the changed model failed. |
 | `survived` | All the selected tests passed. Look for a missing assertion or input. |
-| `no coverage` | No test file called the mutated function in the baseline. The mutation was skipped. |
+| `no coverage` | No eligible test reached the mutated function. The mutation was skipped. |
 | `order untested` | The tests passed after swapping two `first` branches. The swap may be equivalent if the conditions never hold together. This verdict has no effect on the exit code. |
 | `claimed` | The tests passed for a negated arm marked with `@equivalentMutation`. Review the reason and callers. |
 | `stale claim` | The tests failed for a negated arm marked with `@equivalentMutation`. Remove the annotation. |
@@ -3391,6 +3391,18 @@ only tests are skipped contributes no coverage unless other code in the file cal
 arbitraries or other helpers is fine. If you run the generated cases yourself, for example by looping over `cases`,
 leave those files out of `mutate.tests` so their expectations cannot decide a verdict. Ordinary test runs still run
 the generated suites.
+
+Calls to `modelBased` with a generated `<Aggregate>ModelSpec` run against the unchanged model during
+`dt mutate`, including specs extended with object spread. The original model stays active through awaits in the
+spec, adapter and implementation in the same process. Calls there contribute no mutation coverage. Other tests
+in the same file, concurrent tests and hand-written specs can still detect mutations. Bun and Node both support
+this behavior. With an explicit command, the runner still executes the whole command for switchable mutations.
+
+Some mutations are generated separately because they also change artifacts outside the function. For these
+mutations, `dt mutate` excludes any selected file or explicit command that runs a generated model-based check.
+If no eligible test remains, the verdict is `no coverage`. The report names affected configured files and says
+when the explicit command was affected. Use a compatible version of `domaintrail/testing` wherever the tests call
+`modelBased`. The runner reports incompatible support when it loads an instrumented generated spec.
 
 **Run at the scope of the change.** Use `--only Context.function` while editing a function and `--changed` with
 the pull request's merge base for review. Run a whole context with `--only Context` after larger test changes and
