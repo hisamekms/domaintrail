@@ -9,33 +9,43 @@ code).
 **After upgrading domaintrail**, read the **Upgrading** section of every version between the one you had and the new
 one, oldest first, and follow its steps. This file is in the package: `node_modules/domaintrail/CHANGELOG.md`.
 
-## [Unreleased]
+## [0.22.0] - 2026-12-31
 
 ### Upgrading
 
-- Before writing the first `@equivalentMutation` annotation, upgrade every place that runs `dt`, including local
-  installations and CI, and update the project lockfile. `dt` 0.21.0 and older report a syntax error on a `.dt` file
-  containing the annotation.
+- Before writing the first `first` expression or `@equivalentMutation` annotation, upgrade every place that runs `dt`,
+  including local installations, CI, the project lockfile and the editor extension. `dt` 0.21.0 and older report a
+  syntax error on a `.dt` file containing either form. They also reject the `mutate` key in `domaintrail.jsonc` as an
+  unknown configuration key, so upgrade every place that reads that file before adding the section.
+- Rerun `dt generate ts`. `domaintrail/testing` 0.22 rejects contract tests generated with 0.21 when they are loaded.
+- Run `dt fmt` once and commit the result. Long expressions have a new layout, so a CI format check otherwise fails.
+  Then run `dt generate ts` again: generated files that state source line numbers must reflect the formatted models.
 
 ### Added
 
-- Experimental `dt mutate` finds gaps in tests of model functions. Configure the Bun or Node runner and test file globs in
-  `domaintrail.jsonc` to run only the files that call each mutated function. Analyzing and generating variants together
-  reduces preparation time. The baseline and mutations run test files
-  in parallel with `--jobs <n>`, defaulting to half the available logical cores (rounded down, minimum one). Verdicts
-  appear in mutation order, and passing runs and kills stay quiet. Concurrent file timeouts and baseline failures are
-  retried alone. An explicit command after `--` runs sequentially and streams its output.
-  Use `--changed <ref>` to select functions changed since a Git revision, including uncommitted edits. See
-  [Mutation testing with `dt mutate`](docs/guide.md#mutation-testing-with-dt-mutate).
-  See [Mutation testing in practice](docs/guide.md#mutation-testing-in-practice) for choosing tests, reviewing survivors and setting up CI.
+- Experimental `dt mutate` finds changes to model functions that tests let through. Start with
+  `"mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }` in `domaintrail.jsonc`, then run
+  `dt generate ts` and `dt mutate --only Context.function`. Use `--changed <ref>` to select functions changed since a
+  Git revision. See [Mutation testing with `dt mutate`](docs/guide.md#mutation-testing-with-dt-mutate) and
+  [Mutation testing in practice](docs/guide.md#mutation-testing-in-practice).
 - Write `first { condition => result, …, else => fallback }` for priority rules that try conditions in order.
   `dt check` suggests this form for nested `? :` chains. dt 0.21.0 and older cannot read a file with `first` expressions.
+- In a function, mark an enum or union match arm whose result is Bool with `@equivalentMutation("reason")` when
+  negating it has no observable effect for callers. `dt mutate` still tries the negation and reports the claim for review.
 
 ### Changed
 
-- Update the `ws` dependency to 8.23.4 to fix denial-of-service advisories.
 - `dt fmt` wraps long expressions to make conditions easier to review. Running it again will reformat `.dt` files
   with long expressions.
+- `dt check` warns once for each chain of nested `? :` expressions and suggests `first`. These warnings do not change
+  the exit code.
+
+### Fixed
+
+- Update `ws` to 8.23.4 to fix denial-of-service advisories GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525 in the WebSocket
+  server used by `dt open` and related commands.
+- In Event Storming canvases, lines use separate tracks, stay behind notes and captions, and no longer cross them. Every
+  note is placed, each exception band encloses only its own notes, and large canvases redraw less while the camera moves.
 
 ## [0.21.0] - 2026-12-28
 
@@ -1630,7 +1640,7 @@ The first published version.
 - The Live View (`dt view`): the context map, the structure diagram (three levels), the catalog, the state diagram,
   the inspector with the source, problems and changes, updated on every save; in Japanese or English, light or dark.
 
-[Unreleased]: https://github.com/hisamekms/domaintrail/compare/v0.21.0...main
+[0.22.0]: https://github.com/hisamekms/domaintrail/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/hisamekms/domaintrail/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/hisamekms/domaintrail/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/hisamekms/domaintrail/compare/v0.18.0...v0.19.0

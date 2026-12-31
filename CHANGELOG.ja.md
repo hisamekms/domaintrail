@@ -10,33 +10,42 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 従ってください。このファイルはパッケージに含まれています: `node_modules/domaintrail/CHANGELOG.ja.md`（英語版は
 `CHANGELOG.md`）。
 
-## [Unreleased]
+## [0.22.0] - 2026-12-31
 
 ### アップグレード手順
 
-- 最初の `@equivalentMutation` アノテーションを書く前に、ローカルや CI を含む `dt` のすべての実行環境を
-  アップグレードし、プロジェクトのロックファイルも更新してください。`dt` 0.21.0 以前は、このアノテーションを
-  含む `.dt` ファイルを構文エラーとして報告します。
+- 最初の `first` 式または `@equivalentMutation` アノテーションを書く前に、ローカルや CI、プロジェクトの
+  ロックファイル、エディター拡張を含む、`dt` を実行するすべての場所をアップグレードしてください。
+  `dt` 0.21.0 以前は、どちらかを含む `.dt` ファイルを構文エラーとして報告します。また、`domaintrail.jsonc` の
+  `mutate` キーも未知の設定キーとして拒否するため、この節を追加する前にそのファイルを読むすべての環境を更新してください。
+- `dt generate ts` を再実行してください。`domaintrail/testing` 0.22 は、0.21 で生成した契約テストを
+  読み込み時に拒否します。
+- `dt fmt` を一度実行し、結果をコミットしてください。長い式のレイアウトが変わったため、実行しないと CI の
+  フォーマット検査に失敗します。その後、生成ファイルに記録されるソース行番号を更新するため、もう一度 `dt generate ts` を実行してください。
 
 ### 追加
 
-- モデルの関数に対するテストの抜けを見つける実験的なコマンド `dt mutate` を公開しました。
-  `domaintrail.jsonc` で Bun または Node とテストファイルの glob を指定すると、変異させた関数を呼び出す
-  ファイルだけを実行します。変異をまとめて解析・生成することで準備時間を短縮します。
-  ベースラインと変異のテストファイルは `--jobs <n>` で並行実行できます。
-  デフォルトは利用可能な論理コア数の半分（端数切り捨て、最小 1）です。判定は変異の順に表示し、
-  テストが成功した場合や変異を検出した場合のテスト出力は表示しません。並行実行中にタイムアウトした
-  ファイルや失敗したベースラインのファイルは単独で再試行します。`--` の後に渡したテストコマンドは逐次実行し、出力をそのまま表示します。
-  `--changed <ref>` を使うと、未コミットの編集も含めて、Git リビジョンと定義が異なる関数を選べます。
-  [ガイド](docs/guide.md#mutation-testing-with-dt-mutate)を参照してください。
-  テストの選び方、生き残った変異の確認、CI の設定は[変異テストの実践](docs/guide.md#mutation-testing-in-practice)を参照してください。
+- 実験的な `dt mutate` は、モデル関数の変更をテストが見逃す箇所を見つけます。まず `domaintrail.jsonc` に `"mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }` を設定し、`dt generate ts` の後に `dt mutate --only Context.function` を実行してください。
+  `--changed <ref>` で Git リビジョン以降に変更した関数を選べます。[変異テスト](docs/guide.md#mutation-testing-with-dt-mutate)と
+  [実践ガイド](docs/guide.md#mutation-testing-in-practice)を参照してください。
 - `first { condition => result, …, else => fallback }` で、条件を優先順に試すルールを書けます。
   `dt check` は `? :` の連鎖にこの形式を提案します。dt 0.21.0 以前は `first` 式を含むファイルを読み込めません。
+- 呼び出し側から見て否定しても影響がない場合、関数内にある、enum または union を対象とし Bool を返す match のケースに
+  `@equivalentMutation("reason")` を付けられます。
+  `dt mutate` は否定した変異も試し、確認用に注釈を報告します。
 
 ### 変更
 
 - `dt fmt` が長い式を折り返し、条件をレビューしやすくなりました。再実行すると、長い式を含む `.dt` ファイルは
   新しいレイアウトで整形されます。
+- `dt check` は、入れ子の `? :` 式の連鎖ごとに一度警告し、`first` を提案します。この警告は終了コードを変えません。
+
+### 修正
+
+- `ws` を 8.23.4 に更新し、`dt open` などが使う WebSocket サーバーのサービス妨害アドバイザリ GHSA-8862-65x6-997w と GHSA-25qv-j4h4-x525 を修正しました。
+- Event Storming のキャンバスで、線は専用のトラックを使い、ノートやキャプションの背面に描画され、それらを
+  横切らなくなりました。すべてのノートが配置され、例外の帯はその例外のノートだけを囲み、大きなキャンバスでは
+  カメラ移動中の再描画が減りました。
 
 ## [0.21.0] - 2026-12-28
 
@@ -1644,7 +1653,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 - Live View（`dt view`）: コンテキストマップ、構造図（3 段階）、カタログ、状態遷移図、ソースを表示するインスペクタ、問題と
   変更の一覧。保存のたびに更新されます。日本語と英語、ライトとダーク。
 
-[Unreleased]: https://github.com/hisamekms/domaintrail/compare/v0.21.0...main
+[0.22.0]: https://github.com/hisamekms/domaintrail/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/hisamekms/domaintrail/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/hisamekms/domaintrail/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/hisamekms/domaintrail/compare/v0.18.0...v0.19.0
