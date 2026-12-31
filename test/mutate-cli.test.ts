@@ -114,6 +114,7 @@ test.each([
         ),
     );
     expect(result.stderr).toContain('dt mutate is experimental.');
+    expect(result.stdout + result.stderr).toContain('amber light shines');
     expect(verdicts(result.stdout), result.stderr + result.stdout).toEqual([
         expect.stringMatching(/^lantern\.dt:5:7 Noctil\.shines match arm Amber: .*灯🌙.* → .*: killed$/),
         'lantern.dt:8:7 Noctil.shines match arm Jade: "Jade | Slate => false" → "Slate => false, Jade => !(false)": survived',
@@ -170,7 +171,7 @@ assert.equal(Other.covered(1), true);
 assert.equal(Other.covered(0), false);`,
         );
         await run('child', 'execFileSync(process.execPath, ["child.mjs"], { env: process.env });');
-        const result = await finished(spawn(workspace, ['mutate', '--changed', before], process.env, runner === 'bun' ? BUN_CLI : CLI));
+        const result = await finished(spawn(workspace, ['mutate', '--changed', before, '--jobs', '1'], process.env, runner === 'bun' ? BUN_CLI : CLI));
         expect(result.code, result.stderr + result.stdout).toBe(1);
         expect(result.stdout).toMatch(/Mutation baseline: 4 test files in [\d.]+ s\./);
         expect(result.stdout).toMatch(/Noctil\.shines match arm Amber: .*: killed \(test\/fast\[1\]\.test\.ts\)/);
@@ -194,7 +195,140 @@ test.each(['bun', 'node'] as const)('%s names all failing baseline files and ski
     expect(result.code, result.stderr + result.stdout).toBe(3);
     expect(result.stderr).toContain('Mutation baseline failed for assertion.test.ts: the test command exited with code 1.');
     expect(result.stderr).toContain('Mutation baseline failed for hang.test.ts: the test command timed out.');
+    expect(result.stderr).toContain('Test output for assertion.test.ts:');
+    expect(result.stderr).toContain('broken test');
     expect(verdicts(result.stdout)).toEqual([]);
+});
+
+test('names each baseline file that passes only when retried alone', async () => {
+    const { workspace } = await project();
+    await configureSelection(workspace, 'bun', ['*.test.ts']);
+    for (const [file, other] of [
+        ['failure', 'timeout'],
+        ['timeout', 'failure'],
+    ]) {
+        await writeFile(
+            path.join(workspace, `${file}.test.ts`),
+            `import { test } from 'bun:test';
+import { existsSync, writeFileSync } from 'node:fs';
+test('interferes on its first run', async () => {
+    if (existsSync('${file}.started')) return;
+    writeFileSync('${file}.started', '');
+    while (!existsSync('${other}.started')) await Bun.sleep(10);
+    console.log('first attempt from ${file}');
+    ${file === 'failure' ? 'throw new Error("overlapping failure");' : 'await Bun.sleep(20_000);'}
+});`,
+        );
+    }
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Noctil.shines', '--jobs', '2', '--timeout', '2']));
+    expect(result.code, result.stderr + result.stdout).toBe(3);
+    for (const file of ['failure', 'timeout']) {
+        expect(result.stderr).toContain(`Mutation baseline failed for ${file}.test.ts: it fails next to other test files but passes alone. Use --jobs 1.`);
+        expect(result.stderr).toContain(`Test output for ${file}.test.ts:`);
+        expect(result.stderr).toContain(`first attempt from ${file}`);
+    }
+    expect(verdicts(result.stdout)).toEqual([]);
+});
+
+test('retries overlapping mutation timeouts one at a time and uses the retry verdicts in order', async () => {
+    const { workspace } = await project();
+    await configureSelection(workspace, 'bun', ['parallel.test.ts']);
+    await writeFile(
+        path.join(workspace, 'parallel.test.ts'),
+        `import { expect, test } from 'bun:test';
+import { appendFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
+import { shines } from './generated/Noctil.ts';
+test('checks all arms', async () => {
+    const color = ['Amber', 'Jade', 'Slate'].find(color => shines(color, '灯🌙') !== (color === 'Amber'));
+    if (color && color !== 'Slate' && process.env.DT_TEST_PARALLEL) {
+        if (!existsSync(color + '.started')) {
+            writeFileSync(color + '.started', '');
+            await Bun.sleep(20_000);
+        }
+        appendFileSync('retries.txt', color + '\\n');
+        if (existsSync('retry.active')) writeFileSync('retry.overlapped', '');
+        writeFileSync('retry.active', '');
+        // Make the later mutation finish first if both retries are wrongly allowed to overlap.
+        await Bun.sleep(color === 'Amber' ? 250 : 100);
+        rmSync('retry.active', { force: true });
+    }
+    if (color === 'Slate' && existsSync('retry.active')) writeFileSync('retry.overlapped', '');
+    console.log('ordinary test output');
+    expect(color).toBeUndefined();
+});`,
+    );
+    const args = ['mutate', '--only', 'Noctil.shines', '--timeout', '2'];
+    const serial = await finished(spawn(workspace, [...args, '--jobs', '1']));
+    const parallel = await finished(spawn(workspace, [...args, '--jobs', '2'], { ...process.env, DT_TEST_PARALLEL: '1' }));
+    expect(serial.code, serial.stderr + serial.stdout).toBe(0);
+    expect(parallel.code, parallel.stderr + parallel.stdout).toBe(serial.code);
+    expect(verdicts(parallel.stdout)).toEqual(verdicts(serial.stdout));
+    expect(parallel.stdout).not.toContain('ordinary test output');
+    expect(parallel.stderr).not.toContain('ordinary test output');
+    expect(await readFile(path.join(workspace, 'retries.txt'), 'utf8')).toMatch(/^(Amber\nJade|Jade\nAmber)\n$/);
+    expect(await Bun.file(path.join(workspace, 'retry.overlapped')).exists()).toBe(false);
+});
+
+test('captures a bounded log for a runner error while a descendant holds the output open', async () => {
+    const { workspace } = await project();
+    await configureSelection(workspace, 'node', ['noisy.test.ts']);
+    await writeFile(
+        path.join(workspace, 'noisy.test.ts'),
+        `import { spawn } from 'node:child_process';
+import { writeSync } from 'node:fs';
+import { shines } from './generated/Noctil.ts';
+if (!shines('Amber', '灯🌙')) {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'inherit' });
+    child.unref();
+    writeSync(1, 'discarded head\\n' + 'x'.repeat(1024 * 1024) + '\\nend of noisy error\\n');
+    process.kill(process.pid, 'SIGTERM');
+}
+console.log('quiet baseline');`,
+    );
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Noctil.shines', '--jobs', '2']));
+    expect(result.code, result.stderr.slice(-500) + result.stdout).toBe(3);
+    expect(result.stdout).toMatch(/match arm Amber: .*: error \(noisy.test.ts\) \(the test command died from SIGTERM\)/);
+    expect(result.stderr).toContain('Test output for noisy.test.ts:\n[earlier test output truncated]');
+    expect(result.stderr).toContain('end of noisy error');
+    expect(result.stderr).not.toContain('discarded head');
+    expect(result.stderr).not.toContain('quiet baseline');
+    expect(result.stderr.length).toBeLessThan(66_000);
+});
+
+test('prints each runner error log before its ordered verdict', async () => {
+    const { workspace } = await project();
+    await configureSelection(workspace, 'bun', ['errors.test.ts']);
+    await writeFile(
+        path.join(workspace, 'errors.test.ts'),
+        `import { existsSync, readFileSync, renameSync, writeFileSync, writeSync } from 'node:fs';
+import { shines } from './generated/Noctil.ts';
+if (shines('Jade', '灯🌙')) {
+    writeSync(1, 'Jade runner output\\n');
+    writeFileSync('jade.tmp', process.env.DT_MUTATION_OVERLAY);
+    renameSync('jade.tmp', 'jade-overlay.txt');
+    process.kill(process.pid, 'SIGTERM');
+}
+if (!shines('Amber', '灯🌙')) {
+    // Wait for the later mutation's run to finish first.
+    while (!existsSync('jade-overlay.txt')) await Bun.sleep(10);
+    const overlay = readFileSync('jade-overlay.txt', 'utf8');
+    while (existsSync(overlay)) await Bun.sleep(10);
+    writeSync(1, 'Amber runner output\\n');
+    process.kill(process.pid, 'SIGTERM');
+}`,
+    );
+    // Merge stdout and stderr inside the child to observe their emission order.
+    const result = await finished(
+        spawn(workspace, ['mutate', '--only', 'Noctil.shines', '--jobs', '2', '--timeout', '5'], process.env, ['sh', '-c', 'exec "$@" 2>&1', 'sh', ...CLI]),
+    );
+    expect(result.code, result.stdout).toBe(3);
+    expect(result.stdout.split('\n').filter((line) => line.startsWith('lantern.dt:') || line.endsWith(' runner output'))).toEqual([
+        'Amber runner output',
+        expect.stringMatching(/match arm Amber: .*: error \(errors.test.ts\)/),
+        'Jade runner output',
+        expect.stringMatching(/match arm Jade: .*: error \(errors.test.ts\)/),
+        expect.stringMatching(/match arm Slate: .*: survived$/),
+    ]);
 });
 
 test('exits one when an import-only baseline leaves every mutation uncovered', async () => {
@@ -268,6 +402,7 @@ test('advertises the experimental command and rejects wrong usage, missing mutat
     for (const text of [
         '--only',
         '--changed',
+        '--jobs',
         '--timeout',
         'Verdicts',
         'stale claim',
@@ -284,6 +419,14 @@ test('advertises the experimental command and rejects wrong usage, missing mutat
     expect((await run('mutate', '--', 'bun', 'test')).code).toBe(3);
     expect((await run('mutate', '--only', 'Noctil.shines', 'node', './test.mjs')).code).toBe(3);
     expect((await run(...mutationArgs(['node'], ['--timeout', '0']))).code).toBe(3);
+    for (const value of ['0', '-1', '1.5', 'NaN', 'Infinity', '0x2']) {
+        const invalid = await run('mutate', '--only', 'Noctil.shines', '--jobs', value);
+        expect(invalid.code).toBe(3);
+        expect(invalid.stderr).toContain('expected a positive integer');
+    }
+    const sequential = await run(...mutationArgs(['node'], ['--jobs', '1']));
+    expect(sequential.code).toBe(3);
+    expect(sequential.stderr).toContain('an explicit command after -- runs sequentially');
     for (const target of ['Noctil.absent', 'Noctil.plain']) {
         const empty = await run('mutate', '--only', target, '--', 'node');
         expect(empty.code).toBe(3);
@@ -1038,5 +1181,68 @@ test.each(['SIGINT', 'SIGKILL'] as const)('leaves workspace hashes unchanged aft
             await rm(path.dirname(running.overlay), { recursive: true, force: true });
         }
         await done;
+    }
+});
+
+test('prints ready verdicts and stops every active process group on SIGINT', async () => {
+    const { dir, workspace } = await project(MODEL.replace('  function plain', '  function spare(flag: Bool): Bool { flag ? true : false }\n  function plain'));
+    await configureSelection(workspace, 'bun', ['interrupt.test.ts']);
+    await writeFile(
+        path.join(workspace, 'interrupt.test.ts'),
+        `import { test } from 'bun:test';
+import { spawn } from 'node:child_process';
+import { existsSync, renameSync, writeFileSync } from 'node:fs';
+import { shines, spare } from './generated/Noctil.ts';
+test('waits when a grouped arm changes', async () => {
+    if (!spare(true) || spare(false)) writeFileSync(process.env.DT_TEST_PROBE + '.extra', '');
+    const color = ['Amber', 'Jade', 'Slate'].find(color => shines(color, '灯🌙') !== (color === 'Amber'));
+    if (!color) return;
+    const probe = process.env.DT_TEST_PROBE + '.' + color;
+    if (color === 'Amber') {
+        while (!existsSync(process.env.DT_TEST_PROBE + '.Jade')) await Bun.sleep(10);
+        throw new Error('Amber killed');
+    }
+    spawn('node', ['-e', ${JSON.stringify(`
+        const { writeFileSync } = require('node:fs');
+        const probe = process.argv[1];
+        writeFileSync(probe + '.descendant-ready', '');
+        setTimeout(() => writeFileSync(probe + '.descendant-survived', ''), 1600);
+    `)}, probe], { stdio: 'inherit' }).unref();
+    while (!existsSync(probe + '.descendant-ready')) await Bun.sleep(10);
+    writeFileSync(probe + '.tmp', JSON.stringify({ pid: process.pid, overlay: process.env.DT_MUTATION_OVERLAY }));
+    renameSync(probe + '.tmp', probe);
+    await Bun.sleep(20_000);
+});`,
+    );
+    const probe = path.join(dir, 'running');
+    const probes = [`${probe}.Jade`, `${probe}.Slate`];
+    const child = spawn(workspace, ['mutate', '--only', 'Noctil', '--jobs', '2'], { ...process.env, DT_TEST_PROBE: probe });
+    let stdout = '';
+    const readOutput = async () => {
+        const decoder = new TextDecoder();
+        for await (const chunk of child.stdout) stdout += decoder.decode(chunk, { stream: true });
+        stdout += decoder.decode();
+    };
+    const done = Promise.all([child.exited, readOutput(), new Response(child.stderr).text()]);
+    try {
+        for (const file of probes) expect(await waitFor(() => Bun.file(file).exists(), 6000)).toBe(true);
+        expect(await waitFor(() => verdicts(stdout).length > 0, 1000)).toBe(true);
+        expect(verdicts(stdout)).toEqual([expect.stringMatching(/match arm Amber: .*: killed \(interrupt.test.ts\)$/)]);
+        child.kill('SIGINT');
+        const [code, , stderr] = await done;
+        expect(code, stderr + stdout).toBe(130);
+        expect(stdout).not.toContain('Mutation summary:');
+        expect(await Bun.file(`${probe}.extra`).exists()).toBe(false);
+        for (const file of probes) {
+            await expectTempRemoved((await readProbe(file)).overlay);
+            await expectDescendantStopped(file);
+        }
+    } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGINT');
+        await done;
+        for (const file of probes) {
+            const running = await readProbe(file).catch(() => undefined);
+            if (running) killGroup(running.pid);
+        }
     }
 });

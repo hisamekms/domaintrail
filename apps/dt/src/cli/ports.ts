@@ -137,10 +137,11 @@ export interface MutationTests {
     run(invocation: MutationTestInvocation, files: MutationTestOptions['generated'], timeout?: number): Promise<MutationTestResult>;
 }
 
-export type MutationTestResult =
+export type MutationTestResult = (
     | { kind: 'exit'; code: number; duration: number; reached?: readonly string[] }
     | { kind: 'timeout' }
-    | { kind: 'error'; message: string };
+    | { kind: 'error'; message: string }
+) & { output?: string; failedAlongside?: boolean };
 
 export class MutationTestError extends Error {}
 
