@@ -851,13 +851,13 @@ test('selects written definition changes by qualified name and reports removals 
     const intersection = await finished(spawn(workspace, ['mutate', '--changed', commit, '--only', 'Review.caller', '--', 'node', 'light.test.mjs']));
     expect(intersection.code).toBe(0);
     expect(intersection.stdout).toContain('Selected functions: none\n');
-    expect(intersection.stdout).toContain('No functions selected. Nothing was tested.');
+    expect(intersection.stdout).toContain('No functions or commands selected. Nothing was tested.');
     const unknown = await finished(spawn(workspace, ['mutate', '--changed', commit, '--only', 'Review.missing', '--', 'node', 'light.test.mjs']));
     expect(unknown.code).toBe(3);
     expect(unknown.stderr).toContain('Review.missing');
 });
 
-test('ignores formatter edits, function position, command edits and test changes while reporting a removal', async () => {
+test('keeps function selection independent of command and test edits while reporting a removal', async () => {
     const original = `context Shop {
       id OrderId: UUID
       event Opened {}
@@ -884,10 +884,13 @@ test('ignores formatter edits, function position, command edits and test changes
     await writeFile(path.join(workspace, 'light.test.mjs'), 'throw new Error("this command must never run");');
     const formatted = await finished(spawn(workspace, ['fmt']));
     expect(formatted.code, formatted.stderr).toBe(0);
-    const result = await finished(spawn(workspace, ['mutate', '--changed', 'HEAD', '--', 'node', 'light.test.mjs']));
+    const generated = await finished(spawn(workspace, ['generate', 'ts']));
+    expect(generated.code, generated.stderr).toBe(0);
+    const result = await finished(spawn(workspace, ['mutate', '--changed', 'HEAD', '--', 'node', '-e', '']));
     expect(result.code, result.stderr).toBe(0);
     expect(result.stdout).toContain('Selected functions: none\nRemoved functions: Shop.gone\n');
-    expect(result.stdout).toContain('No functions selected. Nothing was tested.');
+    expect(result.stdout).toContain('Selected commands: Shop.Order.open');
+    expect(result.stdout).toContain('No mutation was tried.');
 });
 
 test('selects additions, removals and reason changes of equivalent mutation claims', async () => {
@@ -1684,4 +1687,297 @@ test('waits when a grouped arm changes', async () => {
             if (running) killGroup(running.pid);
         }
     }
+});
+
+const REQUIRES_MODEL = `context Noctil {
+  function close(n: Int): Bool { n > 0 ? true : false }
+  id OrderId: UUID
+  error Refused { amount: Int }
+  error NotReady
+  aggregate Order {
+    id: OrderId
+    state Open
+    state Held
+    state Closed
+    create command open(id: OrderId, amount: Int) -> Open
+      requires positive { amount > 0 } else Refused
+      changes id = id
+    command close(amount: Int, ready: Bool, finish: Bool) Open | Held -> Closed
+      requires positive { amount > 0 } else Refused
+      requires small { amount < 100 } else Refused
+      requires always { true } else NotReady
+      requires supplied "Caller supplies the check" @externalCheck("Uses an external service") else NotReady
+      requires ready { ready } else NotReady
+      requires last { finish } else NotReady
+    command hold(amount: Int) Open -> Held
+      requires enough { amount > 10 } else Refused
+  }
+  id SiteId: UUID
+  aggregate Site {
+    id: SiteId
+    name: String
+    state Active
+    state Paused
+    command suspend() requires named { name != "" } else NotReady
+    kind Store {
+      code: String
+      create command registerStore(id: SiteId, name: String, code: String) {
+        outcome registered: -> Active changes id = id, name = name, code = code
+      }
+      on suspend {
+        requires local { code != "" } else NotReady
+        outcome suspended: Active -> Paused
+      }
+    }
+    kind Center {
+      docks: Int
+      create command registerCenter(id: SiteId, name: String, docks: Int) {
+        outcome registered: -> Active changes id = id, name = name, docks = docks
+      }
+      on suspend {
+        requires local { docks < 50 } else NotReady
+        outcome suspended: Active -> Paused
+      }
+    }
+  }
+}`;
+
+async function requiresProject(runner: 'bun' | 'node') {
+    const { workspace } = await project(REQUIRES_MODEL, runner);
+    await linkTesting(workspace);
+    const name = 'commands.test.mjs';
+    const modelBasedFile = 'model-only.test.mjs';
+    await configureSelection(workspace, runner, [name, modelBasedFile]);
+    await writeFile(
+        path.join(workspace, name),
+        `import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as domain from './generated/Noctil.js';
+import { ok } from './generated/_runtime.js';
+import { Noctil as suites, register } from './contracts/index.js';
+register(suites.contract({ Order: { open() { throw new Error('generated contract ran'); } } }, { declared: { Noctil: { CloseOrderCommand: { supplied: () => true } } } }));
+test('rejects an invalid factory input before calling its handler', () => {
+    const open = domain.decideOpenOrder(({ id }) => ok({ Open: { set: { id }, events: {} } }));
+    let reads = 0;
+    assert.deepEqual(open({ id: 'order', get amount() { reads++; return 0; } }), {
+        ok: false, error: { type: 'Noctil.Refused', amount: 0 },
+    });
+    assert.equal(reads, 2); // Condition and error payload.
+});
+test('checks close from both source states', () => {
+    const check = domain.checkCloseOrderRequiresWith({ supplied: () => true });
+    assert.equal(check({ id: 'order', state: 'Open' }, { amount: 0, ready: false, finish: true }), 'positive');
+    check({ id: 'order', state: 'Held' }, { amount: 1, ready: false, finish: true });
+});
+test('checks the applicable on case', () => {
+    assert.equal(domain.checkSuspendSiteRequires({ id: 'site', kind: 'Store', state: 'Active', name: 'Site', code: '' }), 'Store_local');
+});
+test('checks the command namesake function', () => {
+    assert.equal(domain.close(0), false);
+    assert.equal(domain.close(1), true);
+});
+`,
+    );
+    await writeFile(
+        path.join(workspace, modelBasedFile),
+        `import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { modelBased, pureAdapter } from 'domaintrail/testing';
+import { Noctil } from './contracts/index.js';
+import { checkOpenOrderRequires, checkHoldOrderRequires } from './generated/Noctil.js';
+test('uses the original requirements inside generated model-based checks', async () => {
+    const spec = Noctil.OrderModelSpec;
+    let calls = 0;
+    const extended = { ...spec, checks: {}, commands: { open: spec.commands.open, hold: spec.commands.hold } };
+    const adapter = pureAdapter({ open({ id, amount }) {
+        calls++;
+        assert.equal(checkOpenOrderRequires({ id, amount: 0 }), 'positive');
+        assert.equal(checkHoldOrderRequires({ id, state: 'Open' }, { amount: 0 }), 'enough');
+        if (amount <= 0) return { ok: false, error: { type: 'Noctil.Refused', amount } };
+        return { ok: true, value: { Open: { aggregate: { id, state: 'Open' }, events: {} } } };
+    }, hold(before, { amount }) {
+        if (amount <= 10) return { ok: false, error: { type: 'Noctil.Refused', amount } };
+        return { ok: true, value: { Held: { aggregate: { ...before, state: 'Held' }, events: {} } } };
+    } }, extended);
+    await modelBased(extended, adapter, { runs: 30, maxCommands: 3, property: 'sequences', seed: 42 });
+    assert.ok(calls > 0);
+});
+`,
+    );
+    const run = (only: string, ...args: string[]) => finished(spawn(workspace, ['mutate', '--only', only, ...args]));
+    return { workspace, name, modelBasedFile, run };
+}
+
+function closeRequirementVerdicts(killDetail = '') {
+    return [
+        expect.stringContaining(`requires clause positive: "amount > 0" → "true": killed${killDetail}`),
+        expect.stringMatching(/requires clause small: .*: survived \(no selected test violated the clause\)$/),
+        expect.stringMatching(
+            /requires clause ready: .*: survived \(a selected test violated the clause but passed without it. Check the assertion on the result.\)$/,
+        ),
+        expect.stringMatching(/requires clause last: .*: no coverage$/),
+    ];
+}
+
+test.each(['bun', 'node'] as const)('%s mutates reached requires clauses and reports the baseline evidence', async (runner) => {
+    const { workspace, run } = await requiresProject(runner);
+    const generatedHashes = () => Promise.all(['generated', 'contracts'].map((dir) => hashes(path.join(workspace, dir))));
+    const before = await generatedHashes();
+    const context = await run('Noctil', '--jobs', '2');
+    expect(context.code, context.stdout + context.stderr).toBe(1);
+    const close = verdicts(context.stdout).filter((line) => line.includes('Noctil.Order.close'));
+    expect(close).toEqual(closeRequirementVerdicts(' (commands.test.mjs)'));
+    expect(verdicts(context.stdout).filter((line) => line.includes('Noctil.Order.open'))).toEqual([
+        expect.stringMatching(/Noctil.Order.open requires clause positive: .*: killed \(commands.test.mjs\)$/),
+    ]);
+    expect(context.stdout).toContain(
+        'Not tried: 1 requires clause in Noctil.Order.hold. No selected test called its generated check. A hand-written implementation may enforce the rules itself.',
+    );
+    expect(context.stdout.match(/Skipped generated contract and rule scenario suites/g)).toHaveLength(1);
+    expect(context.stdout).toContain(ranModelBased);
+    expect(context.stdout).toContain('Mutation summary: 5 killed, 3 survived, 2 no coverage');
+
+    expect(await generatedHashes()).toEqual(before);
+});
+
+test.each(['bun', 'node'] as const)('%s uses explicit test command records for requires clauses', async (runner) => {
+    const { workspace, name, modelBasedFile, run } = await requiresProject(runner);
+    const explicit = runner === 'bun' ? ['bun', 'test'] : ['node', '--test'];
+    const command = await run('Noctil.Order.close', '--', ...explicit, `./${name}`);
+    expect(command.code, command.stdout + command.stderr).toBe(1);
+    expect(verdicts(command.stdout)).toEqual(closeRequirementVerdicts());
+    expect(command.stdout).toContain('Mutation summary: 1 killed, 2 survived, 1 no coverage');
+    const unused = await run('Noctil.Order.hold', '--', ...explicit, `./${modelBasedFile}`);
+    expect(unused.code, unused.stdout + unused.stderr).toBe(0);
+    expect(unused.stdout).toContain('No mutation was tried.');
+    expect(unused.stdout).toContain('Not tried: 1 requires clause in Noctil.Order.hold.');
+    expect(unused.stdout).not.toContain('Mutation summary:');
+
+    const mixedFile = 'model-and-hand-written.test.mjs';
+    await writeFile(
+        path.join(workspace, mixedFile),
+        `import './${modelBasedFile}';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { checkOpenOrderRequires } from './generated/Noctil.js';
+test('accepts valid factory input', () => assert.equal(checkOpenOrderRequires({ id: 'order', amount: 1 }), undefined));
+`,
+    );
+    const suspended = await run('Noctil.Order.open', '--', ...explicit, `./${mixedFile}`);
+    expect(suspended.code, suspended.stdout + suspended.stderr).toBe(1);
+    expect(verdicts(suspended.stdout)).toEqual([
+        expect.stringMatching(/Noctil.Order.open requires clause positive: .*: survived \(no selected test violated the clause\)$/),
+    ]);
+});
+
+test.each(['bun', 'node'] as const)('%s selects requires clauses by aggregate and keeps function targets distinct', async (runner) => {
+    const { run } = await requiresProject(runner);
+    const aggregate = await run('Noctil.Site', '--jobs', '2');
+    expect(aggregate.code, aggregate.stdout + aggregate.stderr).toBe(1);
+    expect(verdicts(aggregate.stdout)).toEqual([
+        expect.stringMatching(/Noctil.Site.suspend requires clause named: .*: survived \(no selected test violated the clause\)$/),
+        expect.stringMatching(/Noctil.Site.suspend requires clause Store.local: .*: killed \(commands.test.mjs\)$/),
+        expect.stringMatching(/Noctil.Site.suspend requires clause Center.local: .*: no coverage$/),
+    ]);
+
+    const functionOnly = await run('Noctil.close');
+    expect(functionOnly.code, functionOnly.stdout + functionOnly.stderr).toBe(0);
+    expect(verdicts(functionOnly.stdout)).toEqual(
+        Array.from({ length: 2 }, () => expect.stringMatching(/Noctil.close ternary condition: .*: killed \(commands.test.mjs\)$/)),
+    );
+    expect((await run('Noctil.Site.missing')).code).toBe(3);
+});
+
+test('ignores optional transition commas removed by formatting when selecting changed commands', async () => {
+    const { workspace } = await project(`context Review {
+  id TaskId: UUID
+  error Refused
+  aggregate Task {
+    id: TaskId
+    state Open
+    state Held
+    command toggle(n: Int) Open -> Held, Held -> Open
+      requires positive { n > 0 } else Refused
+  }
+}`);
+    const base = revision(workspace);
+    const formatted = await finished(spawn(workspace, ['fmt']));
+    expect(formatted.code, formatted.stderr).toBe(0);
+    expect(await readFile(path.join(workspace, 'lantern.dt'), 'utf8')).toMatch(/Open -> Held\n\s+Held -> Open/);
+    const generated = await finished(spawn(workspace, ['generate', 'ts']));
+    expect(generated.code, generated.stderr).toBe(0);
+
+    const result = await finished(spawn(workspace, ['mutate', '--changed', base, '--', 'node', '-e', 'process.exit(9)']));
+    expect(result.stdout).toContain('Selected commands: none');
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+});
+
+test('selects whole changed commands and reports clauses removed from surviving and deleted commands', async () => {
+    const original = `context Review {
+  id TaskId: UUID
+  error Refused
+  aggregate Task {
+    id: TaskId
+    state Open
+    command add(n: Int) Open -> Open
+      requires lower { n > 0 } else Refused
+    command edit(n: Int) Open -> Open
+      requires lower { n > 0 } else Refused
+      requires upper { n < 10 } else Refused
+    command reorder(n: Int) Open -> Open
+      requires lower { n > 0 } else Refused
+      requires upper { n < 10 } else Refused
+    command drop(n: Int) Open -> Open
+      requires last { n > 0 } else Refused
+    command gone(n: Int) Open -> Open
+      requires removed { n > 0 } else Refused
+    command same(n: Int "old parameter") "old command" Open -> Open
+      requires lower "old clause" { n > 0 } else Refused
+  }
+}`;
+    const { workspace } = await project(original);
+    const base = revision(workspace);
+    const lower = 'requires lower { n > 0 } else Refused';
+    const upper = 'requires upper { n < 10 } else Refused';
+    await writeFile(
+        path.join(workspace, 'lantern.dt'),
+        original
+            .replace(`command add(n: Int) Open -> Open\n      ${lower}`, `command add(n: Int) Open -> Open\n      ${lower}\n      ${upper}`)
+            .replace('command edit(n: Int) Open -> Open\n      requires lower { n > 0 }', 'command edit(n: Int) Open -> Open\n      requires lower { n >= 1 }')
+            .replace(
+                `command reorder(n: Int) Open -> Open\n      ${lower}\n      ${upper}`,
+                `command reorder(n: Int) Open -> Open\n      ${upper}\n      ${lower}`,
+            )
+            .replace('      requires last { n > 0 } else Refused\n', '')
+            .replace('    command gone(n: Int) Open -> Open\n      requires removed { n > 0 } else Refused\n', '')
+            .replaceAll('"old', '"new')
+            .replace('    command same', '    /// A description\n    command same')
+            .replace('{ n > 0 } else Refused\n  }', '{\n        n > 0\n      } else Refused\n  }'),
+    );
+    await writeFile(
+        path.join(workspace, 'runner.mjs'),
+        `import { checkAddTaskRequires, checkEditTaskRequires, checkReorderTaskRequires } from './generated/Review.js';
+const task = { id: 'task', state: 'Open' };
+for (const check of [checkAddTaskRequires, checkEditTaskRequires, checkReorderTaskRequires]) check(task, { n: 1 });
+`,
+    );
+    const generated = await finished(spawn(workspace, ['generate', 'ts']));
+    expect(generated.code, generated.stderr).toBe(0);
+    const run = (...args: string[]) => finished(spawn(workspace, ['mutate', '--changed', base, ...args, '--', 'node', 'runner.mjs']));
+    const result = await run();
+    expect(result.code, result.stdout + result.stderr).toBe(1);
+    expect(result.stdout).toContain('Selected commands: Review.Task.add, Review.Task.drop, Review.Task.edit, Review.Task.reorder');
+    expect(result.stdout).toContain('Removed clauses: Review.Task.drop (last), Review.Task.gone (removed)');
+    expect(verdicts(result.stdout).map((line) => /Review.Task.(\w+) requires clause (\w+)/.exec(line)?.slice(1))).toEqual([
+        ['add', 'lower'],
+        ['add', 'upper'],
+        ['edit', 'lower'],
+        ['edit', 'upper'],
+        ['reorder', 'upper'],
+        ['reorder', 'lower'],
+    ]);
+    const removed = await run('--only', 'Review.Task.gone');
+    expect(removed.code, removed.stdout + removed.stderr).toBe(0);
+    expect(removed.stdout).toContain('Removed clauses: Review.Task.gone (removed)');
+    expect(verdicts(removed.stdout)).toEqual([]);
 });

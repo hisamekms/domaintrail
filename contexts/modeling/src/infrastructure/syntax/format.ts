@@ -131,6 +131,15 @@ export function formattedMultiplicity(m: ast.Multiplicity): '?' | '' | undefined
     return undefined;
 }
 
+/** Optional commas between a command's transitions are removed by the formatter. */
+export function isTransitionComma(leaf: LeafCstNode): boolean {
+    const command = leaf.astNode;
+    if (leaf.text !== ',' || !ast.isCommand(command) || command.transitions.length < 2) return false;
+    const first = command.transitions[0].$cstNode!;
+    const last = command.transitions.at(-1)!.$cstNode!;
+    return first.end <= leaf.offset && leaf.end <= last.offset;
+}
+
 /** An expression on one line, spaced as `dt fmt` writes it, without comments: the `source` of the Typed Model. */
 export function expressionText(node: AstNode): string {
     if (!node.$cstNode) return '';
@@ -594,11 +603,7 @@ class Layout {
             ...cmd.requirements.map((r) => this.first(r)),
             ...(['changes', 'emits', 'ensures', 'errors'] as const).flatMap((k) => this.keywords(cmd, k)),
         ];
-        if (cmd.transitions.length) {
-            const from = this.first(cmd.transitions[0]);
-            const to = this.last(cmd.transitions.at(-1)!);
-            for (const comma of this.keywords(cmd, ',')) if (comma > from && comma < to) this.drop.add(comma);
-        }
+        for (const comma of this.keywords(cmd, ',')) if (isTransitionComma(this.tokens[comma].leaf)) this.drop.add(comma);
         if (clauses.length <= 1 && cmd.emits.length <= 1 && this.fits(indent, this.first(cmd), this.last(cmd))) return;
         for (const c of clauses) this.set(c, 'line', indent + INDENT);
         cmd.emits.forEach((e, i) => {

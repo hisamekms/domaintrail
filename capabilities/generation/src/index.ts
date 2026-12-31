@@ -28,3 +28,5 @@ export {
     type ResolvedGenerationConfig,
     type TestsConfig,
 } from './core/config.js';
+
+export { commandCheckRecord, requirementRecord } from './core/checks.js';

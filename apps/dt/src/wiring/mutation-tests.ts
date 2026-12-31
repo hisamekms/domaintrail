@@ -241,7 +241,7 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
                 const overlay = await mkdtemp(path.join(path.dirname(preload), 'overlay-'));
                 try {
                     const hooks = instrumented
-                        ? `import { getActiveMutation as $dtGetActiveMutation, recordCall as $dtRecordFunctionCall } from ${JSON.stringify(pathToFileURL(preload).href)};\n`
+                        ? `import { getActiveMutation as $dtGetActiveMutation, recordCall as $dtRecordCall, recordRequirement as $dtRecordRequirement } from ${JSON.stringify(pathToFileURL(preload).href)};\n`
                         : '';
                     const modules: [string, string][] = [];
                     for (const { file, content } of files) {
@@ -269,9 +269,10 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
                 activityByTest.standaloneExclusions.add(testFile);
                 return { kind: 'excluded' };
             }
-            const target = invocation.kind === 'command' ? generated.get(invocation.target) : undefined;
-            if (invocation.kind === 'command' && !target) throw new MutationTestError('The target module is missing from the generated output.');
-            const baseline = invocation.kind === 'file' && invocation.recordCalls === true;
+            const targetFile = invocation.kind === 'command' ? invocation.target : undefined;
+            const target = targetFile === undefined ? undefined : generated.get(targetFile);
+            if (targetFile !== undefined && !target) throw new MutationTestError('The target module is missing from the generated output.');
+            const baseline = invocation.recordCalls === true;
             let retry = false;
             async function attempt(alone: boolean): Promise<MutationTestResult> {
                 const run = path.join(path.dirname(preload), randomUUID());
@@ -329,18 +330,20 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
                         if (variant === undefined) modelBasedBaselines.add(testFile);
                     }
                     if (result.kind !== 'exit') return result;
+                    if (marker && target) {
+                        const loaded = await lstat(marker).catch((error: unknown) => {
+                            if (!isMissing(error)) throw error;
+                            return undefined;
+                        });
+                        if (!loaded) {
+                            return {
+                                kind: 'error',
+                                message: `the preload did not serve ${path.relative(workspace, target)}. Use a test command that loads this generated module directly through Bun or Node`,
+                            };
+                        }
+                    }
                     if (calls && result.code === 0) return { ...result, reached: [...new Set((await readFile(calls, 'utf8')).split('\n').filter(Boolean))] };
-                    if (!marker || !target) return result;
-                    const loaded = await lstat(marker).catch((error: unknown) => {
-                        if (!isMissing(error)) throw error;
-                        return undefined;
-                    });
-                    return loaded
-                        ? result
-                        : {
-                              kind: 'error',
-                              message: `the preload did not serve ${path.relative(workspace, target)}. Use a test command that loads this generated module directly through Bun or Node`,
-                          };
+                    return result;
                 }
                 try {
                     const result = await runTest().catch((error: unknown): MutationTestResult => {

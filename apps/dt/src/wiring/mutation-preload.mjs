@@ -26,6 +26,12 @@ export function recordCall(id) {
     reached.add(id);
 }
 
+export function recordRequirement(id, violated) {
+    recordCall(id);
+    if (violated) recordCall(id + ':violated');
+    return violated;
+}
+
 export function generatedModelSpecMarker(modelBased) {
     if (modelBased?.[modelBasedHook] !== true) {
         writeFileSync(incompatibleTesting, '', { mode: 0o600 });

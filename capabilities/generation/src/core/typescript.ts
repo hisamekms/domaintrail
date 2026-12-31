@@ -840,6 +840,8 @@ export const zonedCompare = (a: ZonedDateTime, b: ZonedDateTime): -1 | 0 | 1 => 
 
 export interface MutationInstrumentation {
     functions: ReadonlySet<string>;
+    /** Command ID → requirement record ID → activation token. */
+    requirements?: ReadonlyMap<string, ReadonlyMap<string, string>>;
     /** Original function ID → temporary declaration name → activation token. */
     variants: ReadonlyMap<string, ReadonlyMap<string, string>>;
 }
@@ -1087,7 +1089,7 @@ class ContextEmitter {
                 return this.out.splice(start);
             },
         };
-        this.checks = new CheckWriter(this.checkEnv);
+        this.checks = new CheckWriter(this.checkEnv, this.mutation?.requirements);
     }
 
     private ruleLines(command: CommandModel): string[] {

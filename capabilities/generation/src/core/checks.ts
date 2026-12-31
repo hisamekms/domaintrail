@@ -1252,6 +1252,9 @@ function subjectType(agg: AggregateModel, c: CommandModel): string {
     return c.kind ? kindTypeName(agg, c.kind) : agg.name;
 }
 
+export const commandCheckRecord = (commandId: string): string => `requires:${commandId}`;
+export const requirementRecord = (commandId: string, name: string, kind?: string): string => `${commandCheckRecord(commandId)}:${JSON.stringify([kind, name])}`;
+
 function requirementFailure(key: string, violated: string, targeted: boolean): string {
     const condition = targeted ? `(!$onlyRequirements || $onlyRequirements.includes('${key}')) && (${violated})` : violated;
     return `if (${condition}) return '${key}';`;
@@ -1286,8 +1289,23 @@ class AggregateCheckBlocks {
 export class CheckWriter {
     private readonly compiler: ExprCompiler;
 
-    constructor(private readonly env: CheckEnv) {
+    constructor(
+        private readonly env: CheckEnv,
+        private readonly requirements?: ReadonlyMap<string, ReadonlyMap<string, string>>,
+    ) {
         this.compiler = new ExprCompiler(env);
+    }
+
+    private commandCheckProbe(command: CommandModel): string[] {
+        return this.requirements?.has(command.id) ? [`$dtRecordCall(${JSON.stringify(commandCheckRecord(command.id))});`] : [];
+    }
+
+    private requirementViolation(command: CommandModel, name: string, kind: string | undefined, violated: string): string {
+        const id = requirementRecord(command.id, name, kind);
+        const token = this.requirements?.get(command.id)?.get(id);
+        return token === undefined
+            ? violated
+            : `$dtGetActiveMutation() !== ${JSON.stringify(token)} && $dtRecordRequirement(${JSON.stringify(id)}, (${violated}))`;
     }
 
     /** Evaluates a single declared change when a scenario rule reads the proposed field. */
@@ -1420,13 +1438,15 @@ export class CheckWriter {
             if (!c.factory) scope.set('this', aggregateBinding(subject, agg, pairs));
             for (const p of c.params) scope.set(p.name, { js: `${parameters}.${p.name}` });
             const holds = requirement.expr ? this.compiler.compile(requirement.expr, scope).js : `checks.${key}(${names})`;
-            const check = requirementFailure(key, `!(${holds})`, targeted);
+            const violated = this.requirementViolation(c, requirement.name, inCase ? kind : undefined, `!(${holds})`);
+            const check = requirementFailure(key, violated, targeted);
             if (!inCase || c.factory) return check;
             const guards = [matchesAny(subject, KIND_TAG, [kind!]), matchesAny(subject, 'state', sources)].filter(
                 (guard): guard is string => guard !== undefined,
             );
             return `if (${guards.map((guard) => `(${guard})`).join(' && ')}) { ${check} }`;
         });
+        body.unshift(...this.commandCheckProbe(c));
         body.push('return undefined;');
         const name = external.length ? requiresWithName(type) : requiresName(type);
         const returns = `${union} | undefined`;
@@ -1771,7 +1791,7 @@ export class CheckWriter {
         return [
             ...this.env.jsdoc([...(f.label ? [f.label] : []), ...(f.doc ? f.doc.split('\n') : []), `@returns ${f.source}`], f.location),
             `export function ${f.name}(${params}): ${returns} {`,
-            ...(probe === undefined ? [] : [`    $dtRecordFunctionCall(${JSON.stringify(probe)});`]),
+            ...(probe === undefined ? [] : [`    $dtRecordCall(${JSON.stringify(probe)});`]),
             ...(variants.length
                 ? [
                       '    switch ($dtGetActiveMutation()) {',
@@ -2072,9 +2092,11 @@ export class CheckWriter {
         const result = `${namesType(c.requires.map((r) => r.name))} | undefined`;
         const targeted = scenarioChecks && c.requires.length > 1;
         const body = [
-            ...c.requires.map((r) =>
-                requirementFailure(r.name, r.expr ? this.compiler.violated(r.expr, scope, names) : `!checks.${r.name}(${argNames})`, targeted),
-            ),
+            ...this.commandCheckProbe(c),
+            ...c.requires.map((r) => {
+                const violated = r.expr ? this.compiler.violated(r.expr, scope, names) : `!checks.${r.name}(${argNames})`;
+                return requirementFailure(r.name, this.requirementViolation(c, r.name, undefined, violated), targeted);
+            }),
             'return undefined;',
         ];
         const text = body.join('\n');

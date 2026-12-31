@@ -15,7 +15,9 @@ through the ordinary analysis and generation pipeline.
 Publish `dt mutate` as an experimental command in the CLI help. Its output, set of mutations and options may change
 in a minor version. With `"mutate": { "runner": "bun", "tests": ["test/model/**/*.test.ts"] }` in `domaintrail.jsonc`,
 `dt mutate --only Context.function` tries one change at a time in the selected function, regardless of its return
-type. `--only Context` selects every function of that context. The runner is either `bun` or `node`, and test files
+type. `--only Context` selects functions and command clauses within the context. Select commands with
+`--only Context.Aggregate` or `--only Context.Aggregate.command`. An exact function target takes precedence
+over an aggregate with the same target. The runner is either `bun` or `node`, and test files
 must resolve inside the workspace. An explicit command after `--` overrides the configured test selection.
 
 With either runner and either way of selecting tests, the baseline and mutation runs skip generated contract and
@@ -33,14 +35,16 @@ files. With an explicit command, the line omits file names.
 `--changed <ref>` compares the working tree, including uncommitted changes, with the exact Git commit. Pass a merge
 base explicitly when the base branch has moved on. At least one of `--only` and `--changed` is required. Together they
 select the intersection, and an unknown `--only` target is a usage error. Compare whole written function declarations
-by `Context.function`. Preserve string literals and claims. Ignore layout, display labels on functions and parameters,
-and `///` descriptions. Read revision sources using the same Git adapter as `--base` and parse their syntax without
+by `Context.function` and whole written commands, including kind cases, by `Context.Aggregate.command`.
+Select all eligible clauses of a new or changed command because their evaluation depends on declaration order.
+Preserve string literals and claims. Ignore layout, display labels and `///` descriptions. Read revision sources using the same Git adapter as `--base` and parse their syntax without
 checking their meaning. Report revision failures as exit 3 with a hint to use `--only`.
 
-Report the resolved commit, selected functions, removed functions, and model call sites in the unselected part of the
+Report the resolved commit, selected and removed functions, selected commands, removed clauses (including
+those of removed commands), and model call sites in the unselected part of the
 model that refer to selected functions. The selection gives no proof about the rest of the model. List selected
 functions that have no mutations. With `--changed`, an empty selection or one without any mutations runs no tests
-and exits 0. With `--only` alone, finding no mutations remains exit 3.
+and exits 0. With `--only` alone, finding no candidates remains exit 3.
 
 - Replace each operand of an `&&` chain with `true` and each operand of an `||` chain with `false`. Each written operand
   in a chain of the same operator counts once.
@@ -56,13 +60,17 @@ and exits 0. With `--only` alone, finding no mutations remains exit 3.
 - Negate each arm of a Bool-valued match on an enum or union, including arms with field bindings. For a grouped arm,
   each mutation negates the body for one value and keeps the original body for the remaining values.
 
+- Replace each written command `requires` condition with `true`, once per clause. Keep the clause's name, error,
+  payload, order and applicability. A clause shared by states or kinds is one candidate. A separate clause in a
+  kind's `on` case has its own candidate. Leave declared checks and literal `true` clauses out.
+
 Leave enum-valued match arms untried. With either selection mode, report the count and affected functions on one
 `Not tried` line when there are such arms, including when no mutations run. Count arms inside nested expressions
 and count each matched value in a grouped arm. A match, ternary or `first` used as an arm's result does not count
 as an arm itself. The conditions of ternaries and `first` already have mutations, so their enum results are outside
 this report. The notice has no effect on verdicts, summary counts or the exit code.
 
-Analysis selects the edits from the written expression tree and its type facts, including nested expressions. It uses
+Analysis selects function edits from the written expression tree and its type facts, including nested expressions. It uses
 the original UTF-16 source ranges to splice edits into in-memory copies of the written
 functions. It skips replacements of a literal with the same value and tries each resulting model text once.
 
@@ -84,6 +92,13 @@ follow calls that pass an aggregate participant, including calls through helper 
 states the rule reads. Analyze and generate such mutations on their own so their changes to those artifacts reach
 the tests. Use the same fallback when a line-count change shifts command or outcome locations emitted by a
 transition validator, or when the batch cannot reliably attribute an error.
+
+For command requirements, the generator emits a switch at the condition in the overlay. The switch bypasses a
+single condition wherever the generated check is used, including factories and checks with externally supplied
+clauses. Record entry to the generated check, evaluation of a candidate clause and any violation during the baseline.
+Evaluation records follow the same short-circuit order and kind and state guards as the original check.
+The mutant neither evaluates the replaced condition nor changes the generated error handling. The files written by
+`dt generate ts` retain their original contents and exports.
 
 An arm may claim that its negation is equivalent with `@equivalentMutation("reason")` on its own line before the
 arm. The claim needs a non-blank reason and covers one value in a Bool-valued enum or union match inside a function.
@@ -130,8 +145,15 @@ With configured selection, the baseline starts with one run of every matching fi
 at the entry to each selected function records calls in the overlay, including calls through model functions or
 in children that inherit the preload environment. Loading a module records no calls. The baseline reports every
 failed or timed-out file before returning exit 3. Each mutation runs the files that reached its function, in
-increasing order of baseline duration, and stops at the first failure. A mutation with no reaching file is skipped
-and reported as `no coverage`. The report gives the baseline file count and duration and names the file that killed
+increasing order of baseline duration, and stops at the first failure. For a requires mutation, run the files that
+evaluated the clause, including when they all satisfied it. A clause that survives reports whether no selected test
+violated it or a test violated it but passed without it. In the latter case, check the assertion on the result.
+With no usable baseline record, the report makes neither claim. When a selected test called the generated check
+but none evaluated the clause, report `no coverage`. A function with no reaching file also has `no coverage`.
+
+If no selected test called a command's generated check, give one notice for that command with the number of
+untried clauses and explain that a hand-written implementation may enforce the rules itself. Omit these clauses
+from the counts. If only those notices remain, report that no mutation was tried and exit 0. The report gives the baseline file count and duration and names the file that killed
 each mutation. Use whole files because separate processes do not share state and the same selection works with
 Bun and Node.
 
@@ -146,8 +168,10 @@ with a failure. If it passes alone, name the file, suggest `--jobs 1` and fail t
 such files. Files that share resources with other runs can use `--jobs 1`. A limit set in a test itself can still
 fail under load and count as a kill.
 
-With an explicit command, each context with mutations has a baseline that must pass and load its generated module.
-The preload marks each run when it serves the selected module. A failed command counts as a kill only if it exits
+With an explicit command, each context with mutations has a baseline that must pass. For functions it must
+also load the generated module. For clauses the baseline's call and evaluation records determine which mutations
+to try, with the same coverage and reporting rules as configured tests. The preload marks each run when it
+serves the selected module. A failed command counts as a kill only if it exits
 normally and that mark exists. Explicit commands run sequentially, stream their output and reject `--jobs`.
 
 The process adapter writes one shared overlay and keeps each invocation's records and output file in a private
@@ -167,7 +191,7 @@ A swap that fails a test has verdict `killed`. A passing swap counts as `order u
 code, since conditions that never hold together can be swapped without changing the result for any input.
 
 - Exit 0 when at least one mutation was valid and the run had no survivors, uncovered mutations, stale claims, timeouts or runner errors.
-  With `--changed`, also when no selected function has mutations.
+  Also when `--changed` finds no mutations or every candidate belongs to an unused generated check.
 - Exit 1 when a mutation survived, had no coverage or had a stale claim. This takes precedence over mutation timeouts, which still
   appear in the summary.
 - Exit 2 when the original model has errors.
