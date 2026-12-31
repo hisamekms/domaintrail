@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import type { Analysis } from '@domaintrail/analysis';
-import { domainLintConfig, generateTypeScript, policyModes, type GeneratedFile } from '@domaintrail/generation';
+import { domainLintConfig, generateTypeScript, policyModes, type GeneratedFile, type MutationInstrumentation } from '@domaintrail/generation';
 import { contextNames, semanticIROf, type DomainModel } from '@domaintrail/modeling';
 import { type ResolvedConfig, ruleLevel } from '../config/config.js';
 
@@ -28,14 +28,14 @@ export function tsFiles(
     model: DomainModel,
     { dirs, tests }: ReturnType<typeof tsOutputs>,
     ir = semanticIROf(analysis),
-    functionProbes?: ReadonlySet<string>,
+    instrumentation?: { mutation?: MutationInstrumentation; functionBodyDependencies?: Set<string> },
 ): (GeneratedFile & { file: string })[] {
     const files = generateTypeScript(model, dirs, tests, policyModes(cfg, contextNames(model)), cfg.tsModules, {
         ir,
         source: analysis.sourceModel,
         directlyIssued: analysis.stormings.commandIssuance.contradicted,
         dependencies: cfg.rules.dependencies,
-        functionProbes,
+        ...instrumentation,
     });
     if (cfg.tsDomain?.length) {
         files.push({ ...domainLintConfig(cfg.tsDomain), path: path.posix.join(cfg.tsOut.split(path.sep).join('/'), 'oxlint.domain.json') });

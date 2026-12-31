@@ -838,6 +838,12 @@ export const zonedCompare = (a: ZonedDateTime, b: ZonedDateTime): -1 | 0 | 1 => 
 };
 `;
 
+export interface MutationInstrumentation {
+    functions: ReadonlySet<string>;
+    /** Original function ID → temporary declaration name → activation token. */
+    variants: ReadonlyMap<string, ReadonlyMap<string, string>>;
+}
+
 /**
  * Generates one module per bounded context, plus a runtime and an index in every directory written to.
  * `dirs` places contexts in directories (`/`-separated, relative to the output directory; default: the output
@@ -853,11 +859,18 @@ export function generateTypeScript(
     tests?: TestsOptions,
     policies: Readonly<Record<string, PolicyMode>> = {},
     modules: Readonly<Record<string, string>> = {},
-    options: { ir?: SemanticIR; source?: SourceModel; directlyIssued?: ReadonlySet<string>; dependencies?: boolean; functionProbes?: ReadonlySet<string> } = {},
+    options: {
+        ir?: SemanticIR;
+        source?: SourceModel;
+        directlyIssued?: ReadonlySet<string>;
+        dependencies?: boolean;
+        mutation?: MutationInstrumentation;
+        functionBodyDependencies?: Set<string>;
+    } = {},
 ): GeneratedFile[] {
     if (!options.ir) throw new Error('generateTypeScript needs the Semantic IR (options.ir)');
     const ir = options.ir;
-    const rules = ruleGeneration(model, ir, options.source, options.directlyIssued, options.dependencies);
+    const rules = ruleGeneration(model, ir, options.source, options.directlyIssued, options.dependencies, options.functionBodyDependencies);
     const dirOf = (ctx: string): string => posix.normalize(dirs[ctx] || '.');
     // a context of another package by its module, one of the same directory by relative path
     const moduleOf = (from: string, ctx: string): string => (modules[ctx] && dirOf(ctx) !== from ? modules[ctx] : moduleSpecifier(from, dirOf(ctx), ctx));
@@ -876,7 +889,7 @@ export function generateTypeScript(
                 !!tests?.ruleContexts?.length,
                 ir,
                 rules,
-                options.functionProbes,
+                options.mutation,
             ).emit();
             files.push({
                 path: posix.join(dir, `${ctx}.ts`),
@@ -897,7 +910,7 @@ export function generateTypeScript(
         ].join('\n');
         files.push({ path: posix.join(dir, 'index.ts'), content: index });
     }
-    if (tests)
+    if (tests && !options.mutation)
         files.push(
             ...generateTests(
                 model,
@@ -1052,7 +1065,7 @@ class ContextEmitter {
         private readonly scenarioChecks: boolean,
         private readonly ir: SemanticIR,
         private readonly rules: ReturnType<typeof ruleGeneration>,
-        private readonly functionProbes?: ReadonlySet<string>,
+        private readonly mutation?: MutationInstrumentation,
     ) {
         this.element = ctx;
         this.checkEnv = {
@@ -1155,9 +1168,19 @@ class ContextEmitter {
                 this.out.push('');
             });
         // the functions of the context (pure, expression-bodied; M032)
-        for (const f of this.model.contexts.find((c) => c.name === this.ctx)?.functions ?? []) {
+        const functions = this.model.contexts.find((c) => c.name === this.ctx)?.functions ?? [];
+        const variants = new Map(functions.map((fn) => [fn.name, this.mutation?.variants.get(`${this.ctx}.${fn.name}`)]));
+        const internal = new Set([...variants.values()].flatMap((names) => (names ? [...names.keys()] : [])));
+        const bodies = new Map(functions.filter((fn) => internal.has(fn.name)).map((fn) => [fn.name, fn.expr]));
+        for (const f of functions) {
+            if (internal.has(f.name)) continue;
             const id = `${this.ctx}.${f.name}`;
-            this.withElement(id, () => this.push(this.checks.fn(f, this.functionProbes?.has(id) ? id : undefined)));
+            const cases = [...(variants.get(f.name) ?? [])].map(([name, token]) => {
+                const body = bodies.get(name);
+                if (!body) throw new Error(`Missing mutation body for ${id}.`);
+                return { body, token };
+            });
+            this.withElement(id, () => this.push(this.checks.fn(f, this.mutation?.functions.has(id) ? id : undefined, cases)));
         }
         this.persistentEvents();
         this.unions();

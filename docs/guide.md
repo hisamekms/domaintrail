@@ -3273,12 +3273,15 @@ Add a `mutate` section to `domaintrail.jsonc`:
 
 ```jsonc
 {
-  "mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }
+  "mutate": { "runner": "bun", "tests": ["test/model/**/*.test.ts"] }
 }
 ```
 
 Set `runner` to `bun` for Bun's test runner or `node` for Node's test runner. The `tests` list contains globs relative to the
 workspace. A file that resolves outside the workspace, including through a symlink, is rejected.
+Tests that call the model in memory are fast and catch most mutations. Leave out tests that use a database,
+network or other processes unless a mutation is only visible through them.
+
 `dt mutate` runs the workspace's test files. Running it on changes you do not trust executes their code, just as
 `bun test` does. The command asks for no workspace approval.
 
@@ -3308,9 +3311,10 @@ running tests if it selects no functions or if none of the selected functions ha
 The command checks that each expected generated file matches a fresh generation before running any tests. It lists
 missing, symlinked or stale files. Fix any output path symlinks and rerun `dt generate ts`.
 
-The baseline runs each matching file in its own process against the original model. It records the duration and
-which selected functions the file calls, including calls through other model functions or child processes that
-inherit the environment. Simply importing a module is insufficient. If any files fail or time out, the command
+Bun and Node load an in-memory overlay of the generated modules. The baseline uses the original functions in that
+overlay, and each mutation run activates one variant. The baseline runs each matching file in its own process and
+records the duration and which selected functions the file calls, including calls through other model functions or
+child processes that inherit the environment. Simply importing a module is insufficient. If any files fail or time out, the command
 names them and exits before trying mutations. For each mutation, it runs the files that reached the function,
 fastest first, and stops at the first failure. The report includes the number of files, the baseline duration and
 the file responsible for each kill. Each verdict is printed as soon as it and all preceding verdicts are known.
@@ -5657,7 +5661,7 @@ without your seeing it.
   // print a hint on generate when no lint rule against casts to domain types is found (dt guide lint)
   "lintHint": true,                                         // default: true
   // dt mutate uses only the test files that call each mutated function
-  "mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] },
+  "mutate": { "runner": "bun", "tests": ["test/model/**/*.test.ts"] },
   "generate": {
     "ts": {
       "out": "src/domain/generated",                        // default: "generated/domain"

@@ -96,14 +96,27 @@ type ParticipantEffects = {
 
 export const dependencyCommandName = (id: string) => id.replace(':', '.');
 
-export function ruleGeneration(model: DomainModel, ir: SemanticIR, source?: SourceModel, directlyIssued?: ReadonlySet<string>, dependencies = false) {
+export function ruleGeneration(
+    model: DomainModel,
+    ir: SemanticIR,
+    source?: SourceModel,
+    directlyIssued?: ReadonlySet<string>,
+    dependencies = false,
+    functionBodyDependencies?: Set<string>,
+) {
     const rules = generatedRules(model);
     if (rules.length && !source) throw new Error('generateTypeScript needs the Source Model (options.source) to describe rules');
     const items = rules.length && source ? ruleObservations(model, source, directlyIssued) : new Map<string, Items>();
-    return { items, ...ruleCommandCatalogs(model, ir, dependencies, items) };
+    return { items, ...ruleCommandCatalogs(model, ir, dependencies, items, functionBodyDependencies) };
 }
 
-export function ruleCommandCatalogs(model: DomainModel, ir: SemanticIR, includeDependencies = false, items?: ReadonlyMap<string, Items>) {
+export function ruleCommandCatalogs(
+    model: DomainModel,
+    ir: SemanticIR,
+    includeDependencies = false,
+    items?: ReadonlyMap<string, Items>,
+    functionBodyDependencies?: Set<string>,
+) {
     const rules = generatedRules(model).filter(({ clause }) => includeDependencies || clause.form !== 'allow');
     const commands = new Map<string, Map<Rule, GeneratedClause>>();
     const refusals = new Map<string, string[]>();
@@ -155,13 +168,14 @@ export function ruleCommandCatalogs(model: DomainModel, ir: SemanticIR, includeD
                 }
                 if (expr.k === 'call') {
                     const id = expressions.get(expr)?.symbol?.id;
-                    const fn = id && functions.get(id);
-                    if (fn) {
+                    const fn = id === undefined ? undefined : functions.get(id);
+                    if (id !== undefined && fn) {
                         expr.args.forEach((arg, index) => {
                             const param = fn.params[index];
                             const key = `${id}:${index}`;
                             if (!param || !readsParticipant(arg) || visited.has(key)) return;
                             visited.add(key);
+                            functionBodyDependencies?.add(id);
                             collect(fn.expr, param.name, 'parameter');
                         });
                     }

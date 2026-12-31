@@ -3,7 +3,7 @@
 // tests), its check of the `.dt` sources (M011), which the project analysis runs, and its sections of domaintrail.jsonc.
 
 // ---- use cases: the TypeScript generator -----------------------------------------------------------------------
-export { GENERATED_MARKER, generatedContextModules, generateTypeScript, type GeneratedFile } from './core/typescript.js';
+export { GENERATED_MARKER, generatedContextModules, generateTypeScript, type GeneratedFile, type MutationInstrumentation } from './core/typescript.js';
 export type { GeneratedExport } from './core/export-metadata.js';
 export { dependencyCommandName, ruleCommandCatalogs, type Dependency, type DependencyEntry } from './core/rules.js';
 export { domainLintConfig } from './core/domain-lint.js';

@@ -5,16 +5,20 @@ const { target, marker, calls, modules, generatedTs } = JSON.parse(readFileSync(
 const overlay = new Map(modules);
 const reached = new Set();
 
+export const activeMutation = process.env.DT_MUTATION_VARIANT;
+
 export function recordCall(id) {
-    if (reached.has(id)) return;
+    if (!calls || reached.has(id)) return;
     // Each process records its first call in the same per-invocation file.
     appendFileSync(calls, id + '\n');
     reached.add(id);
 }
 
 function load(file) {
-    const source = overlay.get(file);
-    if (source !== undefined && file === target) writeFileSync(marker, '', { mode: 0o600 });
+    const copy = overlay.get(file);
+    if (copy === undefined) return undefined;
+    const source = readFileSync(copy, 'utf8');
+    if (file === target) writeFileSync(marker, '', { mode: 0o600 });
     return source;
 }
 

@@ -19,4 +19,4 @@ export {
     type SourcesConfigFile,
 } from './core/sources.js';
 export { sourceMatcher, sourceSelection } from './core/source-selection.js';
-export { applyMutation, findMutations, type ModelMutation } from './core/mutations.js';
+export { applyMutation, findMutations, mutationEdit, sourcePositions, type ModelMutation } from './core/mutations.js';

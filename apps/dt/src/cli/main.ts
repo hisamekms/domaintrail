@@ -730,7 +730,7 @@ Use --only, --changed, or both to select their intersection. --changed compares 
 tree, including uncommitted changes. If the base branch has moved on, comparing its tip can include other people's
 changes. Use a merge base as shown below for a branch comparison.
 
-Run dt generate ts first. In domaintrail.jsonc, set "mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }
+Run dt generate ts first. In domaintrail.jsonc, set "mutate": { "runner": "bun", "tests": ["test/model/**/*.test.ts"] }
 with runner "bun" or "node". Each matching file runs in its own process during the baseline. Each mutation runs
 only the files that called its function, fastest first. The first failure stops the run for that mutation.
 Both phases use --jobs. A file that times out during concurrent runs is retried alone, as is a failing baseline

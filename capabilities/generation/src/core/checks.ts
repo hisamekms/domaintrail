@@ -1753,9 +1753,8 @@ export class CheckWriter {
         ];
     }
 
-    /** The check of a value object or entity. */
     /** `function name(params): R { expr }` as a TypeScript function of its parameters. */
-    fn(f: FunctionModel, probe?: string): string[] {
+    fn(f: FunctionModel, probe: string | undefined, variants: readonly { body: ExprModel; token: string }[]): string[] {
         // an aggregate parameter is the aggregate in any of its states and kinds, which `match` tests
         const scope: Scope = new Map(
             f.params.map((p) => {
@@ -1773,6 +1772,14 @@ export class CheckWriter {
             ...this.env.jsdoc([...(f.label ? [f.label] : []), ...(f.doc ? f.doc.split('\n') : []), `@returns ${f.source}`], f.location),
             `export function ${f.name}(${params}): ${returns} {`,
             ...(probe === undefined ? [] : [`    $dtRecordFunctionCall(${JSON.stringify(probe)});`]),
+            ...(variants.length
+                ? [
+                      '    switch ($dtActiveMutation) {',
+                      // Keep the variant in the original entry point. Every call resolves to that same entry point.
+                      ...variants.map(({ body, token }) => `        case ${JSON.stringify(token)}: return ${this.compiler.compile(body, scope).js};`),
+                      '    }',
+                  ]
+                : []),
             `    return ${this.compiler.compile(f.expr, scope).js};`,
             '}',
         ];

@@ -1,4 +1,4 @@
-import type { SourceFile } from '@domaintrail/kernel';
+import type { Position, SourceFile } from '@domaintrail/kernel';
 import {
     canonicalTemporal,
     childExprs,
@@ -157,36 +157,84 @@ export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, Expre
     return { mutations, untriedEnumArms };
 }
 
-/** Langium reports one-based lines and columns. String indices and columns both count UTF-16 code units. */
-export function applyMutation(sources: readonly SourceFile[], mutation: ModelMutation) {
-    const index = sources.findIndex((source) => source.path === mutation.site.file);
-    const source = sources[index];
-    if (!source) throw new Error(`Source of mutation not found: ${mutation.site.file}`);
-    const lines = [0, ...Array.from(source.text.matchAll(/\r\n|\r|\n/g), (match) => match.index + match[0].length)];
-    const offset = ({ line, column }: Site['start']): number => lines[line - 1] + column - 1;
-    const finish = (start: number, end: number, after: string) => {
-        const before = source.text.slice(start, end);
-        const changed = { ...source, text: source.text.slice(0, start) + after + source.text.slice(end) };
-        return { sources: sources.with(index, changed), before, after, changed };
+/** Langium reports one-based positions in UTF-16 code units. */
+export function sourcePositions(text: string) {
+    const lines = [0, ...Array.from(text.matchAll(/\r\n|\r|\n/g), (match) => match.index + match[0].length)];
+    return {
+        offset: ({ line, column }: Position): number => lines[line - 1] + column - 1,
+        position: (offset: number): Position => {
+            let low = 0;
+            let high = lines.length;
+            while (low + 1 < high) {
+                const mid = Math.floor((low + high) / 2);
+                if (lines[mid] <= offset) low = mid;
+                else high = mid;
+            }
+            return { line: low + 1, column: offset - lines[low] + 1 };
+        },
+    };
+}
+
+/** Keep the source of copied text, including moved branches and duplicated match arm bodies. */
+export function mutationEdit(text: string, mutation: ModelMutation, { offset } = sourcePositions(text)) {
+    type Piece = string | { start: number; end: number };
+    const copy = (start: number, end: number) => ({ start, end });
+    const finish = (start: number, end: number, pieces: Piece[]) => {
+        const ranges: { start: number; end: number; original: number; copied: boolean }[] = [];
+        let after = '';
+        for (const piece of pieces) {
+            const value = typeof piece === 'string' ? piece : text.slice(piece.start, piece.end);
+            if (!value) continue;
+            ranges.push({
+                start: after.length,
+                end: after.length + value.length,
+                original: typeof piece === 'string' ? start : piece.start,
+                copied: typeof piece !== 'string',
+            });
+            after += value;
+        }
+        const originalOffset = (changed: number): number => {
+            if (changed < start) return changed;
+            const within = changed - start;
+            if (within >= after.length) return end + within - after.length;
+            const range = ranges.find(({ end }) => within < end)!;
+            return range.original + (range.copied ? within - range.start : 0);
+        };
+        return { start, end, before: text.slice(start, end), after, originalOffset };
     };
     if (mutation.kind === 'first branch swap') {
         const start = offset(mutation.site.start);
         const end = offset(mutation.nextSite.end);
         const firstEnd = offset(mutation.site.end);
         const nextStart = offset(mutation.nextSite.start);
-        const between = source.text.slice(firstEnd, nextStart);
-        return finish(start, end, source.text.slice(nextStart, end) + between + source.text.slice(start, firstEnd));
+        return finish(start, end, [copy(nextStart, end), copy(firstEnd, nextStart), copy(start, firstEnd)]);
     }
-    const replacementSite = mutation.kind === 'match arm' ? mutation.bodySite : mutation.site;
-    let start = offset(replacementSite.start);
-    const end = offset(replacementSite.end);
-    const body = source.text.slice(start, end);
-    let after = mutation.kind === 'match arm' ? `!(${body})` : `(${mutation.value})`;
-    if (mutation.kind === 'match arm' && mutation.group) {
-        const { remaining, namesEnd } = mutation.group;
-        const separator = source.text.slice(offset(namesEnd), start);
-        start = offset(mutation.group.start);
-        after = `${remaining}${separator}${body}, ${mutation.caseName}${separator}${after}`;
+    if (mutation.kind !== 'match arm') {
+        return finish(offset(mutation.site.start), offset(mutation.site.end), [`(${mutation.value})`]);
     }
-    return finish(start, end, after);
+    const start = offset(mutation.bodySite.start);
+    const end = offset(mutation.bodySite.end);
+    const negated = ['!(', copy(start, end), ')'];
+    if (!mutation.group) return finish(start, end, negated);
+
+    const { remaining, namesEnd } = mutation.group;
+    const separator = copy(offset(namesEnd), start);
+    return finish(offset(mutation.group.start), end, [
+        remaining,
+        separator,
+        copy(start, end),
+        ', ',
+        copy(offset(mutation.site.start), offset(mutation.site.end)),
+        separator,
+        ...negated,
+    ]);
+}
+
+export function applyMutation(sources: readonly SourceFile[], mutation: ModelMutation) {
+    const index = sources.findIndex((source) => source.path === mutation.site.file);
+    const source = sources[index];
+    if (!source) throw new Error(`Source of mutation not found: ${mutation.site.file}`);
+    const { start, end, before, after } = mutationEdit(source.text, mutation);
+    const changed = { ...source, text: source.text.slice(0, start) + after + source.text.slice(end) };
+    return { sources: sources.with(index, changed), before, after, changed };
 }
