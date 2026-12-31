@@ -415,7 +415,7 @@ test('advertises the experimental command and rejects wrong usage, missing mutat
     expect(help.stdout).toContain('  order untested  The tests passed after swapping two first branches. This verdict has no effect on the exit code.');
     const missingConfig = await run('mutate', '--only', 'Noctil.shines');
     expect(missingConfig.code).toBe(3);
-    expect(missingConfig.stderr).toContain('"mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }');
+    expect(missingConfig.stderr).toContain('"mutate": { "runner": "bun", "tests": ["test/model/**/*.test.ts"] }');
     expect((await run('mutate', '--', 'bun', 'test')).code).toBe(3);
     expect((await run('mutate', '--only', 'Noctil.shines', 'node', './test.mjs')).code).toBe(3);
     expect((await run(...mutationArgs(['node'], ['--timeout', '0']))).code).toBe(3);
@@ -732,6 +732,107 @@ assert.equal(score(false), 1);
         expect(result.stderr).toContain('the preload did not serve generated/Second.ts');
         expect(verdicts(result.stdout)).toEqual([]);
     }
+});
+
+test.each(['bun', 'node'] as const)('%s keeps the active variant on re-entry through another function', async (runner) => {
+    const { workspace } = await project(`context Review {
+  value Flags { enabled: Bool ready: Bool }
+  function reads(flags: Flags): Bool { flags.enabled && flags.ready }
+  function forwards(flags: Flags): Bool { reads(flags) }
+}`);
+    await writeFile(
+        path.join(workspace, 'runner.mjs'),
+        `import assert from 'node:assert/strict';
+import { appendFileSync, readFileSync } from 'node:fs';
+import * as review from './generated/Review.ts';
+const { modules } = JSON.parse(readFileSync(process.env.DT_MUTATION_OVERLAY, 'utf8'));
+appendFileSync('overlays.txt', modules.find(([file]) => file.endsWith('/Review.ts'))[1] + '\\n');
+assert.deepEqual(Object.keys(review).filter(name => /^dtMutationVariant/.test(name)), []);
+let inner;
+const flags = { enabled: true, get ready() {
+    inner = review.forwards({ enabled: false, ready: true });
+    return true;
+} };
+assert.equal(review.reads(flags), true);
+assert.equal(inner, false);
+`,
+    );
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Review.reads', '--', runner, 'runner.mjs']));
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    expect(verdicts(result.stdout)).toEqual([
+        expect.stringMatching(/Review\.reads && operand: "flags\.enabled".*: killed$/),
+        expect.stringMatching(/Review\.reads && operand: "flags\.ready".*: killed$/),
+    ]);
+    const overlays = (await readFile(path.join(workspace, 'overlays.txt'), 'utf8')).trimEnd().split('\n');
+    expect(overlays).toHaveLength(3);
+    expect(new Set(overlays).size).toBe(1);
+});
+
+test('updates a rule command catalog when a mutation removes a transitive participant field read', async () => {
+    const { workspace } = await project(`context Review {
+  id TaskId: UUID
+  aggregate Task {
+    id: TaskId
+    open: Bool
+    state Draft
+    state Done
+    command toggle() Draft -> Draft changes open
+    command finish() Draft -> Done
+  }
+  id AttemptId: UUID
+  aggregate Attempt {
+    id: AttemptId
+    references task: TaskId -> Task
+    state Started
+    state Finished
+    command finish() Started -> Finished
+  }
+  function isOpen(task: Task): Bool { task.open && true }
+  function forwards(task: Task): Bool { isOpen(task) }
+  rule CannotFinishOpenTask "Cannot finish an open task" {
+    for t: Task, a: Attempt by task
+    never (forwards(t) && a is Finished)
+  }
+}`);
+    await writeFile(
+        path.join(workspace, 'runner.mjs'),
+        `import assert from 'node:assert/strict';
+import { commandRuleRefusals } from './generated/Review.ts';
+assert.ok(commandRuleRefusals['Task.toggle']?.includes('Review.CannotFinishOpenTask'));
+`,
+    );
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Review.isOpen', '--', 'node', 'runner.mjs']));
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    expect(verdicts(result.stdout)).toEqual([expect.stringMatching(/Review\.isOpen && operand: "task\.open".*: killed$/)]);
+});
+
+test('keeps the transition validator source line from a multiline mutation', async () => {
+    const { workspace } = await project(`context Review {
+  function flag(a: Bool, b: Bool): Bool {
+    (
+      a
+    ) && b
+  }
+  id TaskId: UUID
+  aggregate Task {
+    id: TaskId
+    command toggle()
+  }
+}`);
+    await writeFile(
+        path.join(workspace, 'runner.mjs'),
+        `import assert from 'node:assert/strict';
+import { validateTaskTransition } from './generated/Review.ts';
+const result = validateTaskTransition({ command: 'toggle', params: {}, result: { ok: true, value: {} } });
+assert.deepEqual(result.violations[0].site, { file: 'lantern.dt', line: 10 });
+`,
+    );
+    const result = await finished(spawn(workspace, ['mutate', '--only', 'Review.flag', '--', 'node', 'runner.mjs']));
+    expect(result.code, result.stdout + result.stderr).toBe(1);
+    expect(verdicts(result.stdout)).toEqual([
+        expect.stringMatching(/Review\.flag && operand: .*a.*: killed$/),
+        expect.stringMatching(/Review\.flag && operand: "b".*: survived$/),
+    ]);
 });
 
 test('reports a removed presence check as invalid and tests the next operand', async () => {

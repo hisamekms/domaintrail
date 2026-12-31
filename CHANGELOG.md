@@ -20,7 +20,8 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 ### Added
 
 - Experimental `dt mutate` finds gaps in tests of model functions. Configure the Bun or Node runner and test file globs in
-  `domaintrail.jsonc` to run only the files that call each mutated function. The baseline and mutations run test files
+  `domaintrail.jsonc` to run only the files that call each mutated function. Analyzing and generating variants together
+  reduces preparation time. The baseline and mutations run test files
   in parallel with `--jobs <n>`, defaulting to half the available logical cores (rounded down, minimum one). Verdicts
   appear in mutation order, and passing runs and kills stay quiet. Concurrent file timeouts and baseline failures are
   retried alone. An explicit command after `--` runs sequentially and streams its output.

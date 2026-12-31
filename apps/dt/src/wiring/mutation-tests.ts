@@ -147,7 +147,7 @@ function startTest(command: readonly string[], cwd: string, env: NodeJS.ProcessE
     return { done, stop, overlapped: false };
 }
 
-/** Each invocation has its own overlay, records and process group. */
+/** Each invocation shares its overlay and has its own records and process group. */
 export async function withMutationTests(options: MutationTestOptions, use: (tests: MutationTests) => Promise<number>): Promise<number> {
     if (process.platform === 'win32') throw new MutationTestError('dt mutate requires POSIX process groups.');
     const workspace = await realpath(options.root);
@@ -187,87 +187,105 @@ export async function withMutationTests(options: MutationTestOptions, use: (test
         code = await use({
             interrupted: () => interrupted,
             testFiles,
-            run: async (invocation, files, timeout) => {
-                const target = invocation.kind === 'command' ? generated.get(invocation.target) : undefined;
-                if (invocation.kind === 'command' && !target) throw new MutationTestError('The target module is missing from the generated output.');
-                const baseline = invocation.kind === 'file' && invocation.recordCalls === true;
-                let retry = false;
-                async function attempt(alone: boolean): Promise<MutationTestResult> {
-                    const run = path.join(path.dirname(preload), randomUUID());
-                    const marker = target && `${run}.loaded`;
-                    const calls = baseline ? `${run}.calls` : undefined;
-                    const manifest = `${run}.json`;
-                    const output = invocation.kind === 'file' ? `${run}.log` : undefined;
-                    let log: FileHandle | undefined;
-                    const modules = files.map(({ file, content }) => [
-                        generated.get(file) ?? file,
-                        calls ? `import { recordCall as $dtRecordFunctionCall } from ${JSON.stringify(preload)};\n${content}` : content,
-                    ]);
-                    async function runTest(): Promise<MutationTestResult> {
-                        const command = await testCommand(invocation, workspace, nodeRunner, timeout);
-                        if (calls) await writeFile(calls, '', { mode: 0o600 });
-                        await writeFile(manifest, JSON.stringify({ target, marker, calls, modules, generatedTs }), { mode: 0o600 });
-                        if (output) log = await open(output, 'w+', 0o600);
-                        // Wait at the point of spawning so preparation and cleanup do not count as test processes.
-                        while (!interrupted && (alone ? active.size : pendingRetries)) await activity.promise;
-                        if (interrupted) return { kind: 'error', message: 'interrupted' };
-                        const child = startTest(command, options.root, { ...env, DT_MUTATION_OVERLAY: manifest }, timeout, log);
-                        child.overlapped = active.size > 0;
-                        for (const other of active) other.overlapped = true;
-                        active.add(child);
-                        const result = await child.done;
-                        if (
-                            !alone &&
-                            !interrupted &&
-                            child.overlapped &&
-                            (result.kind === 'timeout' || (baseline && result.kind === 'exit' && result.code !== 0))
-                        ) {
-                            retry = true;
-                            pendingRetries++;
-                        }
-                        active.delete(child);
-                        notify();
-                        if (result.kind !== 'exit') return result;
-                        if (calls && result.code === 0)
-                            return { ...result, reached: [...new Set((await readFile(calls, 'utf8')).split('\n').filter(Boolean))] };
-                        if (!marker || !target) return result;
-                        const loaded = await lstat(marker).catch((error: unknown) => {
-                            if (!isMissing(error)) throw error;
-                            return undefined;
-                        });
-                        return loaded
-                            ? result
-                            : {
-                                  kind: 'error',
-                                  message: `the preload did not serve ${path.relative(workspace, target)}. Use a test command that loads this generated module directly through Bun or Node`,
-                              };
-                    }
-                    try {
-                        const result = await runTest().catch((error: unknown): MutationTestResult => {
-                            if (error instanceof MutationTestError) return { kind: 'error', message: error.message };
-                            if (invocation.kind === 'file' && isMissing(error)) return { kind: 'error', message: 'a test file or its overlay disappeared' };
-                            throw error;
-                        });
-                        const showOutput = result.kind === 'error' || (baseline && (result.kind === 'timeout' || result.code !== 0));
-                        return log && showOutput && !interrupted ? { ...result, output: await readTestOutput(log) } : result;
-                    } finally {
-                        await log?.close();
-                        await Promise.all([manifest, marker, calls, output].filter((file) => file !== undefined).map((file) => rm(file, { force: true })));
-                    }
-                }
+            async withOverlay(files, instrumented, use) {
+                const overlay = await mkdtemp(path.join(path.dirname(preload), 'overlay-'));
                 try {
-                    const first = await attempt(false);
-                    if (!retry || interrupted) return first;
-                    const second = await attempt(true);
-                    return baseline && second.kind === 'exit' && second.code === 0 ? { ...second, failedAlongside: true, output: first.output } : second;
-                } finally {
-                    if (retry) {
-                        pendingRetries--;
-                        notify();
+                    const hooks = instrumented
+                        ? `import { activeMutation as $dtActiveMutation, recordCall as $dtRecordFunctionCall } from ${JSON.stringify(pathToFileURL(preload).href)};\n`
+                        : '';
+                    const modules: [string, string][] = [];
+                    for (const { file, content } of files) {
+                        const copy = path.join(overlay, `${modules.length}.ts`);
+                        await writeFile(copy, hooks + content, { mode: 0o600 });
+                        modules.push([generated.get(file) ?? file, copy]);
                     }
+                    return await use((invocation, timeout, variant) => run(invocation, timeout, variant, modules));
+                } finally {
+                    await rm(overlay, { recursive: true, force: true });
                 }
             },
         });
+
+        async function run(
+            invocation: MutationTestInvocation,
+            timeout: number | undefined,
+            variant: string | undefined,
+            modules: readonly [string, string][],
+        ): Promise<MutationTestResult> {
+            const target = invocation.kind === 'command' ? generated.get(invocation.target) : undefined;
+            if (invocation.kind === 'command' && !target) throw new MutationTestError('The target module is missing from the generated output.');
+            const baseline = invocation.kind === 'file' && invocation.recordCalls === true;
+            let retry = false;
+            async function attempt(alone: boolean): Promise<MutationTestResult> {
+                const run = path.join(path.dirname(preload), randomUUID());
+                const marker = target && `${run}.loaded`;
+                const calls = baseline ? `${run}.calls` : undefined;
+                const manifest = `${run}.json`;
+                const output = invocation.kind === 'file' ? `${run}.log` : undefined;
+                let log: FileHandle | undefined;
+                async function runTest(): Promise<MutationTestResult> {
+                    const command = await testCommand(invocation, workspace, nodeRunner, timeout);
+                    if (calls) await writeFile(calls, '', { mode: 0o600 });
+                    await writeFile(manifest, JSON.stringify({ target, marker, calls, modules, generatedTs }), { mode: 0o600 });
+                    if (output) log = await open(output, 'w+', 0o600);
+                    // Wait at the point of spawning so preparation and cleanup do not count as test processes.
+                    while (!interrupted && (alone ? active.size : pendingRetries)) await activity.promise;
+                    if (interrupted) return { kind: 'error', message: 'interrupted' };
+                    const child = startTest(command, options.root, { ...env, DT_MUTATION_OVERLAY: manifest, DT_MUTATION_VARIANT: variant ?? '' }, timeout, log);
+                    child.overlapped = active.size > 0;
+                    for (const other of active) other.overlapped = true;
+                    active.add(child);
+                    const result = await child.done;
+                    if (
+                        !alone &&
+                        !interrupted &&
+                        child.overlapped &&
+                        (result.kind === 'timeout' || (baseline && result.kind === 'exit' && result.code !== 0))
+                    ) {
+                        retry = true;
+                        pendingRetries++;
+                    }
+                    active.delete(child);
+                    notify();
+                    if (result.kind !== 'exit') return result;
+                    if (calls && result.code === 0) return { ...result, reached: [...new Set((await readFile(calls, 'utf8')).split('\n').filter(Boolean))] };
+                    if (!marker || !target) return result;
+                    const loaded = await lstat(marker).catch((error: unknown) => {
+                        if (!isMissing(error)) throw error;
+                        return undefined;
+                    });
+                    return loaded
+                        ? result
+                        : {
+                              kind: 'error',
+                              message: `the preload did not serve ${path.relative(workspace, target)}. Use a test command that loads this generated module directly through Bun or Node`,
+                          };
+                }
+                try {
+                    const result = await runTest().catch((error: unknown): MutationTestResult => {
+                        if (error instanceof MutationTestError) return { kind: 'error', message: error.message };
+                        if (invocation.kind === 'file' && isMissing(error)) return { kind: 'error', message: 'a test file or its overlay disappeared' };
+                        throw error;
+                    });
+                    const showOutput = result.kind === 'error' || (baseline && (result.kind === 'timeout' || result.code !== 0));
+                    return log && showOutput && !interrupted ? { ...result, output: await readTestOutput(log) } : result;
+                } finally {
+                    await log?.close();
+                    await Promise.all([manifest, marker, calls, output].filter((file) => file !== undefined).map((file) => rm(file, { force: true })));
+                }
+            }
+            try {
+                const first = await attempt(false);
+                if (!retry || interrupted) return first;
+                const second = await attempt(true);
+                return baseline && second.kind === 'exit' && second.code === 0 ? { ...second, failedAlongside: true, output: first.output } : second;
+            } finally {
+                if (retry) {
+                    pendingRetries--;
+                    notify();
+                }
+            }
+        }
     } finally {
         try {
             if (dir) await rm(dir, { recursive: true, force: true });

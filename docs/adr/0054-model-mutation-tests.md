@@ -13,7 +13,7 @@ through the ordinary analysis and generation pipeline.
 ## Decision
 
 Publish `dt mutate` as an experimental command in the CLI help. Its output, set of mutations and options may change
-in a minor version. With `"mutate": { "runner": "bun", "tests": ["test/**/*.test.ts"] }` in `domaintrail.jsonc`,
+in a minor version. With `"mutate": { "runner": "bun", "tests": ["test/model/**/*.test.ts"] }` in `domaintrail.jsonc`,
 `dt mutate --only Context.function` tries one change at a time in the selected function, regardless of its return
 type. `--only Context` selects every function of that context. The runner is either `bun` or `node`, and test files
 must resolve inside the workspace. An explicit command after `--` overrides the configured test selection.
@@ -47,10 +47,27 @@ as an arm itself. The conditions of ternaries and `first` already have mutations
 this report. The notice has no effect on verdicts, summary counts or the exit code.
 
 Analysis selects the edits from the written expression tree and its type facts, including nested expressions. It uses
-the original UTF-16 source ranges to splice parenthesized replacements into a fresh set of in-memory sources for
-each run. It skips replacements of a literal with the same value and tries each resulting model text once. The CLI
-re-analyses the workspace and uses the same TypeScript output calculation as `dt generate ts`. Invalid mutations
-produce ordinary model diagnostics.
+the original UTF-16 source ranges to splice parenthesized replacements into in-memory copies of the written
+functions. It skips replacements of a literal with the same value and tries each resulting model text once.
+
+Add the variants to their original contexts under fresh names. Analyze the extended model in one pass. Attribute
+errors to variants by their source positions, remove those variants, and re-analyze only after removing variants.
+Map diagnostics from the copies back to the written source and function names, including text copied or moved by
+an edit. Report the verdicts and claims using the original model and candidate order.
+
+Generate the remaining variants together with the ordinary TypeScript generator. A selected function dispatches at
+its original entry point to the variant named by the process environment. With no active variant it evaluates its
+original body. Keep the variant bodies inside that entry point so that calls through other functions or re-entry
+run the active body as well. The temporary declarations do not add exports or appear in reports. The DSL rejects
+direct and indirect recursion, and the mutation operators cannot add a call edge.
+
+Modeling checks call sites using declared signatures, so changing a valid body's expressions does not introduce
+errors in its callers. Rule analysis treats calls as unknown when evaluating the state grid. Generation can still
+depend on a function body outside the function itself. The generated rule command catalogs and dependency data
+follow calls that pass an aggregate participant, including calls through helper functions, to find the fields and
+states the rule reads. Analyze and generate such mutations on their own so their changes to those artifacts reach
+the tests. Use the same fallback when a line-count change shifts command or outcome locations emitted by a
+transition validator, or when the batch cannot reliably attribute an error.
 
 An arm may claim that its negation is equivalent with `@equivalentMutation("reason")` on its own line before the
 arm. The claim needs a non-blank reason and covers one value in a Bool-valued enum or union match inside a function.
@@ -67,7 +84,8 @@ limits of the caller list so the report can be reviewed in a pull request.
 The CLI requires a byte-for-byte match at the paths of a fresh generation. Before running the baseline, it lists any
 missing, linked or stale files and directs the user to run `dt generate ts`. A preload serves TypeScript at the
 generated files' original absolute paths.
-It uses Bun's `onLoad` plugin or Node's synchronous `registerHooks`. Node can also resolve the generator's relative
+Each test process and its children inherit the same overlay and active variant. The preload uses Bun's `onLoad`
+plugin or Node's synchronous `registerHooks`. Node can also resolve the generator's relative
 `.js` specifiers to known generated `.ts` files when no `.js` file resolves. Generated contract tests are loaded from
 disk so their expectations do not follow the changed model.
 
@@ -82,8 +100,8 @@ Bun and Node.
 
 The baseline and the mutations each run up to `--jobs <n>` test processes at once. The default is half of
 `os.availableParallelism()`, rounded down, with a minimum of one. The limit is a positive integer supplied on the
-command line because it depends on the machine. A mutation runs its files sequentially, and analysis and generation
-advance only when there is a free job. Verdicts are printed as soon as all preceding verdicts are ready.
+command line because it depends on the machine. A mutation runs its files sequentially. Shared analysis and
+generation run before the baseline. Verdicts are printed as soon as all preceding verdicts are ready.
 
 If a file times out after overlapping another test process in this command, pause new runs, let active processes
 finish and retry that file once alone. Use the second result. Also retry an overlapping baseline file that exited
@@ -95,9 +113,9 @@ With an explicit command, each context with mutations has a baseline that must p
 The preload marks each run when it serves the selected module. A failed command counts as a kill only if it exits
 normally and that mark exists. Explicit commands run sequentially, stream their output and reject `--jobs`.
 
-The process adapter keeps each run's overlay, records and output file in a private system temporary directory outside
-the workspace. Each run gets a POSIX process group. The adapter stops the group on timeout or exit and stops all
-active groups on interrupt before removing the directory. Configured runs only show captured output for baseline
+The process adapter writes one shared overlay and keeps each invocation's records and output file in a private
+system temporary directory outside the workspace. Each run gets a POSIX process group. The adapter stops the group
+on timeout or exit and stops all active groups on interrupt before removing the directory. Configured runs only show captured output for baseline
 failures, baseline timeouts and runner errors. A bounded tail of the output file can be read on process exit
 without waiting for descendants to close inherited streams. The default mutation timeout is the larger
 of 30 seconds and three times the baseline duration of the file (or context for an explicit command). With
@@ -128,8 +146,17 @@ On DomainTrail's own model (25 sources and 28 generated files), adding a synthet
 alternating its mutations averaged 503 ms for full analysis and generation over 20 runs after three warmups.
 The median was 497 ms. The measurement excludes the test command.
 
+On a real model with 217 mutations and 17 fast test files, a full command took 74 seconds with one job and 68 with
+four. The tests usually ran in under 100 ms in memory. A prototype that analyzed all copies together and generated
+once took 2 seconds to prepare all 217 mutations. It rejected the same 13 mutants and generated the same bodies
+for the other 204, apart from temporary parameter numbering. The shared overlay replaces the analysis and
+generation that used to run for every mutation.
+
 ## Rejected alternatives
 
+- Analyzing and generating the whole workspace for every mutation preserved all generated artifacts, but dominated
+  the run time even with several test jobs. Keep that path for mutations that can change artifacts outside their
+  own function.
 - Editing the semantic IR would bypass source analysis and tie operators to the generator's internal representation.
 - Rewriting generated TypeScript would keep the dependency on the output's syntax.
 - Copying the project changes path and package resolution and adds work proportional to the project size.

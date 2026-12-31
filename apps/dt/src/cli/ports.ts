@@ -131,10 +131,12 @@ export type MutationTestInvocation =
     | { kind: 'command'; command: readonly string[]; target: string }
     | { kind: 'file'; runner: MutateConfig['runner']; file: string; recordCalls?: boolean };
 
+export type RunMutationTest = (invocation: MutationTestInvocation, timeout?: number, variant?: string) => Promise<MutationTestResult>;
+
 export interface MutationTests {
     interrupted(): boolean;
     testFiles: readonly string[];
-    run(invocation: MutationTestInvocation, files: MutationTestOptions['generated'], timeout?: number): Promise<MutationTestResult>;
+    withOverlay<T>(files: MutationTestOptions['generated'], instrumented: boolean, use: (run: RunMutationTest) => Promise<T>): Promise<T>;
 }
 
 export type MutationTestResult = (
