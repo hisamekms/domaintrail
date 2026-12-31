@@ -86,12 +86,43 @@ test('finds conditions in ternary branches, negations, calls and lambdas', async
         ['&& operand', 'flag', '(true)'],
         ['&& operand', 'ns.every(item => n > item || item == 0)', '(true)'],
         ['|| operand', 'n > item', '(false)'],
+        ['comparison boundary', '>', '>='],
         ['|| operand', 'item == 0', '(false)'],
         ['ternary condition', 'flag', '(true)'],
         ['ternary condition', 'flag', '(false)'],
         ['ternary condition', 'n == 3', '(true)'],
         ['ternary condition', 'n == 3', '(false)'],
         ['ternary condition', 'true', '(false)'],
+    ]);
+});
+
+test('toggles comparison tokens throughout function expressions and skips direct ternary tests', async () => {
+    const text = `context Veil {
+  enum Shade { Pale Deep }
+  function other(n: Int): Bool { n > 9 }
+  function plain(n: Int): Bool { n >= 0 }
+  function weight(n: Int, shade: Shade): Bool {
+    ((n < 0)) ? (n >= 1)
+      : n > 8 || n == 2 || n != 4 && !(n <= 6) ? (n > 7)
+      : first {
+          n <= 3 => match (shade) { Pale => n < 5, Deep => false },
+          else => "🌙<" /* < <= */ < // >
+            "b>"
+        }
+  }
+}`.replaceAll('\n', '\r\n');
+    const boundaries = async (fn: string) => (await changesFor(text, fn)).filter(({ mutation }) => mutation.kind === 'comparison boundary');
+    const plain = await boundaries('Veil.plain');
+    expect(plain.map(({ changed }) => changed.text)).toEqual([text.replace('n >= 0', 'n > 0')]);
+    const changes = await boundaries('Veil.weight');
+    expect(changes.map(({ before, after, changed }) => [before, after, changed.text])).toEqual([
+        ['>=', '>', text.replace('n >= 1', 'n > 1')],
+        ['>', '>=', text.replace('n > 8', 'n >= 8')],
+        ['<=', '<', text.replace('n <= 6', 'n < 6')],
+        ['>', '>=', text.replace('n > 7', 'n >= 7')],
+        ['<=', '<', text.replace('n <= 3', 'n < 3')],
+        ['<', '<=', text.replace('n < 5', 'n <= 5')],
+        ['<', '<=', text.replace('/* < <= */ < // >', '/* < <= */ <= // >')],
     ]);
 });
 

@@ -418,6 +418,7 @@ export type Expr = ExprBase &
         | {
               k: 'binary';
               op: 'implies' | 'or' | 'and' | '==' | '!=' | '<' | '<=' | '>' | '>=' | '??' | '+' | '-' | '*' | '/';
+              opAt: Site;
               left: Expr;
               right: Expr;
               leftAt: Site;

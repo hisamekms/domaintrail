@@ -3260,8 +3260,10 @@ It replaces each operand of `&&` with `true` and each operand of `||` with `fals
 condition to `true` and `false`, or tries the operands when the condition is a logical chain. It applies the same edits
 to each condition in a `first` and swaps neighbouring conditional branches before `else`. It skips a swap when the
 results have the same text or when both conditions use `==` to compare the same expression with distinct literals or
-enum values. It also negates each Bool-valued enum or union match arm for one matched value at a time. The model and
-generated files stay on disk as written. The test command can still make its own writes.
+enum values. It also negates each Bool-valued enum or union match arm for one matched value at a time. A
+`comparison boundary` mutation toggles equality in `<`, `<=`, `>` or `>=`. It skips a comparison that is the
+entire condition of a ternary, even with parentheses. The model and generated files stay on disk as written.
+The test command can still make its own writes.
 
 `dt mutate` does not try replacing enum-valued match arms. A `Not tried` line gives their count and the selected
 functions that contain them, even when no mutations run. The count includes nested matches and counts one arm per
@@ -3413,6 +3415,9 @@ Run `dt generate ts` first so the generated files match the model.
 survivors that surprise you for an important rule. A survivor can uncover a missing test, a condition nobody needs,
 or a condition that encodes the wrong rule.
 
+If a `comparison boundary` mutation survives, test the limit itself. For `age >= 18`, assert the expected outcome
+at age 18, since ages on either side give the same results with `>`.
+
 **Test the outcome the business rule demands.** Use values at the boundary and change one condition at a time
 from a passing case. A member must be at least 18 and have signed a waiver to enter:
 
@@ -3445,7 +3450,7 @@ the model's meaning when addressing survivors and provide evidence for any equiv
 read the added tests and check the reasons for the claims.
 
 **Use the results to find gaps.** Killing every mutation cannot show that the tests are sufficient. The command
-never tries substituting another comparison operator, shifting a numeric boundary or replacing an enum result.
+never tries changing `==` or `!=`, reversing a comparison, changing a numeric constant or replacing an enum result.
 Prioritize the business impact of a survivor over reaching a count of zero.
 
 **Introduce CI as feedback first.** Survivors, `no coverage` and stale claims cause exit 1 on completed runs without

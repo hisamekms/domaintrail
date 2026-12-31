@@ -730,6 +730,9 @@ with runner "bun" or "node". Each mutation runs only the files that called its f
 An explicit test command after -- overrides the configuration and runs in full for each mutation. It must load the
 generated context module directly through Bun or Node and cannot use --jobs.
 
+Mutation kinds include && and || operands, ternary and first conditions, first branch swaps, comparison boundary
+edits, and Bool-valued enum or union match arms. A comparison boundary edit toggles equality in <, <=, > or >=.
+
 Verdicts
   killed          The tests failed against the changed model.
   survived        The tests still passed.

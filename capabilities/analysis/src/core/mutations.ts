@@ -13,9 +13,18 @@ import {
 type ConditionKind = '&& operand' | '|| operand' | 'ternary condition' | 'first condition';
 type LogicalOperator = 'and' | 'or';
 type Conditional = Extract<Expr, { k: 'conditional' }>;
+type BoundaryOperator = '<' | '<=' | '>' | '>=';
+
+const toggledBoundary: Partial<Record<Extract<Expr, { k: 'binary' }>['op'], BoundaryOperator>> = {
+    '<': '<=',
+    '<=': '<',
+    '>': '>=',
+    '>=': '>',
+};
 
 export type ModelMutation = { readonly context: string; readonly functionId: string; readonly site: Site } & (
     | { readonly kind: ConditionKind; readonly value: boolean }
+    | { readonly kind: 'comparison boundary'; readonly replacement: BoundaryOperator }
     | { readonly kind: 'first branch swap'; readonly nextSite: Site }
     | {
           readonly kind: 'match arm';
@@ -95,11 +104,20 @@ export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, Expre
                 if (expression.k === 'bool' && expression.value === value) return;
                 mutations.push({ ...owner, site: expression.at, kind, value });
             };
-            const visit = (expression: Expr, parentOp?: LogicalOperator): void => {
+            const visit = (expression: Expr, parent?: Expr): void => {
                 const op = logicalOperator(expression);
+                const parentOp = parent && logicalOperator(parent);
                 // A child with the same operator continues the chain, even when parenthesized.
                 if (parentOp && parentOp !== op) {
                     replaceCondition(expression, parentOp === 'and' ? '&& operand' : '|| operand', parentOp === 'and');
+                }
+                if (expression.k === 'binary') {
+                    const replacement = toggledBoundary[expression.op];
+                    // A direct ternary comparison often selects one of its operands, which agree at the limit.
+                    const ternaryTest = parent?.k === 'conditional' && !parent.firstBranch && parent.test === expression;
+                    if (replacement && !ternaryTest) {
+                        mutations.push({ ...owner, site: expression.opAt, kind: 'comparison boundary', replacement });
+                    }
                 }
                 if (expression.k === 'conditional') {
                     const branch = expression.firstBranch;
@@ -148,7 +166,7 @@ export function findMutations(model: SourceModel, facts: ReadonlyMap<Expr, Expre
                         }
                     }
                 }
-                for (const child of childExprs(expression)) visit(child, op);
+                for (const child of childExprs(expression)) visit(child, expression);
             };
             visit(fn.expr);
             if (enumArms) untriedEnumArms.set(fn.id, enumArms);
@@ -208,6 +226,9 @@ export function mutationEdit(text: string, mutation: ModelMutation, { offset } =
         const firstEnd = offset(mutation.site.end);
         const nextStart = offset(mutation.nextSite.start);
         return finish(start, end, [copy(nextStart, end), copy(firstEnd, nextStart), copy(start, firstEnd)]);
+    }
+    if (mutation.kind === 'comparison boundary') {
+        return finish(offset(mutation.site.start), offset(mutation.site.end), [mutation.replacement]);
     }
     if (mutation.kind !== 'match arm') {
         return finish(offset(mutation.site.start), offset(mutation.site.end), [`(${mutation.value})`]);

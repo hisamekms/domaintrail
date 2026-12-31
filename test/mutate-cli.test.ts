@@ -458,8 +458,9 @@ assert.equal(Other.covered(0), false);`,
         expect(result.stdout).toMatch(/Noctil\.shines match arm Amber: .*: killed \(test\/fast\[1\]\.test\.ts\)/);
         expect(result.stdout).toMatch(/Noctil\.shines match arm Jade: .*: survived/);
         expect(result.stdout).toMatch(/Noctil\.rating .*: no coverage/);
+        expect(result.stdout).toMatch(/Noctil\.score comparison boundary: ">" → ">=": no coverage/);
         expect(result.stdout.match(/Other\.covered ternary condition: .*: killed \(test\/child\.test\.ts\)/g)).toHaveLength(2);
-        expect(result.stdout).toContain('7 no coverage');
+        expect(result.stdout).toContain('8 no coverage');
         const runs = (await readFile(path.join(workspace, 'runs.txt'), 'utf8')).trimEnd().split('\n');
         expect(runs.slice(0, 4)).toEqual(['child', 'fast[1]', 'imports', 'slow']);
         expect(runs.slice(4)).toEqual(['fast[1]', 'fast[1]', 'slow', 'fast[1]', 'slow', 'child', 'child']);
@@ -629,7 +630,7 @@ appendFileSync('runs.txt', 'baseline');`,
 });
 
 test('Bun raises its default per-test timeout during baseline and mutations', async () => {
-    const { workspace } = await project('context Clock { function accepts(n: Int): Bool { n > 0 && n < 3 } }');
+    const { workspace } = await project('context Clock { function accepts(n: Int): Bool { n != 0 && n != 3 } }');
     await configureSelection(workspace, 'bun', ['slow.test.ts']);
     await writeFile(
         path.join(workspace, 'slow.test.ts'),
@@ -686,6 +687,7 @@ test('advertises the experimental command and rejects wrong usage, missing mutat
         '--changed',
         '--jobs',
         '--timeout',
+        'comparison boundary',
         'Verdicts',
         'stale claim',
         'Exit codes',
@@ -716,7 +718,7 @@ test('advertises the experimental command and rejects wrong usage, missing mutat
         expect(empty.code).toBe(3);
         expect(empty.stdout).not.toContain('Not tried:');
         expect(empty.stderr).toContain(
-            `No mutations found in ${target}. Looked for && and || operands, ternary and first conditions, first branch swaps, and Bool-valued enum or union match arms.`,
+            `No mutations found in ${target}. Looked for && and || operands, ternary and first conditions, first branch swaps, comparison boundaries, and Bool-valued enum or union match arms.`,
         );
     }
     await writeFile(path.join(workspace, 'lantern.dt'), MODEL.replace('Jade | Slate => false', 'Jade | Slate => 9'));
@@ -1157,11 +1159,40 @@ assert.equal(score(''), 0);
     expect(verdicts(result.stdout)).toEqual([
         expect.stringMatching(/Noctil\.score && operand: "label != null" → "\(true\)": invalid$/),
         expect.stringMatching(/Noctil\.score && operand: "label\.length > 0" → "\(true\)": killed$/),
+        expect.stringMatching(/Noctil\.score comparison boundary: ">" → ">=": killed$/),
     ]);
     expect(result.stdout.trimEnd().split('\n').at(-1)).toBe(
-        'Mutation summary: 1 killed, 0 survived, 0 order untested, 0 claimed, 0 stale claim, 1 invalid, 0 timeout, 0 error.',
+        'Mutation summary: 2 killed, 0 survived, 0 order untested, 0 claimed, 0 stale claim, 1 invalid, 0 timeout, 0 error.',
     );
     expect(await hashes(workspace)).toEqual(before);
+});
+
+test('kills a comparison boundary only when the tests exercise the limit', async () => {
+    const { workspace } = await project(`context Admission {
+  function admits(age: Int): Bool { age >= 18 }
+}`);
+    await configureSelection(workspace, 'bun', ['admission.test.ts']);
+    const file = path.join(workspace, 'admission.test.ts');
+    const sides = `import { expect, test } from 'bun:test';
+import { admits } from './generated/Admission.ts';
+test('admits and rejects on either side of the limit', () => {
+    expect(admits(17)).toBe(false);
+    expect(admits(19)).toBe(true);
+});
+`;
+    const run = () => finished(spawn(workspace, ['mutate', '--only', 'Admission.admits', '--jobs', '2']));
+    await writeFile(file, sides);
+    const survived = await run();
+    const report = 'lantern.dt:2:41 Admission.admits comparison boundary: ">=" → ">"';
+    expect(survived.code, survived.stdout + survived.stderr).toBe(1);
+    expect(verdicts(survived.stdout)).toEqual([`${report}: survived`]);
+    expect(survived.stdout).toContain('Mutation summary: 0 killed, 1 survived');
+
+    await writeFile(file, sides + "test('admits at the limit', () => expect(admits(18)).toBe(true));\n");
+    const killed = await run();
+    expect(killed.code, killed.stdout + killed.stderr).toBe(0);
+    expect(verdicts(killed.stdout)).toEqual([`${report}: killed (admission.test.ts)`]);
+    expect(killed.stdout).toContain('Mutation summary: 1 killed, 0 survived');
 });
 
 test('reports when every mutation is invalid and runs only the baseline', async () => {
@@ -1185,7 +1216,7 @@ test('counts swaps a test detects as killed and passing swaps as order untested'
     first {
       n < 0 => 1,
       n > 2 && n < 5 => 2,
-      n > 3 && n < 8 => 3,
+      n > 1 && n < 8 => 3,
       else => 4
     }
   }
@@ -1194,7 +1225,7 @@ test('counts swaps a test detects as killed and passing swaps as order untested'
         path.join(workspace, 'runner.mjs'),
         `import assert from 'node:assert/strict';
 import { priority } from './generated/Noctil.ts';
-assert.deepEqual([-1, 0, 3, 4, 5, 8].map(priority), [1, 4, 2, 2, 3, 4]);`,
+assert.deepEqual([-1, 0, 1, 2, 3, 4, 5, 8].map(priority), [1, 4, 4, 3, 2, 2, 3, 4]);`,
     );
     const result = await finished(spawn(workspace, ['mutate', '--only', 'Noctil.priority', '--', 'node', 'runner.mjs']));
     expect(result.code, result.stderr + result.stdout).toBe(0);
@@ -1202,7 +1233,7 @@ assert.deepEqual([-1, 0, 3, 4, 5, 8].map(priority), [1, 4, 2, 2, 3, 4]);`,
         expect.stringMatching(/^lantern\.dt:4:7 Noctil\.priority first branch swap: .*: order untested$/),
         expect.stringMatching(/^lantern\.dt:5:7 Noctil\.priority first branch swap: .*: killed$/),
     ]);
-    expect(result.stdout).toContain('Mutation summary: 7 killed, 0 survived, 1 order untested, 0 claimed, 0 stale claim, 0 invalid, 0 timeout, 0 error.');
+    expect(result.stdout).toContain('Mutation summary: 12 killed, 0 survived, 1 order untested, 0 claimed, 0 stale claim, 0 invalid, 0 timeout, 0 error.');
 });
 
 test('tests enum and bound union claims, reports model callers, and uses one baseline for the context', async () => {
