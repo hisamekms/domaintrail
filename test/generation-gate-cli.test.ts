@@ -339,14 +339,35 @@ ${members}
         expect(await readdir(dir)).toEqual(['model.dt']);
     });
 
-    test('a target capability error blocks generation before writing', async () => {
-        const dir = await project('context X { primitive Code: String { value.matches("^(?=a)a$") } }');
-        expect((await run(dir, 'check', '--for-generation')).code).toBe(0);
+    test('the generation check and generator report the same target diagnostics in text and JSON', async () => {
+        const dir = await project(`context X {
+  primitive Code: String {
+    value.matches("^(?=a)a$")
+  }
+}`);
+        const ordinary = await run(dir, 'check', '--format', 'json');
+        expect(ordinary.code).toBe(0);
+        expect(JSON.parse(ordinary.out.join('\n')).diagnostics).toEqual([]);
+
+        const checkText = await run(dir, 'check', '--for-generation');
+        const generateText = await run(dir, 'generate', 'ts');
+        expect(checkText.code).toBe(2);
+        expect(generateText.code).toBe(2);
+        const textDiagnostics = checkText.err.filter((line) => line.startsWith('model.dt:'));
+        expect(textDiagnostics).toEqual(["model.dt:2:1 - error G001: The regex '^(?=a)a$' uses a construct outside DomainTrail's portable regex subset."]);
+        expect(generateText.err.filter((line) => line.startsWith('model.dt:'))).toEqual(textDiagnostics);
+
+        const checked = await run(dir, 'check', '--for-generation', '--format', 'json');
+        expect(checked.code).toBe(2);
+        expect(checked.err).toEqual([]);
+        const { diagnostics } = JSON.parse(checked.out.join('\n'));
+        expect(diagnostics).toEqual([expect.objectContaining({ file: 'model.dt', line: 2, column: 1, code: 'G001', severity: 'error' })]);
 
         const result = await run(dir, 'generate', 'ts', '--format', 'json');
         expect(result.code).toBe(2);
+        expect(result.err).toEqual([]);
         const report = JSON.parse(result.out.join('\n'));
-        expect(report.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'G001', severity: 'error' })]));
+        expect(report.diagnostics).toEqual(diagnostics);
         expect(report.written).toBeUndefined();
         expect(await readdir(dir)).toEqual(['model.dt']);
     });

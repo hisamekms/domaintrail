@@ -210,7 +210,6 @@ async function runCheck(
     report?: JsonReport,
     options: {
         forGeneration?: boolean;
-        target?: 'ts';
         advice?: { storming?: string; timeline?: string };
         lang?: DecisionOptions['lang'];
         scope?: 'dtes';
@@ -231,10 +230,12 @@ async function runCheck(
               ok: model.ok && !comparison.diagnostics.some((d) => d.severity === 'error'),
           }
         : model;
-    const gateDiagnostics = [
-        ...(options.forGeneration && analyzed.sourceModel ? generationGateDiagnostics(analyzed.sourceModel) : []),
-        ...(options.target && analyzed.model ? targetCapabilityDiagnostics(analyzed.model, options.target) : []),
-    ];
+    const gateDiagnostics = options.forGeneration
+        ? [
+              ...(analyzed.sourceModel ? generationGateDiagnostics(analyzed.sourceModel) : []),
+              ...(analyzed.model ? targetCapabilityDiagnostics(analyzed.model, 'ts') : []),
+          ]
+        : [];
     const gated = gateDiagnostics.length
         ? {
               ...analyzed,
@@ -423,7 +424,7 @@ Examples:
         .addOption(langOption())
         .option('--json', 'alias for --format json')
         .option('--only-open', 'report only open decisions, with the usual static diagnostics')
-        .option('--for-generation', 'also reject decisions that code generation cannot enforce')
+        .option('--for-generation', 'also run the model checks required for TypeScript generation')
         .option('--no-knowledge', 'skip checks of the files knowledge store')
         .addOption(new Option('--scope <scope>', 'report diagnostics only for this source scope').choices(['all', 'dtes']).default('all'))
         .addHelpText(
@@ -439,6 +440,8 @@ Checks the Event Storming files (.dtes) too, their \`ref\`s against the .dt mode
 Checks the knowledge items' files (knowledge/kn_*.md) when there are any and the knowledge store is \`files\`; their
 rules start with K.
 \`--no-knowledge\` skips only knowledge file diagnostics; model, storming and journey checks still run.
+\`--for-generation\` adds the generation gate and TypeScript target checks used by \`dt generate ts\`.
+Output paths and other project requirements are checked during generation.
 \`--scope dtes\` checks only .dtes files, using .dt files to resolve their refs. It omits journey and knowledge
 diagnostics (so \`--no-knowledge\` adds nothing), and fails if no .dtes file is found or a broken .dt model prevents
 the ref check. Use \`--base\` and \`--for-generation\` with the default scope.
@@ -624,7 +627,7 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
             if (opts.out !== undefined && !staysInside(opts.out)) {
                 throw new ConfigError(`--out must stay inside ${cfg.root} (the directory of the config file, else the root): '${opts.out}'`);
             }
-            const a = await runCheck(cfg, io, deps, report, { forGeneration: true, target: 'ts' });
+            const a = await runCheck(cfg, io, deps, report, { forGeneration: true });
             if (a.files.length === 0) {
                 exitCode = 3; // reported by runCheck
                 return;
