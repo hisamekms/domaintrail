@@ -137,7 +137,7 @@ type Entry = {
 };
 
 export interface DeclarationDiff {
-    schemaVersion: 3;
+    schemaVersion: 4;
     entries: Entry[];
 }
 
@@ -357,5 +357,5 @@ export function compareDeclarations(base: Declaration[], candidate: Declaration[
 export function declarationDiff(pairs: DeclarationPair[]): DeclarationDiff {
     const entries = pairs.flatMap(({ change }) => change ?? []);
     entries.sort((a, b) => order(a.afterId ?? a.beforeId!, b.afterId ?? b.beforeId!) || order(a.declarationKind, b.declarationKind) || order(a.kind, b.kind));
-    return { schemaVersion: 3, entries };
+    return { schemaVersion: 4, entries };
 }

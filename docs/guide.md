@@ -2297,7 +2297,7 @@ Changed rules:
   workflow.dt:12:5 - Workflow.hasMatch (changed)
     - code.matches("A[0-9]+")
     + code.matches("B[0-9]+")
-    result not compared (the comparison does not support this expression or its constraints)
+    result not compared (uses a regular expression)
   model.dt:8:9 - Workflow.Existing:reset (removed command, base HEAD): 1 assigned value
   workflow.dt:13:5 - Workflow.TaskFlow (new aggregate): 40 commands, 40 requirements, 40 assigned values, 40 postconditions
   Changes with the same result:
@@ -2305,8 +2305,10 @@ Changed rules:
   Use --json for the full declaration diff.
 ```
 
-The example shows one input where the results differ. A comparison may cover only inputs valid in both
-revisions, for example when a type constraint changes. The report says when it uses that restriction.
+The example shows the fields involved in one input where the results differ, using paths such as
+`state.hold.kind = Held`. A comparison may cover only inputs valid in both revisions, for example when a
+type constraint changes. The report says when it uses that restriction. Adding or removing a rule leaves
+only one version of the expression, so its entry has no result comparison.
 `same result for every input` records a proof, such as for a rewrite from `? :` to `first`. Expression-only edits
 appear at the end with one line per rule. Other edits, such as a changed return type or error, appear alongside
 the comparison. `result not compared` includes a reason such as a changed parameter type,
@@ -5862,7 +5864,7 @@ generation refused) is an `error` message in the document, e.g. `{ "error": "Roo
 `diagnostics` and `summary` are there whenever the check ran.
 
 A completed `dt check --base <ref> --json` comparison includes `renameTracking` alongside these fields.
-It also includes `decisions.review.declarations`, a beta declaration diff with `schemaVersion: 3` and an `entries`
+It also includes `decisions.review.declarations`, a beta declaration diff with `schemaVersion: 4` and an `entries`
 array. Each entry gives its stable declaration IDs, the kind of edit (`added`, `removed`, `changed`, or `renamed`),
 and the changed items with before and after values. An accepted rename or move can carry content edits in the same
 entry. For rules, `comparison` records a proof of the same result, an example with input values and both results,

@@ -35,18 +35,41 @@ const reasons = {
     undecided: ['no proof or verified example was found', '証明または検証済みの例が得られませんでした'],
 };
 
+const constructs = {
+    quantifier: ['uses a quantifier', '量化式を使用しています'],
+    'regular-expression': ['uses a regular expression', '正規表現を使用しています'],
+    arithmetic: ['uses unsupported arithmetic', '比較に未対応の算術式を使用しています'],
+    rounding: ['uses rounding', '丸めを使用しています'],
+    'numeric-literal': ['uses a numeric literal outside the comparison range', '比較範囲外の数値リテラルを使用しています'],
+    'rule-clause': ['reads a participant state or change', '参加者の状態または変更を参照しています'],
+    'aggregate-match': ['reads or matches an aggregate', '集約の読み取りまたはパターン照合を使用しています'],
+    'structural-comparison': ['uses a structural value comparison or projection', '値の構造比較またはフィールド参照を使用しています'],
+    'input-constraint': ['an input constraint could not be verified', '入力の制約を検証できませんでした'],
+    'opaque-operation': ['the result depends on an unevaluated operation', '結果が評価できない演算に依存しています'],
+    expression: ['uses an unsupported expression', '比較に未対応の式を使用しています'],
+} satisfies Record<NonNullable<Extract<Result, { kind: 'not-compared' }>['construct']>, [string, string]>;
+
 const compactEquivalent = (entry: Entry) => 'rule' in entry && entry.comparison.kind === 'same' && entry.detailChanges.length === 0;
 
 function resultText(result: Result, rule: string, ja: boolean, separator: string): string {
     if (result.kind === 'not-compared') {
-        return ja ? `結果は未比較（${reasons[result.reason][1]}）` : `result not compared (${reasons[result.reason][0]})`;
+        const reason = result.construct ? constructs[result.construct] : reasons[result.reason];
+        return ja ? `結果は未比較（${reason[1]}）` : `result not compared (${reason[0]})`;
     }
     const domain = result.domain && (ja ? '（両方のリビジョンで有効な入力に限る）' : ' (among inputs valid in both revisions)');
     if (result.kind === 'same') return (ja ? 'すべての入力で同じ結果' : 'same result for every input') + (domain ?? '');
     const { inputs, before, after } = result.example;
     const condition = rule !== 'function' && rule !== 'changes';
-    const literal = (value: typeof before) =>
-        value !== null && typeof value === 'object' ? ('enum' in value ? value.enum : value.decimal) : JSON.stringify(value);
+    const literal = (value: (typeof inputs)[number]['value']) =>
+        value !== null && typeof value === 'object'
+            ? 'enum' in value
+                ? value.enum
+                : 'decimal' in value
+                  ? value.decimal
+                  : ja
+                    ? 'あり'
+                    : 'present'
+            : JSON.stringify(value);
     const valueText = (value: typeof before) =>
         condition && typeof value === 'boolean' ? (ja ? (value ? '受理' : '拒否') : value ? 'accepted' : 'refused') : literal(value);
     const assignment = inputs.map(({ name, value }) => `${name} = ${literal(value)}`).join(separator);
@@ -126,7 +149,10 @@ function entryText(entry: Entry, base: string | undefined, lang: 'en' | 'ja') {
         const details = detailChanges.map((item) => detailLabels[lang][item]).join(separator);
         lines.push(ja ? `    変更項目：${details}` : `    changed details: ${details}`);
     }
-    lines.push(`    ${resultText(comparison, rule, ja, separator)}`, ...callerText(callers, ja, separator));
+    if (kind !== 'added' && kind !== 'removed' && !(comparison.kind === 'not-compared' && comparison.reason === 'missing-expression')) {
+        lines.push(`    ${resultText(comparison, rule, ja, separator)}`);
+    }
+    lines.push(...callerText(callers, ja, separator));
     return lines;
 }
 
