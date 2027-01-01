@@ -38,6 +38,7 @@ import {
     type UnionDecl,
 } from '../source-model.js';
 import { canonicalTemporal, isOrderedTemporal, isTemporal, TEMPORAL_EXAMPLE, TEMPORAL_FORM } from '../temporal.js';
+import { guards, nonZeroKey, pathOf } from './expression-guards.js';
 import { gridTruth } from './rule-grid.js';
 import { fieldId } from '../ids.js';
 import { lifecyclesOf } from '../lifecycle.js';
@@ -2572,53 +2573,8 @@ function narrow(t: Ty, path: string, scope: Scope): Ty {
     return t.k === 'opt' && scope.present.has(path) ? t.inner : t;
 }
 
-/** Dotted path of a NameRef / MemberAccess chain, used to track exists() guards. */
-function pathOf(e: Expr): string | undefined {
-    if (e.k === 'name') return e.name;
-    if (e.k === 'member') {
-        const r = pathOf(e.receiver);
-        return r === undefined ? undefined : `${r}.${e.member}`;
-    }
-    return undefined;
-}
-
-/** Paths guaranteed present when `e` evaluates to true (exists() conjuncts). */
-/** The key of the fact that an expression is not zero, among the paths of `Scope.present`. */
-const nonZeroKey = (e: Expr): string => `≠0 ${e.text}`;
-
 /** How a logical operator is written (Phase 2): `implies` only in models not yet migrated. */
 const LOGICAL_SPELLING: Readonly<Record<'and' | 'or' | 'implies', string>> = { and: '&&', or: '||', implies: 'implies' };
-
-/**
- * The optional paths an expression shows present when it evaluates to `holds`: `exists(x)` holding shows `x`; `!a`
- * flips; `a && b` holding shows what both show holding; `a || b` not holding shows what both show not holding; and
- * `a implies b` not holding shows what `a` shows holding and `b` not holding.
- */
-function guards(e: Expr, holds = true): string[] {
-    if (e.k === 'exists') {
-        const p = pathOf(e.operand);
-        if (!p || !holds) return [];
-        // `x?.f != null` shows `x` present too (and each receiver read with `?.`)
-        const receivers: string[] = [];
-        for (let x: Expr = e.operand; x.k === 'member'; x = x.receiver) {
-            const r = x.optional ? pathOf(x.receiver) : undefined;
-            if (r) receivers.push(r);
-        }
-        return [...receivers.reverse(), p];
-    }
-    // `d != 0` holding (or `d == 0` not holding), `d > 0` / `d < 0` holding: `d` is not zero where it holds
-    if (e.k === 'binary' && (e.op === '!=' || e.op === '==' || e.op === '>' || e.op === '<')) {
-        const zero = (x: Expr): boolean => (x.k === 'int' || x.k === 'decimal') && Number(x.value) === 0;
-        const other = zero(e.right) ? e.left : zero(e.left) ? e.right : undefined;
-        if (other && (e.op === '==' ? !holds : holds)) return [nonZeroKey(other)];
-        return [];
-    }
-    if (e.k === 'not') return guards(e.operand, !holds);
-    if (e.k === 'binary' && e.op === 'and' && holds) return [...guards(e.left, true), ...guards(e.right, true)];
-    if (e.k === 'binary' && e.op === 'or' && !holds) return [...guards(e.left, false), ...guards(e.right, false)];
-    if (e.k === 'binary' && e.op === 'implies' && !holds) return [...guards(e.left, true), ...guards(e.right, false)];
-    return [];
-}
 
 /**
  * Domain primitives (IDs and `primitive`s) compare with the same domain primitive, with a literal of a compatible

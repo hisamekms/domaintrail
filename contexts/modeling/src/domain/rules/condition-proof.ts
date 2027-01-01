@@ -34,6 +34,7 @@ export interface Condition {
     formula: Formula;
     holds: boolean;
     reason?: string;
+    branch?: { test: string; earlier: boolean };
 }
 
 export function all(...parts: Formula[]): Formula {

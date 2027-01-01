@@ -1582,6 +1582,7 @@ test.each(['allowed', 'denied'] as const)('handles a live child after shell exit
     const env = permission === 'allowed' ? { ...process.env, DT_TEST_PROBE: probe } : await denyGroupKill(workspace, probe, 'first');
     const result = await finished(spawn(workspace, mutationArgs(shellRunner), env));
     const running = await readProbe(probe);
+    const descendantSurvived = Bun.file(`${probe}.descendant-survived`);
     try {
         if (permission === 'allowed') {
             expect(result.code).toBe(1);
@@ -1589,10 +1590,11 @@ test.each(['allowed', 'denied'] as const)('handles a live child after shell exit
         } else {
             expect(result.code).toBe(3);
             expect(verdicts(result.stdout)[0]).toContain("error (could not stop the test command's process group: kill EPERM)");
-            expect(await waitFor(() => Bun.file(`${probe}.descendant-survived`).exists(), 3000)).toBe(true);
+            expect(await waitFor(() => descendantSurvived.exists(), 3000)).toBe(true);
         }
     } finally {
-        killGroup(running.pid);
+        // The marker is written on the descendant’s way out. Its process group can already be gone.
+        if (!(await descendantSurvived.exists())) killGroup(running.pid);
     }
 });
 

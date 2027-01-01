@@ -10938,7 +10938,7 @@ export function checkRequest(request: Request): readonly ('atMostTwentyTargets' 
 
 /**
  * The parameters of Request.send, by name.
- * @see contexts/collaboration/model/request.dt:125
+ * @see contexts/collaboration/model/request.dt:126
  */
 export interface SendRequestParams {
     /** 依頼ID */
@@ -10969,7 +10969,7 @@ export interface SendRequestParams {
  * @requires atMostTwentyMentions (言及する人は20人まで) else TooManyMentions: mentions.length <= 20
  * @requires distinctMentions (同じ人の言及は1回) else DuplicateMention: mentions.unique()
  * @emits RequestSent — exactly once when the command succeeds
- * @see contexts/collaboration/model/request.dt:125
+ * @see contexts/collaboration/model/request.dt:126
  */
 export type SendRequestCommand = (
     params: SendRequestParams,
@@ -10990,7 +10990,7 @@ export type SendRequestCommand = (
  * @requires distinctMentions (同じ人の言及は1回) else DuplicateMention: mentions.unique()
  * new -> Sent — set: every field
  * @emits RequestSent — exactly once when the command succeeds
- * @see contexts/collaboration/model/request.dt:125
+ * @see contexts/collaboration/model/request.dt:126
  */
 export type SendRequestDecision = (
     params: SendRequestParams,
@@ -11003,7 +11003,7 @@ export type SendRequestDecision = (
 
 /**
  * The first requirement of Request.send that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/request.dt:125
+ * @see contexts/collaboration/model/request.dt:126
  */
 export function checkSendRequestRequires(params: SendRequestParams): 'atMostTwentyTargets' | 'distinctTargets' | 'noWorkspaceTarget' | 'atMostTwentyMentions' | 'distinctMentions' | undefined {
     if (!(params.targets.length <= 20)) return 'atMostTwentyTargets';
@@ -11017,7 +11017,7 @@ export function checkSendRequestRequires(params: SendRequestParams): 'atMostTwen
 /**
  * The first postcondition of Request.send that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/request.dt:125
+ * @see contexts/collaboration/model/request.dt:126
  */
 export function checkSendRequestEnsures(params: SendRequestParams, value: SuccessOf<SendRequestCommand>): Postcondition<'Collaboration.Request:send.changes.id' | 'Collaboration.Request:send.changes.session' | 'Collaboration.Request:send.changes.author' | 'Collaboration.Request:send.changes.targets' | 'Collaboration.Request:send.changes.body' | 'Collaboration.Request:send.changes.sentAt' | 'Collaboration.Request:send.changes.replyTo' | 'Collaboration.Request:send.changes.mentions' | 'Collaboration.Request:send.changes.viewedAt' | 'Collaboration.Request:send->Sent.unchanged.reverts' | 'Collaboration.Request:send->Sent.unchanged.journeyNote' | 'Collaboration.Request:send->Sent.unchanged.edit' | 'Collaboration.Request:send->Sent.unchanged.redactedAt'> | undefined {
     if ('Sent' in value && value.Sent !== undefined) {
@@ -11040,7 +11040,7 @@ export function checkSendRequestEnsures(params: SendRequestParams, value: Succes
 /**
  * Build the Request.send command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/request.dt:125
+ * @see contexts/collaboration/model/request.dt:126
  */
 export function decideSendRequest(decision: SendRequestDecision): SendRequestCommand {
     const targets = {} as const;
@@ -11075,7 +11075,7 @@ export function decideSendRequest(decision: SendRequestDecision): SendRequestCom
 
 /**
  * The parameters of Request.requestRevert, by name.
- * @see contexts/collaboration/model/request.dt:138
+ * @see contexts/collaboration/model/request.dt:139
  */
 export interface RequestRevertRequestParams {
     /** 依頼ID */
@@ -11099,7 +11099,7 @@ export interface RequestRevertRequestParams {
  * ファシリテーターが、ある作業（実行）の変更の打ち消しを頼む。対象も言及もない、ワークスペース全体についての依頼。
  * @requires facilitatorReverts (ファシリテーターが打ち消す) else FacilitatorOnly: authorRole == ParticipantRole.Facilitator
  * @emits RequestSent — exactly once when the command succeeds
- * @see contexts/collaboration/model/request.dt:138
+ * @see contexts/collaboration/model/request.dt:139
  */
 export type RequestRevertRequestCommand = (
     params: RequestRevertRequestParams,
@@ -11116,7 +11116,7 @@ export type RequestRevertRequestCommand = (
  * @requires facilitatorReverts (ファシリテーターが打ち消す) else FacilitatorOnly: authorRole == ParticipantRole.Facilitator
  * new -> Sent — set: every field
  * @emits RequestSent — exactly once when the command succeeds
- * @see contexts/collaboration/model/request.dt:138
+ * @see contexts/collaboration/model/request.dt:139
  */
 export type RequestRevertRequestDecision = (
     params: RequestRevertRequestParams,
@@ -11129,7 +11129,7 @@ export type RequestRevertRequestDecision = (
 
 /**
  * The first requirement of Request.requestRevert that does not hold, in declaration order; `undefined` when all hold.
- * @see contexts/collaboration/model/request.dt:138
+ * @see contexts/collaboration/model/request.dt:139
  */
 export function checkRequestRevertRequestRequires(params: RequestRevertRequestParams): 'facilitatorReverts' | undefined {
     if (!(params.authorRole === 'Facilitator')) return 'facilitatorReverts';
@@ -11139,7 +11139,7 @@ export function checkRequestRevertRequestRequires(params: RequestRevertRequestPa
 /**
  * The first postcondition of Request.requestRevert that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/request.dt:138
+ * @see contexts/collaboration/model/request.dt:139
  */
 export function checkRequestRevertRequestEnsures(params: RequestRevertRequestParams, value: SuccessOf<RequestRevertRequestCommand>): Postcondition<'Collaboration.Request:requestRevert.changes.id' | 'Collaboration.Request:requestRevert.changes.session' | 'Collaboration.Request:requestRevert.changes.author' | 'Collaboration.Request:requestRevert.changes.body' | 'Collaboration.Request:requestRevert.changes.sentAt' | 'Collaboration.Request:requestRevert.changes.reverts' | 'Collaboration.Request:requestRevert->Sent.unchanged.replyTo' | 'Collaboration.Request:requestRevert->Sent.unchanged.viewedAt' | 'Collaboration.Request:requestRevert->Sent.unchanged.journeyNote' | 'Collaboration.Request:requestRevert->Sent.unchanged.edit' | 'Collaboration.Request:requestRevert->Sent.unchanged.redactedAt'> | undefined {
     if ('Sent' in value && value.Sent !== undefined) {
@@ -11160,7 +11160,7 @@ export function checkRequestRevertRequestEnsures(params: RequestRevertRequestPar
 /**
  * Build the Request.requestRevert command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/request.dt:138
+ * @see contexts/collaboration/model/request.dt:139
  */
 export function decideRequestRevertRequest(decision: RequestRevertRequestDecision): RequestRevertRequestCommand {
     const targets = {} as const;
@@ -11187,7 +11187,7 @@ export function decideRequestRevertRequest(decision: RequestRevertRequestDecisio
 
 /**
  * The parameters of Request.recordEdit, by name.
- * @see contexts/collaboration/model/request.dt:147
+ * @see contexts/collaboration/model/request.dt:148
  */
 export interface RecordEditRequestParams {
     /** 依頼ID */
@@ -11208,7 +11208,7 @@ export interface RecordEditRequestParams {
  * 付箋の手直しを記録する
  * 参加者が付箋を直した（ADR 0033）。誰でも直せる。対象も言及もなく、本文は何を直したかの一文。
  * @emits RequestSent — exactly once when the command succeeds
- * @see contexts/collaboration/model/request.dt:147
+ * @see contexts/collaboration/model/request.dt:148
  */
 export type RecordEditRequestCommand = (
     params: RecordEditRequestParams,
@@ -11224,7 +11224,7 @@ export type RecordEditRequestCommand = (
  * Each outcome gives the fields of `set`; the generated bound constructor supplies the aggregate shape, targets, availability, and contract checks.
  * new -> Sent — set: every field
  * @emits RequestSent — exactly once when the command succeeds
- * @see contexts/collaboration/model/request.dt:147
+ * @see contexts/collaboration/model/request.dt:148
  */
 export type RecordEditRequestDecision = (
     params: RecordEditRequestParams,
@@ -11238,7 +11238,7 @@ export type RecordEditRequestDecision = (
 /**
  * The first postcondition of Request.recordEdit that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/request.dt:147
+ * @see contexts/collaboration/model/request.dt:148
  */
 export function checkRecordEditRequestEnsures(params: RecordEditRequestParams, value: SuccessOf<RecordEditRequestCommand>): Postcondition<'Collaboration.Request:recordEdit.changes.id' | 'Collaboration.Request:recordEdit.changes.session' | 'Collaboration.Request:recordEdit.changes.author' | 'Collaboration.Request:recordEdit.changes.body' | 'Collaboration.Request:recordEdit.changes.sentAt' | 'Collaboration.Request:recordEdit.changes.edit' | 'Collaboration.Request:recordEdit->Sent.unchanged.replyTo' | 'Collaboration.Request:recordEdit->Sent.unchanged.reverts' | 'Collaboration.Request:recordEdit->Sent.unchanged.viewedAt' | 'Collaboration.Request:recordEdit->Sent.unchanged.journeyNote' | 'Collaboration.Request:recordEdit->Sent.unchanged.redactedAt'> | undefined {
     if ('Sent' in value && value.Sent !== undefined) {
@@ -11259,7 +11259,7 @@ export function checkRecordEditRequestEnsures(params: RecordEditRequestParams, v
 /**
  * Build the Request.recordEdit command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/request.dt:147
+ * @see contexts/collaboration/model/request.dt:148
  */
 export function decideRecordEditRequest(decision: RecordEditRequestDecision): RecordEditRequestCommand {
     const targets = {} as const;
@@ -11276,7 +11276,7 @@ export function decideRecordEditRequest(decision: RecordEditRequestDecision): Re
 
 /**
  * The parameters of Request.answer, by name.
- * @see contexts/collaboration/model/request.dt:155
+ * @see contexts/collaboration/model/request.dt:156
  */
 export interface AnswerRequestParams {
     /** 依頼ID */
@@ -11299,7 +11299,7 @@ export interface AnswerRequestParams {
  * 聞き取りを確定したあとの dt のお知らせも、これで AI の名で書く（`journeyNote` を添える）。道のりを完了にしたあとのお知らせは
  * 答えるメッセージがなく、返信にならない。
  * @emits RequestSent — exactly once when the command succeeds
- * @see contexts/collaboration/model/request.dt:155
+ * @see contexts/collaboration/model/request.dt:156
  */
 export type AnswerRequestCommand = (
     params: AnswerRequestParams,
@@ -11315,7 +11315,7 @@ export type AnswerRequestCommand = (
  * Each outcome gives the fields of `set`; the generated bound constructor supplies the aggregate shape, targets, availability, and contract checks.
  * new -> Sent — set: every field
  * @emits RequestSent — exactly once when the command succeeds
- * @see contexts/collaboration/model/request.dt:155
+ * @see contexts/collaboration/model/request.dt:156
  */
 export type AnswerRequestDecision = (
     params: AnswerRequestParams,
@@ -11329,7 +11329,7 @@ export type AnswerRequestDecision = (
 /**
  * The first postcondition of Request.answer that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/request.dt:155
+ * @see contexts/collaboration/model/request.dt:156
  */
 export function checkAnswerRequestEnsures(params: AnswerRequestParams, value: SuccessOf<AnswerRequestCommand>): Postcondition<'Collaboration.Request:answer.changes.id' | 'Collaboration.Request:answer.changes.session' | 'Collaboration.Request:answer.changes.body' | 'Collaboration.Request:answer.changes.sentAt' | 'Collaboration.Request:answer.changes.journeyNote' | 'Collaboration.Request:answer->Sent.unchanged.reverts' | 'Collaboration.Request:answer->Sent.unchanged.viewedAt' | 'Collaboration.Request:answer->Sent.unchanged.edit' | 'Collaboration.Request:answer->Sent.unchanged.redactedAt'> | undefined {
     if ('Sent' in value && value.Sent !== undefined) {
@@ -11348,7 +11348,7 @@ export function checkAnswerRequestEnsures(params: AnswerRequestParams, value: Su
 /**
  * Build the Request.answer command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/request.dt:155
+ * @see contexts/collaboration/model/request.dt:156
  */
 export function decideAnswerRequest(decision: AnswerRequestDecision): AnswerRequestCommand {
     const targets = {} as const;
@@ -11365,7 +11365,7 @@ export function decideAnswerRequest(decision: AnswerRequestDecision): AnswerRequ
 
 /**
  * The parameters of Request.redact, by name.
- * @see contexts/collaboration/model/request.dt:162
+ * @see contexts/collaboration/model/request.dt:163
  */
 export interface RedactRequestParams {
     /** 置き換える本文 */
@@ -11380,7 +11380,7 @@ export interface RedactRequestParams {
  * 置き換え、ほかは残す。もう墨消ししたメッセージは変えない（日時もそのまま）。
  * @changes body, redactedAt
  * @emits RequestRedacted — exactly once when the command succeeds
- * @see contexts/collaboration/model/request.dt:162
+ * @see contexts/collaboration/model/request.dt:163
  */
 export type RedactRequestCommand = <S extends SentRequest | DismissedRequest>(
     request: S,
@@ -11408,7 +11408,7 @@ export type RedactRequestCommand = <S extends SentRequest | DismissedRequest>(
  * @changes body, redactedAt
  * Sent -> Sent — set: body, redactedAt; carried over: id, session, author, targets, sentAt, replyTo, mentions, reverts, viewedAt, journeyNote, edit
  * Dismissed -> Dismissed — set: body, redactedAt; carried over: id, session, author, targets, sentAt, replyTo, mentions, reverts, viewedAt, journeyNote, edit, dismissedBy, dismissedAt
- * @see contexts/collaboration/model/request.dt:162
+ * @see contexts/collaboration/model/request.dt:163
  */
 export type RedactRequestDecision = {
     /** @emits RequestRedacted — exactly once when the command succeeds */
@@ -11430,7 +11430,7 @@ export type RedactRequestDecision = {
 /**
  * The first postcondition of Request.redact that its success value violates (its `changes`, the fields it leaves unchanged, then its `ensures`); `undefined` when all hold.
  * The generated bound command constructor runs this check automatically after the handler and choice check.
- * @see contexts/collaboration/model/request.dt:162
+ * @see contexts/collaboration/model/request.dt:163
  */
 export function checkRedactRequestEnsures(request: SentRequest | DismissedRequest, _params: RedactRequestParams, value: SuccessOf<RedactRequestCommand>): Postcondition<'Collaboration.Request:redact->Sent.unchanged.id' | 'Collaboration.Request:redact->Sent.unchanged.session' | 'Collaboration.Request:redact->Sent.unchanged.author' | 'Collaboration.Request:redact->Sent.unchanged.targets' | 'Collaboration.Request:redact->Sent.unchanged.sentAt' | 'Collaboration.Request:redact->Sent.unchanged.replyTo' | 'Collaboration.Request:redact->Sent.unchanged.mentions' | 'Collaboration.Request:redact->Sent.unchanged.reverts' | 'Collaboration.Request:redact->Sent.unchanged.viewedAt' | 'Collaboration.Request:redact->Sent.unchanged.journeyNote' | 'Collaboration.Request:redact->Sent.unchanged.edit' | 'Collaboration.Request:redact->Dismissed.unchanged.id' | 'Collaboration.Request:redact->Dismissed.unchanged.session' | 'Collaboration.Request:redact->Dismissed.unchanged.author' | 'Collaboration.Request:redact->Dismissed.unchanged.targets' | 'Collaboration.Request:redact->Dismissed.unchanged.sentAt' | 'Collaboration.Request:redact->Dismissed.unchanged.replyTo' | 'Collaboration.Request:redact->Dismissed.unchanged.mentions' | 'Collaboration.Request:redact->Dismissed.unchanged.reverts' | 'Collaboration.Request:redact->Dismissed.unchanged.viewedAt' | 'Collaboration.Request:redact->Dismissed.unchanged.journeyNote' | 'Collaboration.Request:redact->Dismissed.unchanged.edit' | 'Collaboration.Request:redact->Dismissed.unchanged.dismissedBy' | 'Collaboration.Request:redact->Dismissed.unchanged.dismissedAt'> | undefined {
     if ('Sent' in value && value.Sent !== undefined && request.state === 'Sent') {
@@ -11466,7 +11466,7 @@ export function checkRedactRequestEnsures(request: SentRequest | DismissedReques
 /**
  * Build the Request.redact command with its generated checks bound.
  * Checks requirements before the handler, then checks the choice and postconditions after it succeeds.
- * @see contexts/collaboration/model/request.dt:162
+ * @see contexts/collaboration/model/request.dt:163
  */
 export function decideRedactRequest(decision: RedactRequestDecision): RedactRequestCommand {
     const targets = { 'Sent': 'Sent', 'Dismissed': 'Dismissed' } as const;
@@ -11519,19 +11519,19 @@ export const RequestAvailability: Availability = {
 
 /**
  * Whether Request.redact can be called on the request in its state (Sent | Dismissed).
- * @see contexts/collaboration/model/request.dt:162
+ * @see contexts/collaboration/model/request.dt:163
  */
 export const canRedactRequest = (request: Request): request is SentRequest | DismissedRequest => isAvailable(RequestAvailability, 'redact', request);
 
 /**
  * The error of Request.redact called through `anyStateRequestCommands` on the request when its state is not one of its source states.
- * @see contexts/collaboration/model/request.dt:162
+ * @see contexts/collaboration/model/request.dt:163
  */
 export type RedactRequestUnavailable = never;
 
 /**
  * Request.redact for the request in any state: the command in a source state (Sent | Dismissed), and `RedactRequestUnavailable` in another.
- * @see contexts/collaboration/model/request.dt:162
+ * @see contexts/collaboration/model/request.dt:163
  */
 export type RedactRequestFromAnyState = (
     request: Request,
@@ -11571,7 +11571,7 @@ export type RequestTransition = { readonly command: 'send'; readonly params: Sen
  */
 export function validateRequestTransition(t: RequestTransition, _checks?: Record<string, never>): TransitionValidation {
     const violations: TransitionViolation[] = [];
-    const commandSites = { 'send': { file: 'contexts/collaboration/model/request.dt', line: 125 }, 'requestRevert': { file: 'contexts/collaboration/model/request.dt', line: 138 }, 'recordEdit': { file: 'contexts/collaboration/model/request.dt', line: 147 }, 'answer': { file: 'contexts/collaboration/model/request.dt', line: 155 }, 'redact': { file: 'contexts/collaboration/model/request.dt', line: 162 } };
+    const commandSites = { 'send': { file: 'contexts/collaboration/model/request.dt', line: 126 }, 'requestRevert': { file: 'contexts/collaboration/model/request.dt', line: 139 }, 'recordEdit': { file: 'contexts/collaboration/model/request.dt', line: 148 }, 'answer': { file: 'contexts/collaboration/model/request.dt', line: 156 }, 'redact': { file: 'contexts/collaboration/model/request.dt', line: 163 } };
     const requirementSources: Record<string, string> = { ...{ 'atMostTwentyTargets': 'targets.length <= 20' }, ...{ 'distinctTargets': 'targets.unique(t => t.target)' }, ...{ 'noWorkspaceTarget': 'targets.every(t => t.target.kind != ModelTarget.Workspace)' }, ...{ 'atMostTwentyMentions': 'mentions.length <= 20' }, ...{ 'distinctMentions': 'mentions.unique()' }, ...{ 'facilitatorReverts': 'authorRole == ParticipantRole.Facilitator' } };
     const invariantSources: Record<string, string> = { ...{ 'atMostTwentyTargets': 'targets.length <= 20' }, ...{ 'distinctTargets': 'targets.unique(t => t.target)' }, ...{ 'atMostTwentyMentions': 'mentions.length <= 20' }, ...{ 'distinctMentions': 'mentions.unique()' }, ...{ 'noWorkspaceTarget': 'targets.every(t => t.target.kind != ModelTarget.Workspace)' } };
     const invalid = (kind: TransitionViolation['kind'], id: string, expected: string, actual: unknown, source = id): void => { violations.push({ kind, id, source, expected, actual, site: commandSites[t.command] }); };
@@ -11600,7 +11600,7 @@ export function validateRequestTransition(t: RequestTransition, _checks?: Record
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Sent' in t.result.value && t.result.value['Sent'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Sent'].events, [{ key: 'Collaboration.RequestSent', lower: 1, upper: 1, from: [], to: ['Sent'], id: 'Collaboration.Request:send:emits:Collaboration.RequestSent', source: 'Collaboration.RequestSent', site: { file: 'contexts/collaboration/model/request.dt', line: 125 } }], undefined, 'Sent', true, { file: 'contexts/collaboration/model/request.dt', line: 125 });
+            if ('Sent' in t.result.value && t.result.value['Sent'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Sent'].events, [{ key: 'Collaboration.RequestSent', lower: 1, upper: 1, from: [], to: ['Sent'], id: 'Collaboration.Request:send:emits:Collaboration.RequestSent', source: 'Collaboration.RequestSent', site: { file: 'contexts/collaboration/model/request.dt', line: 126 } }], undefined, 'Sent', true, { file: 'contexts/collaboration/model/request.dt', line: 126 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -11618,7 +11618,7 @@ export function validateRequestTransition(t: RequestTransition, _checks?: Record
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Sent' in t.result.value && t.result.value['Sent'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Sent'].events, [{ key: 'Collaboration.RequestSent', lower: 1, upper: 1, from: [], to: ['Sent'], id: 'Collaboration.Request:requestRevert:emits:Collaboration.RequestSent', source: 'Collaboration.RequestSent', site: { file: 'contexts/collaboration/model/request.dt', line: 138 } }], undefined, 'Sent', true, { file: 'contexts/collaboration/model/request.dt', line: 138 });
+            if ('Sent' in t.result.value && t.result.value['Sent'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Sent'].events, [{ key: 'Collaboration.RequestSent', lower: 1, upper: 1, from: [], to: ['Sent'], id: 'Collaboration.Request:requestRevert:emits:Collaboration.RequestSent', source: 'Collaboration.RequestSent', site: { file: 'contexts/collaboration/model/request.dt', line: 139 } }], undefined, 'Sent', true, { file: 'contexts/collaboration/model/request.dt', line: 139 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -11629,7 +11629,7 @@ export function validateRequestTransition(t: RequestTransition, _checks?: Record
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Sent' in t.result.value && t.result.value['Sent'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Sent'].events, [{ key: 'Collaboration.RequestSent', lower: 1, upper: 1, from: [], to: ['Sent'], id: 'Collaboration.Request:recordEdit:emits:Collaboration.RequestSent', source: 'Collaboration.RequestSent', site: { file: 'contexts/collaboration/model/request.dt', line: 147 } }], undefined, 'Sent', true, { file: 'contexts/collaboration/model/request.dt', line: 147 });
+            if ('Sent' in t.result.value && t.result.value['Sent'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Sent'].events, [{ key: 'Collaboration.RequestSent', lower: 1, upper: 1, from: [], to: ['Sent'], id: 'Collaboration.Request:recordEdit:emits:Collaboration.RequestSent', source: 'Collaboration.RequestSent', site: { file: 'contexts/collaboration/model/request.dt', line: 148 } }], undefined, 'Sent', true, { file: 'contexts/collaboration/model/request.dt', line: 148 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -11640,7 +11640,7 @@ export function validateRequestTransition(t: RequestTransition, _checks?: Record
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Sent' in t.result.value && t.result.value['Sent'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Sent'].events, [{ key: 'Collaboration.RequestSent', lower: 1, upper: 1, from: [], to: ['Sent'], id: 'Collaboration.Request:answer:emits:Collaboration.RequestSent', source: 'Collaboration.RequestSent', site: { file: 'contexts/collaboration/model/request.dt', line: 155 } }], undefined, 'Sent', true, { file: 'contexts/collaboration/model/request.dt', line: 155 });
+            if ('Sent' in t.result.value && t.result.value['Sent'] !== undefined) { const eventViolations = eventContractViolations(t.result.value['Sent'].events, [{ key: 'Collaboration.RequestSent', lower: 1, upper: 1, from: [], to: ['Sent'], id: 'Collaboration.Request:answer:emits:Collaboration.RequestSent', source: 'Collaboration.RequestSent', site: { file: 'contexts/collaboration/model/request.dt', line: 156 } }], undefined, 'Sent', true, { file: 'contexts/collaboration/model/request.dt', line: 156 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -11656,10 +11656,10 @@ export function validateRequestTransition(t: RequestTransition, _checks?: Record
               if (postcondition) invalid(postcondition.kind, postcondition.id, 'postcondition holds', postcondition, postcondition.source);
             }
             { const made = Object.values(t.result.value).find((x) => x !== undefined); if (made) checkInvariants(made.aggregate); }
-            if ('Sent' in t.result.value && t.result.value['Sent'] !== undefined && ['Sent'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Sent'].events, [{ key: 'Collaboration.RequestRedacted', lower: 1, upper: 1, from: ['Sent'], to: ['Sent'], id: 'Collaboration.Request:redact:emits:Collaboration.RequestRedacted', source: 'Collaboration.RequestRedacted', site: { file: 'contexts/collaboration/model/request.dt', line: 162 } }], t.before.state, 'Sent', true, { file: 'contexts/collaboration/model/request.dt', line: 162 });
+            if ('Sent' in t.result.value && t.result.value['Sent'] !== undefined && ['Sent'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Sent'].events, [{ key: 'Collaboration.RequestRedacted', lower: 1, upper: 1, from: ['Sent'], to: ['Sent'], id: 'Collaboration.Request:redact:emits:Collaboration.RequestRedacted', source: 'Collaboration.RequestRedacted', site: { file: 'contexts/collaboration/model/request.dt', line: 163 } }], t.before.state, 'Sent', true, { file: 'contexts/collaboration/model/request.dt', line: 163 });
                 violations.push(...eventViolations);
             }
-            if ('Dismissed' in t.result.value && t.result.value['Dismissed'] !== undefined && ['Dismissed'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Dismissed'].events, [{ key: 'Collaboration.RequestRedacted', lower: 1, upper: 1, from: ['Dismissed'], to: ['Dismissed'], id: 'Collaboration.Request:redact:emits:Collaboration.RequestRedacted', source: 'Collaboration.RequestRedacted', site: { file: 'contexts/collaboration/model/request.dt', line: 162 } }], t.before.state, 'Dismissed', true, { file: 'contexts/collaboration/model/request.dt', line: 162 });
+            if ('Dismissed' in t.result.value && t.result.value['Dismissed'] !== undefined && ['Dismissed'].includes(t.before.state)) { const eventViolations = eventContractViolations(t.result.value['Dismissed'].events, [{ key: 'Collaboration.RequestRedacted', lower: 1, upper: 1, from: ['Dismissed'], to: ['Dismissed'], id: 'Collaboration.Request:redact:emits:Collaboration.RequestRedacted', source: 'Collaboration.RequestRedacted', site: { file: 'contexts/collaboration/model/request.dt', line: 163 } }], t.before.state, 'Dismissed', true, { file: 'contexts/collaboration/model/request.dt', line: 163 });
                 violations.push(...eventViolations);
             }
             return result();
@@ -11671,7 +11671,7 @@ export function validateRequestTransition(t: RequestTransition, _checks?: Record
 /**
  * 依頼送信
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/request.dt:169
+ * @see contexts/collaboration/model/request.dt:170
  */
 export interface RequestSent {
     readonly type: 'Collaboration.RequestSent';
@@ -11704,7 +11704,7 @@ export interface RequestSent {
  * 墨消し
  * 本文を墨消しした。ページには状態を送り直して伝える（アウトボックスには残さない: 残せば本文の代わりに墨消しの記録が
  * 増えるだけで、送ったときの `RequestSent` はアウトボックスの中で墨消しする）。
- * @see contexts/collaboration/model/request.dt:189
+ * @see contexts/collaboration/model/request.dt:190
  */
 export interface RequestRedacted {
     readonly type: 'Collaboration.RequestRedacted';
@@ -11717,7 +11717,7 @@ export interface RequestRedacted {
  * 依頼見送り
  * 以前のセッションのアウトボックスに残る見送り。いまは発行しないが、読み直し（再生）のために残す。
  * @persistent Persisted: storing this event is part of its contract.
- * @see contexts/collaboration/model/request.dt:195
+ * @see contexts/collaboration/model/request.dt:196
  */
 export interface RequestDismissed {
     readonly type: 'Collaboration.RequestDismissed';
@@ -11731,7 +11731,7 @@ export interface RequestDismissed {
 /**
  * 依頼なし
  * 指定した依頼がない。
- * @see contexts/collaboration/model/request.dt:202
+ * @see contexts/collaboration/model/request.dt:203
  */
 export interface RequestNotFound {
     readonly type: 'Collaboration.RequestNotFound';
@@ -11742,7 +11742,7 @@ export interface RequestNotFound {
 /**
  * 別のセッションの依頼
  * 依頼は別のセッションのもの。
- * @see contexts/collaboration/model/request.dt:207
+ * @see contexts/collaboration/model/request.dt:208
  */
 export interface RequestOfAnotherSession {
     readonly type: 'Collaboration.RequestOfAnotherSession';
@@ -11753,7 +11753,7 @@ export interface RequestOfAnotherSession {
 /**
  * 見送り済みの依頼
  * 依頼はすでに見送られている。
- * @see contexts/collaboration/model/request.dt:212
+ * @see contexts/collaboration/model/request.dt:213
  */
 export interface RequestAlreadyDismissed {
     readonly type: 'Collaboration.RequestAlreadyDismissed';
@@ -11764,7 +11764,7 @@ export interface RequestAlreadyDismissed {
 /**
  * 参加者でない人の言及
  * 言及した人は、そのセッションの参加者ではない。
- * @see contexts/collaboration/model/request.dt:217
+ * @see contexts/collaboration/model/request.dt:218
  */
 export interface MentionedNotAParticipant {
     readonly type: 'Collaboration.MentionedNotAParticipant';
@@ -11775,7 +11775,7 @@ export interface MentionedNotAParticipant {
 /**
  * 実行なし
  * 返信先の実行がない。
- * @see contexts/collaboration/model/request.dt:222
+ * @see contexts/collaboration/model/request.dt:223
  */
 export interface RunNotFound {
     readonly type: 'Collaboration.RunNotFound';
@@ -11786,7 +11786,7 @@ export interface RunNotFound {
 /**
  * 別のセッションの実行
  * 返信先の実行は別のセッションのもの。
- * @see contexts/collaboration/model/request.dt:227
+ * @see contexts/collaboration/model/request.dt:228
  */
 export interface RunOfAnotherSession {
     readonly type: 'Collaboration.RunOfAnotherSession';
@@ -11797,7 +11797,7 @@ export interface RunOfAnotherSession {
 /**
  * 返信できない実行
  * 返信先の実行は、まだ終わっていないか確認待ち（返信できるのは完了・失敗・辞退・中止・打ち消しの実行）。
- * @see contexts/collaboration/model/request.dt:232
+ * @see contexts/collaboration/model/request.dt:233
  */
 export interface RunNotReplyable {
     readonly type: 'Collaboration.RunNotReplyable';
@@ -11808,7 +11808,7 @@ export interface RunNotReplyable {
 /**
  * 打ち消せない実行
  * 打ち消す実行は、ファイルの変更を記録していない（変更のない実行、結果のない実行）か、もう打ち消された・打ち消しの待ちや最中。
- * @see contexts/collaboration/model/request.dt:237
+ * @see contexts/collaboration/model/request.dt:238
  */
 export interface RunNotRevertable {
     readonly type: 'Collaboration.RunNotRevertable';
@@ -11819,7 +11819,7 @@ export interface RunNotRevertable {
 /**
  * 言及する人が多すぎる
  * 本文で言及する人が20人を超える。
- * @see contexts/collaboration/model/request.dt:242
+ * @see contexts/collaboration/model/request.dt:243
  */
 export interface TooManyMentions {
     readonly type: 'Collaboration.TooManyMentions';
@@ -11828,7 +11828,7 @@ export interface TooManyMentions {
 /**
  * 言及する人の重複
  * 本文で同じ人を2回言及している。
- * @see contexts/collaboration/model/request.dt:245
+ * @see contexts/collaboration/model/request.dt:246
  */
 export interface DuplicateMention {
     readonly type: 'Collaboration.DuplicateMention';
@@ -11837,7 +11837,7 @@ export interface DuplicateMention {
 /**
  * 対象が多すぎる
  * 依頼の対象が20件を超える。
- * @see contexts/collaboration/model/request.dt:248
+ * @see contexts/collaboration/model/request.dt:249
  */
 export interface TooManyTargets {
     readonly type: 'Collaboration.TooManyTargets';
@@ -11846,7 +11846,7 @@ export interface TooManyTargets {
 /**
  * 対象の重複
  * 依頼の対象に同じものが2回ある。
- * @see contexts/collaboration/model/request.dt:251
+ * @see contexts/collaboration/model/request.dt:252
  */
 export interface DuplicateTarget {
     readonly type: 'Collaboration.DuplicateTarget';
@@ -11855,7 +11855,7 @@ export interface DuplicateTarget {
 /**
  * 対象にワークスペース全体
  * 依頼の対象にワークスペース全体がある（ワークスペース全体は、対象を挙げないことで表す）。
- * @see contexts/collaboration/model/request.dt:254
+ * @see contexts/collaboration/model/request.dt:255
  */
 export interface WorkspaceTarget {
     readonly type: 'Collaboration.WorkspaceTarget';

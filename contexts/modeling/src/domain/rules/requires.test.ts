@@ -178,6 +178,7 @@ describe('scope of requires', () => {
 
     test('M019 a parameter is not named like a field its requirements see', async () => {
         const a = await review(`
+    command escalate(replacement: String) Reviewing -> Escalated changes reviewer = replacement
     command accept(policy: Policy, blockers: Int, note: String) Reviewing | Escalated -> Accepted
       requires x { blockers == 0 } else Blocked changes acceptedBy
     command reject(policy: Policy) Reviewing -> Accepted changes acceptedBy

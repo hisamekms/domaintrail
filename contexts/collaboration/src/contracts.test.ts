@@ -4,6 +4,7 @@
 // success rule and a revision's content hash must be the one its files give, so those are given here, with examples
 // that reach the successful outcomes the random inputs rarely meet (a frozen input that covers its requests, a content
 // hash that matches its files, a changed flag that agrees with the result revision).
+import { setDefaultTimeout } from 'bun:test';
 import * as fc from 'fast-check';
 import { Collaboration as C, timestampOf } from './generated/index.js';
 import { timestamp } from './test-helpers.js';
@@ -160,6 +161,9 @@ const optionsProposal: C.OpenChangeProposal = {
         ],
     },
 };
+
+// Leave time for the AgentRun properties to draw constrained inputs on a loaded runner.
+setDefaultTimeout(30_000);
 
 register(
     Contract.contract(

@@ -161,6 +161,86 @@ describe('lifecycle paths', () => {
     });
 });
 
+describe('unreachable transition sources', () => {
+    test('reports just the unreachable sources in shorthand transitions and named outcomes', async () => {
+        const a = await checkSales(`id DocId: UUID error Denied aggregate Doc {
+          id: DocId
+          state Draft state Review state Ready state Done state Shipped state Archived
+          initial Draft
+          command submit() Draft -> Review requires blocked { false } else Denied
+          command approve() { outcome approved: Review -> Ready }
+          command next() Ready | Shipped -> Done
+          command finish() { outcome finished: Done | Shipped -> Done }
+        }`);
+        expect(only(a, 'M028').map(({ message, severity }) => [severity, message])).toEqual([
+            [
+                'error',
+                "Source state 'Shipped' of command 'next' is unreachable. No create command, initial state, or transition from a reachable state leads there.",
+            ],
+            [
+                'error',
+                "Source state 'Shipped' of outcome 'finished' in command 'finish' is unreachable. No create command, initial state, or transition from a reachable state leads there.",
+            ],
+        ]);
+    });
+
+    test('ignores disconnected cycles and chains when finding reachable states from create targets', async () => {
+        const a = await checkSales(`id DocId: UUID aggregate Doc {
+          id: DocId
+          state Draft state Parked state Queued state Shipped state Done
+          create command open(id: DocId) -> Draft changes id = id
+          command go() Draft -> Done
+          command park() Queued -> Parked
+          command queue() Parked -> Queued
+          command ship() Queued -> Shipped
+          command finish() Shipped -> Done
+        }`);
+        expect(only(a, 'M028').map(({ message }) => message)).toEqual([
+            expect.stringContaining("Source state 'Queued' of command 'park'"),
+            expect.stringContaining("Source state 'Parked' of command 'queue'"),
+            expect.stringContaining("Source state 'Queued' of command 'ship'"),
+            expect.stringContaining("Source state 'Shipped' of command 'finish'"),
+        ]);
+    });
+
+    test('skips source reachability for either form when there is no known start', async () => {
+        const a = await checkSales(`id DocId: UUID
+          aggregate Short { id: DocId state Draft state Done command finish() Draft -> Done }
+          aggregate Named { id: DocId state Draft state Done command finish() { outcome finished: Draft -> Done } }
+        `);
+        expect(only(a, 'M028').map(({ message }) => message)).toEqual(["Lifecycle kind '*' of 'Named' has no initial state."]);
+    });
+
+    test('uses kind-specific initials and create targets and reports a common source once', async () => {
+        const a = await checkSales(`id DocId: UUID aggregate Doc {
+          id: DocId
+          state Draft state Ready state Done
+          command finish() { outcome finished: Ready -> Done }
+          command publish()
+          kind Local {
+            initial Ready
+            create command open(id: DocId) { outcome opened: -> Draft changes id = id }
+            on publish { outcome published: Draft -> Done }
+          }
+          kind Imported {
+            initial Draft
+            on publish { outcome published: Ready -> Done }
+          }
+          kind Reviewed {
+            create command review(id: DocId) { outcome reviewed: -> Draft changes id = id }
+            on publish { outcome published: Draft -> Done }
+          }
+          kind External {
+            on publish { outcome published: Ready -> Done }
+          }
+        }`);
+        expect(only(a, 'M028').map(({ message }) => message)).toEqual([
+            expect.stringContaining("Source state 'Ready' of outcome 'finished' in command 'finish' is unreachable for kinds 'Imported', 'Reviewed'."),
+            expect.stringContaining("Source state 'Ready' of outcome 'published' in command 'publish' is unreachable for kind 'Imported'."),
+        ]);
+    });
+});
+
 describe('kind-specific lifecycle', () => {
     test('preserves diagnostics for a kind without declared states', async () => {
         const a = await checkSales(`id XId: UUID aggregate X {
@@ -177,7 +257,7 @@ describe('kind-specific lifecycle', () => {
         expect(a.diagnostics.some(({ message }) => message.includes('mixes named outcomes'))).toBe(false);
     });
 
-    test('keeps M028 create reachability unchanged when there are no declared initials', async () => {
+    test('reaches sources from a create outcome even when its target is missing a required initial declaration', async () => {
         const a = await checkSales(`id ItemId: UUID aggregate Item {
           id: ItemId state Draft state Done
           create command open(id: ItemId) { outcome made: -> Draft changes id = id }
@@ -186,7 +266,6 @@ describe('kind-specific lifecycle', () => {
         expect(a.diagnostics.filter((d) => d.code === 'M028').map((d) => d.message)).toEqual([
             "Lifecycle kind '*' of 'Item' has no initial state.",
             "Create outcome 'made' must end at an initial state for kind '*'.",
-            "Source state 'Draft' of outcome 'finished' is unreachable for kind '*'.",
         ]);
     });
 

@@ -13,6 +13,7 @@ import {
     type AggregateDecl,
     type Declared,
     type Expr,
+    type FunctionDecl,
     type InvariantDecl,
     type KindDecl,
     type Site,
@@ -20,7 +21,8 @@ import {
     type StateDecl,
 } from '../source-model.js';
 import { isBool } from '../types.js';
-import { ProofLimit, type Condition, type ProofBudget } from './condition-proof.js';
+import { contradiction, ProofLimit, type Condition, type ProofBudget } from './condition-proof.js';
+import { guardFacts, nonZeroKey, pathOf } from './expression-guards.js';
 import { ExpressionProof, brief, holds, type InvariantGroup, type Visit } from './expression-proof.js';
 import { childExprs, predicateShape, type ExpressionFact } from './expressions.js';
 
@@ -119,60 +121,215 @@ const comparison = (a: Site['start'], b: Site['start']): number => a.line - b.li
 const touches = (a: Pick<Site, 'file' | 'start' | 'end'>, b: Site): boolean =>
     a.file === b.file && comparison(a.start, b.end) < 0 && comparison(b.start, a.end) < 0;
 
-/** A warning should never invite removal of a guard that supplies the type checker's narrowing. */
+const isLogical = (expr: Expr): boolean => expr.k === 'binary' && (expr.op === 'and' || expr.op === 'or' || expr.op === 'implies');
+
+/** A warning should never invite removal of a guard that the type checker uses. */
 function neededGuards(root: Visit, facts: ReadonlyMap<Expr, ExpressionFact>, budget: ProofBudget): Set<Expr> {
     const needed = new Set<Expr>();
-
-    function presence(test: Visit, truth: boolean, candidates: Map<number, Expr>): void {
-        budget.spend();
-        const { expr, children } = test;
-        if (expr.k === 'exists' && truth) {
-            let operand: Visit | undefined = children[0]?.visit;
-            while (operand) {
-                if (!candidates.has(operand.value.id)) candidates.set(operand.value.id, expr);
-                operand = operand.expr.k === 'member' && operand.expr.optional ? operand.children[0]?.visit : undefined;
-            }
-        } else if (expr.k === 'not' && children[0]) {
-            presence(children[0].visit, !truth, candidates);
-        } else if (expr.k === 'binary' && children[0] && children[1]) {
-            if ((expr.op === 'and' && truth) || (expr.op === 'or' && !truth) || (expr.op === 'implies' && !truth)) {
-                presence(children[0].visit, expr.op !== 'or', candidates);
-                presence(children[1].visit, truth, candidates);
-            }
-        }
+    const values = new Map<Expr, number>();
+    let canNeedGuard = false;
+    const step = () => budget.spend();
+    // A syntactic guard applies only to reads of the same binding, including inside lambdas and match cases.
+    const guardKey = (key: string, value: number): string => `${value}:${key}`;
+    function index(node: Visit): void {
+        step();
+        const { expr, value, children } = node;
+        values.set(expr, value.id);
+        if (expr.k === 'exists' || (expr.k === 'binary' && expr.op === '/')) canNeedGuard = true;
+        for (const { visit } of children) index(visit);
     }
 
-    function reads(node: Visit, candidates: ReadonlyMap<number, Expr>, needsValue = true): void {
-        budget.spend();
-        const type = facts.get(node.expr)?.type;
-        if (needsValue && type && type.k !== 'opt' && (node.expr.k === 'name' || node.expr.k === 'member')) {
-            const guard = candidates.get(node.value.id);
+    function reads(node: Visit, candidates: ReadonlyMap<string, Expr>, needsValue = true): void {
+        step();
+        const { expr, value, children } = node;
+        const type = facts.get(expr)?.type;
+        if (needsValue && type && type.k !== 'opt') {
+            const path = pathOf(expr);
+            const guard = path && candidates.get(guardKey(path, value.id));
             if (guard) needed.add(guard);
         }
-        const { expr } = node;
         if (expr.k === 'exists') return;
+        if (expr.k === 'binary' && expr.op === '/') {
+            const divisor = children[1]?.visit;
+            if (divisor && divisor.expr.k !== 'int' && divisor.expr.k !== 'decimal') {
+                const guard = candidates.get(guardKey(nonZeroKey(divisor.expr), divisor.value.id));
+                if (guard) needed.add(guard);
+            }
+        }
         const optionalEquality = expr.k === 'binary' && (expr.op === '==' || expr.op === '!=');
-        for (const { visit } of node.children) reads(visit, candidates, !optionalEquality);
+        for (const { visit } of children) reads(visit, candidates, !optionalEquality);
     }
 
-    function inspect(visit: Visit, known: ReadonlySet<number>): void {
-        budget.spend();
-        const { expr, children } = visit;
-        const test = (expr.k === 'conditional' || (expr.k === 'binary' && ['and', 'or', 'implies'].includes(expr.op))) && children[0]?.visit;
-        for (const edge of children) {
+    function inspect(node: Visit, known: ReadonlySet<string>): void {
+        step();
+        const test = (node.expr.k === 'conditional' || isLogical(node.expr)) && node.children[0]?.visit;
+        for (const edge of node.children) {
             if (!test || !edge.when) {
                 inspect(edge.visit, known);
                 continue;
             }
-            const candidates = new Map<number, Expr>();
-            presence(test, edge.when.holds, candidates);
-            for (const key of known) candidates.delete(key);
+            const candidates = new Map<string, Expr>();
+            for (const guard of guardFacts(test.expr, edge.when.holds, step)) {
+                const value = values.get(guard.operand);
+                if (value === undefined) continue;
+                const key = guardKey(guard.key, value);
+                if (!known.has(key) && !candidates.has(key)) candidates.set(key, guard.test);
+            }
             if (candidates.size) reads(edge.visit, candidates);
-            inspect(edge.visit, new Set([...known, ...candidates.keys()]));
+            inspect(edge.visit, candidates.size ? new Set([...known, ...candidates.keys()]) : known);
         }
     }
-    inspect(root, new Set());
+
+    // Protect the Boolean structure that carries a required fact while still checking each of its other operands.
+    function protect(node: Visit): boolean {
+        step();
+        const children = node.children.map(({ visit }) => protect(visit));
+        if ((node.expr.k === 'not' || isLogical(node.expr)) && children.some(Boolean)) needed.add(node.expr);
+        return needed.has(node.expr);
+    }
+
+    index(root);
+    if (canNeedGuard) inspect(root, new Set());
+    if (needed.size) protect(root);
     return needed;
+}
+
+interface Constant {
+    value: boolean;
+    reasons: readonly string[];
+}
+
+function fixedValue(proof: ExpressionProof, { expr, value }: Visit, context: readonly Condition[]): Constant | undefined {
+    const formula = proof.truth(value, brief(expr));
+    const impossibleTrue = proof.refute([...context, holds(formula)]);
+    const impossibleFalse = proof.refute([...context, holds(formula, false)]);
+    if (!!impossibleTrue === !!impossibleFalse) return undefined;
+    return impossibleTrue ? { value: false, reasons: impossibleTrue } : { value: true, reasons: impossibleFalse! };
+}
+
+const along = ({ when, invariants }: Visit['children'][number], context: readonly Condition[]): readonly Condition[] =>
+    when || invariants ? [...context, ...(when ? [when] : []), ...(invariants ?? [])] : context;
+
+/** Confirm which optional inputs are already known present when the test reads them. */
+function typedPresence(proof: ExpressionProof, root: Visit, context: readonly Condition[]): Condition[] {
+    const present = new Map<number, Condition>();
+    function read(node: Visit): void {
+        proof.budget.spend();
+        if (!present.has(node.value.id)) {
+            const formula = proof.narrowedPresence(node);
+            if (formula !== undefined && formula !== true && proof.refute([...context, holds(formula, false)])) present.set(node.value.id, holds(formula));
+        }
+        const { k } = node.expr;
+        const children = k === 'quantifier' || k === 'listMethod' || k === 'unique' ? node.children.slice(0, 1) : node.children;
+        for (const { visit, when } of children) if (!when) read(visit);
+    }
+    read(root);
+    return [...present.values()];
+}
+
+/** Try removing each fact in turn, reusing the budget that established the result. */
+function minimize(proof: ExpressionProof, context: readonly Condition[], candidates: readonly Condition[]): Condition[] {
+    let needed = [...candidates];
+    for (let i = 0; i < needed.length;) {
+        const rest = [...needed.slice(0, i), ...needed.slice(i + 1)];
+        if (contradiction([...context, ...rest], proof.budget)) needed = rest;
+        else i++;
+    }
+    return needed;
+}
+
+function expressionParts(node: Visit, op: 'and' | 'or', proof: ExpressionProof): Visit[] {
+    const parts: Visit[] = [];
+    function collect(visit: Visit) {
+        proof.budget.spend();
+        if (visit.expr.k === 'binary' && visit.expr.op === op) {
+            for (const { visit: child } of visit.children) collect(child);
+        } else parts.push(visit);
+    }
+    collect(node);
+    return parts;
+}
+
+function supportingFacts(proof: ExpressionProof, fixed: Constant, context: readonly Condition[], typing: readonly Condition[], tests: readonly Condition[]) {
+    const available = proof.withAssumptions(context);
+    if (!available.length) return [];
+    const reported = new Set(fixed.reasons);
+    const used = available.filter(({ reason }) => reason !== undefined && reported.has(reason));
+    const required = [...typing, ...tests];
+    // Check the solver's reported causes before discarding the other facts.
+    const facts = used.length < available.length && contradiction([...required, ...used], proof.budget) ? used : available;
+    return minimize(proof, required, facts);
+}
+
+function factText(condition: Condition): string {
+    const branch = condition.branch;
+    return branch
+        ? `the ${branch.earlier ? 'earlier' : 'preceding'} test ${branch.test} being ${condition.holds}`
+        : (condition.reason ?? 'the branch condition');
+}
+
+function explainConstant(proof: ExpressionProof, node: Visit, fixed: Constant, context: readonly Condition[]): string {
+    const { expr, value } = node;
+    let subject = node;
+    let result = fixed.value;
+    while (subject.expr.k === 'not' && subject.children[0]) {
+        subject = subject.children[0].visit;
+        result = !result;
+    }
+
+    const op = subject.expr.k === 'binary' ? subject.expr.op : undefined;
+    const connector = op === 'and' && !result ? 'and' : op === 'or' && result ? 'or' : undefined;
+    const parts = connector ? expressionParts(subject, connector, proof) : [];
+    const tests = parts.length
+        ? parts.map((part) => holds(proof.truth(part.value, brief(part.expr)), connector === 'and'))
+        : [holds(proof.truth(value, brief(expr)), !fixed.value)];
+    const typing = context.length ? typedPresence(proof, node, context) : [];
+    const facts = supportingFacts(proof, fixed, context, typing, tests);
+    const evidence = facts.map(factText).join(' and ');
+
+    if (parts.length > 1) {
+        // A guard inside a short-circuit operand is not a typing assumption for the whole expression.
+        // Keep the actual written parts, including negation, instead of describing the solver's negated query.
+        const relevant = new Set(minimize(proof, [...typing, ...facts], tests));
+        const names = parts.filter((_, i) => relevant.has(tests[i]!)).map((part) => brief(part.expr));
+        if (names.length > 1) {
+            const combined =
+                connector === 'and'
+                    ? `${names.join(' and ')} cannot ${names.length === 2 ? 'both' : 'all'} hold`
+                    : `${names.join(' or ')} ${evidence ? 'must hold' : 'always holds'}`;
+            return `${combined}${evidence ? ` given ${evidence}` : ''}`;
+        }
+        if (names.length === 1 && !evidence) return `${names[0]} gives ${result}`;
+    }
+
+    const inner = subject.expr;
+    if (
+        inner.k === 'match' &&
+        subject.children.length > 1 &&
+        subject.children.slice(1).every((edge) => fixedValue(proof, edge.visit, along(edge, context))?.value === result)
+    )
+        return `every case gives ${result}${evidence ? ` given ${evidence}` : ''}`;
+
+    const singleFact = facts.length === 1 ? facts[0] : undefined;
+    const branch = singleFact?.branch;
+    if (branch) {
+        if (branch.earlier && !fixed.value && !singleFact.holds) return `${branch.test} comes first and already covers it`;
+        if (singleFact.holds && fixed.value) return `the preceding test ${branch.test} already ensures it`;
+        return `${branch.test} is ${singleFact.holds} here, so this test ${fixed.value ? 'must' : 'cannot'} hold`;
+    }
+    if (evidence) return fixed.value ? `${evidence} ${facts.length === 1 ? 'already ensures' : 'together ensure'} it` : `it conflicts with ${evidence}`;
+    if (inner.k === 'binary' && predicateShape(inner.left) === predicateShape(inner.right)) return `both operands are ${brief(inner.left)}`;
+    if (inner.k === 'range') return `the bounds ${brief(inner.lower)} and ${brief(inner.upper)} leave no other result`;
+    if (inner.k === 'conditional' && inner.ifTrue.k === 'bool' && inner.ifFalse.k === 'bool' && inner.ifTrue.value === inner.ifFalse.value)
+        return `both branches give ${result}`;
+    if (inner.k === 'binary' && !isLogical(inner) && inner.op !== '??') return `${brief(inner.left)} and ${brief(inner.right)} always compare this way`;
+    if (inner.k === 'bool') return `the literal gives ${result}`;
+    const partsInProof = [...new Set(fixed.reasons.filter((reason) => reason.startsWith("'") && reason !== brief(expr)))];
+    if (inner.k === 'call') {
+        const tests = partsInProof.length ? ` because ${partsInProof.join(' and ')} ${partsInProof.length === 1 ? 'fixes' : 'fix'} its result` : '';
+        return `'${inner.name}' returns ${result} for these arguments${tests}`;
+    }
+    return partsInProof.length ? `${partsInProof.join(' and ')} ${partsInProof.length === 1 ? 'fixes' : 'fix'} the result` : `${brief(inner)} gives ${result}`;
 }
 
 function constantFindings(
@@ -184,65 +341,47 @@ function constantFindings(
 ): Finding[] {
     const findings: Finding[] = [];
     const needed = neededGuards(root, facts, proof.budget);
-    const contexts: Condition[] = [];
-    const skipped = (node: Visit): boolean =>
-        node.expr.k === 'bool' ||
-        (node.expr.k === 'call' && !node.expr.args.length) ||
-        legacyFirst(node.expr) ||
-        needed.has(node.expr) ||
-        (node.expr.k === 'not' && node.children.some(({ visit }) => needed.has(visit.expr)));
-    const check = (node: Visit): { value: boolean; reasons: readonly string[] } | undefined => {
-        const { expr, value } = node;
-        const formula = proof.truth(value, brief(expr));
-        const impossibleTrue = proof.refute([...extra, ...contexts, holds(formula)]);
-        const impossibleFalse = proof.refute([...extra, ...contexts, holds(formula, false)]);
-        if (!!impossibleTrue === !!impossibleFalse) return undefined;
-        return impossibleTrue ? { value: false, reasons: impossibleTrue } : { value: true, reasons: impossibleFalse! };
-    };
-    function walk(node: Visit): void {
+    const skipped = ({ expr }: Visit): boolean => expr.k === 'bool' || proof.isConstantCall(expr) || legacyFirst(expr) || needed.has(expr);
+    /** Find the test that settles the result, following short-circuit evaluation at each level. */
+    function cause(node: Visit, context: readonly Condition[]): Site {
+        proof.budget.spend();
+        const { expr, children } = node;
+        const left = children[0]?.visit;
+        if (expr.k === 'not' && left && !skipped(left)) return cause(left, context);
+        const right = children[1];
+        if (!isLogical(expr) || !left || !right?.when) return expr.at;
+
+        const first = fixedValue(proof, left, context);
+        if (first && first.value !== right.when.holds) return skipped(left) ? expr.at : cause(left, context);
+
+        // The right operand returns the whole expression's value whenever evaluation reaches it.
+        if (!skipped(right.visit)) {
+            const next = along(right, context);
+            if (!proof.refute(next) && !proof.unreachable(next)) return cause(right.visit, next);
+        }
+        return first && !skipped(left) ? cause(left, context) : expr.at;
+    }
+
+    function walk(node: Visit, context: readonly Condition[]): void {
         proof.budget.spend();
         const { expr, children } = node;
         if (legacyFirst(expr)) return;
         const type = facts.get(expr)?.type;
         if (type && isBool(type) && !skipped(node)) {
-            const fixed = check(node);
-            if (fixed) {
-                let at = expr.at;
-                if (expr.k === 'binary' && (expr.op === 'and' || expr.op === 'or' || expr.op === 'implies')) {
-                    // The right operand is where the earlier test's facts first meet the second test.
-                    // If the left alone settles the result, point at it instead.
-                    const left = children[0]?.visit;
-                    const right = children[1]?.visit;
-                    const first = left && check(left);
-                    if (first && first.value === (expr.op === 'or') && !skipped(left)) at = left.expr.at;
-                    else if (right && !skipped(right)) at = right.expr.at;
-                }
-                const reasons = fixed.reasons.filter((reason) => reason !== brief(expr));
-                const why = explain(
-                    reasons,
-                    expr.k === 'binary' && predicateShape(expr.left) === predicateShape(expr.right)
-                        ? `both operands are ${brief(expr.left)}`
-                        : expr.k === 'range'
-                          ? `the bounds ${brief(expr.lower)} and ${brief(expr.upper)} leave no other result`
-                          : 'the comparisons exclude the other result',
-                );
+            const fixed = fixedValue(proof, node, context);
+            if (fixed && !proof.unreachable(context)) {
+                const why = explainConstant(proof, node, fixed, context);
                 findings.push({
                     code: 'M062',
-                    at,
-                    message: `Condition ${brief(expr)} is always ${fixed.value} because ${reasons.length ? `the opposite result conflicts with ${why}` : why}.`,
+                    at: cause(node, context),
+                    message: `Condition ${brief(expr)} is always ${fixed.value} here. ${why.charAt(0).toUpperCase() + why.slice(1)}.`,
                 });
                 return;
             }
         }
-        for (const { visit, when, invariants } of children) {
-            const prior = contexts.length;
-            if (when) contexts.push(when);
-            if (invariants) contexts.push(...invariants);
-            walk(visit);
-            contexts.length = prior;
-        }
+        for (const edge of children) walk(edge.visit, along(edge, context));
     }
-    walk(root);
+    walk(root, extra);
     return findings;
 }
 
@@ -283,6 +422,17 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
 
     const findings: Finding[] = [];
     const functions = new Map(model.fragments.flatMap((fragment) => fragment.functions).map((f) => [f, f] as const));
+    // Free parameters keep their declared types. Establish intrinsic Boolean results before examining callers.
+    const constantFunctions = new Map<FunctionDecl, boolean>();
+    for (const f of functions.values()) {
+        const type = validFacts.get(f.expr)?.type;
+        if (!f.params.length || !type || !isBool(type)) continue;
+        const fixed = withinBudget(() => {
+            const proof = new ExpressionProof(validFacts, functions);
+            return fixedValue(proof, proof.lower(f.expr), []);
+        });
+        if (fixed) constantFunctions.set(f, fixed.value);
+    }
     const grouped = new Set<Expr>();
     for (const group of invariantGroups(model)) {
         for (const expr of group.own) grouped.add(expr);
@@ -307,7 +457,7 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
         if (empty !== false || group.combined) continue;
         for (const expr of group.own) {
             const found = withinBudget(() => {
-                const proof = new ExpressionProof(validFacts, functions);
+                const proof = new ExpressionProof(validFacts, functions, undefined, constantFunctions);
                 const env = proof.groupBindings(group);
                 const inherited = group.inherited.map((x) => holds(proof.truth(proof.lower(x, env).value, brief(x)), true, `enclosing invariant ${brief(x)}`));
                 return constantFindings(proof, proof.lower(expr, env), facts, inherited, legacyFirst);
@@ -320,7 +470,7 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
         const found = withinBudget(() => {
             const scope = facts.get(expr)?.scope;
             const selfFields = scope?.command ? new Set(scope.fields) : undefined;
-            const proof = new ExpressionProof(validFacts, functions, selfFields);
+            const proof = new ExpressionProof(validFacts, functions, selfFields, constantFunctions);
             return constantFindings(proof, proof.lower(expr), facts, [], legacyFirst);
         });
         if (found) findings.push(...found);

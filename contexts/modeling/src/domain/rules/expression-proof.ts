@@ -17,7 +17,7 @@ import {
     type Site,
     type StateDecl,
 } from '../source-model.js';
-import { basePrimitive, memberType, scaleOf, type AggregateFrame, type Ty } from '../types.js';
+import { basePrimitive, isBool, memberType, scaleOf, type AggregateFrame, type Ty } from '../types.js';
 import {
     all,
     any,
@@ -89,6 +89,7 @@ const pathReason = (expr: Expr, truth: boolean) => `the fact that ${brief(expr)}
 export class ExpressionProof {
     readonly budget = new ProofBudget();
     private readonly assumptions: Condition[] = [];
+    private readonly constantCalls = new Map<number, Condition>();
     private readonly objects = new Map<object, number>();
     private readonly values = new Map<string, Value>();
     private readonly formulaKeys = new Map<Formula, number>();
@@ -101,11 +102,32 @@ export class ExpressionProof {
         private readonly facts: ReadonlyMap<Expr, ExpressionFact>,
         private readonly functions: ReadonlyMap<Declared, FunctionDecl>,
         private readonly selfFields = new Set<object>(),
+        private readonly constantFunctions?: ReadonlyMap<FunctionDecl, boolean>,
     ) {}
 
     /** Conjoin any number of tests in this expression environment. */
     refute(conditions: readonly Condition[]): readonly string[] | undefined {
-        return contradiction([...this.assumptions, ...conditions], this.budget);
+        return contradiction(this.withAssumptions(conditions), this.budget);
+    }
+
+    withAssumptions(conditions: readonly Condition[]): Condition[] {
+        return [...this.assumptions, ...conditions];
+    }
+
+    /** Known calls still decide whether a written branch can run. */
+    unreachable(conditions: readonly Condition[]): boolean {
+        return this.constantCalls.size > 0 && !!this.refute([...this.constantCalls.values(), ...conditions]);
+    }
+
+    private functionOf(expr: Expr): FunctionDecl | undefined {
+        const declaration = this.facts.get(expr)?.symbol?.declaration;
+        return declaration && this.functions.get(declaration);
+    }
+
+    isConstantCall(expr: Expr): boolean {
+        if (expr.k !== 'call') return false;
+        const f = this.functionOf(expr);
+        return !expr.args.length || (f !== undefined && this.constantFunctions?.has(f) === true);
     }
 
     private objectId(object: object): number {
@@ -180,6 +202,14 @@ export class ExpressionProof {
 
     private present(value: Value): Formula {
         return this.expand(value, (leaf) => leaf.k !== 'absent');
+    }
+
+    /** A read that is typed as present here but shares its symbolic value with optional reads elsewhere. */
+    narrowedPresence({ expr, value }: Visit): Formula | undefined {
+        if (value.k !== 'choice' || (expr.k !== 'name' && expr.k !== 'member')) return undefined;
+        const type = this.typeOf(expr);
+        const declared = this.typeOf(expr, true);
+        return type && type.k !== 'opt' && (declared?.k === 'opt' || expr.k === 'name') ? this.present(value) : undefined;
     }
 
     private compare(left: Value, right: Value, mask: number, reason: string): Formula {
@@ -465,8 +495,10 @@ export class ExpressionProof {
             children.push({ visit, when });
             return visit.value;
         };
-        const context = (node: Expr, value: Value, truth: boolean, earlier = false) =>
-            holds(this.truth(value, brief(node)), truth, earlier ? `the fact that ${brief(node)} comes first and is false here` : pathReason(node, truth));
+        const context = (node: Expr, value: Value, truth: boolean, earlier = false): Condition => ({
+            ...holds(this.truth(value, brief(node)), truth, earlier ? `the fact that ${brief(node)} comes first and is false here` : pathReason(node, truth)),
+            branch: { test: brief(node), earlier },
+        });
         const evaluate = (): Value => {
             switch (expr.k) {
                 case 'name':
@@ -531,9 +563,19 @@ export class ExpressionProof {
                 }
                 case 'call': {
                     const args = expr.args.map((arg) => child(arg));
-                    const declaration = this.facts.get(expr)?.symbol?.declaration;
-                    const f = declaration && this.functions.get(declaration);
+                    const f = this.functionOf(expr);
                     if (!f || !this.valid(f.expr) || depth >= MAX_CALL_DEPTH) return this.opaque(expr, args, depth, f ? f.id : expr.name);
+                    const constant = this.constantFunctions?.get(f);
+                    const type = this.typeOf(expr);
+                    if (depth === 0 && this.constantFunctions && type && isBool(type) && (!f.params.length || constant !== undefined)) {
+                        // A constant Boolean result can determine reachability without producing a warning at the call site.
+                        const call = this.opaque(expr, args, depth, f.id);
+                        if (!this.constantCalls.has(call.id)) {
+                            const actual = constant === undefined ? this.lower(f.expr, new Map(), depth + 1).value : this.literal(constant);
+                            this.constantCalls.set(call.id, holds(this.compare(call, actual, EQUAL, brief(expr))));
+                        }
+                        return call;
+                    }
                     const values = new Map(f.params.map((param, i) => [this.bindingKey(param, param.name), args[i]!]));
                     return this.lower(f.expr, values, depth + 1).value;
                 }

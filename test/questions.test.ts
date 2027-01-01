@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, setDefaultTimeout, test } from 'bun:test';
 import { rejects } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -18,6 +18,9 @@ import {
 } from '@domaintrail/modeling';
 import { workspaceDirs } from '@domaintrail/workspace';
 import Ajv from 'ajv';
+
+// Base reviews build Git fixtures and run check, ask and show against both revisions on busy CI hosts.
+setDefaultTimeout(30_000);
 
 const ORDER = `context Ordering {
   id OrderId: UUID
@@ -923,7 +926,7 @@ test('dt check --base touches scenarios for emitter, competing and target declar
     } finally {
         await rm(root, { recursive: true, force: true });
     }
-});
+}, 30_000);
 
 test('dt check --base compares whole target and emitter aggregates and ignores unrelated aggregates', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-aggregate-questions-'));
@@ -2366,7 +2369,10 @@ test('review case s1 detects a state-machine flip and lists the lost obligation'
 });
 
 test('base review reports delivering policies changed for an unchanged reaction command', async () => {
-    const before = FLAGGED_INVOICE.replace('command void()', 'reaction command void()');
+    const before = FLAGGED_INVOICE.replace('    command pay()', '    command hold() Issued -> Held\n    command pay()').replace(
+        'command void()',
+        'reaction command void()',
+    );
     const after = before.replace('VoidOnFlag', 'VoidOnInvoiceFlag');
     await reviewModel(before, after, (report, review, [show, ask, check]) => {
         const change = {

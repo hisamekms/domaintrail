@@ -32,8 +32,18 @@ therefore reduce coverage. The check follows at most five nested calls and spend
 expression or group of invariants. Exhausted checks leave no finding. It uses source structure and resolved
 declarations and requires neither a solver dependency nor a time limit.
 
-An exhaustive match names every alternative even when an enclosing guard rules one out. Required null
-checks and the existing `first` diagnostics keep their established behavior. The analysis covers individual
+Before checking callers, analyze Bool function bodies with free arguments of their declared types. A constant
+result belongs to its definition. In callers it can affect reachability, while warnings require independent
+evidence. A function that varies with its arguments can still be constant at a particular call.
+
+Explain the result directly from the applicable facts and the operands that conflict or cover all values.
+Within the same work budget, try removing each fact and keep it only when the reduced proof fails. A read
+already narrowed by the type checker can carry its proven presence into the explanation. When every case of
+a match gives the same result, name that result.
+
+An exhaustive match names every alternative even when an enclosing guard rules one out. The check preserves
+null and nonzero guards required by the type checker, including guards in compound conditions. Existing
+`first` diagnostics keep their established behavior. The analysis covers individual
 rules and type declarations. Requirements across a command, outcome contracts taken together, and overlap
 or gaps between outcome selectors need a separate analysis. Tests and `dt mutate` still check whether a
 satisfiable condition has the intended boundary.

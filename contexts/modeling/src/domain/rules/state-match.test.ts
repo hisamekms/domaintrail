@@ -334,6 +334,7 @@ describe('match over the kinds of the aggregate (ADR 0037)', () => {
 
 test('grouped states keep fields that all named states have and narrow both transition frames', async () => {
     const text = order(`
+    command cancel(why: String) { outcome cancelled: Draft -> Cancelled changes reason = why }
     command amend() Draft -> Draft
       Confirmed -> Confirmed
       Cancelled -> Cancelled

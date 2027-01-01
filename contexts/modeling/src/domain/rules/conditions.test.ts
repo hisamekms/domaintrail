@@ -54,8 +54,24 @@ test.each([
 test('explains a redundant short-circuit operand and points to it', async () => {
     const [diagnostic, ...rest] = await warnings('x: Int', 'x > 4 && x > 2');
     expect(rest).toEqual([]);
-    expect(diagnostic?.message).toContain("'x > 4' is true");
+    expect(diagnostic?.message).toBe("Condition 'x > 2' is always true here. The preceding test 'x > 4' already ensures it.");
     expect(diagnostic!.end.column - diagnostic!.start.column).toBe('x > 2'.length);
+});
+
+test.each([
+    ['x in 10..1 && p && q', 'x in 10..1'],
+    ['x > 5 && p && x < 3 && q', 'x < 3'],
+    ['p && (x > 5 && x < 3)', 'x < 3'],
+    ['x >= 0 || p || x < 0 || q', 'x < 0'],
+    ['!(x > 4 || x <= 4)', 'x <= 4'],
+] as const)('points to the smallest cause in %s', async (expression, cause) => {
+    const params = 'x: Int, p: Bool, q: Bool';
+    const prefix = `function decide(${params}): Bool { `;
+    const diagnostics = await warnings(params, expression);
+    expect(diagnostics).toHaveLength(1);
+    const column = prefix.length + expression.indexOf(cause) + 1;
+    expect(diagnostics[0]?.start).toEqual({ line: 2, column });
+    expect(diagnostics[0]?.end).toEqual({ line: 2, column: column + cause.length });
 });
 
 test('reports shadowed first tests and leaves M009 to report repeated or literal tests', async () => {
@@ -68,8 +84,94 @@ test('reports shadowed first tests and leaves M009 to report repeated or literal
     expect(codes(result)).toEqual([]);
     expect(only(result, 'M009')).toHaveLength(2);
     expect(only(result, 'M062').map((d) => d.message)).toEqual([
-        expect.stringContaining("'s >= 60' comes first"),
+        "Condition 's >= 90' is always false here. 's >= 60' comes first and already covers it.",
         expect.stringContaining("'s > 2' is always true"),
+    ]);
+});
+
+test('reports intrinsic function constants once and still checks calls with specialized arguments', async () => {
+    const result = await checkSales(`
+      function direct(x: Int): Bool { covers(x) }
+      function invert(x: Int): Bool { !covers(x) }
+      function nested(x: Int): Bool { !direct(x) }
+      function testCall(x: Int): Int { covers(x) ? 1 : 2 }
+      function conjunction(x: Int, p: Bool): Bool { covers(x) && p }
+      function disjunction(x: Int, p: Bool): Bool { covers(x) || p }
+      function duplicateCall(x: Int): Bool { covers(x) && covers(x) }
+      function nullary(): Bool { true }
+      function invertedNullary(): Bool { !nullary() }
+      function covers(s: Int): Bool { s >= 80 || s < 80 }
+      function positive(x: Int): Bool { x > 0 }
+      function specialized(): Bool { positive(5) }
+      function guarded(x: Int): Bool { x > 0 && positive(x) }
+    `);
+    expect(codes(result)).toEqual([]);
+    const diagnostics = only(result, 'M062');
+    expect(diagnostics.map(({ message }) => message)).toEqual([
+        "Condition 's >= 80 || s < 80' is always true here. 's >= 80' or 's < 80' always holds.",
+        expect.stringContaining("Condition 'positive(5)' is always true here."),
+        "Condition 'positive(x)' is always true here. The preceding test 'x > 0' already ensures it.",
+    ]);
+    expect(diagnostics[0]!.end.column - diagnostics[0]!.start.column).toBe('s < 80'.length);
+    expect(diagnostics[1]!.end.column - diagnostics[1]!.start.column).toBe('positive(5)'.length);
+});
+
+test('keeps a contradiction independent of a constant callee', async () => {
+    const result = await checkSales(`
+      function covers(s: Int): Bool { s >= 80 || s < 80 }
+      function conflicts(x: Int, p: Bool): Bool { covers(x) && x > 5 && p && x < 3 }
+    `);
+    expect(codes(result)).toEqual([]);
+    expect(only(result, 'M062').map(({ message }) => message)).toEqual([
+        "Condition 's >= 80 || s < 80' is always true here. 's >= 80' or 's < 80' always holds.",
+        "Condition 'covers(x) && x > 5 && p && x < 3' is always false here. 'x > 5' and 'x < 3' cannot both hold.",
+    ]);
+});
+
+test.each([
+    ['Int', '10', 'n > limit() && n < 5', 'n >= 5', 'n >= limit()'],
+    ['Decimal', '10.25', 'n > limit() && n < 10.24', 'n >= 10.24', 'n >= limit()'],
+    ['Action', 'Action.Revise', 'n == limit() && n == Action.Approve', 'n != Action.Approve', 'n == limit()'],
+] as const)('uses a named %s constant in function bodies, first tests and invariants', async (type, constant, conflict, earlier, shadowed) => {
+    const result = await checkSales(`
+      enum Action { Revise Approve Reject }
+      function limit(): ${type} { ${constant} }
+      function contradicts(n: ${type}): Bool { ${conflict} }
+      function calls(n: ${type}): Bool { contradicts(n) }
+      function classify(n: ${type}): Int { first { ${earlier} => 1, ${shadowed} => 2, else => 3 } }
+      value Request {
+        n: ${type}
+        invariant possible { !(${conflict}) }
+      }
+    `);
+    expect(codes(result)).toEqual([]);
+    expect(only(result, 'M062').map(({ message }) => message)).toEqual([
+        expect.stringContaining(`Condition '${conflict}' is always false here.`),
+        `Condition '${shadowed}' is always false here. '${earlier}' comes first and already covers it.`,
+        expect.stringContaining(`Condition '!(${conflict})' is always true here.`),
+    ]);
+});
+
+test('uses only the needed type constraint in each reason', async () => {
+    const result = await checkSales(`
+      primitive Q: Int { value in 1..9 }
+      function bounded(q: Q, o: Q?): Bool { q > 9 || o != null && o >= 1 }
+    `);
+    expect(codes(result)).toEqual([]);
+    expect(only(result, 'M062').map(({ message }) => message)).toEqual([
+        "Condition 'q > 9' is always false here. It conflicts with constraint 'value in 1..9' of 'Q'.",
+        "Condition 'o >= 1' is always true here. Constraint 'value in 1..9' of 'Q' already ensures it.",
+    ]);
+});
+
+test('explains a constant match by its cases', async () => {
+    const result = await checkSales(`
+      enum Choice { A B }
+      function same(c: Choice): Bool { match (c) { A => true, B => true } }
+    `);
+    expect(codes(result)).toEqual([]);
+    expect(only(result, 'M062').map(({ message }) => message)).toEqual([
+        "Condition 'match (c) { A => true, B => true }' is always true here. Every case gives true.",
     ]);
 });
 
@@ -91,6 +193,43 @@ test('follows function arguments, preserves null checks needed for narrowing, an
         expect.stringContaining("'x != null' is always true"),
         expect.stringContaining("'x != null' is always true"),
         expect.stringContaining("'x?.count != 3' is always true"),
+    ]);
+});
+
+test('preserves nonzero guards needed for decimal division', async () => {
+    const result = await checkSales(`
+      primitive Quantity: Int { value > 0 }
+      function perItem(total: Decimal(2), q: Quantity): Bool { q != 0 && total / q <= 10.00 }
+      function positive(d: Decimal(2)): Bool { d > 0.00 }
+      function divided(total: Decimal(2), d: Decimal(2)): Bool { positive(d) && 0.00 < d && total / d <= 10.00 }
+      function byTest(total: Decimal(2), d: Decimal(2)): Bool {
+        first { !positive(d) => false, d == 0.00 => false, else => total / d <= 10.00 }
+      }
+      function redundant(d: Decimal(2)): Bool { positive(d) && d != 0.00 }
+    `);
+    expect(codes(result)).toEqual([]);
+    expect(only(result, 'M062').map((d) => d.message)).toEqual([expect.stringContaining("'d != 0.00' is always true")]);
+});
+
+test('preserves compound presence guards and reports only their redundant parts', async () => {
+    const result = await checkSales(`
+      value Info { count: Int }
+      function both(x: Info?, y: Info?): Bool { x != null && y != null }
+      function eitherMissing(x: Info?, y: Info?): Bool {
+        first { !both(x, y) => false, x == null || y == null => false, else => x.count > y.count }
+      }
+      function bothPresent(x: Info?, y: Info?): Bool { both(x, y) && (x != null && y != null) && x.count > y.count }
+      function mixedAnd(x: Info?, y: Info?): Bool {
+        both(x, y) && (x != null && y != null && x.count == x.count) && x.count > y.count
+      }
+      function mixedOr(x: Info?, y: Info?, ready: Bool): Bool {
+        first { !(both(x, y) && ready) => false, x == null || (y == null || !ready) => false, else => x.count > y.count }
+      }
+    `);
+    expect(codes(result)).toEqual([]);
+    expect(only(result, 'M062').map((d) => d.message)).toEqual([
+        expect.stringContaining("'x.count == x.count' is always true"),
+        expect.stringContaining("'!ready' is always false"),
     ]);
 });
 
@@ -159,7 +298,7 @@ test('uses surrounding invariants and the constraints of a field type', async ()
       function optional(n: Positive?): Bool { n > 0 ? true : false }
     `);
     const messages = only(result, 'M062').map((d) => d.message);
-    expect(messages).toEqual([expect.stringContaining("enclosing invariant 'n >= 2'"), expect.stringContaining("constraint 'value > 0' of 'Positive'")]);
+    expect(messages).toEqual([expect.stringContaining("Enclosing invariant 'n >= 2'"), expect.stringContaining("Constraint 'value > 0' of 'Positive'")]);
 });
 
 test('uses enum values and match cases, including bindings, without reporting unreachable cases', async () => {
@@ -189,7 +328,7 @@ test('uses enum values and match cases, including bindings, without reporting un
         expect.stringContaining('always true'),
         expect.stringContaining("'Red' case"),
         expect.stringContaining("'Green | Blue' case"),
-        expect.stringContaining("constraint 'value > 0' of 'Positive'"),
+        expect.stringContaining("Constraint 'value > 0' of 'Positive'"),
         expect.stringContaining("'InStock' case"),
     ]);
 });
@@ -250,12 +389,14 @@ test('reports a repeated read through the same receiver and separates two receiv
       function different(a: Counter, b: Counter): Bool { a.count == b.count }
     `);
     expect(codes(result)).toEqual([]);
-    expect(only(result, 'M062').map((d) => d.message)).toEqual([expect.stringContaining("both operands are 'c.count'")]);
+    expect(only(result, 'M062').map((d) => d.message)).toEqual(["Condition 'c.count == c.count' is always true here. Both operands are 'c.count'."]);
 });
 
 test('stops at a deterministic work and call depth budget', async () => {
-    const params = Array.from({ length: 275 }, (_, i) => `x${i}: Int`).join(', ');
-    const expression = Array.from({ length: 275 }, (_, i) => `(x${i} > 0 || x${i} < 0)`).join(' && ');
+    const choices = Array.from({ length: 16 }, (_, i) => [`p${i}`, `q${i}`]);
+    const params = [...choices.flat().map((name) => `${name}: Bool`), 'x: Int'].join(', ');
+    // Proving the final contradiction would require exploring the preceding independent alternatives.
+    const expression = [...choices.map(([p, q]) => `(${p} || ${q})`), 'x > 0', 'x <= 0'].join(' && ');
     const files = {
         'big.dt': `context Large { function analyze(${params}): Bool { ${expression} } }`,
         'small.dt': 'context Small { function decide(x: Int): Bool { x >= 0 || x < 0 } }',

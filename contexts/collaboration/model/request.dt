@@ -121,6 +121,7 @@ context Collaboration {
       dismissedBy: ParticipantId "見送った人"
       dismissedAt: Timestamp "見送り日時"
     }
+    initial Dismissed
 
     create command send(id: RequestId, session: ActiveSession, author: ParticipantId, targets: TargetSnapshot[0..20], body: Text, sentAt: Timestamp, replyTo: ReplyableTarget?, mentions: MentionableParticipant[0..20], viewedAt: ViewedAt?) "依頼を送る"
       -> Sent

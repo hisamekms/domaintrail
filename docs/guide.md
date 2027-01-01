@@ -113,7 +113,6 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   to review a change, `--only-open` to recheck open decisions, and `--json` for structured output.
   `--no-knowledge` skips knowledge.
   `--scope dtes` reports only storming diagnostics, uses `.dt` for refs and skips journey and knowledge checks.
-- `dt verify` — static prerequisite only; TLA+ rule verification not yet available.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
 - `dt mutate` — find gaps in tests of model functions and command requirements (experimental, `dt guide mutate`).
 - `dt ask` — a Markdown sheet for the requester. Use `--base <ref>` for questions about a change, `--lang ja` for
@@ -140,7 +139,7 @@ change the DSL, not the implementation: never emit an event or set a field only 
 |---|---|
 | Written | Edit the model first, run `dt fmt`, then `dt check` and fix static errors. Use `--base <ref>` against the starting commit when changing an existing model. |
 | Answered | Send the sheet with `dt ask --base <base> --record`. Use `dt show <topic> --full` for the evidence behind an order. Record the answers you receive and quote reported lines in the requester's words. |
-| Holds in the model | Rerun `dt check` to review stated answers and obligations. `dt verify` currently runs the static prerequisite and reports that TLA+ rule verification is unavailable. |
+| Review the model | Rerun `dt check` to review stated answers and obligations. |
 | Holds in the implementation | Run `dt generate ts`, implement the contracts and type-check the code. `dt` does not run the TypeScript compiler. Contract tests need `generate.ts.tests` configured unless you generate rule scenarios with the `tests` rule level. Run the generated tests with your test runner. A passing scenario covers the binding and schedule it exercised. |
 
 `dt open` starts the Live View, a browser page where people watch the model update as files are saved (with a chat to
@@ -1103,11 +1102,14 @@ always false where they run (M062), and function parameters the body never reads
 `s >= 80 || s < 80` is always true. In `first { s >= 60 => high, s >= 90 => top, else => low }`,
 the second test runs only with `s < 60`.
 
-The check uses constraints of domain primitives, earlier conditions and the selected case of `match`. It leaves
-literal booleans, the required cases of exhaustive matches and null checks needed for type narrowing alone.
-It follows a bounded number of model function calls and proves only what its interval and finite-value analysis
-can decide. A shifted boundary, such as `>` in place of `>=`, can still describe a valid condition. Cover that
-boundary with tests and [mutation testing](#mutation-testing-with-dt-mutate).
+The warning explains the result using the constraints, earlier tests or match cases it needs.
+Literal booleans, required match cases, and guards required for type narrowing or division stay in place.
+A compound condition can retain a required guard and still get a warning on a redundant operand.
+The check reports a function that is constant for all its arguments in the function body. It can also warn
+at a call whose result is settled by its particular arguments or the preceding tests. It follows a bounded
+number of calls and reports only results its interval and finite-value analysis can prove. A shifted boundary,
+such as `>` in place of `>=`, can still describe a valid condition. Cover that boundary with tests and
+[mutation testing](#mutation-testing-with-dt-mutate).
 
 <!-- topic: optional-values -->
 ### Optional and limited values
@@ -1150,8 +1152,8 @@ context Inventory {
   value Address {
     city: String
   }
-  function cityOrBlank(address: Address?): String { address ?. city ?? "" }
-  function hasCity(address: Address?): Bool { address ?. city != null && address.city != "" }
+  function cityOrBlank(address: Address?): String { address?.city ?? "" }
+  function hasCity(address: Address?): Bool { address?.city != null && address.city != "" }
 }
 ```
 
@@ -1665,7 +1667,13 @@ mapping (`emits X { a = b }`) is deferred (see ADR 0021).
 <!-- topic: lifecycle-paths -->
 ### Lifecycle paths
 
-`dt check` looks for paths from creation separately for each kind. It starts at the targets of create
+M028 reports an error at each unreachable source state in a shorthand transition or a named outcome.
+For each kind, `dt check` starts at both the declared `initial` states and the targets of create commands,
+then follows all applicable transitions and outcomes with guards ignored. If several kinds fail at the
+same source reference, the error lists those kinds together. A lifecycle without a known starting state
+has no unreachable-source errors. To fix one, add the missing path or correct the command's source state.
+
+M052 and M053 look for paths from creation separately for each kind. The search starts at the targets of create
 commands, or at the declared `initial` states when creation is outside the model. A state with no outgoing
 transition or outcome to a different state is terminal. M052 warns at each reachable state from which
 the graph offers no path to a terminal state.
@@ -2479,6 +2487,11 @@ what the files show at once, then has the AI coach you, in the modeling as in th
 
 <!-- topic: generated -->
 ## Generated TypeScript
+
+Run `dt check --for-generation` to check the model before generating TypeScript. It adds the generation gate for
+decisions and the TypeScript target checks, such as G001 for unsupported regex constructs. Model errors have the same
+code, source location and message as in `dt generate ts`, in text and JSON. Output paths and other project requirements,
+such as enabling contract tests for external checks, are checked during `dt generate ts`.
 
 Per context a module (`Sales.ts`, …) with ID brands, enums, value objects, entities, unions, a discriminated union per
 stateful aggregate (`DraftOrder | ConfirmedOrder | …`), event / error types with a `type` tag, a function type per
@@ -5454,7 +5467,7 @@ storming](#diagnostics-of-a-storming).
 | M025 | a context's description (`///` above `context X`) is written once across the files of the context; each later one names the first |
 | M026 | (warning) a union has a variant with fields; one whose variants have none is an `enum` |
 | M027 | (warning) a field or parameter named `<stem>Id` (`ID`; `Ids` / `IDs` for several) is not typed `String`, `UUID` or the base of the ID type when `<Stem>Id` (`<Stem>ID`) is an ID type or `<Stem>` an aggregate or entity: of its context or a shared one, else of exactly one other context (none for a field of a shared context); it takes the ID type |
-| M028 | lifecycle declarations: a kind (or, without kinds, the aggregate with named outcomes) has an initial state, outcomes have valid sources and targets and change the fields of their kind, outcome names are unique, and choice and external-check annotations are well formed |
+| M028 | lifecycle declarations: source states of shorthand transitions and named outcomes are reachable from an `initial` state or create target for each kind with a known start. An aggregate with named outcomes and no kinds declares an initial state, outcomes have valid sources and targets and change the fields of their kind, outcome names are unique, and choice and external-check annotations are well formed. See [Lifecycle paths](#lifecycle-paths). |
 | M029 | unexpressed decisions in `select`, `requires` or `invariant`, and shorthand transitions with several distinct targets for one input during generation |
 | M030 | the kinds of an aggregate (ADR 0037): a common command has its behaviour in itself or in an `on` case of every kind, never both; an `on` case names a common command that is not a factory; the create commands are the kinds', one per kind; no field is named `kind`; with states, commands name their outcomes; no field of an aggregate and no parameter of its commands is named `this` or `emitted` |
 | M031 | (warning) kinds that declare nothing (a readonly enum field); `on` cases of a common command that are alike in every kind (a common behaviour); a field every kind declares with the same type (a common field); a state no kind reaches; optional fields an aggregate without kinds requires only for some values of an enum field (the fields of kinds) |
@@ -5485,7 +5498,7 @@ storming](#diagnostics-of-a-storming).
 | M061 | (error) the constraints of a type or its invariants cannot all hold, including constraints on its fields |
 | M062 | (warning) a condition is always true or false where it is evaluated |
 | M063 | (warning) a function parameter is never read by its body |
-| G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
+| G001 | (`dt check --for-generation`, `dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |
 | L003 | (warning) different things in one scope share a Japanese name |
@@ -5662,6 +5675,7 @@ The layout:
 - An expression body stays inline (`invariant positive { amount > 0 }`), unless it has comments, contains a `first`,
   or its line would be longer than 120 columns. Then the expression starts on its own line between `{` and `}`. Expressions that still
   overflow break from the outside in. Each part that fits stays together.
+  - Member access uses no spaces around `.` or `?.`, as in `address.city` and `address?.city`.
   - A chain of `&&` or `||` has one operand per line, with the operator at the start of each indented continuation
     line.
   - A conditional starts with the condition, then puts `?` and `:` on separate lines one level deeper.
@@ -5844,8 +5858,10 @@ The following fragment shows a declared move and an unresolved rename candidate.
 
 Warnings and info can appear on a successful check. For a decision topic, `dt show <topic>` exits 0 when found,
 1 when missing or hidden, 2 on model syntax errors, and 3 on configuration, I/O or usage errors. For other lookups see
-[Looking up one element](#looking-up-one-element). `dt verify` currently runs static checks only. It exits 0 when
-they pass, 1 for static content errors or missing sources, and 3 for syntax, configuration, I/O or usage errors.
+[Looking up one element](#looking-up-one-element).
+
+`dt verify` is deprecated and will be removed in a later version. Use `dt check` for the same static checks.
+If a CI job depends on the old exit codes, compare them in `dt verify --help` before switching.
 
 For the exit codes specific to `dt mutate`, see [Mutation testing with `dt mutate`](#mutation-testing-with-dt-mutate).
 
@@ -5952,8 +5968,8 @@ count includes distinct topics hidden in either revision.
 
 A context override can be a level string or an object with `level` and an optional `open` setting. The default
 `open: "report"` lists items without failing. `open: "fail"` makes `dt check` exit 1 for in-scope open items in a
-visible topic that touches the context as target or emitter. Reported lines never affect the exit code. The decision commands,
-`dt generate ts`, and `dt verify` check the override names against the current model.
+visible topic that touches the context as target or emitter. Reported lines never affect the exit code. The decision
+commands and `dt generate ts` check the override names against the current model.
 
 **Knowledge: `knowledge`.** Where the knowledge taken from the sessions is kept, which project it belongs to, and when it
 is extracted from the talk ([Knowledge from the sessions](#knowledge-from-the-sessions)). Every key is optional; with `cloudflare`, `project` and `url` are required.

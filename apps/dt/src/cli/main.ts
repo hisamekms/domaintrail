@@ -210,7 +210,6 @@ async function runCheck(
     report?: JsonReport,
     options: {
         forGeneration?: boolean;
-        target?: 'ts';
         advice?: { storming?: string; timeline?: string };
         lang?: DecisionOptions['lang'];
         scope?: 'dtes';
@@ -231,10 +230,12 @@ async function runCheck(
               ok: model.ok && !comparison.diagnostics.some((d) => d.severity === 'error'),
           }
         : model;
-    const gateDiagnostics = [
-        ...(options.forGeneration && analyzed.sourceModel ? generationGateDiagnostics(analyzed.sourceModel) : []),
-        ...(options.target && analyzed.model ? targetCapabilityDiagnostics(analyzed.model, options.target) : []),
-    ];
+    const gateDiagnostics = options.forGeneration
+        ? [
+              ...(analyzed.sourceModel ? generationGateDiagnostics(analyzed.sourceModel) : []),
+              ...(analyzed.model ? targetCapabilityDiagnostics(analyzed.model, 'ts') : []),
+          ]
+        : [];
     const gated = gateDiagnostics.length
         ? {
               ...analyzed,
@@ -423,7 +424,7 @@ Examples:
         .addOption(langOption())
         .option('--json', 'alias for --format json')
         .option('--only-open', 'report only open decisions, with the usual static diagnostics')
-        .option('--for-generation', 'also reject decisions that code generation cannot enforce')
+        .option('--for-generation', 'also run the model checks required for TypeScript generation')
         .option('--no-knowledge', 'skip checks of the files knowledge store')
         .addOption(new Option('--scope <scope>', 'report diagnostics only for this source scope').choices(['all', 'dtes']).default('all'))
         .addHelpText(
@@ -439,6 +440,8 @@ Checks the Event Storming files (.dtes) too, their \`ref\`s against the .dt mode
 Checks the knowledge items' files (knowledge/kn_*.md) when there are any and the knowledge store is \`files\`; their
 rules start with K.
 \`--no-knowledge\` skips only knowledge file diagnostics; model, storming and journey checks still run.
+\`--for-generation\` adds the generation gate and TypeScript target checks used by \`dt generate ts\`.
+Output paths and other project requirements are checked during generation.
 \`--scope dtes\` checks only .dtes files, using .dt files to resolve their refs. It omits journey and knowledge
 diagnostics (so \`--no-knowledge\` adds nothing), and fails if no .dtes file is found or a broken .dt model prevents
 the ref check. Use \`--base\` and \`--for-generation\` with the default scope.
@@ -544,17 +547,28 @@ Examples:
         );
 
     program
-        .command('verify')
-        .description('Run the static prerequisite for formal verification.')
+        .command('verify', { hidden: true })
+        .description('Deprecated. Use dt check to run the same static checks.')
         .exitOverride((error) => {
             if (error.exitCode !== 0) error.exitCode = 3;
             throw error;
         })
         .addHelpText(
             'after',
-            '\nTLA+ rule verification is not available yet.\nExit codes: 0 when checks pass, 1 for static errors or missing sources, 3 for syntax, configuration, I/O or usage errors.',
+            `
+This command will be removed in a later version. Update CI jobs to use dt check and account for the exit codes below.
+
+Outcome                        dt verify   dt check
+Success                        0           0
+Static error                   1           2
+Syntax error (SYNTAX)          3           2
+No sources                     1           3
+Configuration, I/O or usage    3           3
+
+dt check can also exit 1 for open decisions configured to fail.`,
         )
         .action(async () => {
+            io.err('Warning: dt verify is deprecated and will be removed in a later version. dt check runs the same static checks.');
             try {
                 const cfg = await config();
                 const analysis = await runCheck(cfg, io, deps);
@@ -563,7 +577,6 @@ Examples:
                     return;
                 }
                 if (analysis.model) checkRuleContexts(cfg, contextNames(analysis.model));
-                io.out('TLA+ rule verification is not available yet.');
             } catch (error) {
                 if (error instanceof ConfigError || error instanceof CliError || (error instanceof Error && errorCode(error))) {
                     throw new CliError(error.message, 3);
@@ -624,7 +637,7 @@ Set \`generate.ts.domain\` to opt in to the generated purity config. \`oxlint.do
             if (opts.out !== undefined && !staysInside(opts.out)) {
                 throw new ConfigError(`--out must stay inside ${cfg.root} (the directory of the config file, else the root): '${opts.out}'`);
             }
-            const a = await runCheck(cfg, io, deps, report, { forGeneration: true, target: 'ts' });
+            const a = await runCheck(cfg, io, deps, report, { forGeneration: true });
             if (a.files.length === 0) {
                 exitCode = 3; // reported by runCheck
                 return;
