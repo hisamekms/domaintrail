@@ -28,8 +28,9 @@ model something. The rest of the page walks through by hand what the agent does,
 - **You** watch the model in the Live View while the agent works: the structure, the states and transitions, what
   each command requires and emits. You do not need to read the `.dt` files or the generated code to review the model.
   You give feedback about the model, and the agent changes the `.dt` files.
-- **The model** is where you and the agent agree. When the implementation and the model disagree, the model is
-  changed first, and the code follows.
+- **The model** is where you and the agent agree. When the implementation and the model disagree, decide from the
+  business rule which side is wrong and fix that side. If the rule does not say which side is right, show a concrete
+  case where they differ and ask you; do not choose a side by guessing.
 
 ### Tell the agent how to work
 
@@ -72,9 +73,10 @@ the element (`Reservation.confirm`; the 名前 / 両方 setting (the gear at the
 > it.
 
 The agent finds the declaration with `dt show` (or the `// file:line` that `dt show` prints for each one), changes the
-model, runs `dt check`, and you see the change in the Live View. When the agent says that the implementation could
-not follow the model — an event it could not always emit, an error it could never return — it is the model that is
-discussed and changed, never the generated types.
+model, runs `dt check`, and you see the change in the Live View. When the agent says that the implementation and model
+disagree — for example, an event it could not always emit or an error it could never return — decide from the business
+rule which side is wrong. Never edit the generated types; if the model is wrong, change its `.dt` declaration. If the
+rule does not settle it, show a concrete case where they differ and ask you.
 
 ### Tools for agents
 
@@ -688,7 +690,7 @@ Picture (the events) or Design Level, as a whole or one timeline at a time.
 [examples/shop](../examples/shop/README.md) is a complete project: a model of three contexts, the generated code, and
 the code an AI agent wrote against it — the commands, a small application layer with repositories, an event store and
 a policy across contexts — with the contract tests, the application's tests and a demo. Its README explains what was
-written and why, including the two times the model was changed because the implementation could not follow it.
+written and why, including two changes to the model that its business rules called for.
 
 ## Editors
 

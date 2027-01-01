@@ -125,8 +125,12 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - `dt open` — the Live View in the browser, with a chat to the AI; it runs until Ctrl+C, so run it in the background.
 - `dt export sources` / `svg` — the sources as one ZIP, for someone without the repository; a diagram as an SVG file.
 
-**When the contract and the implementation disagree**, follow `@see` on the generated type to the declaration and
-change the DSL, not the implementation: never emit an event or set a field only to satisfy the types.
+**When the contract and the implementation disagree**, follow `@see` on the generated type to the declaration, decide
+from the business rule which side is wrong, and fix that side. Never loosen or tighten the contract only to make a test,
+type or check pass: that includes removing a value or an `ensures`, changing `emits E` to `emits E?`, or adding a
+`requires`. If the business rule does not say which side is right, show a concrete case where they differ and ask; if
+the requester leaves it open, record that with `undecided` (`dt guide undecided`). Do not choose a side yourself. Never
+emit an event or set a field only to satisfy the types.
 
 **Never cast to a domain type** (`as X`): make it with `make<Name>`, `parseDecimal` or a factory (`dt guide lint`).
 
@@ -956,6 +960,10 @@ the valid states and named outcomes per kind; restored data and migrations remai
       ensures { match (before) { Draft => after.total == 0, Confirmed { total } => after.total == total } }
   }
   ```
+  A bare `changes x` requires a value for `x` but does not say which value; a wrong value passes generated checks unless
+  an invariant or an `ensures` rules it out. `emits E` requires the event but says nothing about its payload;
+  `ensures { emitted.E.field == … }` does. When a value follows from the parameters and `before` alone, write it in
+  `changes x = …`; when the application is meant to choose, say so in the `///` description.
   In `ensures`, `emitted.Event.field` is the payload of an event named by that outcome's `emits`. For branch-specific
   events, `match (after)` narrows target states, `match (before)` narrows source states, and a kind case narrows kinds.
   A named outcome's own `ensures` already has that outcome's event set; use separate named outcomes for different
@@ -1684,10 +1692,15 @@ context Work {
   events stored or published outside the command result.
 - The events of one command have **no order**: they are facts of one decision. With event sourcing, applying the
   events of one command must not depend on their order.
-- **When the contract and the implementation disagree**, follow `@see` on the generated type to the declaration,
-  and change the DSL, not the implementation. If following the contract would make the implementation do something
-  wrong in business terms — emitting `Renamed` although the title did not change — the contract is what is wrong:
-  write `emits Renamed?`. Never emit an event only to satisfy the types, and never leave out one the contract requires.
+- **When the contract and the implementation disagree**, follow `@see` on the generated type to the declaration and
+  decide from the business rule which side is wrong; fix that side. Never loosen or tighten the contract only to make a
+  test, type or check pass. That includes removing a value or an `ensures`, changing `emits E` to `emits E?`, and adding
+  a `requires`. If the business rule does not say which side is right, show a concrete case where they differ and ask;
+  if the requester leaves it open, record that with `undecided` (`dt guide undecided`). Do not choose a side yourself.
+  If following the contract would make the implementation do something wrong in business
+  terms — emitting `Renamed` although the title did not change — the contract is what is wrong: write
+  `emits Renamed?`. Never emit an event or set a field only to satisfy the types, and never leave out an event the
+  contract requires.
 - `when` is also usable as a field and parameter name.
 
 **Naming payload fields.** Name the fields of events (and errors) after their source, so that the implementation does
