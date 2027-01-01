@@ -5,9 +5,9 @@ A small shop in three bounded contexts — **Sales** (customers, orders), **Bill
 
 | Layer | Where | Who writes it |
 |---|---|---|
-| The model: structure and contracts | `common/`, `sales/`, `billing/` (`*.dt`) | people and AI agents, together |
-| Types, command contracts, checks, contract tests | `generated/domain/` (gitignored) | `dt generate ts` |
-| Behaviour: the commands, the application around them | `src/` | an AI agent following `dt guide` |
+| The model: structure, contracts and rules | `common/`, `sales/`, `billing/` (`*.dt`) | people and AI agents, together |
+| Types, contracts and code from model expressions | `generated/domain/` (gitignored) | `dt generate ts` |
+| Open command decisions and the application around them | `src/` | an AI agent following `dt guide` |
 | Event Storming: what happens, beside the model | `stormings/` (`*.dtes`) | people and AI agents, together |
 
 ## The loop
@@ -53,8 +53,8 @@ rejected by the application, as `NotAllowed`). `InvoicePaid` became `persistent`
 - `primitives.ts` — the `make…` constructors, all generated here (every invariant has an expression). A `Decimal`
   comes from the runtime's `parseDecimal`; nothing here casts to a domain type (`as Amount`), which the lint rule in
   `.oxlintrc.json` reports (`dt guide lint`).
-- `order-total.ts` — the amount to bill: a calculation, which the DSL does not describe, relying on what a
-  Confirmed order guarantees (`hasItems`, `singleCurrency`).
+- `order-total.ts` — the application computes the amount to bill and relies on what a Confirmed order guarantees
+  (`hasItems`, `singleCurrency`).
 
 `src/app/` — the application: in memory, no framework, no external services.
 

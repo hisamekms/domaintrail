@@ -1,6 +1,6 @@
-// The amount to bill for a confirmed order: Σ unit price × quantity. A computed value is not part of the DSL (it
-// describes structure and contracts, not calculations), so it is written here, relying on what the contract guarantees
-// of a Confirmed order: at least one item (`hasItems`) and one currency for all of them (`singleCurrency`).
+// The amount to bill for a confirmed order: Σ unit price × quantity. The application computes it here, relying on what
+// the contract guarantees of a Confirmed order: at least one item (`hasItems`) and one currency for all of them
+// (`singleCurrency`).
 import { parseDecimal, type Common, type Decimal, type Sales } from '../../generated/domain/index.js';
 import { makeAmount } from './primitives.js';
 
