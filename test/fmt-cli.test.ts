@@ -67,6 +67,16 @@ describe('dt fmt', () => {
         expect(await readFile(file, 'utf8')).toBe('context A {\n  id X: UUID\n}\n');
     });
 
+    test('rewrites optional access formatted with spaces', async () => {
+        const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-fmt-'));
+        dirs.push(dir);
+        const file = path.join(dir, 'address.dt');
+        await writeFile(file, 'context A {\n  function cityOrBlank(address: Address?): String { address ?. city ?? "" }\n}\n');
+        expect((await run('-r', dir, 'fmt')).code).toBe(0);
+        expect(await readFile(file, 'utf8')).toBe('context A {\n  function cityOrBlank(address: Address?): String { address?.city ?? "" }\n}\n');
+        expect((await run('-r', dir, 'fmt', '--check')).code).toBe(0);
+    });
+
     test('reports syntax errors like check and leaves the file untouched', async () => {
         const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-fmt-'));
         dirs.push(dir);
