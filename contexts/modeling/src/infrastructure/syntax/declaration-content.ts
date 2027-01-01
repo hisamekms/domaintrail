@@ -164,6 +164,11 @@ export function declarationContent(
         }
     }
     const resolvedFacts = [...facts];
+    const expressionSite = (at: Site) => JSON.stringify([siteKey(at), at.end.line, at.end.column]);
+    // Lowering can give a synthetic child the same site as its written root, as in `x == null`.
+    const sources = new Map(
+        resolvedFacts.filter(({ scope, comparisonScope }) => scope || comparisonScope).map(({ expression }) => [expressionSite(expression.at), expression]),
+    );
     const references = new Map<string, AstNode>();
     for (const ref of renameExpressionReferences(resolvedFacts)) {
         const target = ref.target ? byNameSite.get(siteKey(ref.target)) : ref.context ? contexts.get(ref.context)?.[0] : undefined;
@@ -194,7 +199,7 @@ export function declarationContent(
                 return target ? refTo(target) : leaf.text;
             })
             .toArray();
-        return new DeclarationExpression(expressionText(node), tokens, rangeOf(node), [...callees]);
+        return new DeclarationExpression(expressionText(node), tokens, rangeOf(node), [...callees], sources.get(expressionSite(siteOf(node, fileOf))));
     };
     const invariant = (owner: Address, name: string, expr: ast.Expression | undefined, node: ast.Invariant | ast.Expression) => {
         const declaration = ast.isInvariant(node) ? node : undefined;

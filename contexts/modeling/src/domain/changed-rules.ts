@@ -2,18 +2,24 @@ import {
     comparisonKey,
     DeclarationExpression,
     DeclarationReference,
+    recordRuleComparison,
+    type CallerComparison,
     type Compatibility,
     type Content,
     type Declaration,
     type DeclarationDiff,
     type DeclarationPair,
     type FieldShape,
+    type RulePartComparison,
 } from './declaration-diff.js';
 import { changeId } from './ids.js';
+import type { RuleComparison, ruleComparator } from './rules/rule-comparison.js';
 import type { Site } from './source-model.js';
 
 type ChangeKind = DeclarationDiff['entries'][number]['kind'];
 type RuleKind = 'function' | 'invariant' | 'requires' | 'ensures' | 'select' | 'changes';
+const ruleDetails = ['label', 'description', 'parameters', 'result', 'externalReason', 'error'] as const;
+type RuleDetail = (typeof ruleDetails)[number];
 
 interface ChangedRule {
     id: string;
@@ -24,7 +30,9 @@ interface ChangedRule {
     compatibility: Compatibility;
     before?: string;
     after?: string;
-    callers: string[];
+    detailChanges: readonly RuleDetail[];
+    comparison: RuleComparison;
+    callers: CallerComparison[];
 }
 
 type CountedKind = 'command' | 'invariant' | 'requires' | 'ensures' | 'select' | 'changes';
@@ -44,7 +52,16 @@ export interface ChangedRules {
 
 type RuleVersion = { id: string; expression?: DeclarationExpression; text?: string };
 type LocatedRule = RuleVersion & { at: Site };
-type RulePair = { before?: RuleVersion; after?: RuleVersion; edit?: ChangedRule; functionKey?: string };
+type RulePair = {
+    before?: RuleVersion;
+    after?: RuleVersion;
+    edit?: ChangedRule;
+    functionKey?: string;
+    rule: string;
+    comparison?: RuleComparison;
+    grouped?: boolean;
+    bindingOnly?: boolean;
+};
 export type RuleClauseCaller = {
     identity: string;
     id: string;
@@ -59,10 +76,12 @@ function rulePair(
     before: LocatedRule | undefined,
     after: LocatedRule | undefined,
     change?: { kind: ChangeKind; compatibility: Compatibility },
+    detailChanges: readonly RuleDetail[] = [],
 ): RulePair {
     return {
         before,
         after,
+        rule,
         edit: change && {
             id: (after ?? before!).id,
             at: (after ?? before!).at,
@@ -72,7 +91,9 @@ function rulePair(
             compatibility: change.compatibility,
             before: before?.text,
             after: after?.text,
+            detailChanges,
             callers: [],
+            comparison: { kind: 'not-compared', reason: 'missing-expression' },
         },
     };
 }
@@ -113,15 +134,14 @@ function detailedRules({ before, after, change }: DeclarationPair): { rules: Rul
     const { declarationKind } = declaration;
     if (declarationKind === 'function' || declarationKind === 'invariant' || declarationKind === 'requires' || declarationKind === 'ensures') {
         // A reference can resolve to a different declaration even though the rule text stayed the same.
-        const onlyBindingChanged = change?.kind === 'changed' && change.changes.every(({ item, before, after }) => item === 'expression' && before === after);
-        const rule = rulePair(
-            declarationKind,
-            before && ruleVersion(before, change),
-            after && ruleVersion(after, change),
-            onlyBindingChanged ? undefined : change,
-        );
+        const details = ruleDetails.filter((detail) => change?.changes.some(({ item }) => item === detail));
+        const rule = rulePair(declarationKind, before && ruleVersion(before, change), after && ruleVersion(after, change), change, details);
+        rule.bindingOnly =
+            declarationKind !== 'function' &&
+            change?.kind === 'changed' &&
+            change.changes.every(({ item, before, after }) => item === 'expression' && before === after);
         if (declarationKind === 'function') rule.functionKey = declaration.identity;
-        return { rules: [rule], other: onlyBindingChanged };
+        return { rules: [rule], other: false };
     }
     if (declarationKind !== 'command' && declarationKind !== 'transition') return { rules: [], other: !!change };
 
@@ -140,9 +160,8 @@ function detailedRules({ before, after, change }: DeclarationPair): { rules: Rul
             text: reason === undefined ? text : `${text} @externalCheck(${JSON.stringify(reason)})`,
         };
     };
-    const selectionChanged =
-        comparisonKey(before?.content.selection) !== comparisonKey(after?.content.selection) ||
-        before?.content.externalReason !== after?.content.externalReason;
+    const externalChanged = before?.content.externalReason !== after?.content.externalReason;
+    const selectionChanged = comparisonKey(before?.content.selection) !== comparisonKey(after?.content.selection) || externalChanged;
     const oldSelection = selection(before);
     const newSelection = selection(after);
     const partChange = (hasBefore: boolean, hasAfter: boolean): { kind: ChangeKind; compatibility: Compatibility } => ({
@@ -151,12 +170,17 @@ function detailedRules({ before, after, change }: DeclarationPair): { rules: Rul
         compatibility: 'unknown',
     });
     if (oldSelection || newSelection) {
-        const textChanged = selectionChanged && oldSelection?.text !== newSelection?.text;
-        rules.push(rulePair('select', oldSelection, newSelection, textChanged ? partChange(!!oldSelection, !!newSelection) : undefined));
-        if (!selectionChanged || textChanged) {
-            covered.add('selection');
-            covered.add('externalReason');
-        }
+        rules.push(
+            rulePair(
+                'select',
+                oldSelection,
+                newSelection,
+                selectionChanged ? partChange(!!oldSelection, !!newSelection) : undefined,
+                externalChanged ? ['externalReason'] : [],
+            ),
+        );
+        covered.add('selection');
+        covered.add('externalReason');
     }
 
     const writes = (side: Declaration | undefined) => new Map([...(side?.content.writes ?? [])].map(({ field, expression }) => [field, expression]));
@@ -177,14 +201,12 @@ function detailedRules({ before, after, change }: DeclarationPair): { rules: Rul
             continue;
         }
         const valueChanged = comparisonKey(old) !== comparisonKey(next);
-        const textChanged = valueChanged && old?.text !== next?.text;
-        if (valueChanged && !textChanged) otherWriteChanged = true;
         rules.push(
             rulePair(
                 'changes',
                 old && assignedValue(before!, field, old),
                 next && assignedValue(after!, field, next),
-                textChanged ? partChange(!!old, !!next) : undefined,
+                valueChanged ? partChange(!!old, !!next) : undefined,
             ),
         );
     }
@@ -204,11 +226,11 @@ function callersByFunction(rules: RulePair[], side: 'before' | 'after') {
     return callers;
 }
 
-function collectCallers(functionKey: string, graph: Map<string, RulePair[]>, ids: Set<string>) {
+function collectCallers(functionKey: string, graph: Map<string, RulePair[]>, callers: Set<RulePair>) {
     const visit = new Set([functionKey]);
     for (const key of visit) {
         for (const caller of graph.get(key) ?? []) {
-            if (!caller.edit && caller.before && caller.after) ids.add(caller.after.id);
+            if ((!caller.edit || caller.bindingOnly) && caller.before && caller.after) callers.add(caller);
             if (caller.functionKey) visit.add(caller.functionKey);
         }
     }
@@ -226,7 +248,13 @@ function countRules({ declarationKind, content }: Declaration, { declaration, co
 
 const changeOrder = { changed: 0, renamed: 0, removed: 1, added: 2 };
 
-export function changedRules(declarations: DeclarationPair[], oldClauses: RuleClauseCaller[], newClauses: RuleClauseCaller[], reliable: boolean): ChangedRules {
+export function changedRules(
+    declarations: DeclarationPair[],
+    oldClauses: RuleClauseCaller[],
+    newClauses: RuleClauseCaller[],
+    reliable: boolean,
+    compare: ReturnType<typeof ruleComparator>,
+): ChangedRules {
     const summaries = new Map<string, DeclarationSummary>();
     for (const { before, after, change } of declarations) {
         if (change?.kind !== 'added' && change?.kind !== 'removed') continue;
@@ -236,24 +264,52 @@ export function changedRules(declarations: DeclarationPair[], oldClauses: RuleCl
         }
     }
     const rules: RulePair[] = [];
+    const owners = new Map<RulePair, DeclarationPair>();
+    const byDeclaration = new Map<DeclarationPair, RulePair[]>();
+    const compareRule = (rule: RulePair) => (rule.comparison ??= compare(rule.before?.expression?.source, rule.after?.expression?.source, rule.rule));
     const usedSummaries = new Set<DeclarationSummary>();
     let otherDeclarations = 0;
     for (const declaration of declarations) {
         const { before, after, change } = declaration;
+        let grouped = false;
         if (change?.kind === 'added' || change?.kind === 'removed') {
             const side = (after ?? before)!;
             const summary = [...side.owners, side.identity].map((key) => summaries.get(key)).find((item) => item?.kind === change.kind);
             if (summary) {
                 usedSummaries.add(summary);
                 countRules(side, summary);
-                continue;
+                grouped = true;
             }
         }
         const detail = detailedRules(declaration);
+        byDeclaration.set(declaration, detail.rules);
         rules.push(...detail.rules);
-        if (detail.other) otherDeclarations++;
+        for (const rule of detail.rules) {
+            rule.grouped = grouped;
+            owners.set(rule, declaration);
+        }
+        if (!grouped && detail.other) otherDeclarations++;
+    }
+    // Allocate the shared proof budget to explicit edits before following any callers.
+    for (const [declaration, detail] of byDeclaration) {
+        if (!declaration.change) continue;
+        const direct = detail.find(({ rule }) => rule !== 'select' && rule !== 'changes');
+        if (direct) recordRuleComparison(declaration, compareRule(direct));
+        else {
+            const parts = detail.flatMap((rule): RulePartComparison[] => {
+                if (!rule.edit || (rule.rule !== 'select' && rule.rule !== 'changes')) return [];
+                return [{ id: rule.edit.id, rule: rule.rule, comparison: compareRule(rule) }];
+            });
+            if (parts.length) recordRuleComparison(declaration, { kind: 'parts', rules: parts });
+        }
+        for (const rule of detail) {
+            if (!rule.edit) continue;
+            rule.edit.comparison = compareRule(rule);
+            rule.edit.compatibility = direct ? declaration.change.compatibility : 'unknown';
+        }
     }
     const functions = rules.filter(({ functionKey, edit }) => functionKey && edit);
+    const shownAsCaller = new Set<RulePair>();
     if (functions.length) {
         const clauses = new Map(oldClauses.map((clause) => [clause.identity, clause]));
         for (const after of newClauses) {
@@ -263,18 +319,24 @@ export function changedRules(declarations: DeclarationPair[], oldClauses: RuleCl
                 (before.expression.text === after.expression.text || comparisonKey(before.expression) === comparisonKey(after.expression)) &&
                 comparisonKey(before.subject) === comparisonKey(after.subject)
             )
-                rules.push({ before, after });
+                rules.push({ before, after, rule: 'clause' });
         }
         const before = callersByFunction(rules, 'before');
         const after = callersByFunction(rules, 'after');
-        for (const { functionKey, edit } of functions) {
-            const ids = new Set<string>();
-            collectCallers(functionKey!, before, ids);
-            collectCallers(functionKey!, after, ids);
-            edit!.callers = [...ids].sort(order);
+        for (const functionRule of functions) {
+            const callers = new Set<RulePair>();
+            collectCallers(functionRule.functionKey!, before, callers);
+            collectCallers(functionRule.functionKey!, after, callers);
+            for (const caller of callers) if (caller.bindingOnly) shownAsCaller.add(caller);
+            const evidence = [...callers]
+                .sort((a, b) => order(a.after!.id, b.after!.id))
+                .map((rule) => ({ id: rule.after!.id, rule: rule.rule, comparison: compareRule(rule) }));
+            functionRule.edit!.callers = evidence;
+            const entry = owners.get(functionRule)?.change;
+            if (evidence.length && entry?.comparison && entry.comparison.kind !== 'parts') entry.comparison = { ...entry.comparison, callers: evidence };
         }
     }
-    const entries: ChangedRules['entries'] = rules.flatMap(({ edit }) => edit ?? []);
+    const entries: ChangedRules['entries'] = rules.flatMap((rule) => (!rule.grouped && rule.edit && !shownAsCaller.has(rule) ? [rule.edit] : []));
     for (const summary of usedSummaries) {
         if (Object.keys(summary.counts).length) entries.push(summary);
         else otherDeclarations++;

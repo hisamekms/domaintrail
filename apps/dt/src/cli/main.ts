@@ -435,10 +435,10 @@ Examples:
 Prints \`file:line:col - error CODE: message\` per problem (errors on stderr, warnings on stdout), followed by an
 indented \`hint:\` line when there is a suggested fix, then a summary line. With --format json, prints one JSON document
 on stdout instead: {"diagnostics": [...], "summary": {...}, "decisions": {...}}, or {"error": "..."} when the check could not run.
-Use --base <ref> to review this change. The Changed rules section locates each rule and shows before and after text
-for edits. It summarizes new and removed aggregates and commands and lists unchanged callers of changed functions.
-It shows text changes without proving what results the rules produce.
-JSON includes renameTracking and a declaration diff in decisions.review.declarations.
+Use --base <ref> to review this change. Changed rules reports the same result for every input, one verified
+example of a different result, or that the result was not compared. It includes callers of changed functions.
+Expression-only edits with proven equal results appear together at the end. JSON includes renameTracking and the
+declaration diff with structured comparisons in decisions.review.declarations.
 Use dt ask for the requester sheet and dt show <topic> for evidence.
 Checks the Event Storming files (.dtes) too, their \`ref\`s against the .dt model; their rules start with S. An info
 (on stdout) only informs; the gaps of a storming that open hotspots keep undecided are listed before the summary.

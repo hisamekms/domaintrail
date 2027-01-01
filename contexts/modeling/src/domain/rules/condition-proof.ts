@@ -12,7 +12,11 @@ export class ProofBudget {
     }
 
     share<T>(count: number, run: (budget: ProofBudget) => T): T {
-        const allotted = Math.floor(this.remaining / count);
+        return this.limit(Math.floor(this.remaining / count), run);
+    }
+
+    limit<T>(maximum: number, run: (budget: ProofBudget) => T): T {
+        const allotted = Math.min(this.remaining, maximum);
         const portion = new ProofBudget(allotted);
         try {
             return run(portion);

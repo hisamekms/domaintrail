@@ -102,6 +102,7 @@ export interface ExpressionFact {
         command?: object;
         onCase?: object;
     };
+    comparisonScope?: NonNullable<ExpressionFact['scope']> & { frames?: ReadonlyMap<string, Ty> };
 }
 export type ExpressionFactsSink = ((fact: ExpressionFact) => void) & {
     matchBinding?: (at: Site, field: FieldDecl | ParamDecl | undefined) => void;
@@ -769,6 +770,10 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
         for (const c of changes) {
             if (!c.value) continue;
             const valueScope = scope(before ? [['before', before]] : [], 'changes');
+            sink?.({
+                expression: c.value,
+                comparisonScope: { owner: own ?? agg, command: cmd, fields: [], parameters: cmd.params, lambdas: [], frames: valueScope.frames },
+            });
             valueScope.changes = {};
             if (c.name === 'state' && states.length) {
                 const steps = transitions.flatMap(([source, target]) => (target ? [`${source?.name ?? ''} -> ${target.name}`.trim()] : []));
@@ -801,10 +806,12 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
             }
         }
         if (!ensures) return;
-        const t = new ExprChecker(model, rules, sink).check(
-            ensures,
-            scope([...(before ? [['before', before] as [string, Ty]] : []), ['after', after], ['emitted', emitted]], 'ensures'),
-        );
+        const ensureScope = scope([...(before ? [['before', before] as [string, Ty]] : []), ['after', after], ['emitted', emitted]], 'ensures');
+        sink?.({
+            expression: ensures,
+            comparisonScope: { owner: own ?? agg, command: cmd, fields: [], parameters: cmd.params, lambdas: [], frames: ensureScope.frames },
+        });
+        const t = new ExprChecker(model, rules, sink).check(ensures, ensureScope);
         if (t.k !== 'error' && !isBool(t)) rules.error('M021', `'ensures' must be a Bool expression, but has type '${showType(t)}'.`, ensures.at);
         // an equality that determines a field of `after` alone belongs in `changes x = …`
         const conjuncts = (x: Expr): Expr[] => (x.k === 'binary' && x.op === 'and' ? [...conjuncts(x.left), ...conjuncts(x.right)] : [x]);

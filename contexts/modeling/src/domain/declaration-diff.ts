@@ -1,4 +1,5 @@
-import type { Site } from './source-model.js';
+import type { Expr, Site } from './source-model.js';
+import type { RuleComparison } from './rules/rule-comparison.js';
 
 /** ADR 0053. Only the CLI serializes this beta report. */
 export type Target =
@@ -75,6 +76,7 @@ export class DeclarationExpression {
         readonly tokens: Value[],
         readonly range?: { operand: string; lower: Bound; upper: Bound },
         readonly callees: readonly string[] = [],
+        readonly source?: Expr,
     ) {}
 }
 
@@ -115,7 +117,10 @@ export interface Declaration {
     renamed?: boolean;
 }
 
-export type Compatibility = 'strengthened' | 'relaxed' | 'breaking' | 'unknown';
+export type Compatibility = 'equivalent' | 'strengthened' | 'relaxed' | 'breaking' | 'unknown';
+export type RulePartComparison = { id: string; rule: 'select' | 'changes'; comparison: RuleComparison };
+export type CallerComparison = { id: string; rule: string; comparison: RuleComparison };
+type DeclarationComparison = (RuleComparison & { callers?: CallerComparison[] }) | { kind: 'parts'; rules: RulePartComparison[] };
 type Kind = 'added' | 'removed' | 'changed' | 'renamed';
 type Change = { item: Item; before: JsonValue; after: JsonValue };
 type Entry = {
@@ -128,10 +133,11 @@ type Entry = {
     changes: Change[];
     compatibility: Compatibility;
     basis: string;
+    comparison?: DeclarationComparison;
 };
 
 export interface DeclarationDiff {
-    schemaVersion: 2;
+    schemaVersion: 3;
     entries: Entry[];
 }
 
@@ -283,6 +289,51 @@ const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export type DeclarationPair = { before?: Declaration; after?: Declaration; change?: Entry };
 
+export function recordRuleComparison(pair: DeclarationPair, comparison: DeclarationComparison): void {
+    const entry = pair.change;
+    if (!entry) return;
+    entry.comparison = comparison;
+    if (entry.kind === 'added' || entry.kind === 'removed' || entry.basis === 'invalid-snapshot') return;
+    const semantic = entry.changes.filter(({ item }) => item !== 'label' && item !== 'description');
+    let evidence: RuleComparison | undefined;
+    if (comparison.kind === 'parts') {
+        const selects = comparison.rules.some(({ rule }) => rule === 'select');
+        const writes = comparison.rules.some(({ rule }) => rule === 'changes');
+        if (!semantic.every(({ item }) => (item === 'selection' && selects) || (item === 'writes' && writes))) return;
+        if (writes && !writeTargetsAgree(pair)) return;
+        if (comparison.rules.length === 1) evidence = comparison.rules[0]!.comparison;
+        else if (comparison.rules.every(({ comparison }) => comparison.kind === 'same' && !comparison.domain)) evidence = { kind: 'same' };
+    } else {
+        if (entry.declarationKind === 'function') {
+            // A name-only change does not alter the positional calling contract.
+            const shape = (content: Content | undefined) => content?.parameters?.map(({ type, multiplicity }) => ({ type, multiplicity }));
+            const earlier = pair.before?.content.parameters?.map(({ name }) => name) ?? [];
+            const later = pair.after?.content.parameters?.map(({ name }) => name) ?? [];
+            if (earlier.some((name, index) => later.includes(name) && later[index] !== name)) return;
+            if (
+                comparisonKey(shape(pair.before?.content)) !== comparisonKey(shape(pair.after?.content)) ||
+                semantic.some(({ item }) => item !== 'parameters' && item !== 'expression')
+            )
+                return;
+        } else if (!semantic.every(({ item }) => item === 'expression')) return;
+        evidence = comparison;
+    }
+    if (!evidence || evidence.kind === 'not-compared' || evidence.domain) return;
+    if (evidence.kind === 'same') {
+        entry.compatibility = 'equivalent';
+        entry.basis = 'result-equivalence-proven';
+    } else if (evidence.direction) {
+        entry.compatibility = evidence.direction;
+        entry.basis = 'condition-implication-proven';
+    }
+}
+
+function writeTargetsAgree(pair: DeclarationPair): boolean {
+    const targets = (d: Declaration | undefined) =>
+        [...(d?.content.writes ?? [])].map(({ field, expression }) => [field, !!expression] as const).sort(([a], [b]) => order(a, b));
+    return JSON.stringify(targets(pair.before)) === JSON.stringify(targets(pair.after));
+}
+
 export function compareDeclarations(base: Declaration[], candidate: Declaration[], reliable: boolean): DeclarationPair[] {
     const old = index(base);
     const next = index(candidate);
@@ -306,5 +357,5 @@ export function compareDeclarations(base: Declaration[], candidate: Declaration[
 export function declarationDiff(pairs: DeclarationPair[]): DeclarationDiff {
     const entries = pairs.flatMap(({ change }) => change ?? []);
     entries.sort((a, b) => order(a.afterId ?? a.beforeId!, b.afterId ?? b.beforeId!) || order(a.declarationKind, b.declarationKind) || order(a.kind, b.kind));
-    return { schemaVersion: 2, entries };
+    return { schemaVersion: 3, entries };
 }

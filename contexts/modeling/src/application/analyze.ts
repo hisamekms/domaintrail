@@ -109,6 +109,7 @@ export async function analyzeDomain(
                           symbol: fact.symbol ?? earlier.symbol,
                           paths: fact.paths ?? earlier.paths,
                           scope: fact.scope ?? earlier.scope,
+                          comparisonScope: fact.comparisonScope ?? earlier.comparisonScope,
                       }
                     : fact,
             );

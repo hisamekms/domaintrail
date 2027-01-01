@@ -161,3 +161,45 @@ changed rules, the section also summarizes other declaration edits in one line a
 The comparison shows text changes. It supplies no proof about a rule's results. Unchanged rules that directly
 or indirectly call a changed function appear under the function. Errors in either `.dt` snapshot or in rename
 tracking make the section incomplete. `--only-open` omits the section in text mode.
+
+### Amendment 2027-01-01: Rule result comparison
+
+Advance the beta declaration diff to `schemaVersion: 3`. Each edited function, invariant, requirement and
+postcondition gets a `comparison` when it is in scope for the changed-rules report. A command or transition
+with edited selections or assigned values uses `{ kind: "parts", rules: [...] }`. Each part records its rule
+kind, stable ID, and comparison. Grouping new or removed commands in text still leaves individual comparisons
+available in JSON.
+
+A comparison has `kind: "same"`, `"different"`, or `"not-compared"`. A different result carries
+`example: { inputs: [{ name, value }], before, after }`. Input names use the candidate spelling.
+Booleans, integers, strings and absence use their JSON representations. Decimal values use
+`{ "decimal": "0.125" }` so their precision survives serialization. Enum values use
+`{ "enum": "Approve" }`. The example names the inputs read for the two results. The report verifies both
+results by evaluating the revisions on the example. Each example describes a single input. Uncompared
+results carry a reason code.
+
+The proof uses resolved expressions and the bounded satisfiability check from ADR 0056. Each revision
+supplies its own bindings, functions and types. Pair parameters by name or by position for name-only edits.
+A field or parameter missing in one revision makes a comparison unavailable when the other rule uses it.
+If the proof compares only inputs valid in both revisions, record `domain: "common-inputs"`.
+The text states that scope. Unsupported expression shapes, inputs, or constraints can prevent a comparison.
+The example search skips partial assignments that rule out a difference or violate an input constraint.
+It tries Decimal bounds and short intermediate values before adjacent values at maximum precision.
+Work budgets bound the proof and concrete input search per rule and across the whole review.
+
+For an edited function, `comparison.callers` carries comparisons for its unchanged direct and transitive
+callers. JSON retains those caller IDs. Text counts the callers with the same result, lists verified examples
+for callers whose result changed, and keeps the existing caller listing for undecided comparisons. The text
+groups edits whose only content change is an equivalent expression after the other edits and shows each on one
+line. An equivalent expression can accompany changes to a signature, error, external check, or documentation.
+Those entries show the other edits alongside the result comparison.
+
+After structural rules and before the undecided-expression fallback, use a proved same result for
+`equivalent` with basis `result-equivalence-proven`. The calling contract and the other semantic items of
+the declaration must permit that class. For an edited condition, a verified example in one direction and a
+proof ruling out a difference in the other direction gives `strengthened` or `relaxed`, with basis
+`condition-implication-proven`. This basis takes precedence over `range-narrowed` and `range-widened`.
+The comparison records this direction as well. A restricted or unavailable result comparison retains the
+compatibility class and basis established by the structural and range rules. Mixed and undecided edits retain
+their existing fallbacks. These comparisons also appear in `--only-open --json`. Exit codes and
+`--only-open` text behavior keep their existing rules.

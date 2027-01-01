@@ -6,8 +6,8 @@ type Entry = ChangedRules['entries'][number];
 const callerLimit = 6;
 const kinds = { added: '追加', removed: '削除', changed: '変更', renamed: '改名・移動' };
 const compatibility = {
-    en: { strengthened: 'accepts less', relaxed: 'accepts more', breaking: 'breaking', unknown: undefined },
-    ja: { strengthened: '受け入れる範囲が狭い', relaxed: '受け入れる範囲が広い', breaking: '互換性を損なう', unknown: undefined },
+    en: { equivalent: undefined, strengthened: 'accepts less', relaxed: 'accepts more', breaking: 'breaking', unknown: undefined },
+    ja: { equivalent: undefined, strengthened: '受け入れる範囲が狭い', relaxed: '受け入れる範囲が広い', breaking: '互換性を損なう', unknown: undefined },
 };
 const declarations = { aggregate: '集約', command: 'コマンド', function: '関数' };
 const summaryLabels = [
@@ -18,6 +18,70 @@ const summaryLabels = [
     ['ensures', 'postcondition', '事後条件'],
     ['select', 'selection', '選択条件'],
 ] as const;
+
+type RuleEntry = Extract<Entry, { rule: string }>;
+type Result = RuleEntry['comparison'];
+const detailLabels = {
+    en: { label: 'label', description: 'description', parameters: 'parameters', result: 'return type', externalReason: 'external check', error: 'error' },
+    ja: { label: 'ラベル', description: '説明', parameters: 'パラメーター', result: '戻り値の型', externalReason: '外部チェック', error: 'エラー' },
+};
+const reasons = {
+    'missing-expression': ['an expression is missing in one revision', '片方のリビジョンに式がありません'],
+    'invalid-snapshot': ['a snapshot has errors', 'スナップショットにエラーがあります'],
+    'changed-types': ['input or result types changed', '入力または結果の型が変わりました'],
+    'missing-input': ['an input is missing in one revision', '片方のリビジョンに入力がありません'],
+    'unsupported-expression': ['the comparison does not support this expression or its constraints', 'この式または制約は比較に未対応です'],
+    budget: ['comparison budget reached', '比較の計算量の上限に達しました'],
+    undecided: ['no proof or verified example was found', '証明または検証済みの例が得られませんでした'],
+};
+
+const compactEquivalent = (entry: Entry) => 'rule' in entry && entry.comparison.kind === 'same' && entry.detailChanges.length === 0;
+
+function resultText(result: Result, rule: string, ja: boolean, separator: string): string {
+    if (result.kind === 'not-compared') {
+        return ja ? `結果は未比較（${reasons[result.reason][1]}）` : `result not compared (${reasons[result.reason][0]})`;
+    }
+    const domain = result.domain && (ja ? '（両方のリビジョンで有効な入力に限る）' : ' (among inputs valid in both revisions)');
+    if (result.kind === 'same') return (ja ? 'すべての入力で同じ結果' : 'same result for every input') + (domain ?? '');
+    const { inputs, before, after } = result.example;
+    const condition = rule !== 'function' && rule !== 'changes';
+    const literal = (value: typeof before) =>
+        value !== null && typeof value === 'object' ? ('enum' in value ? value.enum : value.decimal) : JSON.stringify(value);
+    const valueText = (value: typeof before) =>
+        condition && typeof value === 'boolean' ? (ja ? (value ? '受理' : '拒否') : value ? 'accepted' : 'refused') : literal(value);
+    const assignment = inputs.map(({ name, value }) => `${name} = ${literal(value)}`).join(separator);
+    const where = assignment ? `${assignment}${ja ? ' で ' : ': '}` : '';
+    return `${ja ? '入力例' : 'one example'}${domain ?? ''}${ja ? '：' : ': '}${where}${valueText(before)} → ${valueText(after)}`;
+}
+
+function callerText(callers: RuleEntry['callers'], ja: boolean, separator: string): string[] {
+    const same = callers.filter(({ comparison }) => comparison.kind === 'same');
+    const examples = callers.filter(({ comparison }) => comparison.kind === 'different');
+    const unknown = callers.filter(({ comparison }) => comparison.kind === 'not-compared');
+    const lines = examples.map(({ id, comparison, rule }) => `    ${id} — ${resultText(comparison, rule, ja, separator)}`);
+    if (same.length) {
+        const reason = same.some(({ comparison }) => comparison.kind === 'same' && comparison.domain)
+            ? ja
+                ? '（一部は両方で有効な入力に限る）'
+                : ' (some limited to inputs valid in both revisions)'
+            : '';
+        lines.push(
+            ja
+                ? `    すべての入力で同じ結果の呼び出し元 ${same.length} 件${reason}`
+                : `    ${same.length} caller${same.length === 1 ? '' : 's'} with the same result for every input${reason}`,
+        );
+    }
+    if (unknown.length) {
+        const names = unknown
+            .slice(0, callerLimit)
+            .map(({ id }) => id)
+            .join(separator);
+        const remaining = unknown.length - callerLimit;
+        const more = remaining > 0 ? (ja ? `、ほか ${remaining} 件` : `, … (${remaining} more)`) : '';
+        lines.push(`    ${ja ? '変更のない呼び出し元' : 'Unchanged callers'}: ${names}${more}`);
+    }
+    return lines;
+}
 
 function entryText(entry: Entry, base: string | undefined, lang: 'en' | 'ja') {
     const ja = lang === 'ja';
@@ -36,17 +100,21 @@ function entryText(entry: Entry, base: string | undefined, lang: 'en' | 'ja') {
         return [`  ${location} - ${id} (${status}): ${counts.join(separator)}`];
     }
 
-    const { beforeId, rule, before, after, callers } = entry;
+    const { beforeId, rule, before, after, callers, comparison, detailChanges } = entry;
     const address = beforeId && beforeId !== id ? `${beforeId} → ${id}` : id;
     const status = [rule === 'select' && (ja ? '選択条件' : 'select'), change, compatibility[lang][entry.compatibility], baseNote]
         .filter(Boolean)
         .join(separator);
+    const lines = [`  ${location} - ${address} (${status})`];
+    if (compactEquivalent(entry)) {
+        const details = callerText(callers, ja, separator).map((line) => line.trim());
+        return [`${lines[0]} — ${[resultText(comparison, rule, ja, separator), ...details].join(ja ? '。' : ' · ')}`];
+    }
     const text = ruleExcerpts(before, after);
     const chars = (size: number) => (ja ? `${size} 文字` : `${size} character${size === 1 ? '' : 's'}`);
-    const lines = [`  ${location} - ${address} (${status})`];
     if ('sizes' in text) {
         const { before: oldSize, after: newSize } = text.sizes;
-        if (kind === 'added') lines.push(`    + ${chars(newSize)}`);
+        if (kind === 'added') lines[0] += `  (${chars(newSize)})`;
         else if (kind === 'removed') lines.push(`    - ${chars(oldSize)}`);
         else if (before === after) lines[0] += `  ${ja ? '本文に変更なし' : 'text unchanged'} (${chars(newSize)})`;
         else lines[0] += `  ${ja ? '書き換え' : 'rewritten'} (${chars(oldSize)} → ${chars(newSize)})`;
@@ -54,12 +122,11 @@ function entryText(entry: Entry, base: string | undefined, lang: 'en' | 'ja') {
         if (kind !== 'added') lines.push(`    - ${text.before}`);
         if (kind !== 'removed') lines.push(`    + ${text.after}`);
     }
-    if (callers.length) {
-        const names = callers.slice(0, callerLimit).join(separator);
-        const remaining = callers.length - callerLimit;
-        const more = remaining > 0 ? (ja ? `、ほか ${remaining} 件` : `, … (${remaining} more)`) : '';
-        lines.push(`    ${ja ? '変更のない呼び出し元' : 'Unchanged callers'}: ${names}${more}`);
+    if (comparison.kind === 'same' && detailChanges.length && ('sizes' in text || before === after)) {
+        const details = detailChanges.map((item) => detailLabels[lang][item]).join(separator);
+        lines.push(ja ? `    変更項目：${details}` : `    changed details: ${details}`);
     }
+    lines.push(`    ${resultText(comparison, rule, ja, separator)}`, ...callerText(callers, ja, separator));
     return lines;
 }
 
@@ -72,7 +139,12 @@ export function changedRulesText(report: ChangedRules | undefined, base: string 
     if (incomplete) {
         lines.push(ja ? '  静的エラーがあるため、比較結果は不完全です。' : '  Comparison is incomplete because a snapshot has static errors.');
     }
-    lines.push(...entries.flatMap((entry) => entryText(entry, base, lang)));
+    const equivalent = entries.filter(compactEquivalent);
+    lines.push(...entries.filter((entry) => !compactEquivalent(entry)).flatMap((entry) => entryText(entry, base, lang)));
+    if (equivalent.length) {
+        lines.push(ja ? '  結果が同じ変更:' : '  Changes with the same result:');
+        lines.push(...equivalent.flatMap((entry) => entryText(entry, base, lang)));
+    }
     if (entries.length && (otherDeclarations || showJsonHint)) {
         const hint = ja ? '宣言の差分全体は --json で確認できます。' : 'Use --json for the full declaration diff.';
         const other = ja ? `ほかの宣言の変更 ${otherDeclarations} 件。` : `${otherDeclarations} other declaration change${otherDeclarations === 1 ? '' : 's'}.`;

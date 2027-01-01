@@ -1,11 +1,12 @@
 import { compareRenameDeclarations, type ComparisonDeclaration, type RenameComparison } from '../domain/rename-tracking.js';
 import { compareDeclarations, declarationDiff, type DeclarationDiff } from '../domain/declaration-diff.js';
 import { changedRules, type ChangedRules } from '../domain/changed-rules.js';
+import { ruleComparator } from '../domain/rules/rule-comparison.js';
 import { declarationContent, type Anchor } from '../infrastructure/syntax/declaration-content.js';
 import { comparisonDeclarations } from '../infrastructure/syntax/rename-declarations.js';
 import type { DomainAnalysis } from './analyze.js';
 
-type Snapshot = Pick<DomainAnalysis, 'syntaxOk' | 'index' | 'resolveFile' | 'expressionFacts' | 'diagnostics'>;
+type Snapshot = Pick<DomainAnalysis, 'syntaxOk' | 'index' | 'resolveFile' | 'expressionFacts' | 'diagnostics' | 'sourceModel'>;
 
 /** Compares parsed snapshots. A recovered parse cannot establish that a declaration is absent. */
 export function compareRenames(
@@ -28,11 +29,11 @@ export function compareRenames(
     }
     const modelErrors = (snapshot: Snapshot) => snapshot.diagnostics.some(({ severity, file }) => severity === 'error' && file.endsWith('.dt'));
     const reliable = !modelErrors(base) && !modelErrors(current) && !comparison.diagnostics.some(({ severity }) => severity === 'error');
-    const includeRules = detail === 'rules';
-    const oldContent = declarationContent(before, oldAnchors, 'base', base.resolveFile, base.expressionFacts.values(), includeRules);
-    const newContent = declarationContent(after, newAnchors, 'candidate', current.resolveFile, current.expressionFacts.values(), includeRules);
+    const oldContent = declarationContent(before, oldAnchors, 'base', base.resolveFile, base.expressionFacts.values(), true);
+    const newContent = declarationContent(after, newAnchors, 'candidate', current.resolveFile, current.expressionFacts.values(), true);
     const declarations = compareDeclarations(oldContent.declarations, newContent.declarations, reliable);
-    return includeRules
-        ? { ...comparison, changedRules: changedRules(declarations, oldContent.ruleClauses, newContent.ruleClauses, reliable) }
-        : { ...comparison, declarations: declarationDiff(declarations) };
+    const facts = new Map([...base.expressionFacts, ...current.expressionFacts]);
+    const compare = ruleComparator(facts, [base.sourceModel, current.sourceModel], reliable);
+    const rules = changedRules(declarations, oldContent.ruleClauses, newContent.ruleClauses, reliable, compare);
+    return detail === 'rules' ? { ...comparison, changedRules: rules } : { ...comparison, declarations: declarationDiff(declarations) };
 }
