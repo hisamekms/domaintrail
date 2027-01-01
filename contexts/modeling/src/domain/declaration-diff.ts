@@ -1,3 +1,5 @@
+import type { Site } from './source-model.js';
+
 /** ADR 0053. Only the CLI serializes this beta report. */
 export type Target =
     | 'context'
@@ -104,6 +106,11 @@ export interface Declaration {
     identity: string;
     declarationKind: Target;
     content: Content;
+    at: Site;
+    /** Enclosing aggregate and command identities, outermost first. */
+    owners: string[];
+    selectionAt?: Site;
+    writeSites?: ReadonlyMap<string, Site>;
     /** An accepted ADR 0050 pair, including moves that preserve the stable ID. */
     renamed?: boolean;
 }

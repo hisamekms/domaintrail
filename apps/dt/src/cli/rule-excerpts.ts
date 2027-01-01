@@ -1,52 +1,47 @@
-const expressionLimit = 88;
-const expressionContext = 18;
-const changeLimit = 4;
-const operators = new Set(['==', '!=', '<=', '>=', '<', '>', '+', '-', '*', '/', '!', '&&', '||', '??', '?.', 'in', 'implies']);
+import { displayWidth } from '@domaintrail/modeling';
+
+const shortLimit = 88;
+const excerptLimit = 120;
+const contextWidth = 12;
+const contextLimit = 24;
+const editLimit = 3;
 
 type Range = { start: number; end: number };
-type Token = Range & { text: string };
-type Edit = { before: Range; after: Range; operator: boolean };
+type Edit = { before: Range; after: Range };
+type Token = { text: string; width: number };
 
-/** Keep whitespace with its token so the excerpts can reproduce the original text. */
+/** Keep leading whitespace with its token, and keep literals and names whole. */
 function tokensOf(text: string): Token[] {
-    return Array.from(text.matchAll(/\s*(?:[\p{L}\p{M}\p{N}_]+|[=!<>]=|=>|&&|\|\||\?\?|\?\.|\.{2,3}|\S)|\s+$/gu), (match) => ({
-        text: match[0],
-        start: match.index,
-        end: match.index + match[0].length,
+    return Array.from(text.matchAll(/\s*(?:"(?:\\.|[^"\\])*"|\d+\.\d+|[\p{L}\p{M}\p{N}_]+|[=!<>]=|=>|->|&&|\|\||\?\?|\?\.|\.{2,3}|\S)|\s+$/gu), ([token]) => ({
+        text: token,
+        width: displayWidth(token),
     }));
 }
 
-function editsOf(before: string, after: string): Edit[] {
-    const old = tokensOf(before);
-    const next = tokensOf(after);
+function editsOf(before: Token[], after: Token[]) {
     const positions = new Map<string, { indexes: number[]; cursor: number }>();
-    for (const [index, token] of next.entries()) {
+    for (const [index, token] of after.entries()) {
         const matches = positions.get(token.text) ?? { indexes: [], cursor: 0 };
         matches.indexes.push(index);
         positions.set(token.text, matches);
     }
-    const range = (tokens: Token[], length: number, from: number, to: number): Range => {
-        const start = tokens[from]?.start ?? length;
-        return { start, end: to > from ? tokens[to - 1]!.end : start };
-    };
-    const hasOperator = (tokens: Token[], from: number, to: number) => tokens.slice(from, to).some(({ text }) => operators.has(text.trimStart()));
 
     const edits: Edit[] = [];
     let left = 0;
     let right = 0;
-    while (left < old.length || right < next.length) {
-        if (old[left]?.text === next[right]?.text) {
+    while (left < before.length || right < after.length) {
+        if (before[left]?.text === after[right]?.text) {
             left++;
             right++;
             continue;
         }
         // Resume at the nearest pair of equal tokens. Their combined distance bounds
         // how far to scan the old text for a closer match.
-        let oldEnd = old.length;
-        let newEnd = next.length;
+        let oldEnd = before.length;
+        let newEnd = after.length;
         let distance = oldEnd - left + newEnd - right;
-        for (let i = left; i < old.length && i - left < distance; i++) {
-            const matches = positions.get(old[i]!.text);
+        for (let i = left; i < before.length && i - left < distance; i++) {
+            const matches = positions.get(before[i]!.text);
             if (!matches) continue;
             while ((matches.indexes[matches.cursor] ?? Infinity) < right) matches.cursor++;
             const j = matches.indexes[matches.cursor];
@@ -55,68 +50,88 @@ function editsOf(before: string, after: string): Edit[] {
             oldEnd = i;
             newEnd = j;
         }
-        edits.push({
-            before: range(old, before.length, left, oldEnd),
-            after: range(next, after.length, right, newEnd),
-            operator: hasOperator(old, left, oldEnd) || hasOperator(next, right, newEnd),
-        });
+        edits.push({ before: { start: left, end: oldEnd }, after: { start: right, end: newEnd } });
+        if (edits.length > editLimit) return undefined;
         left = oldEnd;
         right = newEnd;
     }
     return edits;
 }
 
-function render(text: string, chars: string[], edits: Edit[], shown: Set<Edit>, side: 'before' | 'after') {
-    if (chars.length <= expressionLimit) return { text, clipped: false };
-    if (!edits.length) return { text: `${chars.slice(0, expressionLimit - 1).join('')}…`, clipped: false };
-
-    const limit = Math.floor((expressionLimit - shown.size - 1) / shown.size);
-    let excerpt = '';
-    let end = 0;
-    let clipped = false;
-    for (const [index, edit] of edits.entries()) {
-        if (!shown.has(edit)) continue;
-        const span = edit[side];
-        const previous = edits[index - 1]?.[side];
-        const next = edits[index + 1]?.[side];
-        // Split the common text between adjacent edits to avoid repeating context.
-        const min = previous ? Math.floor((previous.end + span.start) / 2) : 0;
-        const max = next ? Math.floor((span.end + next.start) / 2) : text.length;
-        const prefix = Array.from(text.slice(min, span.start)).slice(-expressionContext);
-        const suffix = Array.from(text.slice(span.end, max)).slice(0, expressionContext);
-        const changed = Array.from(text.slice(span.start, span.end));
-        if (changed.length > limit) {
-            const head = Math.floor(limit / 2);
-            const tail = limit - head - 1;
-            if (span.start > end) excerpt += '…';
-            excerpt += `${changed.slice(0, head).join('')}…${changed.slice(-tail).join('')}`;
-            end = span.end;
-            clipped = true;
-            continue;
+function windowsOf(tokens: Token[], edits: Edit[]) {
+    const edge = (at: number, limit: number, step: -1 | 1) => {
+        let width = 0;
+        while (at !== limit && width < contextWidth) {
+            const token = tokens[step === -1 ? at - 1 : at]!;
+            if (width >= contextWidth / 2 && width + token.width > contextLimit) break;
+            width += token.width;
+            at += step;
         }
-        const room = limit - changed.length;
-        const leftSize = Math.min(prefix.length, Math.max(Math.floor(room / 2), room - suffix.length));
-        const left = prefix.slice(prefix.length - leftSize).join('');
-        const right = suffix.slice(0, room - leftSize).join('');
-        if (span.start - left.length > end) excerpt += '…';
-        excerpt += `${left}${changed.join('')}${right}`;
-        end = span.end + right.length;
+        return at;
+    };
+    const windows: Edit[] = [];
+    for (const [index, edit] of edits.entries()) {
+        // Both sides share every token between edits. Expand using that common text.
+        const min = edits[index - 1]?.before.end ?? 0;
+        const max = edits[index + 1]?.before.start ?? tokens.length;
+        const start = edge(edit.before.start, min, -1);
+        const end = edge(edit.before.end, max, 1);
+        const window = {
+            before: { start, end },
+            after: { start: edit.after.start - (edit.before.start - start), end: edit.after.end + (end - edit.before.end) },
+        };
+        const previous = windows.at(-1);
+        if (previous && previous.before.end >= start) {
+            previous.before.end = window.before.end;
+            previous.after.end = window.after.end;
+        } else windows.push(window);
     }
-    if (end < text.length) excerpt += '…';
-    return { text: excerpt, clipped };
+    return windows;
+}
+
+function excerpts(before: string, after: string) {
+    const old = tokensOf(before);
+    const next = tokensOf(after);
+    const edits = editsOf(old, next);
+    if (!edits) return undefined;
+    const changedWidth = (tokens: Token[], side: 'before' | 'after') =>
+        edits.flatMap((edit) => tokens.slice(edit[side].start, edit[side].end)).reduce((width, token) => width + token.width, 0);
+    if (changedWidth(old, 'before') * 3 > displayWidth(before) || changedWidth(next, 'after') * 3 > displayWidth(after)) return undefined;
+
+    const windows = windowsOf(old, edits);
+    if (windows.length === 1 && windows[0]!.before.start === 0 && windows[0]!.before.end === old.length) return undefined;
+
+    const textAt = (tokens: Token[], { start, end }: Range) =>
+        tokens
+            .slice(start, end)
+            .map(({ text }) => text)
+            .join('')
+            .trimStart();
+    let left = windows[0]!.before.start > 0 ? '… ' : '';
+    let right = left;
+    for (const [index, window] of windows.entries()) {
+        const oldText = textAt(old, window.before);
+        const newText = textAt(next, window.after);
+        const gap = index < windows.length - 1 || window.before.end < old.length;
+        const oldWidth = displayWidth(oldText);
+        const newWidth = displayWidth(newText);
+        left += oldText + (gap ? ' '.repeat(1 + Math.max(0, newWidth - oldWidth)) + '… ' : '');
+        right += newText + (gap ? ' '.repeat(1 + Math.max(0, oldWidth - newWidth)) + '… ' : '');
+    }
+    if (Math.max(displayWidth(left), displayWidth(right)) > excerptLimit) return undefined;
+    return { before: left.trimEnd(), after: right.trimEnd() };
 }
 
 export function ruleExcerpts(before: string | undefined, after: string | undefined) {
     const oneLine = (value: string | undefined) => value?.replaceAll(/\r\n?|\n/g, '\\n') ?? '—';
     const old = oneLine(before);
     const next = oneLine(after);
-    const oldChars = Array.from(old);
-    const newChars = Array.from(next);
-    if (oldChars.length <= expressionLimit && newChars.length <= expressionLimit) return { before: old, after: next, omitted: 0, clipped: false };
-    const edits = editsOf(old, next);
-    // Keep operator edits visible when a rename also changes many occurrences of a parameter.
-    const shown = new Set([...edits.filter(({ operator }) => operator), ...edits.filter(({ operator }) => !operator)].slice(0, changeLimit));
-    const left = render(old, oldChars, edits, shown, 'before');
-    const right = render(next, newChars, edits, shown, 'after');
-    return { before: left.text, after: right.text, omitted: edits.length - shown.size, clipped: left.clipped || right.clipped };
+    const short = Math.max(displayWidth(old), displayWidth(next)) <= shortLimit;
+    if (short) return { before: old, after: next };
+    if (before !== undefined && after !== undefined && old !== next) {
+        const excerpt = excerpts(old, next);
+        if (excerpt) return excerpt;
+    }
+    const size = (value: string | undefined) => Array.from(value?.replaceAll(/\r\n?/g, '\n') ?? '').length;
+    return { sizes: { before: size(before), after: size(after) } };
 }
