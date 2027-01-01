@@ -40,7 +40,7 @@ context Knowledge {
       requires distinctSources "出典のメッセージは1回" {
         sources.unique(s => s.session, s.message)
       } else DuplicateSource
-      changes id = id, content = content, sources = sources, version, conflictsWith, createdIn = by.session, createdAt, updatedAt
+      changes id = id, content = content, sources = sources, version = 1, conflictsWith = [], createdIn = by.session, createdAt = at, updatedAt = at
       emits KnowledgeItemAdded
 
     /// 抽出が、前のナレッジと食い違う発見を足す（前のナレッジには `linkConflict` でつなぐ）。
@@ -50,7 +50,7 @@ context Knowledge {
         sources.unique(s => s.session, s.message)
       } else DuplicateSource
       requires notItself "自分とは食い違わない" { other != id } else ConflictWithItself
-      changes id = id, content = content, sources = sources, version, conflictsWith, createdIn = by.session, createdAt, updatedAt
+      changes id = id, content = content, sources = sources, version = 1, conflictsWith = [other], createdIn = by.session, createdAt = at, updatedAt = at
       emits KnowledgeItemAdded
 
     /// 同じ発見がまた言われた: 出典を1つ足す。合意（話がそのまま進んだ）なら、発言を合意に上げる（ほかの出どころは変えない）。
@@ -60,7 +60,7 @@ context Knowledge {
       requires newSource "まだない出典" {
         sources.every(s => s.session != source.session || s.message != source.message)
       } else DuplicateSource
-      changes content, sources, updatedAt
+      changes content, sources, updatedAt = at
       emits KnowledgeSourceAdded
 
     /// 抽出が詳しくする。拠りどころのメッセージを出典に足す（すでにあるものは1回）。新しい出典を足す更新は、いつも新しい版に
@@ -69,7 +69,7 @@ context Knowledge {
     command update(revised: ItemContent, newSources: Source[1..*] "出典", base: ItemVersion, by: ExtractionRef, reason: Reason?, at: Timestamp) "詳しくする"
       Live -> Live
       requires current "抽出が見た版のまま" { base == version } else StaleOperation
-      changes content, sources, version, updatedAt
+      changes content = revised, sources, version, updatedAt = at
       emits KnowledgeItemRewritten?,
             KnowledgeItemRevised?
 
@@ -79,7 +79,7 @@ context Knowledge {
       requires current "抽出が見た版のまま" { base == version } else StaleOperation
       requires notItself "自分とは食い違わない" { other != id } else ConflictWithItself
       requires sourced "出典がある" { sources.length >= 1 } else ConflictWithoutSource
-      changes conflictsWith, updatedAt
+      changes conflictsWith, updatedAt = at
       emits KnowledgeConflictLinked
 
     /// 人が、食い違いとしてつながれた2つを、食い違いではないと決める（「食い違いではない」）。つなぎを外すだけで、中身も版も
@@ -87,7 +87,7 @@ context Knowledge {
     command unlinkConflict(other: KnowledgeItemId "食い違うナレッジ", by: UserName, at: Timestamp) "食い違いを外す"
       Live -> Live
       requires notItself "自分とは食い違わない" { other != id } else ConflictWithItself
-      changes conflictsWith, updatedAt
+      changes conflictsWith, updatedAt = at
       emits KnowledgeConflictUnlinked
 
     /// 人が「ホットスポットにする」と決めた食い違いを、AI が足したホットスポットに引き継ぐ（ADR 0031 の 4）: ホットスポットを
@@ -96,19 +96,19 @@ context Knowledge {
     command handOverToHotspot(hotspot: StickyRef "ホットスポット", other: KnowledgeItemId "食い違うナレッジ", by: UserName, at: Timestamp) "ホットスポットに引き継ぐ"
       Live -> Live
       requires notItself "自分とは食い違わない" { other != id } else ConflictWithItself
-      changes content, conflictsWith, updatedAt
+      changes content, conflictsWith, updatedAt = at
       emits KnowledgeHandedOverToHotspot
 
     /// 人が本文・ラベル・付箋を直す。いつも新しい版になる。
     command correct(corrected: ItemContent, by: UserName, at: Timestamp) "直す"
       Live -> Live
-      changes content, version, updatedAt
+      changes content = corrected, version, updatedAt = at
       emits KnowledgeItemCorrected
 
     /// 人が共有ブックマークを付け外しする。中身と版は変えない。
     command setBookmark(bookmarked: Bool, by: UserName, at: Timestamp) "ブックマークを変える"
       Live -> Live
-      changes bookmarked
+      changes bookmarked = bookmarked ? true : null
       emits KnowledgeBookmarkChanged
 
     /// 人が廃止する（理由は選ばなくてもよい）。中身・出典・版は変えない。候補を承認したときは、その候補を持つ。
@@ -121,20 +121,20 @@ context Knowledge {
       requires notReplacedByItself "自分には置き換わらない" {
         replacedBy == null || replacedBy != id
       } else ReplacedByItself
-      changes retirement, updatedAt
+      changes retirement, updatedAt = at
       emits KnowledgeItemRetired
 
     /// 人が廃止を取り消す。
     command unretire(proposal: RetirementProposalId? "候補", by: UserName, at: Timestamp) "廃止を取り消す"
       Live -> Live
       requires retired "廃止している" { retirement != null } else NotRetired
-      changes retirement, updatedAt
+      changes retirement, updatedAt = at
       emits KnowledgeItemUnretired
 
     /// 人が消す。
     command delete(by: UserName, at: Timestamp) "消す"
       Live -> Deleted
-      changes bookmarked, deletedBy, deletedAt
+      changes bookmarked, deletedBy = by, deletedAt = at
       emits KnowledgeItemDeleted
 
     /// 人が、掃除の前に消したのを取り消す（元に戻す）。

@@ -162,7 +162,7 @@ context Collaboration {
     /// 始めた人のメッセージが聞き取りに入る（答え、または要約への注文: 要約は取り下げて聞き取りに戻る）。
     command hear(message: RequestId, heardAt: Timestamp) "答えを聞く"
       Asking | Briefed -> Asking
-      changes awaiting, asked
+      changes awaiting = message, asked
       emits InterviewAnswered
 
     /// AI が次の問いを返す（AI のメッセージとして、選択肢があればそれも）。答えを待っていたメッセージに答える。
@@ -171,7 +171,7 @@ context Collaboration {
       requires stillAwaited "そのメッセージをまだ待っている" {
         awaiting != null && awaiting == answered
       } else InterviewMovedOn
-      changes awaiting, asked
+      changes awaiting, asked = question
       emits InterviewQuestionAsked
 
     /// AI が要約を出す。ファシリテーターが確定（承認）・編集して確定・却下を選ぶ。始めた人は中止もできる。
@@ -180,7 +180,7 @@ context Collaboration {
       requires stillAwaited "そのメッセージをまだ待っている" {
         awaiting != null && awaiting == answered
       } else InterviewMovedOn
-      changes brief, answered = answered, briefedAt = briefedAt
+      changes brief = summary, answered = answered, briefedAt = briefedAt
       emits InterviewBriefed
 
     /// ファシリテーターが要約を確定する（編集してもよい）。参加者が始めた聞き取りでは、それが承認になる。新しいストーミング
@@ -190,7 +190,7 @@ context Collaboration {
       requires facilitatorConfirms "ファシリテーターが確定する" {
         confirmedByRole == ParticipantRole.Facilitator
       } else FacilitatorOnly
-      changes brief, edited = edited, confirmedBy = confirmedBy, confirmedAt = confirmedAt, run = run
+      changes brief = confirmedBrief, edited = edited, confirmedBy = confirmedBy, confirmedAt = confirmedAt, run = run
       emits InterviewConfirmed
 
     /// ファシリテーターが要約を却下する（ひとことを添えてもよい）。聞き取りはそこで終わる。

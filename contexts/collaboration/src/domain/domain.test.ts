@@ -260,6 +260,18 @@ describe('transitions', () => {
     const base = knownRevisionId('00000000-0000-4000-8000-000000000002');
     const result = knownRevisionId('00000000-0000-4000-8000-000000000003');
 
+    test('the collaborate postcondition rejects a session that stays Solo', () => {
+        const solo = value(sessionCommands.start({ id: sessionId, facilitator, name, mode: 'Solo', startedAt: at })).Open.aggregate;
+        const params = { collaboratedAt: later };
+        const shared = value(sessionCommands.collaborate(solo, params));
+        expect(C.checkCollaborateSessionEnsures(solo, params, shared)).toBeUndefined();
+        expect(C.checkCollaborateSessionEnsures(solo, params, { Open: { ...shared.Open, aggregate: solo } })).toMatchObject({
+            kind: 'changes',
+            field: 'mode',
+            source: 'mode = SessionMode.Collab',
+        });
+    });
+
     test('a session starts with its facilitator, admits a newcomer once, and closes', () => {
         const open = value(sessionCommands.start({ id: sessionId, facilitator, name, mode: 'Collab', startedAt: at })).Open.aggregate;
         expect(open.participants).toEqual([{ id: facilitator, name, role: 'Facilitator', joinedAt: at }]);

@@ -1,7 +1,7 @@
 // The commands of a knowledge item (ADR 0031, section 3): an update rewrites in place within the session that made the
 // item, a new source may raise `said` to `agreed`, a conflict needs a source on both sides.
 import { describe, expect, test } from 'bun:test';
-import type { Knowledge } from '../generated/index.js';
+import { Knowledge } from '../generated/index.js';
 import { knowledgeItemCommands as commands } from './items.js';
 import { at, content, extraction, itemId, later, liveItem, source, stickyRef, userName, version } from '../test-helpers.js';
 
@@ -197,6 +197,19 @@ describe("a person's edits", () => {
     });
 
     const person = userName('a@example.com');
+
+    test('the bookmark postcondition requires an absent marker when clearing it', () => {
+        const item = { ...liveItem('kn_00000001'), bookmarked: true };
+        const params = { bookmarked: false, by: person, at: later };
+        const cleared = value(commands.setBookmark(item, params));
+        expect(cleared.Live.aggregate.bookmarked).toBeUndefined();
+        expect(Knowledge.checkSetBookmarkKnowledgeItemEnsures(item, params, cleared)).toBeUndefined();
+        expect(
+            Knowledge.checkSetBookmarkKnowledgeItemEnsures(item, params, {
+                Live: { ...cleared.Live, aggregate: { ...cleared.Live.aggregate, bookmarked: false } },
+            }),
+        ).toMatchObject({ kind: 'changes', field: 'bookmarked' });
+    });
 
     test('a correction is always a new version, even of an item of the running session', () => {
         const item = liveItem('kn_00000001', { createdIn: 's1' });
