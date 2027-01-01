@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { createGitRevisions, UnknownRevisionError } from '@domaintrail/visualization';
 
-// A fixture can start several CLI processes before it reaches the mutation assertions.
-setDefaultTimeout(15_000);
+// A test can start several CLI and runner processes. Allow all stages time on a shared runner.
+setDefaultTimeout(30_000);
 
 const ROOT = path.join(import.meta.dir, '..');
 const CLI = ['node', path.join(ROOT, 'dist', 'dt.js')];

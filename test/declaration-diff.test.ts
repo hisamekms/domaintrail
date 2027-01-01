@@ -87,10 +87,10 @@ context Sales "${label}" {
         initial Open
         create command start(id: GroupId) -> Open changes id = id
         command ${version === 'Old' ? 'old' : 'new'}() Open -> ${version}State
-        command run() "${label}" {
+        command run(ready: Bool) "${label}" {
             requires allowed "${label}" { true } else Rejected
             requires ${version === 'Old' ? 'old' : 'new'}Check { true } else Rejected
-            outcome accepted: Open -> ${version === 'Old' ? 'Closed' : 'Open'} select { true } ensures { ${version === 'Old' ? 'true' : 'false'} }
+            outcome accepted: Open -> ${version === 'Old' ? 'Closed' : 'Open'} select { true } ensures { ${version === 'Old' ? 'true' : 'ready'} }
             outcome ${version === 'Old' ? 'old' : 'new'}Branch: ${version}State -> Closed ensures { true }
         }
     }
@@ -1308,6 +1308,28 @@ test('compares primitive, constrained, optional, nested, and case fields in valu
         kind: 'different',
         example: { inputs: [{ name: 'v', value: { present: true } }], before: true, after: false },
     });
+});
+
+test('proves a long rewrite over several enum and optional value fields', async () => {
+    const groups = ['planning', 'review', 'approval', 'delivery'];
+    const source = (edited: boolean) => `context Review {
+        enum Stage { Pending Ready Done }
+        value Schedule {
+            ${groups.map((group) => `${group}Stage: Stage ${group}Minimum: Int? ${group}Maximum: Int?`).join('\n')}
+        }
+        function canProceed(schedule: Schedule): Bool {
+            ${(edited ? groups.toReversed() : groups)
+                .map((group) => {
+                    const ready = `schedule.${group}Stage == Stage.Ready`;
+                    const min = `(schedule.${group}Minimum ?? 0) >= 1`;
+                    const max = `(schedule.${group}Maximum ?? 100) <= 90`;
+                    return edited ? `(${max} && ${min} || ${ready})` : `(${ready} || ${min} && ${max})`;
+                })
+                .join(' &&\n')}
+        }
+    }`;
+    const root = await prepare(source(false), source(true));
+    expect(find(review(await check(root))!.entries, 'Review.canProceed', 'changed').comparison).toEqual({ kind: 'same' });
 });
 
 test('uses both revisions of nested value and variant invariants to verify candidates', async () => {

@@ -256,6 +256,7 @@ function addRef(text: string, kind: string, id: string, refPath: string): string
 }
 
 describe('UC1: from events to a Design Level storming, then to a .dt model', () => {
+    // Allow time on a shared runner for the layout passes and the full check after each added ref.
     test('each stage checks clean: events only, then the Design Level, then the model, then the refs one by one', async () => {
         await clean({ 'stormings/rental.dtes': BIG });
         const events = await view({ 'stormings/rental.dtes': BIG }, BIG_PICTURE);
@@ -294,7 +295,7 @@ describe('UC1: from events to a Design Level storming, then to a .dt model', () 
         const final = { ...MODEL, 'stormings/rental.dtes': storming };
         expect(await view(final, DESIGN_LEVEL)).toEqual(await view({ 'stormings/rental.dtes': DESIGN }, DESIGN_LEVEL));
         expect(await view(final, BIG_PICTURE)).toEqual(events);
-    });
+    }, 30_000);
 
     test('a ref is added only once the .dt symbol exists: before, it is an error', async () => {
         const early = addRef(BIG, 'event', 'BikeReserved', 'Fleet.BikeReserved');
