@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Ajv from 'ajv';
+import fc from 'fast-check';
 import { cliDeps, runCli } from '@domaintrail/dt';
 import type { JsonDiagnostic } from '@domaintrail/kernel';
 import type { DeclarationDiff } from '@domaintrail/modeling';
@@ -108,7 +109,7 @@ test('reports each target kind, keeps the other review fields, and validates the
     const root = await prepare(model('Old', 'Earlier'), model('New', 'Later'));
     const report = await check(root);
     const diff = review(report)!;
-    expect(diff.schemaVersion).toBe(2);
+    expect(diff.schemaVersion).toBe(3);
     const open = await check(root, '--only-open');
     expect(review(open)).toEqual(diff);
     const ajv = new Ajv({ strict: false }).addSchema(await Bun.file(join(import.meta.dir, '../schema/decisions.schema.json')).json());
@@ -142,8 +143,8 @@ test('reports each target kind, keeps the other review fields, and validates the
         { item: 'to', before: ['Sales.Group#Closed'], after: ['Sales.Group#Open'] },
     ]);
     expect(find(diff.entries, 'Sales.Group:run->accepted.ensures', 'changed')).toMatchObject({
-        compatibility: 'unknown',
-        basis: 'expression-implication-undecided',
+        compatibility: 'strengthened',
+        basis: 'condition-implication-proven',
     });
     expect(find(diff.entries, 'Sales.Group#OldState', 'removed')).toMatchObject({ compatibility: 'breaking', basis: 'state-removed' });
     expect(report.decisions?.review?.changes).toEqual(expect.any(Array));
@@ -193,43 +194,56 @@ test('shows every changed rule kind in text and retains its declaration in JSON'
             result.out.findIndex((line) => line.startsWith('decisions:')),
         ),
     ).toEqual([
-        '  model.dt:27:9 - Loans.Loan.invariant.nonnegative (changed)',
+        '  model.dt:27:9 - Loans.Loan.invariant.nonnegative (changed, accepts less)',
         '    - score >= 0',
         '    + score >= 1',
+        '    one example: score = 0: accepted → refused',
         '  model.dt:20:21 - Loans.Loan:assess.changes.score (changed)',
         '    - newScore + 1',
         '    + newScore + 3',
+        '    one example: newScore = 1: 2 → 4',
         '  model.dt:21:23 - Loans.Loan:assess.ensures (changed)',
         '    - after.score > 0',
         '    + after.score > 3',
-        '  model.dt:19:13 - Loans.Loan:assess.requires.enough (changed)',
+        '    one example (among inputs valid in both revisions): after.score = 1: accepted → refused',
+        '  model.dt:19:13 - Loans.Loan:assess.requires.enough (changed, accepts less)',
         '    - newScore > 1',
         '    + newScore > 2',
+        '    one example: newScore = 2: accepted → refused',
         '  model.dt:23:58 - Loans.Loan:audit->accepted (select, changed)',
         '    - score > 2',
         '    + score > 4',
+        '    one example: score = 3: accepted → refused',
         '  model.dt:24:25 - Loans.Loan:audit->accepted.changes.score (changed)',
         '    - score + 2',
         '    + score + 4',
+        '    one example: score = 2: 4 → 6',
         '  model.dt:25:27 - Loans.Loan:audit->accepted.ensures (changed)',
         '    - after.score > 2',
         '    + after.score > 4',
+        '    one example (among inputs valid in both revisions): after.score = 3: accepted → refused',
         '  model.dt:3:22 - Loans.LoanId.invariant.valid (changed, accepts less)',
         '    - value in 0..50',
         '    + value in 1..50',
+        '    one example: value = 0: accepted → refused',
         '  model.dt:4:28 - Loans.Score.invariant.valid (changed, accepts more)',
         '    - value in 0..100',
         '    + value in 0..120',
+        '    one example: value = 101: refused → accepted',
         '  model.dt:7:5 - Loans.convert (changed)',
         '    - (score: Int): Bool { true }',
         '    + (score: Decimal): Bool? { true }',
+        '    result not compared (input or result types changed)',
         '  model.dt:6:5 - Loans.judge (changed)',
         '    - score >= 80',
         '    + score > 80',
+        '    one example: score = 80: true → false',
         '  model.dt:8:5 - Loans.retired (removed function, breaking, base HEAD)',
         '    - (): Bool { false }',
+        '    result not compared (an expression is missing in one revision)',
         '  model.dt:9:5 - Loans.introduced (new function)',
         '    + (note: String?, scores: Int[1..*]): Int[1..*] { scores }',
+        '    result not compared (an expression is missing in one revision)',
         '  1 other declaration change. Use --json for the full declaration diff.',
     ]);
     const report = await check(root);
@@ -302,28 +316,88 @@ test('shows every changed rule kind in text and retains its declaration in JSON'
 });
 
 test.each([
-    ['label', 'score: Int "点数"', 'score: Int "スコア"', 'score: Int "点数"', 'score: Int "スコア"'],
-    [
-        'description',
-        '\n/// Original score\nscore: Int',
-        '\n/// Adjusted score\nscore: Int',
-        '/// Original score\\nscore: Int',
-        '/// Adjusted score\\nscore: Int',
-    ],
-])('shows a function parameter %s edit in the before and after signature', async (_item, before, after, oldText, newText) => {
+    ['label', 'score: Int "点数"', 'score: Int "スコア"', '点数', 'スコア'],
+    ['description', '\n/// Original score\nscore: Int', '\n/// Adjusted score\nscore: Int', 'Original score', 'Adjusted score'],
+])('keeps a function parameter %s edit visible when the result is the same', async (item, before, after, oldText, newText) => {
     const model = (parameter: string) => `context Loans { function judge(${parameter}): Bool { score >= 80 } }`;
     const root = await prepare(model(before), model(after));
     const result = await run(root, '--base', 'HEAD');
     expect(result.code).toBe(0);
     const entry = result.out.indexOf('  model.dt:1:17 - Loans.judge (changed)');
     expect(entry).toBeGreaterThanOrEqual(0);
-    expect(result.out.slice(entry + 1, entry + 3)).toEqual([`    - (${oldText}): Bool { score >= 80 }`, `    + (${newText}): Bool { score >= 80 }`]);
+    expect(result.out[entry + 1]).toContain(oldText);
+    expect(result.out[entry + 2]).toContain(newText);
+    expect(result.out[entry + 3]).toBe('    same result for every input');
+    expect(result.out).not.toContain('  Changes with the same result:');
     const entries = review(await check(root))!.entries;
     expect(find(entries, 'Loans.judge', 'changed', 'function')).toMatchObject({
-        compatibility: 'unknown',
-        basis: 'no-decisive-rule',
-        changes: [{ item: 'parameters', before: expect.any(Array), after: expect.any(Array) }],
+        compatibility: 'equivalent',
+        basis: 'result-equivalence-proven',
+        changes: [{ item: 'parameters', before: [{ name: 'score', [item]: oldText }], after: [{ name: 'score', [item]: newText }] }],
     });
+});
+
+test('shows changed errors, external checks, and signatures alongside the result comparison', async () => {
+    const source = (edited: boolean) => `context Sales {
+        id ItemId: Int
+        error TooSmall
+        error TooLow
+        aggregate Item {
+            id: ItemId
+            state Draft
+            state Approved
+            initial Draft
+            create command open(id: ItemId) -> Draft changes id = id
+            command assess(amount: Int) {
+                requires enough { amount > 0 } else ${edited ? 'TooLow' : 'TooSmall'}
+                requires cleared "Confirm approval" @externalCheck("${edited ? 'new policy' : 'old policy'}") else TooSmall
+                outcome approved: Draft -> Approved select "Approve externally" @externalCheck("${edited ? 'new service' : 'old service'}")
+            }
+        }
+        function judge(flag: Bool): Bool${edited ? '?' : ''} { flag }
+        function preview(flag: Bool${edited ? ', unused: Int' : ''}): Bool { flag }
+    }`;
+    const root = await prepare(source(false), source(true));
+    const { code, out } = await run(root, '--base', 'HEAD');
+    expect(code).toBe(0);
+    const details = (id: string) => {
+        const heading = out.findIndex((line) => line.includes(` - ${id} (`));
+        expect(heading).toBeGreaterThanOrEqual(0);
+        return out.slice(heading + 1, heading + 4);
+    };
+    expect(details('Sales.Item:assess.requires.enough')).toEqual([
+        '    - amount > 0 else Sales.TooSmall',
+        '    + amount > 0 else Sales.TooLow',
+        '    same result for every input',
+    ]);
+    expect(details('Sales.Item:assess.requires.cleared')).toEqual([
+        '    - "Confirm approval" @externalCheck("old policy") else Sales.TooSmall',
+        '    + "Confirm approval" @externalCheck("new policy") else Sales.TooSmall',
+        '    result not compared (an expression is missing in one revision)',
+    ]);
+    expect(details('Sales.Item:assess->approved')).toEqual([
+        '    - "Approve externally" @externalCheck("old service")',
+        '    + "Approve externally" @externalCheck("new service")',
+        '    result not compared (an expression is missing in one revision)',
+    ]);
+    expect(details('Sales.judge')).toEqual(['    - (flag: Bool): Bool { flag }', '    + (flag: Bool): Bool? { flag }', '    same result for every input']);
+    expect(details('Sales.preview')).toEqual([
+        '    - (flag: Bool): Bool { flag }',
+        '    + (flag: Bool, unused: Int): Bool { flag }',
+        '    same result for every input',
+    ]);
+    expect(out).not.toContain('  Changes with the same result:');
+});
+
+test('names non-expression edits when a proven equal rule is too long to show excerpts', async () => {
+    const old = 'context Sales { function preview(flag: Bool): Bool { flag } }';
+    const next = `context Sales { function preview(flag: Bool, ${'unused'.repeat(25)}: Int): Bool { flag } }`;
+    const root = await prepare(old, next);
+    const { code, out } = await run(root, '--base', 'HEAD');
+    expect(code).toBe(0);
+    const heading = out.findIndex((line) => line.includes('Sales.preview (changed)'));
+    expect(out[heading]).toContain('rewritten');
+    expect(out.slice(heading + 1, heading + 3)).toEqual(['    changed details: parameters', '    same result for every input']);
 });
 
 test('keeps function names paired through a rename and lists unchanged direct and transitive callers', async () => {
@@ -364,10 +438,12 @@ test('keeps function names paired through a rename and lists unchanged direct an
     const renamed = out.indexOf('  review.dt:4:13 - Loans.judge → Loans.qualifies (renamed)');
     expect(renamed).toBeGreaterThanOrEqual(0);
     expect(out.slice(renamed + 1, renamed + 3)).toEqual(['    - score >= 80', '    + score > 80']);
-    expect(out[renamed + 3]).toBe(
-        '    Unchanged callers: Loans.Score.invariant.direct, Loans.passesCutoff, Review.Audit.invariant.indirect, Review.Audit.invariant.throughEdited, Review.Both#never',
-    );
-    expect(out).toContain('    Unchanged callers: Review.Audit.invariant.throughEdited');
+    expect(out[renamed + 3]).toBe('    one example: score = 80: true → false');
+    expect(out).toContain('    Loans.Score.invariant.direct — one example: score = 80: accepted → refused');
+    expect(out).toContain('    Loans.passesCutoff — one example: score = 80: true → false');
+    expect(out).toContain('    Review.Audit.invariant.indirect — one example: score = 80: accepted → refused');
+    expect(out).toContain('    Review.Audit.invariant.throughEdited — one example: score = 80: accepted → refused');
+    expect(out).toContain('    Unchanged callers: Review.Both#never');
 });
 
 test('lists an unchanged caller when a new local function replaces its shared callee', async () => {
@@ -386,8 +462,8 @@ test('lists an unchanged caller when a new local function replaces its shared ca
     expect(added).toBeGreaterThanOrEqual(0);
     expect(result.out.slice(added + 1, added + 4)).toEqual([
         '    + (score: Int): Bool { score > 80 }',
-        '    Unchanged callers: Review.Audit.invariant.cutoff',
-        '  1 other declaration change. Use --json for the full declaration diff.',
+        '    result not compared (an expression is missing in one revision)',
+        '    Review.Audit.invariant.cutoff — one example: score = 80: accepted → refused',
     ]);
 });
 
@@ -400,7 +476,7 @@ test('omits the rule review in text when only structural declarations change', a
     expect(find(review(await check(root))!.entries, 'Loans.Limit.amount', 'changed', 'field').basis).toBe('field-type-changed');
     const help = await run(root, '--help');
     expect(help.code).toBe(0);
-    expect(help.out.join('\n')).toContain('It shows text changes without proving what results the rules produce.');
+    expect(help.out.join('\n')).toContain('example of a different result');
 });
 
 const structuralModel = (expanded: boolean, threshold = 80) => `context Loans {
@@ -440,6 +516,7 @@ test('counts rule-free aggregates and commands as other declarations alongside a
         '  model.dt:4:5 - Loans.judge (changed)',
         '    - score >= 80',
         '    + score >= 90',
+        '    one example: score = 80: true → false',
         '  2 other declaration changes. Use --json for the full declaration diff.',
     ]);
 });
@@ -447,7 +524,7 @@ test('counts rule-free aggregates and commands as other declarations alongside a
 test('ignores a function moved between files and reformatted without a content edit', async () => {
     const root = await prepare('context Loans { function judge(score: Int[1..1]): Bool { score >= 80 } }', 'context Loans {}');
     await writeFile(join(root, 'cutoff.dt'), 'context Loans {\n  function judge( score : Int ): Bool {\n    // comment\n    score>=80\n  }\n}');
-    expect(review(await check(root))).toEqual({ schemaVersion: 2, entries: [] });
+    expect(review(await check(root))).toEqual({ schemaVersion: 3, entries: [] });
     const { code, out } = await run(root, '--base', 'HEAD');
     expect(code).toBe(0);
     expect(out).toContain('Rename tracking: 0 correspondence(s), 0 ambiguous declaration(s).');
@@ -457,7 +534,7 @@ test('ignores a function moved between files and reformatted without a content e
 test('omits the section when the snapshots are identical', async () => {
     const model = 'context Loans { function judge(score: Int): Bool { score >= 80 } }';
     const root = await prepare(model, model);
-    expect(review(await check(root))).toEqual({ schemaVersion: 2, entries: [] });
+    expect(review(await check(root))).toEqual({ schemaVersion: 3, entries: [] });
     const { code, out } = await run(root, '--base', 'HEAD');
     expect(code).toBe(0);
     expect(out).not.toContain('Changed rules:');
@@ -473,12 +550,12 @@ function longJudge(parameter: string, operator: (score: number) => string) {
 
 test('keeps the changed operator in a long first and truncates sorted caller IDs with a count', async () => {
     const model = (op: string) => {
-        const callers = Array.from({ length: 10 }, (_, i) => `invariant call${i} { judge(score) }`)
+        const callers = Array.from({ length: 10 }, (_, i) => `invariant call${i} { judge(score) && note.matches("x") }`)
             .reverse()
             .join('\n');
         return `context Loans {
             ${longJudge('score', (score) => (score === 111 ? op : '=='))}
-            value Score { score: Int ${callers} }
+            value Score { score: Int note: String ${callers} }
         }`;
     };
     const root = await prepare(model('>='), model('>'));
@@ -540,7 +617,8 @@ test('summarizes a large rewrite with its sizes and no excerpts', async () => {
     const oldSize = `(score: Int): Bool { ${expression.before} }`.length;
     const newSize = `(points: Int): Bool { ${expression.after} }`.length;
     expect(result.out[entry]).toEndWith(`rewritten (${oldSize} characters → ${newSize} characters)`);
-    expect(result.out[entry + 1]).toBe('  Use --json for the full declaration diff.');
+    expect(result.out[entry + 1]).toBe('    one example: points = 100: false → true');
+    expect(result.out[entry + 2]).toBe('  Use --json for the full declaration diff.');
     const japanese = await run(root, '--base', 'HEAD', '--lang', 'ja');
     expect(japanese.out[entry]).toMatch(/Loans\.judge \(変更\)  書き換え \(\d+ 文字 → \d+ 文字\)$/);
 });
@@ -602,9 +680,10 @@ test('summarizes new and removed aggregates and commands at their own locations'
     const start = result.out.indexOf('Changed rules:');
     const end = result.out.findIndex((line) => line.startsWith('decisions:'));
     expect(result.out.slice(start + 1, end)).toEqual([
-        '  workflow.dt:7:33 - Workflow.Existing:keep.requires.limit (changed)',
+        '  workflow.dt:7:33 - Workflow.Existing:keep.requires.limit (changed, accepts less)',
         '    - next < 10',
         '    + next < 9',
+        '    one example: next = 9: accepted → refused',
         '  model.dt:8:9 - Workflow.Existing:reset (removed command, base HEAD): 1 assigned value',
         '  model.dt:10:5 - Workflow.Legacy (removed aggregate, base HEAD): 1 command, 1 requirement, 1 assigned value, 1 postcondition',
         '  workflow.dt:8:9 - Workflow.Existing:refresh (new command): 1 requirement, 1 assigned value, 1 postcondition',
@@ -662,7 +741,7 @@ test('reports inferred moves and ignores paired reference spellings and fragment
         'context Sales "Sales" { value Name { name: String } event Sent }',
         'context Sales { event Sent }\ncontext Sales "Sales" {\n// a comment\nvalue Name { name: String }\n}',
     );
-    expect(review(await check(layout))).toEqual({ schemaVersion: 2, entries: [] });
+    expect(review(await check(layout))).toEqual({ schemaVersion: 3, entries: [] });
 });
 
 test('tracks inherited fields and keeps compatible-looking persistent payload edits unknown', async () => {
@@ -737,7 +816,7 @@ test('classifies transition source sets and reports mixed source replacements as
     expect(find(entries, 'Sales.Group:replace->E', 'changed')).toMatchObject({ compatibility: 'unknown', basis: 'mixed-source-changes' });
 });
 
-test('compares closed numeric intervals and leaves other expression implication undecided', async () => {
+test('proves implications over closed numeric intervals and inequalities', async () => {
     const root = await prepare(
         `context Sales {
             id Key: Int { value in -10..10 }
@@ -755,14 +834,48 @@ test('compares closed numeric intervals and leaves other expression implication 
         }`,
     );
     const entries = review(await check(root))!.entries;
-    expect(find(entries, 'Sales.Key.invariant.valid', 'changed')).toMatchObject({ compatibility: 'strengthened', basis: 'range-narrowed' });
-    expect(find(entries, 'Sales.Amount.invariant.range', 'changed')).toMatchObject({ compatibility: 'relaxed', basis: 'range-widened' });
+    expect(find(entries, 'Sales.Key.invariant.valid', 'changed')).toMatchObject({ compatibility: 'strengthened', basis: 'condition-implication-proven' });
+    expect(find(entries, 'Sales.Amount.invariant.range', 'changed')).toMatchObject({ compatibility: 'relaxed', basis: 'condition-implication-proven' });
     expect(find(entries, 'Sales.Shift.invariant.valid', 'changed')).toMatchObject({ compatibility: 'unknown', basis: 'mixed-range-changes' });
-    expect(find(entries, 'Sales.Price.invariant.valid', 'changed')).toMatchObject({ compatibility: 'strengthened', basis: 'range-narrowed' });
+    expect(find(entries, 'Sales.Price.invariant.valid', 'changed')).toMatchObject({ compatibility: 'strengthened', basis: 'condition-implication-proven' });
     expect(find(entries, 'Sales.Box.invariant.positive', 'changed')).toMatchObject({
-        compatibility: 'unknown',
-        basis: 'expression-implication-undecided',
+        compatibility: 'strengthened',
+        basis: 'condition-implication-proven',
         changes: [{ item: 'expression', before: 'amount > 0', after: 'amount > 1' }],
+    });
+});
+
+test('keeps existing range classifications when the result proof has a restricted domain or cannot compare types', async () => {
+    const source = (edited: boolean) => `context Sales {
+        id ItemId: Int
+        error OutsideRange
+        primitive Price: Decimal(${edited ? 3 : 2}) { value in ${edited ? '1.0' : '0.0'}..9.0 }
+        aggregate Item {
+            id: ItemId
+            score: Int
+            invariant valid { score >= ${edited ? 1 : 0} }
+            command assess() {
+                requires narrower { score in ${edited ? 1 : 0}..10 } else OutsideRange
+                requires wider { score in ${edited ? -1 : 0}..10 } else OutsideRange
+            }
+        }
+    }`;
+    const root = await prepare(source(false), source(true));
+    const entries = review(await check(root))!.entries;
+    expect(find(entries, 'Sales.Item:assess.requires.narrower', 'changed')).toMatchObject({
+        compatibility: 'strengthened',
+        basis: 'range-narrowed',
+        comparison: { kind: 'same', domain: 'common-inputs' },
+    });
+    expect(find(entries, 'Sales.Item:assess.requires.wider', 'changed')).toMatchObject({
+        compatibility: 'relaxed',
+        basis: 'range-widened',
+        comparison: { kind: 'same', domain: 'common-inputs' },
+    });
+    expect(find(entries, 'Sales.Price.invariant.valid', 'changed')).toMatchObject({
+        compatibility: 'strengthened',
+        basis: 'range-narrowed',
+        comparison: { kind: 'not-compared', reason: 'changed-types' },
     });
 });
 
@@ -847,4 +960,306 @@ test('reports the removals when the candidate has deleted all sources', async ()
         { kind: 'removed', beforeId: 'Sales', basis: 'no-decisive-rule' },
         { kind: 'removed', beforeId: 'Sales.Recorded', basis: 'persistent-event-removed' },
     ]);
+});
+
+test('proves equivalent rewrites of scalar rules and counts their callers', async () => {
+    const source = (edited: boolean) => `context Review {
+        enum Decision { Approve Reject Defer }
+        function judge(score: Int): Decision {
+            ${edited ? 'first { score >= 80 => Decision.Approve, else => Decision.Reject }' : 'score >= 80 ? Decision.Approve : Decision.Reject'}
+        }
+        function forward(score: Int): Decision { judge(score) }
+        function pass(score: Int): Bool { forward(score) == Decision.Approve }
+        function both(firstFlag: Bool, secondFlag: Bool): Bool { ${edited ? 'secondFlag && firstFlag' : 'firstFlag && secondFlag'} }
+        function neither(a: Bool, b: Bool): Bool { ${edited ? '!(a || b)' : '!a && !b'} }
+        ${edited ? 'function passes(score: Int): Bool { score > 5 }' : ''}
+        function extracted(score: Int): String { ${edited ? 'passes(score)' : 'score > 5'} ? "pass" : "fail" }
+        function grouped(decision: Decision): Int {
+            ${edited ? 'match (decision) { Approve | Defer => 1, Reject => 0 }' : 'match (decision) { Reject => 0, Approve => 1, Defer => 1 }'}
+        }
+        function identity(${edited ? 'points: Int?' : 'value: Int?'}): Int? { ${edited ? 'points' : 'value'} }
+        function measure(n: Decimal): Decimal { ${edited ? 'first { n > 0.0 => n, else => 0.0 }' : 'n > 0.0 ? n : 0.0'} }
+        function extra(${edited ? 'score: Int, unused: Bool' : 'score: Int'}): Int { score }
+    }`;
+    const root = await prepare(source(false), source(true));
+    const entries = review(await check(root))!.entries;
+    for (const name of ['judge', 'both', 'neither', 'extracted', 'grouped', 'identity', 'measure']) {
+        expect(find(entries, `Review.${name}`, 'changed', 'function')).toMatchObject({
+            compatibility: 'equivalent',
+            basis: 'result-equivalence-proven',
+            comparison: { kind: 'same' },
+        });
+    }
+    expect(find(entries, 'Review.extra', 'changed')).toMatchObject({ compatibility: 'unknown', comparison: { kind: 'same' } });
+    expect(find(entries, 'Review.judge', 'changed').comparison).toMatchObject({
+        callers: [
+            { id: 'Review.forward', comparison: { kind: 'same' } },
+            { id: 'Review.pass', comparison: { kind: 'same' } },
+        ],
+    });
+    const { out } = await run(root, '--base', 'HEAD');
+    const section = out.indexOf('  Changes with the same result:');
+    expect(section).toBeGreaterThan(0);
+    expect(out[section + 1]).toContain('same result for every input');
+    expect(out.join('\n')).toContain('2 callers with the same result for every input');
+    expect(out.join('\n')).not.toContain('score >= 80 ? Decision.Approve');
+});
+
+test('gives one verified boundary for each changed scalar result and affected caller', async () => {
+    const source = (edited: boolean) => `context Review {
+        enum Decision { Approve Reject }
+        function rank(score: Int, unused: Bool): Decision { score ${edited ? '>' : '>='} 80 ? Decision.Approve : Decision.Reject }
+        function allowed(score: Int): Bool { rank(score, false) == Decision.Approve }
+        function decimal(amount: Decimal): Bool { amount ${edited ? '>' : '>='} 0.125 }
+        function optional(ready: Bool): String? { ${edited ? 'ready ? null : "other"' : 'ready ? "ready" : "other"'} }
+        function added(score: Int${edited ? ', threshold: Int' : ''}): Bool { score > ${edited ? 'threshold' : '0'} }
+    }`;
+    const root = await prepare(source(false), source(true));
+    const entries = review(await check(root))!.entries;
+    expect(find(entries, 'Review.rank', 'changed').comparison).toEqual({
+        kind: 'different',
+        example: { inputs: [{ name: 'score', value: 80 }], before: { enum: 'Approve' }, after: { enum: 'Reject' } },
+        callers: [
+            {
+                id: 'Review.allowed',
+                rule: 'function',
+                comparison: { kind: 'different', example: { inputs: [{ name: 'score', value: 80 }], before: true, after: false } },
+            },
+        ],
+    });
+    expect(find(entries, 'Review.decimal', 'changed').comparison).toEqual({
+        kind: 'different',
+        example: { inputs: [{ name: 'amount', value: { decimal: '0.125' } }], before: true, after: false },
+    });
+    expect(find(entries, 'Review.optional', 'changed').comparison).toEqual({
+        kind: 'different',
+        example: { inputs: [{ name: 'ready', value: true }], before: 'ready', after: null },
+    });
+    expect(find(entries, 'Review.added', 'changed').comparison).toEqual({ kind: 'not-compared', reason: 'missing-input' });
+    const en = await run(root, '--base', 'HEAD');
+    expect(en.out).toContain('    one example: score = 80: Approve → Reject');
+    const ja = await run(root, '--base', 'HEAD', '--lang', 'ja');
+    expect(ja.out).toContain('    入力例：score = 80 で Approve → Reject');
+    expect(ja.out.join('\n')).toContain('結果は未比較');
+});
+
+test('compares the entire null test in functions, field requirements, and callers', async () => {
+    const source = (edited: boolean) => `context Review {
+        id OrderId: Int
+        error Unsettled
+        aggregate Order {
+            id: OrderId
+            discount: Int?
+            command settle() { requires settled { discount ${edited ? '!=' : '=='} null } else Unsettled }
+        }
+        function presence(note: String?): Bool { note ${edited ? '!=' : '=='} null }
+        function absence(note: String?): Bool { ${edited ? '!(note != null)' : 'note == null'} }
+        function reason(score: Int): String? { score ${edited ? '>' : '>='} 80 ? null : "manual review" }
+        function approved(score: Int): Bool { reason(score) == null }
+        function fixedReason(score: Int): String? { score >= 80 ? null : "manual review" }
+        function fixedDecision(): Bool { fixedReason(80) ${edited ? '!=' : '=='} null }
+    }`;
+    const root = await prepare(source(false), source(true));
+    const entries = review(await check(root))!.entries;
+    expect(find(entries, 'Review.presence', 'changed').comparison).toEqual({
+        kind: 'different',
+        example: { inputs: [{ name: 'note', value: null }], before: true, after: false },
+    });
+    expect(find(entries, 'Review.absence', 'changed')).toMatchObject({
+        compatibility: 'equivalent',
+        basis: 'result-equivalence-proven',
+        comparison: { kind: 'same' },
+    });
+    expect(find(entries, 'Review.Order:settle.requires.settled', 'changed').comparison).toEqual({
+        kind: 'different',
+        example: { inputs: [{ name: 'discount', value: null }], before: true, after: false },
+    });
+    expect(find(entries, 'Review.reason', 'changed').comparison).toMatchObject({
+        callers: [
+            {
+                id: 'Review.approved',
+                rule: 'function',
+                comparison: { kind: 'different', example: { inputs: [{ name: 'score', value: 80 }], before: true, after: false } },
+            },
+        ],
+    });
+    expect(find(entries, 'Review.fixedDecision', 'changed')).toMatchObject({
+        compatibility: 'unknown',
+        comparison: { kind: 'different', example: { inputs: [], before: true, after: false } },
+    });
+    const { out } = await run(root, '--base', 'HEAD');
+    expect(out).toContain('    one example: discount = null: accepted → refused');
+    expect(out).toContain('    Review.approved — one example: score = 80: true → false');
+});
+
+test('finds a verified boundary at each position of three- and four-input conjunctions', async () => {
+    const parameters = [
+        ['a', 10],
+        ['b', 20],
+        ['c', 30],
+        ['d', 40],
+    ] as const;
+    const source = (edited: boolean) => {
+        const rules = [3, 4].flatMap((size) => {
+            const inputs = parameters.slice(0, size);
+            return inputs.map(([changed], index) => {
+                const args = inputs.map(([name]) => `${name}: Int`).join(', ');
+                const tests = inputs.map(([name, boundary]) => {
+                    const changedHere = edited && name === changed;
+                    const strengthens = index % 2 === 1;
+                    const operator = changedHere && !strengthens ? '>=' : '>';
+                    return `${name} ${operator} ${changedHere && strengthens ? boundary + 1 : boundary}`;
+                });
+                return `function limit${size}${changed}(${args}): Bool { ${tests.join(' && ')} }`;
+            });
+        });
+        const weakened = `function weakened(a: Int, b: Int, c: Int): Bool { ${edited ? 'c >= 30' : 'a > 10 && b > 20 && c > 30'} }`;
+        return `context Review {
+            ${rules.join('\n')}
+            ${weakened}
+            id BoxId: Int
+            error BelowCutoff
+            aggregate Box {
+                id: BoxId
+                a: Int
+                b: Int
+                c: Int
+                d: Int
+                invariant valid { b > 20 && c > 30 && d > 40 }
+                command assess() { requires cutoff { a ${edited ? '>=' : '>'} 10 } else BelowCutoff }
+            }
+        }`;
+    };
+    const root = await prepare(source(false), source(true));
+    const entries = review(await check(root))!.entries;
+    for (const size of [3, 4]) {
+        const inputs = parameters.slice(0, size);
+        for (const [[changed, boundary], index] of inputs.map((pair, i) => [pair, i] as const)) {
+            const comparison = find(entries, `Review.limit${size}${changed}`, 'changed').comparison;
+            if (comparison?.kind !== 'different') throw new Error(`Expected a counterexample for ${changed}: ${JSON.stringify(comparison)}`);
+            const values = new Map(comparison.example.inputs.map(({ name, value }) => [name, value]));
+            const strengthened = index % 2 === 1;
+            expect(values.get(changed)).toBe(strengthened ? boundary + 1 : boundary);
+            for (const [name, cut] of inputs) {
+                if (name === changed) continue;
+                const value = values.get(name);
+                if (typeof value !== 'number') throw new Error(`Expected an Int witness for ${name}`);
+                expect(value).toBeGreaterThan(cut);
+            }
+            expect(comparison.example.before).toBe(strengthened);
+            expect(comparison.example.after).toBe(!strengthened);
+        }
+    }
+    const weakened = find(entries, 'Review.weakened', 'changed').comparison;
+    expect(weakened).toMatchObject({ kind: 'different', example: { before: false, after: true } });
+    expect(find(entries, 'Review.Box:assess.requires.cutoff', 'changed').comparison).toEqual({
+        kind: 'different',
+        direction: 'relaxed',
+        example: { inputs: [{ name: 'a', value: 10 }], before: false, after: true },
+    });
+});
+
+test('prefers readable Decimal examples at moved strict boundaries and between close bounds', async () => {
+    const source = (edited: boolean) => `context Review {
+        function unscaled(amount: Decimal): Bool { amount > ${edited ? '2.0' : '1.0'} }
+        function scaled(amount: Decimal(2)): Bool { amount > ${edited ? '2.0' : '1.0'} }
+        function between(amount: Decimal): Bool { ${edited ? 'amount >= 1.2' : 'amount > 1.1'} }
+    }`;
+    const root = await prepare(source(false), source(true));
+    const entries = review(await check(root))!.entries;
+    for (const [name, amount] of [
+        ['unscaled', '2.0'],
+        ['scaled', '2.0'],
+        ['between', '1.15'],
+    ] as const) {
+        expect(find(entries, `Review.${name}`, 'changed').comparison).toEqual({
+            kind: 'different',
+            example: { inputs: [{ name: 'amount', value: { decimal: amount } }], before: true, after: false },
+        });
+    }
+    const { out } = await run(root, '--base', 'HEAD');
+    expect(out).toContain('    one example: amount = 2.0: true → false');
+});
+
+test('compares over the common valid inputs or reports why the rules could not be compared', async () => {
+    const source = (edited: boolean) => `context Review {
+        primitive Amount: Int { value in ${edited ? 3 : 0}..9 }
+        enum Decision { Approve Reject ${edited ? 'Defer' : ''} }
+        value Record { amount: Int ${edited ? 'threshold: Int' : ''} invariant limit { amount > ${edited ? 'threshold' : 0} } }
+        function eligible(amount: Amount): Bool { amount > ${edited ? 8 : 7} }
+        function same(amount: Amount): Bool { amount > ${edited ? 1 : 0} }
+        function tag(d: Decision): Bool { d ${edited ? '!=' : '=='} Decision.Reject }
+        function pattern(s: String): Bool { s.matches("${edited ? 'b' : 'a'}") }
+        function allHigh(items: Int[0..*]): Bool { items.every(x => x > ${edited ? 2 : 1}) }
+        function large(score: Int): Bool { first { ${Array.from({ length: 140 }, (_, index) => `score == ${index} => ${edited ? 'true' : 'false'}`).join(', ')}, else => false } }
+    }`;
+    const root = await prepare(source(false), source(true));
+    const entries = review(await check(root))!.entries;
+    expect(find(entries, 'Review.eligible', 'changed').comparison).toEqual({
+        kind: 'different',
+        domain: 'common-inputs',
+        example: { inputs: [{ name: 'amount', value: 8 }], before: true, after: false },
+    });
+    expect(find(entries, 'Review.same', 'changed')).toMatchObject({ compatibility: 'unknown', comparison: { kind: 'same', domain: 'common-inputs' } });
+    for (const [name, reason] of [
+        ['Record.invariant.limit', 'missing-input'],
+        ['tag', 'changed-types'],
+        ['pattern', 'unsupported-expression'],
+        ['allHigh', 'unsupported-expression'],
+        ['large', 'budget'],
+    ] as const) {
+        expect(find(entries, `Review.${name}`, 'changed').comparison).toEqual({ kind: 'not-compared', reason });
+    }
+    const lines = (await run(root, '--base', 'HEAD')).out.join('\n');
+    expect(lines).toContain('same result for every input (among inputs valid in both revisions)');
+});
+
+test('puts the size of a long new function on its entry line', async () => {
+    const name = 'parameterWithAVeryLongNameToMakeThisFunctionLongEnoughToShowItsSize';
+    const root = await prepare('context Review {}', `context Review { function long(${name}: String): String { ${name} } }`);
+    const { out } = await run(root, '--base', 'HEAD');
+    expect(out.find((line) => line.includes('Review.long (new function)'))).toMatch(/ \(\d+ characters\)$/);
+    expect(out.every((line) => !/^    \+ \d+ characters$/.test(line))).toBe(true);
+});
+
+test('agrees with a brute-force oracle for random bounded Int and Bool expressions', async () => {
+    type Small = { text: string; evaluate: (x: number, y: boolean) => boolean };
+    const atom: fc.Arbitrary<Small> = fc.oneof(
+        fc.constant({ text: 'flag', evaluate: (_x: number, y: boolean) => y }),
+        fc.integer({ min: -3, max: 3 }).map((limit) => ({ text: `n > ${limit}`, evaluate: (x: number) => x > limit })),
+        fc.integer({ min: -3, max: 3 }).map((limit) => ({ text: `n == ${limit}`, evaluate: (x: number) => x === limit })),
+    );
+    const negated = atom.map(({ text, evaluate }): Small => ({ text: `!(${text})`, evaluate: (x, y) => !evaluate(x, y) }));
+    const small = fc.oneof(
+        atom,
+        negated,
+        fc.tuple(atom, negated, fc.boolean()).map(([a, b, and]): Small => ({
+            text: `(${a.text}) ${and ? '&&' : '||'} (${b.text})`,
+            evaluate: (x, y) => (and ? a.evaluate(x, y) && b.evaluate(x, y) : a.evaluate(x, y) || b.evaluate(x, y)),
+        })),
+    );
+    const samples = fc.sample(fc.tuple(small, small, fc.boolean()), { seed: 26107, numRuns: 100 });
+    const rules = samples
+        .map(([left, right, rewrite]) => [left, rewrite ? { text: `!(!(${left.text}))`, evaluate: left.evaluate } : right] as const)
+        .filter(([left, right]) => left.text !== right.text);
+    const source = (side: 0 | 1) =>
+        `context Compare { ${rules.map((pair, i) => `function check${i}(n: Int, flag: Bool): Bool { ${pair[side].text} }`).join('\n')} }`;
+    const root = await prepare(source(0), source(1));
+    const entries = review(await check(root))!.entries;
+    for (const [[left, right], i] of rules.map((pair, index) => [pair, index] as const)) {
+        const comparison = find(entries, `Compare.check${i}`, 'changed').comparison;
+        const bruteForce = [-4, -3, -2, -1, 0, 1, 2, 3, 4].every((n) => [false, true].every((flag) => left.evaluate(n, flag) === right.evaluate(n, flag)));
+        expect(comparison?.kind === 'same').toBe(bruteForce);
+        if (comparison?.kind !== 'different') {
+            expect(comparison?.kind).toBe('same');
+            continue;
+        }
+        const { example } = comparison;
+        const n = example.inputs.find(({ name }) => name === 'n')?.value ?? 0;
+        const flag = example.inputs.find(({ name }) => name === 'flag')?.value ?? false;
+        if (typeof n !== 'number' || typeof flag !== 'boolean') throw new Error('Expected Int and Bool input values');
+        expect(example.before).toBe(left.evaluate(n, flag));
+        expect(example.after).toBe(right.evaluate(n, flag));
+        expect(example.before).not.toBe(example.after);
+    }
 });

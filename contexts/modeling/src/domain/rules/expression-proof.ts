@@ -7,7 +7,6 @@ import {
     primitiveInvariants,
     statesOf,
     type AggregateDecl,
-    type Declared,
     type DomainPrimitiveDecl,
     type Expr,
     type FieldDecl,
@@ -43,7 +42,7 @@ type ExprOf<K extends Expr['k']> = Extract<Expr, { k: K }>;
 type SymbolFact = NonNullable<ExpressionFact['symbol']>;
 type Field = FieldDecl | ParamDecl;
 type Bindings = ReadonlyMap<string, Value>;
-type Value =
+export type Value =
     | { k: 'absent'; id: number }
     | { k: 'term'; id: number; term: Term }
     | { k: 'bool'; id: number; formula: Formula }
@@ -67,6 +66,8 @@ interface ProofOptions {
     constantFunctions?: ReadonlyMap<FunctionDecl, boolean>;
     /** Keep the lowering and search order that produced existing M061 diagnostics. */
     sourceOrder?: boolean;
+    /** The revision comparison validates the supported expression subset before lowering it. */
+    comparison?: { budget: ProofBudget; read: (expr: Expr) => Value | undefined };
 }
 
 export interface InvariantGroup {
@@ -112,19 +113,19 @@ export class ExpressionProof {
 
     constructor(
         private readonly facts: ReadonlyMap<Expr, ExpressionFact>,
-        private readonly functions: ReadonlyMap<Declared, FunctionDecl>,
+        private readonly functions: ReadonlyMap<object, FunctionDecl>,
         private readonly options: ProofOptions = {},
     ) {
         this.next = options.sourceOrder ? 1 : 2;
     }
 
     private get budget(): ProofBudget {
-        return this.expansion?.budget ?? this.loweringBudget;
+        return this.options.comparison?.budget ?? this.expansion?.budget ?? this.loweringBudget;
     }
 
     /** Expansion can revisit other declarations. Bound the entire expansion, including nested ones. */
     private expandDeclaration<T>(read: () => T): T | undefined {
-        if (this.expansion || this.options.sourceOrder) return read();
+        if (this.expansion || this.options.sourceOrder || this.options.comparison) return read();
         const scope = { budget: new ProofBudget(), typed: new Array<number>() };
         const assumptions = this.assumptions.length;
         this.expansion = scope;
@@ -153,6 +154,22 @@ export class ExpressionProof {
 
     withAssumptions(conditions: readonly Condition[]): Condition[] {
         return [...this.assumptions, ...conditions];
+    }
+
+    comparisonInput(name: string, type: Ty): Value {
+        return this.typedValue(['comparison', name], type, 0, false);
+    }
+
+    comparisonValue(expr: Expr, implicit?: Value): Value {
+        return this.lower(expr, implicit ? new Map([['value', implicit]]) : undefined).value;
+    }
+
+    equalResults(left: Value, right: Value): Formula {
+        return this.compare(left, right, EQUAL, 'the results agree');
+    }
+
+    comparisonPresence(value: Value): Formula {
+        return this.present(value);
     }
 
     /** Known calls still decide whether a written branch can run. */
@@ -556,11 +573,11 @@ export class ExpressionProof {
 
     lower(expr: Expr, env: Bindings = new Map(), depth = 0): Visit {
         if (this.nesting >= MAX_EXPRESSION_DEPTH) {
-            if (this.expansion || this.options.sourceOrder) throw new ProofLimit();
+            if (this.expansion || this.options.sourceOrder || this.options.comparison) throw new ProofLimit();
             return { expr, value: this.unknown(this.typeOf(expr)?.k === 'opt'), children: [], incomplete: true };
         }
         const parent = this.loweringBudget;
-        if (!this.expansion && !this.options.sourceOrder) this.loweringBudget = new ProofBudget();
+        if (!this.expansion && !this.options.sourceOrder && !this.options.comparison) this.loweringBudget = new ProofBudget();
         this.nesting++;
         try {
             this.budget.spend();
@@ -583,6 +600,8 @@ export class ExpressionProof {
             branch: { test: brief(node), earlier },
         });
         const evaluate = (): Value => {
+            const input = this.options.comparison?.read(expr);
+            if (input) return input;
             switch (expr.k) {
                 case 'name':
                     return this.readName(expr, env, depth);
@@ -689,7 +708,7 @@ export class ExpressionProof {
         try {
             return { expr, value: evaluate(), children };
         } catch (error) {
-            if (!(error instanceof ProofLimit) || this.expansion || this.options.sourceOrder) throw error;
+            if (!(error instanceof ProofLimit) || this.expansion || this.options.sourceOrder || this.options.comparison) throw error;
             // Preserve lowered children and visit any remaining written operands with weaker facts.
             const visited = new Set(children.map(({ visit }) => visit.expr));
             for (const pending of childExprs(expr)) if (!visited.has(pending)) child(pending);
