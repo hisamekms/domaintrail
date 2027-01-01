@@ -90,6 +90,19 @@ test('reports shadowed first tests and leaves M009 to report repeated or literal
     ]);
 });
 
+test.each([20, 40])('reports a shadowed range after %i adjacent first branches', async (count) => {
+    const checks = Array.from({ length: count }, (_, i) => `x in ${10 * i}..${10 * i + 9}`);
+    const last = 10 * (count - 1);
+    const shadowed = `x in ${last + 2}..${last + 5}`;
+    const arms = [...checks, shadowed].map((check, i) => `${check} => ${i}`);
+    const result = await checkSales(`function rank(x: Int): Int { first { ${arms.join(', ')}, else => -1 } }`);
+    expect(codes(result)).toEqual([]);
+    const diagnostics = only(result, 'M062');
+    expect(diagnostics.map(({ message }) => message)).toEqual([
+        `Condition '${shadowed}' is always false here. '${checks[count - 1]}' comes first and already covers it.`,
+    ]);
+});
+
 test('reports intrinsic function constants once and still checks calls with specialized arguments', async () => {
     const result = await checkSales(`
       function direct(x: Int): Bool { covers(x) }
@@ -284,6 +297,81 @@ test('reports unsatisfiable constraints on primitives, IDs, values, entities, ag
     );
     expect(only(result, 'M062')).toEqual([]);
     expect(only(result, 'M061')[2]?.message).toContain("constraint 'value > 0' of 'Positive'");
+});
+
+test.each([
+    [
+        'an unrelated forced choice',
+        'value V { x: Int p: Bool q: Bool invariant d { !p || q } invariant a { x == 1 || x == 2 } invariant b { x > 5 } invariant c { p } }',
+        "'x == 1 || x == 2' and 'x > 5' and '!p || q'",
+        105,
+    ],
+    ['a disjunction before a bound', 'value V { x: Int invariant a { x == 1 || x == 2 } invariant b { x > 5 } }', "'x == 1 || x == 2' and 'x > 5'", 65],
+    [
+        'two separate contradictions',
+        'value V { x: Int y: Int invariant a { x == 1 || x == 2 } invariant b { x > 5 } invariant c { y > 4 } invariant d { y < 3 } }',
+        "'x == 1 || x == 2' and 'x > 5'",
+        72,
+    ],
+    [
+        'bounds linked by a pair',
+        'value V { y: Int x: Int invariant a { x < y } invariant b { x > 5 } invariant c { y < 3 } }',
+        "'x < y' and 'y < 3' and 'x > 5'",
+        83,
+    ],
+] as const)('preserves the existing invariant diagnostic with %s', async (_name, source, reasons, column) => {
+    const result = await checkSales(source);
+    expect(codes(result)).toEqual(['M061']);
+    expect(only(result, 'M061')).toEqual([
+        expect.objectContaining({
+            severity: 'error',
+            message: `The constraints of 'V' admit no value. The contradiction follows from ${reasons}.`,
+            start: { line: 2, column },
+            end: { line: 2, column: column + 'x > 5'.length },
+        }),
+    ]);
+});
+
+test('minimizes and orders the evidence for an invariant contradiction that needs the new search', async () => {
+    const pairs = Array.from({ length: 16 }, (_, i) => [`p${i}`, `q${i}`]);
+    const fields = pairs
+        .flat()
+        .map((name) => `${name}: Bool`)
+        .join(' ');
+    const alternatives = pairs.map(([p, q]) => `(${p} || ${q})`).join(' && ');
+    const source = `value V { x: Int ${fields} invariant choices { ${alternatives} } invariant a { x == 1 || x == 2 } invariant b { x > 5 } }`;
+    const result = await checkSales(source);
+    const column = source.indexOf('x > 5') + 1;
+    expect(codes(result)).toEqual(['M061']);
+    expect(only(result, 'M061')).toEqual([
+        expect.objectContaining({
+            message: "The constraints of 'V' admit no value. The contradiction follows from 'x == 1 || x == 2' and 'x > 5'.",
+            start: { line: 2, column },
+            end: { line: 2, column: column + 'x > 5'.length },
+        }),
+    ]);
+});
+
+test('keeps an invariant error if its new proof cannot be minimized within the explanation budget', async () => {
+    const variants = Array.from({ length: 90 }, (_, i) => `V${i}`);
+    const pairs = Array.from({ length: 16 }, (_, i) => [`p${i}`, `q${i}`]);
+    const fields = pairs
+        .flat()
+        .map((name) => `${name}: Bool`)
+        .join(' ');
+    const alternatives = pairs.map(([p, q]) => `(${p} || ${q})`).join(' && ');
+    const exclusions = variants.map((variant) => `invariant exclude${variant} { x != Choice.${variant} }`);
+    const result = await checkSales(
+        [`enum Choice { ${variants.join(' ')} }`, `value V { x: Choice ${fields}`, `  invariant choices { ${alternatives} }`, ...exclusions, '}'].join('\n'),
+    );
+    expect(codes(result)).toEqual(['M061']);
+    expect(only(result, 'M061')).toEqual([
+        expect.objectContaining({
+            message: expect.stringContaining("The constraints of 'V' admit no value. The contradiction follows from 'x != Choice.V0'"),
+            start: { line: 3, column: 7 },
+            end: { line: 3, column: 8 },
+        }),
+    ]);
 });
 
 test('uses surrounding invariants and the constraints of a field type', async () => {

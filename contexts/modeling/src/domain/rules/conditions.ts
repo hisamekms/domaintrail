@@ -522,6 +522,45 @@ function withinBudget<T>(run: () => T): T | undefined {
     }
 }
 
+function invariantFinding(
+    group: InvariantGroup,
+    facts: ReadonlyMap<Expr, ExpressionFact>,
+    functions: ReadonlyMap<Declared, FunctionDecl>,
+    sourceOrder: boolean,
+): Finding | 'inherited' | undefined {
+    const proof = new ExpressionProof(facts, functions, { sourceOrder });
+    const env = proof.groupBindings(group);
+    const budget = () => (sourceOrder ? undefined : new ProofBudget());
+    const constraint = (expr: Expr) => holds(proof.truth(proof.lower(expr, env).value, brief(expr), budget()), true, brief(expr));
+    const inherited = group.inherited.map(constraint);
+    const own = group.own.map(constraint);
+    const refuteInherited = () => proof.refute(inherited, budget());
+    if (sourceOrder ? refuteInherited() : withinBudget(refuteInherited)) return 'inherited';
+    const tests = [...inherited, ...own];
+    const reasons = proof.refute(tests, budget());
+    if (!reasons) return undefined;
+
+    // The original proof determines existing diagnostics. For newly proved failures, use
+    // a separate budget to verify and minimize the fast search's evidence in declaration order.
+    const evidence = sourceOrder
+        ? undefined
+        : withinBudget(() => {
+              const budget = new ProofBudget();
+              const available = proof.withAssumptions(tests);
+              const reported = new Set(reasons);
+              const used = available.filter(({ reason }) => reason !== undefined && reported.has(reason));
+              const candidates = used.length < available.length && contradiction(used, budget) ? used : available;
+              return minimize([], candidates, budget);
+          });
+    const cause = group.own.findLast((expr, i) => (sourceOrder ? reasons.includes(brief(expr)) : evidence?.includes(own[i])));
+    const cited = evidence?.flatMap(({ reason }) => (reason === undefined ? [] : [reason])) ?? reasons;
+    return {
+        code: 'M061',
+        at: cause?.at ?? group.at,
+        message: `The constraints of '${group.name}' admit no value. The contradiction follows from ${explain(cited, 'its invariants')}.`,
+    };
+}
+
 /** Checks each expression independently and each declaration's invariants as a conjunction. */
 export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, ExpressionFact>, rules: RuleSink): void {
     const errorsByFile = new Map<string, Diagnostic[]>();
@@ -562,30 +601,19 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
         if (fixed) constantFunctions.set(f, fixed.value);
     }
     const grouped = new Set<Expr>();
+    const additionalInvariantFindings: Finding[] = [];
     for (const group of invariantGroups(model)) {
         for (const expr of group.own) grouped.add(expr);
         if (!group.own.length || [...group.own, ...group.inherited].some(invalid)) continue;
-        const empty = withinBudget(() => {
-            const proof = new ExpressionProof(validFacts, functions);
-            const env = proof.groupBindings(group);
-            const constraint = (expr: Expr) => holds(proof.truth(proof.lower(expr, env).value, brief(expr), new ProofBudget()), true, brief(expr));
-            const inherited = group.inherited.map(constraint);
-            const own = group.own.map(constraint);
-            if (withinBudget(() => proof.refute(inherited, new ProofBudget()))) return true;
-            const reasons = proof.refute([...inherited, ...own], new ProofBudget());
-            if (!reasons) return false;
-            const cause = group.own.findLast((expr) => reasons.includes(brief(expr)));
-            findings.push({
-                code: 'M061',
-                at: cause?.at ?? group.at,
-                message: `The constraints of '${group.name}' admit no value. The contradiction follows from ${explain(reasons, 'its invariants')}.`,
-            });
-            return true;
-        });
-        if (empty === true || group.combined) continue;
+        const checkGroup = (sourceOrder: boolean) => withinBudget(() => invariantFinding(group, validFacts, functions, sourceOrder));
+        const established = checkGroup(true);
+        const empty = established ?? checkGroup(false);
+        if (established && established !== 'inherited') findings.push(established);
+        else if (empty && empty !== 'inherited') additionalInvariantFindings.push(empty);
+        if (empty || group.combined) continue;
         for (const expr of group.own) {
             const found = withinBudget(() => {
-                const proof = new ExpressionProof(validFacts, functions, undefined, constantFunctions);
+                const proof = new ExpressionProof(validFacts, functions, { constantFunctions });
                 const env = proof.groupBindings(group);
                 const inherited = group.inherited.flatMap((x) => {
                     const fact = withinBudget(() =>
@@ -603,7 +631,7 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
         const found = withinBudget(() => {
             const scope = facts.get(expr)?.scope;
             const selfFields = scope?.command ? new Set(scope.fields) : undefined;
-            const proof = new ExpressionProof(validFacts, functions, selfFields, constantFunctions);
+            const proof = new ExpressionProof(validFacts, functions, { selfFields, constantFunctions });
             return constantFindings(proof, proof.lower(expr), facts, [], legacyFirst);
         });
         if (found) findings.push(...found);
@@ -618,7 +646,8 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
                     if (!reads.has(p)) findings.push({ code: 'M063', at: p.nameAt, message: `Function '${f.name}' never reads parameter '${p.name}'.` });
 
     const failed = new Set<Site>();
-    for (const { code, at, message } of findings) {
+    // Invariant groups can share a written constraint. Keep its established diagnostic first.
+    for (const { code, at, message } of [...findings, ...additionalInvariantFindings]) {
         if (code === 'M061') {
             if (failed.has(at)) continue;
             failed.add(at);

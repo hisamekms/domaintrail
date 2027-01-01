@@ -22,7 +22,9 @@ import {
     all,
     any,
     choose,
+    chooseInSourceOrder,
     contradiction,
+    contradictionInSourceOrder,
     EQUAL,
     GREATER,
     LESS,
@@ -58,6 +60,13 @@ interface Edge {
     visit: Visit;
     when?: Condition;
     invariants?: readonly Condition[];
+}
+
+interface ProofOptions {
+    selfFields?: ReadonlySet<object>;
+    constantFunctions?: ReadonlyMap<FunctionDecl, boolean>;
+    /** Keep the lowering and search order that produced existing M061 diagnostics. */
+    sourceOrder?: boolean;
 }
 
 export interface InvariantGroup {
@@ -98,15 +107,16 @@ export class ExpressionProof {
     private readonly formulaKeys = new Map<Formula, number>();
     private readonly formulas = new Map<string, number>();
     private readonly typed = new Set<number>();
-    private next = 2;
+    private next: number;
     private nesting = 0;
 
     constructor(
         private readonly facts: ReadonlyMap<Expr, ExpressionFact>,
         private readonly functions: ReadonlyMap<Declared, FunctionDecl>,
-        private readonly selfFields = new Set<object>(),
-        private readonly constantFunctions?: ReadonlyMap<FunctionDecl, boolean>,
-    ) {}
+        private readonly options: ProofOptions = {},
+    ) {
+        this.next = options.sourceOrder ? 1 : 2;
+    }
 
     private get budget(): ProofBudget {
         return this.expansion?.budget ?? this.loweringBudget;
@@ -114,7 +124,7 @@ export class ExpressionProof {
 
     /** Expansion can revisit other declarations. Bound the entire expansion, including nested ones. */
     private expandDeclaration<T>(read: () => T): T | undefined {
-        if (this.expansion) return read();
+        if (this.expansion || this.options.sourceOrder) return read();
         const scope = { budget: new ProofBudget(), typed: new Array<number>() };
         const assumptions = this.assumptions.length;
         this.expansion = scope;
@@ -136,8 +146,9 @@ export class ExpressionProof {
     }
 
     /** Conjoin any number of tests in this expression environment. */
-    refute(conditions: readonly Condition[], budget: ProofBudget): readonly string[] | undefined {
-        return contradiction(this.withAssumptions(conditions), budget);
+    refute(conditions: readonly Condition[], budget = this.budget): readonly string[] | undefined {
+        const search = this.options.sourceOrder ? contradictionInSourceOrder : contradiction;
+        return search(this.withAssumptions(conditions), budget);
     }
 
     withAssumptions(conditions: readonly Condition[]): Condition[] {
@@ -157,7 +168,7 @@ export class ExpressionProof {
     isConstantCall(expr: Expr): boolean {
         if (expr.k !== 'call') return false;
         const f = this.functionOf(expr);
-        return !expr.args.length || (f !== undefined && this.constantFunctions?.has(f) === true);
+        return !expr.args.length || (f !== undefined && this.options.constantFunctions?.has(f) === true);
     }
 
     private objectId(object: object): number {
@@ -198,7 +209,7 @@ export class ExpressionProof {
     }
 
     private literal(constant: Scalar): Value {
-        return constant === true ? TRUE : this.term(['literal', typeof constant, String(constant)], { constant });
+        return constant === true && !this.options.sourceOrder ? TRUE : this.term(['literal', typeof constant, String(constant)], { constant });
     }
 
     private formulaId(formula: Formula): number {
@@ -233,9 +244,13 @@ export class ExpressionProof {
         return this.intern(['choice', this.formulaId(test), yes.id, no.id], (id) => ({ k: 'choice', test, yes, no, id }));
     }
 
+    private select(test: Formula, yes: Formula, no: Formula): Formula {
+        return this.options.sourceOrder ? chooseInSourceOrder(test, yes, no) : choose(test, yes, no);
+    }
+
     private expand(value: Value, read: (value: Exclude<Value, { k: 'choice' }>) => Formula, budget = this.budget): Formula {
         budget.spend();
-        return value.k === 'choice' ? choose(value.test, this.expand(value.yes, read, budget), this.expand(value.no, read, budget)) : read(value);
+        return value.k === 'choice' ? this.select(value.test, this.expand(value.yes, read, budget), this.expand(value.no, read, budget)) : read(value);
     }
 
     private map(value: Value, read: (value: Exclude<Value, { k: 'choice' }>) => Value): Value {
@@ -244,6 +259,7 @@ export class ExpressionProof {
     }
 
     truth(value: Value, reason: string, budget = this.budget): Formula {
+        if (this.options.sourceOrder) return this.compare(value, this.literal(true), EQUAL, reason);
         return this.expand(
             value,
             (leaf) => {
@@ -277,7 +293,7 @@ export class ExpressionProof {
                     const yes = this.literal(true);
                     const l = a.k === 'bool' ? a.formula : this.compare(a, yes, EQUAL, reason);
                     const r = b.k === 'bool' ? b.formula : this.compare(b, yes, EQUAL, reason);
-                    const equal = choose(l, r, not(r));
+                    const equal = this.select(l, r, not(r));
                     return mask & EQUAL ? equal : not(equal);
                 }
                 return { k: 'relation', left: a.term, right: b.term, mask, reason };
@@ -365,11 +381,15 @@ export class ExpressionProof {
             const bound = env.get(this.bindingKey(symbol.declaration, symbol.name));
             if (bound) return bound;
             const declared = this.typeOf(expr, true);
-            if (this.selfFields.has(symbol.declaration)) return this.field(this.term(['frame', 'this']), symbol.name, declared, depth, symbol.declaration);
+            if (this.options.selfFields?.has(symbol.declaration))
+                return this.field(this.term(['frame', 'this']), symbol.name, declared, depth, symbol.declaration);
             return this.typedValue(['name', this.objectId(symbol.declaration)], declared, depth, true);
         }
         if (symbol?.kind === 'lambdaVariable' && symbol.binding) {
-            return env.get(this.bindingKey(symbol.binding, symbol.name)) ?? this.unknown(true);
+            return (
+                env.get(this.bindingKey(symbol.binding, symbol.name)) ??
+                (this.options.sourceOrder ? this.term(['unbound', this.objectId(expr)]) : this.unknown(true))
+            );
         }
         if (symbol?.kind === 'frame') return env.get(expr.name) ?? this.term(['frame', expr.name]);
         if (symbol?.declaration) return this.term(['declaration', this.objectId(symbol.declaration)]);
@@ -536,11 +556,11 @@ export class ExpressionProof {
 
     lower(expr: Expr, env: Bindings = new Map(), depth = 0): Visit {
         if (this.nesting >= MAX_EXPRESSION_DEPTH) {
-            if (this.expansion) throw new ProofLimit();
+            if (this.expansion || this.options.sourceOrder) throw new ProofLimit();
             return { expr, value: this.unknown(this.typeOf(expr)?.k === 'opt'), children: [], incomplete: true };
         }
         const parent = this.loweringBudget;
-        if (!this.expansion) this.loweringBudget = new ProofBudget();
+        if (!this.expansion && !this.options.sourceOrder) this.loweringBudget = new ProofBudget();
         this.nesting++;
         try {
             this.budget.spend();
@@ -628,9 +648,9 @@ export class ExpressionProof {
                     const args = expr.args.map((arg) => child(arg));
                     const f = this.functionOf(expr);
                     if (!f || !this.valid(f.expr) || depth >= MAX_CALL_DEPTH) return this.opaque(expr, args, depth, f ? f.id : expr.name);
-                    const constant = this.constantFunctions?.get(f);
+                    const constant = this.options.constantFunctions?.get(f);
                     const type = this.typeOf(expr);
-                    if (depth === 0 && this.constantFunctions && type && isBool(type) && (!f.params.length || constant !== undefined)) {
+                    if (depth === 0 && this.options.constantFunctions && type && isBool(type) && (!f.params.length || constant !== undefined)) {
                         // A constant Boolean result can determine reachability without producing a warning at the call site.
                         const call = this.opaque(expr, args, depth, f.id);
                         if (!this.constantCalls.has(call.id)) {
@@ -669,7 +689,7 @@ export class ExpressionProof {
         try {
             return { expr, value: evaluate(), children };
         } catch (error) {
-            if (!(error instanceof ProofLimit) || this.expansion) throw error;
+            if (!(error instanceof ProofLimit) || this.expansion || this.options.sourceOrder) throw error;
             // Preserve lowered children and visit any remaining written operands with weaker facts.
             const visited = new Set(children.map(({ visit }) => visit.expr));
             for (const pending of childExprs(expr)) if (!visited.has(pending)) child(pending);

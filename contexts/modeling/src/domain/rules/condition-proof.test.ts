@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { all, any, contradiction, EQUAL, ProofBudget, ProofLimit, type Formula, type Term } from './condition-proof.js';
+import { all, any, contradiction, EQUAL, GREATER, LESS, ProofBudget, ProofLimit, UNIT, type Formula, type Term } from './condition-proof.js';
 
 const term = (id: number): Term => ({ id, finite: [false, true] });
 const yes: Term = { id: 0, constant: true };
@@ -31,6 +31,41 @@ test('keeps choices connected through an asserted pair', () => {
     ]);
     const pair: Formula = { k: 'relation', left: p, right: q, mask: EQUAL, reason: 'p equals q' };
     expect(new Set(contradiction([pair, ...choices].map(assume), new ProofBudget()))).toEqual(new Set(['p holds', 'q does not hold', 'p equals q']));
+});
+
+test('propagates a series of forced alternatives within the work budget without using split depth', () => {
+    const x: Term = { id: 1, step: UNIT };
+    const bound = (n: number, mask: number): Formula => ({
+        k: 'relation',
+        left: x,
+        right: { id: n + 2, constant: BigInt(n) * UNIT },
+        mask,
+        reason: 'a bound on x',
+    });
+    const belowZero = bound(0, LESS);
+    const forced = Array.from({ length: 150 }, (_, i) => any(belowZero, bound(i + 1, GREATER | EQUAL)));
+    expect(contradiction([bound(0, GREATER | EQUAL), ...forced].map(assume), new ProofBudget())).toBeUndefined();
+});
+
+test('rechecks earlier choices after a forced alternative narrows their terms', () => {
+    const p = term(1);
+    const q = term(2);
+    const gate = term(3);
+    const conditions = [
+        any(set(p, true, 'first choice'), set(q, true, 'first choice')),
+        any(set(p, true, 'second choice'), set(q, false, 'second choice')),
+        any(set(gate, false, 'forced choice'), set(p, false, 'forced choice')),
+        set(gate, true, 'gate holds'),
+    ];
+    expect(new Set(contradiction(conditions.map(assume), new ProofBudget()))).toEqual(
+        new Set(['first choice', 'second choice', 'forced choice', 'gate holds']),
+    );
+});
+
+test('groups many unresolved choices that share a term within the work budget', () => {
+    const common = set(term(1), true, 'shared alternative');
+    const choices = Array.from({ length: 100 }, (_, i) => any(common, set(term(i + 2), true, 'local alternative')));
+    expect(contradiction(choices.map(assume), new ProofBudget())).toBeUndefined();
 });
 
 test('ends a hard connected search within the work budget', () => {
