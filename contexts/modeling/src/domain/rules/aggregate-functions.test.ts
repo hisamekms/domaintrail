@@ -141,7 +141,7 @@ describe('a function of the aggregate', () => {
     state Draft { x: Int }
     state Confirmed { x: String }
     invariant i { f(this) && g(this) }
-    create command open(id: OrderId) { outcome opened: -> Draft changes id = id, x = 0 }
+    create command open(id: OrderId) { outcome opened: -> Draft changes id = id, x = 1 }
     command c() { outcome y: Draft -> Confirmed changes x = "a" }
   }
 }`),

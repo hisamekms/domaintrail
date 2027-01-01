@@ -1119,6 +1119,35 @@ number of calls and reports only results its interval and finite-value analysis 
 such as `>` in place of `>=`, can still describe a valid condition. Cover that boundary with tests and
 [mutation testing](#mutation-testing-with-dt-mutate).
 
+The rules of a command are also checked together. `dt check` uses its parameter and field types, the invariants
+of the aggregate, kind and source state, and requirements in the order the generated constructor checks them.
+Type constraints include collection bounds and invariants of present value objects and entities, including nested
+fields within the proof budget. Union variant invariants and list element invariants are outside this proof.
+It reports a command that always refuses at the requirement that completes the contradiction (M064).
+For each result, it uses its `select` condition, values given by `changes`, and fields carried over from the source
+to check whether the result can satisfy its invariants (M065) and `ensures` (M066). For example, a create command
+with `changes quantity = 0` conflicts with `invariant positive { quantity > 0 }`. A field listed in `changes`
+without a value and an emitted event's payload are unknown. The diagnostics name the kind and source state when
+the proof applies only there. A shared assignment or contract that breaks the same rule across several results
+gets one diagnostic.
+
+M067 warns when a requirement cannot refuse in any kind or source state where it applies, or when an
+outcome cannot be selected from any of its kinds or source states. A requirement in an `on` case is checked
+across the sources of that case. A requirement can return true in some states and still matter in others.
+If the check cannot prove the rule redundant for every applicable combination, it leaves it alone.
+
+A choice boundary can admit two outcomes (M068) or leave an admitted input with no outcome (M069).
+For example, `score >= 80` and `score <= 80` both select at `score = 80`. The check verifies the full input
+and shows the values used by the rules it checked, with parameters before source fields. It shows the source
+state or kind when that part of the source varies across the command. An earlier requirement with
+`score != 80` prevents that overlap. A declared or external check
+that could rule out a witness leaves the choice undecided, as does an input constraint whose expansion exceeds
+the proof budget. The witness search can build scalar inputs, including canonical temporal values, records, and
+empty lists where allowed. It skips overlap and gap warnings when a required input needs a union variant or a
+nonempty list. For `Decimal(n)`, candidates respect the declared scale. For unscaled `Decimal`, the search tries
+written bounds and neighbours one decimal place finer than the written bounds, up to 60 fractional places.
+The bounded search samples these candidates, so a satisfiable gap or overlap can still escape detection.
+
 <!-- topic: optional-values -->
 ### Optional and limited values
 
@@ -5546,6 +5575,12 @@ storming](#diagnostics-of-a-storming).
 | M061 | (error) the constraints of a type or its invariants cannot all hold, including constraints on its fields |
 | M062 | (warning) a condition is always true or false where it is evaluated |
 | M063 | (warning) a function parameter is never read by its body |
+| M064 | (error) the requirements of a command cannot all hold for a valid source |
+| M065 | (error) a command result cannot satisfy an invariant of its aggregate, kind or target state |
+| M066 | (error) a command result cannot satisfy its `ensures` |
+| M067 | (warning) a requirement never refuses or an outcome can never be selected in any applicable kind and source state |
+| M068 | (warning) a verified input selects more than one applicable outcome |
+| M069 | (warning) a verified input passes the requirements and selects no outcome |
 | G001 | (`dt check --for-generation`, `dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |

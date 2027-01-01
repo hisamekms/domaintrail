@@ -143,21 +143,22 @@ export function equalAggregateDependency(a: AggregateDependency, b: AggregateDep
  * and M031 (their idioms), M032 (functions), M038–M040 (correlation), M041–M049 (cross-aggregate rules), M050 (undecided),
  * M051 (a doubled backslash in a pattern), M052–M053 (lifecycle path checks),
  * M054–M060 (rename tracking), M061–M063 (expression contradictions and unused parameters),
+ * M064–M069 (command contradictions and outcome selection),
  * L001–L003 (Japanese names).
  * M011 (the generated TypeScript names) is reported by the generator's check, which the project analysis runs.
- * @see contexts/modeling/model/analysis.dt:63
+ * @see contexts/modeling/model/analysis.dt:64
  */
-export type ModelingRuleId = 'SYNTAX' | 'M001' | 'M002' | 'M003' | 'M004' | 'M005' | 'M006' | 'M007' | 'M008' | 'M009' | 'M010' | 'M011' | 'M012' | 'M013' | 'M014' | 'M015' | 'M016' | 'M017' | 'M018' | 'M019' | 'M020' | 'M021' | 'M022' | 'M023' | 'M024' | 'M025' | 'M026' | 'M027' | 'M028' | 'M029' | 'M030' | 'M031' | 'M032' | 'M038' | 'M039' | 'M040' | 'M041' | 'M042' | 'M043' | 'M044' | 'M045' | 'M046' | 'M047' | 'M048' | 'M049' | 'M050' | 'M051' | 'M052' | 'M053' | 'M054' | 'M055' | 'M056' | 'M057' | 'M058' | 'M059' | 'M060' | 'M061' | 'M062' | 'M063' | 'L001' | 'L002' | 'L003';
+export type ModelingRuleId = 'SYNTAX' | 'M001' | 'M002' | 'M003' | 'M004' | 'M005' | 'M006' | 'M007' | 'M008' | 'M009' | 'M010' | 'M011' | 'M012' | 'M013' | 'M014' | 'M015' | 'M016' | 'M017' | 'M018' | 'M019' | 'M020' | 'M021' | 'M022' | 'M023' | 'M024' | 'M025' | 'M026' | 'M027' | 'M028' | 'M029' | 'M030' | 'M031' | 'M032' | 'M038' | 'M039' | 'M040' | 'M041' | 'M042' | 'M043' | 'M044' | 'M045' | 'M046' | 'M047' | 'M048' | 'M049' | 'M050' | 'M051' | 'M052' | 'M053' | 'M054' | 'M055' | 'M056' | 'M057' | 'M058' | 'M059' | 'M060' | 'M061' | 'M062' | 'M063' | 'M064' | 'M065' | 'M066' | 'M067' | 'M068' | 'M069' | 'L001' | 'L002' | 'L003';
 
 /**
  * Names of ModelingRuleId values in declaration order.
- * @see contexts/modeling/model/analysis.dt:63
+ * @see contexts/modeling/model/analysis.dt:64
  */
-export const ModelingRuleIdValues = ['SYNTAX', 'M001', 'M002', 'M003', 'M004', 'M005', 'M006', 'M007', 'M008', 'M009', 'M010', 'M011', 'M012', 'M013', 'M014', 'M015', 'M016', 'M017', 'M018', 'M019', 'M020', 'M021', 'M022', 'M023', 'M024', 'M025', 'M026', 'M027', 'M028', 'M029', 'M030', 'M031', 'M032', 'M038', 'M039', 'M040', 'M041', 'M042', 'M043', 'M044', 'M045', 'M046', 'M047', 'M048', 'M049', 'M050', 'M051', 'M052', 'M053', 'M054', 'M055', 'M056', 'M057', 'M058', 'M059', 'M060', 'M061', 'M062', 'M063', 'L001', 'L002', 'L003'] as const satisfies readonly ModelingRuleId[];
+export const ModelingRuleIdValues = ['SYNTAX', 'M001', 'M002', 'M003', 'M004', 'M005', 'M006', 'M007', 'M008', 'M009', 'M010', 'M011', 'M012', 'M013', 'M014', 'M015', 'M016', 'M017', 'M018', 'M019', 'M020', 'M021', 'M022', 'M023', 'M024', 'M025', 'M026', 'M027', 'M028', 'M029', 'M030', 'M031', 'M032', 'M038', 'M039', 'M040', 'M041', 'M042', 'M043', 'M044', 'M045', 'M046', 'M047', 'M048', 'M049', 'M050', 'M051', 'M052', 'M053', 'M054', 'M055', 'M056', 'M057', 'M058', 'M059', 'M060', 'M061', 'M062', 'M063', 'M064', 'M065', 'M066', 'M067', 'M068', 'M069', 'L001', 'L002', 'L003'] as const satisfies readonly ModelingRuleId[];
 
 /**
  * Whether the value is an exact ModelingRuleId name.
- * @see contexts/modeling/model/analysis.dt:63
+ * @see contexts/modeling/model/analysis.dt:64
  */
 export function isModelingRuleId(value: unknown): value is ModelingRuleId {
     return ModelingRuleIdValues.some((name) => name === value);

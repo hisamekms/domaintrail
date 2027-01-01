@@ -123,7 +123,7 @@ context Collaboration {
     }
     initial Dismissed
 
-    create command send(id: RequestId, session: ActiveSession, author: ParticipantId, targets: TargetSnapshot[0..20], body: Text, sentAt: Timestamp, replyTo: ReplyableTarget?, mentions: MentionableParticipant[0..20], viewedAt: ViewedAt?) "依頼を送る"
+    create command send(id: RequestId, session: ActiveSession, author: ParticipantId, targets: TargetSnapshot[0..*], body: Text, sentAt: Timestamp, replyTo: ReplyableTarget?, mentions: MentionableParticipant[0..*], viewedAt: ViewedAt?) "依頼を送る"
       -> Sent
       requires atMostTwentyTargets "対象は20件まで" { targets.length <= 20 } else TooManyTargets
       requires distinctTargets "同じ対象は1回" { targets.unique(t => t.target) } else DuplicateTarget

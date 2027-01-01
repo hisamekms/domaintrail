@@ -185,7 +185,8 @@ If the proof compares only inputs valid in both revisions, record `domain: "comm
 The text states that scope. Unsupported expression shapes, inputs, or constraints can prevent a comparison.
 The example search skips partial assignments that rule out a difference or violate an input constraint.
 It tries Decimal bounds and short intermediate values before adjacent values at maximum precision.
-Work budgets bound the proof and concrete input search per rule and across the whole review.
+Work budgets bound the proof and concrete input search to 65,536 units per comparison and 400,000
+units across the whole review.
 
 For an edited function, `comparison.callers` carries comparisons for its unchanged direct and transitive
 callers. JSON retains those caller IDs. Text counts the callers with the same result, lists verified examples

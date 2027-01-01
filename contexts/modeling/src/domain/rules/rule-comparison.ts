@@ -64,7 +64,7 @@ type Binding = { input: Input; presence?: true };
 type Domain = { before: Formula[]; after: Formula[] };
 type Owner = { invariants: InvariantDecl[]; inherited?: InvariantDecl[]; alternativeInvariants?: boolean; primitive?: DomainPrimitiveDecl };
 
-const RULE_WORK = 8192;
+const RULE_WORK = 65_536;
 const REVIEW_WORK = 400_000;
 const EXAMPLES = 128;
 const EXPRESSION_DEPTH = 129;

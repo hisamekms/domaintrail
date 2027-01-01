@@ -27,7 +27,7 @@ const required = (f: FieldDecl): boolean => cardinality(f.multiplicity) !== 'opt
  * Whether a source state's field is carried over as the target's: the same name, kind, multiplicity and type (as
  * `outcomeFields` of the Typed Model); a field of that name of another type is new in the target.
  */
-const sameField = (f: FieldDecl, g: FieldDecl): boolean =>
+export const sameField = (f: FieldDecl, g: FieldDecl): boolean =>
     f.name === g.name &&
     f.kind === g.kind &&
     multiplicityText(f.multiplicity) === multiplicityText(g.multiplicity) &&

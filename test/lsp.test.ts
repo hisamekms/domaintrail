@@ -263,6 +263,52 @@ describe('dt lsp', () => {
         expect(output.join('\n')).toContain('warning M063');
     });
 
+    test('publishes command findings with the same codes and ranges as dt check --json', async () => {
+        const file = 'rating.dt';
+        const source = `context Review {
+  id RatingId: UUID
+  error Refused
+  aggregate Rating {
+    id: RatingId
+    count: Int
+    initial Pending
+    state Pending
+    state Finished
+    invariant positive { count > 0 }
+    create command start(id: RatingId)
+      -> Pending
+      changes id = id, count = 0
+    command refuse(score: Int) Pending -> Finished
+      requires high { score >= 80 } else Refused
+      requires low { score < 80 } else Refused
+    command ensure(score: Int) Pending -> Finished
+      requires high { score >= 80 } else Refused
+      requires redundant { score >= 79 } else Refused
+      changes count = score
+      ensures { after.count < 80 }
+    command overlap(score: Int) {
+      outcome accept: Pending -> Finished select { score >= 80 }
+      outcome reject: Pending -> Pending select { score <= 80 }
+    }
+    command gap(score: Int) {
+      outcome accept: Pending -> Finished select { score > 80 }
+      outcome reject: Pending -> Pending select { score < 80 }
+    }
+  }
+}`;
+        const client = await start({ [file]: source });
+        const diagnostics = await client.until(file, (d) => d.some(({ code }) => code === 'M069'));
+        expect(diagnostics.map(({ code, severity }) => [code, severity])).toEqual([
+            ['M065', 1],
+            ['M064', 1],
+            ['M067', 2],
+            ['M066', 1],
+            ['M068', 2],
+            ['M069', 2],
+        ]);
+        expect(asCheckLines(diagnostics)).toEqual(await checkOutput(client.root, file));
+    });
+
     test('publishes lifecycle paths with the same codes and ranges as dt check --json', async () => {
         const source = `context Sales {
   id OrderId: UUID
