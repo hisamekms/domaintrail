@@ -1,6 +1,6 @@
 # DomainTrail guide
 
-DomainTrail checks models and generates TypeScript contracts. Write business logic in code.
+Check models. Generate TypeScript contracts. Write business logic in code.
 
 <!-- topic: quick -->
 ## Quick reference
@@ -78,6 +78,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
 - In an event, `references f: XId -> X` declares which aggregate the field identifies. `from emitter` ties the
   ID to the emitter's identity or reference. Use `from emitter.ref` to select a reference explicitly.
 - `invariant name { expr }` — holds whenever the aggregate (or, inside a `state`, that state) exists.
+- Compare optional values with `left == right`. Return `Int?` with `known ? count : null` (`dt guide optional-values`).
 - `state S { … }` — what changes in its life (own fields); `kind K { … }` — what is fixed at creation (`dt guide kinds`).
 - `initial S` — declares one starting state. Repeat `initial` for each starting state.
 - `create command c(…) -> S` — makes a new aggregate; it takes the new ID as a parameter (commands are pure).
@@ -479,6 +480,9 @@ context Sales {
 - The generated code includes the constructor: `makeQuantity` checks the invariants and returns the first one
   violated (`makeSkuWith(checks)` when an invariant has no expression); see [Generated checks](#generated-checks).
 
+For limits on numbers read from storage, see [Optional and limited values](#optional-and-limited-values)
+(`dt guide optional-values`).
+
 <!-- topic: dates -->
 ### Dates and times
 
@@ -610,6 +614,9 @@ context Sales {
   aggregate, it is M012. The generated types, equality and checks handle nesting, and the contract tests draw nested
   values up to a maximum depth (see [Generated tests](#generated-tests)).
 
+For fields that only some variants carry, or distinct reasons for absence, see
+[Optional and limited values](#optional-and-limited-values) (`dt guide optional-values`).
+
 <!-- topic: shared -->
 ### Shared contexts
 
@@ -664,7 +671,7 @@ context Expenses "経費" {
     id: ExpenseId
     applicant: StaffId "申請者"
     approver: StaffId? "承認者"
-    invariant notSelfApproved "申請者は承認できない" { approver == null || approver != applicant }
+    invariant notSelfApproved "申請者は承認できない" { approver != applicant }
 
     create command submit(id: ExpenseId, applicant: StaffId "申請者", performedBy: StaffId "実施者") "申請する" // by proxy, too
       changes id = id, applicant = applicant, tenant // a field it makes exist; its value left open
@@ -957,8 +964,8 @@ the valid states and named outcomes per kind; restored data and migrations remai
   In `ensures`, `emitted.Event.field` is the payload of an event named by that outcome's `emits`. For branch-specific
   events, `match (after)` narrows target states, `match (before)` narrows source states, and a kind case narrows kinds.
   A named outcome's own `ensures` already has that outcome's event set; use separate named outcomes for different
-  source-specific event sets. `E` is a single event, `E?` an optional event, and `E[0..*]` / `E[1..*]` lists of events. Check an
-  optional event against `null` before reading its fields; lists support list operations such as `.every` and
+  source-specific event sets. `E` is a single event, `E?` an optional event, and `E[0..*]` / `E[1..*]` lists of events.
+  For `E?`, see `dt guide optional-values`; lists support list operations such as `.every` and
   `.length`. Reading an event that is not available there is M001; its hint lists readable events and where the
   requested event is emitted.
   With kinds ([Kinds of an aggregate](#kinds-of-an-aggregate)), the cases may name the kinds instead (one for each
@@ -982,11 +989,6 @@ the valid states and named outcomes per kind; restored data and migrations remai
 - Functions: `function name(p: T, …): R { expr }` in a context is a pure function of its parameters, called as
   `name(args)` from the expressions of its context and, when the context is shared, of every context. A function
   cannot call itself, directly or through others (M032). Functions are declared in a context, not inside an aggregate.
-- Missing or invalid input: use `Int?` when absence is one case, for example
-  `deadline == null || now >= deadline ? Action.Withdraw : Action.Revise`. If missing and invalid input lead to
-  different decisions, use a union such as `union Hold { None Invalid Held { code: String } }` and match its variants.
-  The code belongs to the `Held` variant. Both types express missing input without a Bool flag paired with a
-  placeholder.
 - Named constants: declare a function without parameters, such as `function maxRevisions(): Int { 6 }`.
   Call `maxRevisions()` in model expressions. TypeScript can import it from the generated context module.
 - Functions of the aggregate: a parameter may be an aggregate of the function's context (`o: Order`), so that a rule
@@ -1015,8 +1017,7 @@ the valid states and named outcomes per kind; restored data and migrations remai
   narrowing of `match (this)`; `o.x` reads a field every state and kind has (the common ones), anywhere in the body,
   and a field of some states only in a case of `match (o)` (`o.x` there, or bound: `Confirmed { confirmedAt } => …`);
   elsewhere it is M001, which names the cases that have it (and says so when every state has it, with different
-  types). An optional field is compared with null first, as any optional value: `o.note != null && o.note.length > 0`
-  (so are `before.x` and `after.x`). `this` is not in scope in a function (M001: write the parameter). An aggregate
+  types). `this` is not in scope in a function (M001: write the parameter). An aggregate
   parameter is one aggregate of the function's context: a list or an optional one, and one of another context, are
   M032, and so is a function that returns an aggregate. Lambda parameters and bindings may hide it as they hide other
   parameters, and a `match` binding named like a parameter is M019. A function's name is unique among the functions
@@ -1039,25 +1040,8 @@ the valid states and named outcomes per kind; restored data and migrations remai
 - Operators, loosest first: `test ? a : b` (a value or a condition by case; a range bound holds one only in
   parentheses), `??`, `||`, `&&`, `== != < <= > >=`, `x in 1..9`, `+ -`, `* /`, `!`. An implication "if A then B" is
   `!(A) || B`.
-- Optional values: `x != null` (it is present) and `x == null`. `x != null` narrows `x` on the right of `&&`, and
-  `x == null` narrows it on the right of `||`: `note == null || note.length > 0`; a field read through the aggregate
-  too: `before.note == null || before.note.length > 0`.
-- A whole branch of `? :`, `first` (including `else`), or `match` can give `null`. A `null` branch makes the result
-  optional, and at least one branch must give a value that determines its type. A function that can give no value
-  declares `T?`. There is no assertion that bypasses a presence check. Use a union with named variants when the reason
-  for the absence matters.
-
-  ```dt
-  context Slots {
-    function releasePosition(released: Bool, position: Int): Int? {
-      released ? position : null
-    }
-  }
-  ```
-
-- `x?.f` reads a field of an optional `x` and is absent when `x` is: `address?.city` is a `String?`. `a ?? b` is `a`
-  when it is present, else `b` (of the same type): `(note ?? "").length`. `address?.city != null` narrows both
-  `address` and `address.city`.
+- For comparison, access and branch results with optional values, see
+  [Optional and limited values](#optional-and-limited-values) (`dt guide optional-values`).
 - Methods: on a list `c`: `c.length`, `c.every(x => …)`, `c.some(x => …)`, `c.unique()`,
   `c.unique(x => key, …)`, `c.includes(x)`; on a string `s`: `s.length` (in code points), `s.matches("regex")`; on a
   Decimal `x`: `x.round(n)`.
@@ -1073,10 +1057,7 @@ the valid states and named outcomes per kind; restored data and migrations remai
   (`"language"` in `domaintrail.jsonc`), entities compared by `id`: `dt migrate domain` rewrites such a model's
   entity comparisons to the `id` forms once and records version 1, so a later run leaves `a == b` as written.
   Both sides must be of the same type (domain primitives also compare with literals, and over `Int` or `Decimal` with
-  `.length`, also in `<`, `<=`, `>`, `>=` and ranges). Collections cannot be operands of `==` or `!=`. These
-  operators also compare an optional with another optional or a present value of a compatible type.
-  Two absent operands are equal. One absent operand and
-  one present operand are unequal. For ordering, guard optional operands first (`x != null && …`).
+  `.length`, also in `<`, `<=`, `>`, `>=` and ranges). Collections cannot be operands of `==` or `!=`.
 - An invariant must be a Bool expression. `dt check` checks only its type; whether a value holds it is checked by the
   generated check functions (`checkConfirmedOrder`, see [Generated checks](#generated-checks)), with exactly these
   semantics.
@@ -1110,8 +1091,8 @@ context ReviewRules {
 ```
 
 `first` evaluates only the result of the first true condition, or the `else` result if every condition is false.
-Conditions may overlap. Each branch can rely on all earlier conditions being false, so the third condition above
-can read `revision` as an Int. Results join types by the same rules as nested `? :` expressions. Write at least one
+Conditions may overlap. For how `first` handles an optional value such as `revision`, see `dt guide optional-values`.
+Results join types by the same rules as nested `? :` expressions. Write at least one
 condition, exactly one final `else`, and commas between branches. A trailing comma is optional.
 
 `dt check` reports malformed branch lists as SYNTAX and a condition of another type than Bool as M009.
@@ -1119,12 +1100,103 @@ It warns under M009 once per `? :` chain with a `first` example, and when a bran
 has a literal `false` condition, or follows a literal `true` condition. These warnings leave the exit code unchanged.
 `@equivalentMutation` on a `first` branch is an M009 error.
 
+<!-- topic: optional-values -->
+### Optional and limited values
+
+**Should two optional values match?** Use `left == right` for compatible types, including when only one operand
+is optional. `x != 3` is true for an absent `x`.
+
+| `left` | `right` | `left == right` |
+|---|---|---|
+| `3` | `3` | `true` |
+| `3` | `4` | `false` |
+| `3` | absent | `false` |
+| absent | `3` | `false` |
+| absent | absent | `true` |
+
+**Can a result be absent?** Give `null` as a whole `? :`, `first` or `match` branch result. At least one branch
+must give a value that determines the type (M009). Declare the function's result as `T?`.
+
+**How do I read a present value?** Guard field access, ordering comparisons and optional `match` subjects (M009).
+Direct reads always require a presence check in the DSL, even when callers guarantee the value.
+On the right of `&&`, `x != null` narrows `x` to its present type. `x == null` does the same on the right of `||`.
+These guards also work for paths such as `before.note`. In `first`, later branches can rely on earlier conditions
+being false. `?.` gives an absent result when its receiver is absent. `??` uses the fallback of a compatible type
+only when the left side is absent.
+A guard on `address?.city` narrows both `address` and `address.city`.
+
+```dt
+// inventory/optional.dt
+context Inventory {
+  function sameCount(left: Int?, right: Int?): Bool { left == right }
+  function differsFromThree(x: Int?): Bool { x != 3 }
+  function reportedCount(known: Bool, count: Int): Int? { known ? count : null }
+  function hasText(x: String?): Bool { x != null && x.length > 0 }
+  function textLength(x: String?): Int {
+    first {
+      x == null => 0,
+      else => x.length
+    }
+  }
+  value Address {
+    city: String
+  }
+  function cityOrBlank(address: Address?): String { address ?. city ?? "" }
+  function hasCity(address: Address?): Bool { address ?. city != null && address.city != "" }
+}
+```
+
+**Does only one case carry a field?** An enum with a separate optional parameter leaves callers responsible for
+pairing them. Here `-1` is an unreachable fallback if every `Recorded` call supplies the count.
+
+```dt
+// inventory/legacy-reading.dt
+context LegacyInventory {
+  enum ReadingKind { Recorded Pending Unavailable }
+  function reportedCount(kind: ReadingKind, count: Int?): Int? { kind == ReadingKind.Recorded ? (count ?? -1) : null }
+}
+```
+
+Use a union for the input or event payload. Only `Recorded` carries a `count`, and `match` binds it as an `Int`.
+
+```dt
+// inventory/reading.dt
+context Inventory {
+  union Reading {
+    Recorded {
+      count: Int
+    }
+    Pending
+    Unavailable
+  }
+  function countFromReading(reading: Reading): Int? {
+    match (reading) { Recorded { count } => count, Pending => null, Unavailable => null }
+  }
+  function needsRetry(reading: Reading): Bool { reading.kind == Reading.Pending }
+}
+```
+
+**Does the reason for absence matter?** Give each reason its own variant. In the example, `Pending` and
+`Unavailable` both lack a count, and `needsRetry` returns true only for `Pending`.
+
+**Must a number stay in range?** Use a domain primitive when construction must reject values outside the range.
+When judging stored counts that may be missing or out of range, keep the input as `Int?` and name the Bool rule.
+
+```dt
+// inventory/count.dt
+context Inventory {
+  primitive StockCount: Int { value in 0..100 }
+  function isUsableCount(count: Int?): Bool { count != null && count in 0..100 }
+}
+```
+
 <!-- topic: enum-and-grouped-matches -->
 ### Enum matches and grouped cases
 
 `match` takes a non-optional enum value. Use bare case names and name every enum value exactly once. The cases
 must give compatible types. There is no default case, so adding a value requires deciding what it does in each
-match. Compare an optional enum subject with `null` first, for example `action != null && match (action) { … }` (M009).
+match. For guarding an optional subject (M009) and modeling cases that carry fields, see
+[Optional and limited values](#optional-and-limited-values) (`dt guide optional-values`).
 
 ```dt
 // review/action.dt
@@ -3254,16 +3326,35 @@ test('the generated review decision agrees with the previous implementation', ()
     });
     expect(compared).toBe(60);
 });
+
+test('review decisions agree across prepared histories', () => {
+    const histories: Review.Action[][] = [[], ['Revise', 'Resume'], ['Resume', 'Revise']];
+    const compared = equivalent({
+        model: (history: Review.Action[]) => history.map((action) => Review.canProceed(action, true, 'x', 0)),
+        reference: (history) => history.map((action) => oldCanProceed(action, true, 'x', 0)),
+        inputs: [histories],
+    });
+    expect(compared).toBe(histories.length);
+});
 ```
 
 Supply one candidate list per parameter. Include all enum and Bool values when the product is small. For text and
 numbers, choose representative values on both sides of each boundary and include the boundary itself where applicable.
-A passing test covers only the listed combinations. Both functions must be synchronous and pure, and must leave their
-arguments unmodified because the helper passes the same values to both functions.
+Use `fc.sample` with generated `arbitraries()` to draw valid values of declared types. See the sampling example in
+[When a generator runs out of valid inputs](#when-a-generator-runs-out-of-valid-inputs) (`dt guide tests`).
+Write cases by hand for malformed stored data. To compare sequences, pass prepared histories as the candidates
+for one parameter. Review the product of candidate counts before deliberately raising `maxCombinations`.
 
-The helper returns the number of combinations compared. It compares results deeply by default and distinguishes
-`null` from `undefined`. Pass `equal(modelResult, referenceResult)` to use a custom comparison. An empty candidate
-list or a product above `maxCombinations` (100,000 by default) fails before either function runs.
+A passing test shows agreement with the chosen reference on the supplied combinations. To check agreement with a
+query or another implementation, compare with that implementation. If reading or classifying records can change the
+result, start both paths from the same stored records. Comparing functions on already-classified inputs skips that
+step. List known differences as separate examples with their own expected results.
+
+Both functions must be synchronous and pure, and must leave their arguments unmodified because the helper passes the
+same values to both functions. The helper returns the number of combinations compared. It compares results deeply by
+default and distinguishes `null` from `undefined`. Pass `equal(modelResult, referenceResult)` to use a custom
+comparison. An empty candidate list or a product above `maxCombinations` (100,000 by default) fails before either
+function runs.
 
 <!-- topic: mutate -->
 ### Mutation testing with `dt mutate`
@@ -5335,7 +5426,7 @@ storming](#diagnostics-of-a-storming).
 | M006 | command transitions: states exist; stateful: `create` has one `-> X`, others one or more `A -> B` with sources; a state is the source of one transition per command; stateless: none. `emits … when`: its states are sources / targets of the command, it matches an outcome, a factory selects by target only, stateless: no `when` |
 | M007 | `emits` / `errors` / `else` refer to existing events / errors |
 | M008 | an invariant or requirement is a Bool expression |
-| M009 | operators and operands have compatible types; optional values need a null check before field access, and emitted event values are compared by fields, not as whole values; a Decimal of known scale fits the `Decimal(n)` it is placed in (`x.round(n)` rounds it: a Decimal `x`, an Int literal `n` from 0 to 30); a domain primitive compares with the same one, literals, and (over `Int` / `Decimal`) `.length`; `match` names each alternative of the subject exactly once and does not mix aggregate states and kinds, and `this` is only a `match` subject or a function's argument. A `first` condition must be Bool, and its branches forbid `@equivalentMutation`. Warnings cover a `? :` whose else side is another `? :` (once per chain) and unreachable `first` branches (repeated conditions, literal `false` conditions, and branches after a literal `true` condition). |
+| M009 | operators and operands have compatible types; for presence checks and `null` branches, see [Optional and limited values](#optional-and-limited-values) (`dt guide optional-values`). Emitted event values are compared by fields, not as whole values; a Decimal of known scale fits the `Decimal(n)` it is placed in (`x.round(n)` rounds it: a Decimal `x`, an Int literal `n` from 0 to 30); a domain primitive compares with the same one, literals, and (over `Int` / `Decimal`) `.length`; `match` names each alternative of the subject exactly once and does not mix aggregate states and kinds, and `this` is only a `match` subject or a function's argument. A `first` condition must be Bool, and its branches forbid `@equivalentMutation`. Warnings cover a `? :` whose else side is another `? :` (once per chain) and unreachable `first` branches (repeated conditions, literal `false` conditions, and branches after a literal `true` condition). |
 | M010 | state-specific fields are used only in their own state's invariants, and in requirements of commands whose every source state has them; a kind's fields only inside its kind |
 | M011 | generated TypeScript names do not collide, including rule predicates and descriptors and the events of one command (keyed by name) |
 | M012 | the ownership graph has no cycle through an entity or an aggregate; a recursive value object or union has a finite value |
