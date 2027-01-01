@@ -2288,7 +2288,7 @@
       "additionalProperties": false,
       "required": ["schemaVersion", "entries"],
       "properties": {
-        "schemaVersion": { "const": 1 },
+        "schemaVersion": { "const": 2 },
         "entries": { "type": "array", "items": { "$ref": "#/definitions/declarationChange" } }
       }
     },
@@ -2310,6 +2310,7 @@
             "transition",
             "command",
             "event",
+            "function",
             "invariant",
             "requires",
             "ensures"
@@ -2347,6 +2348,7 @@
                   "reaction",
                   "scope",
                   "parameters",
+                  "result",
                   "errors",
                   "writes",
                   "emits",
@@ -2377,6 +2379,9 @@
             "state-removed",
             "command-removed",
             "command-added",
+            "function-added",
+            "function-removed",
+            "function-signature-changed",
             "persistent-event-removed",
             "event-persistence-removed",
             "persistent-event-payload-incompatible",

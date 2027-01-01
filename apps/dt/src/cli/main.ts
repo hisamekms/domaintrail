@@ -9,6 +9,7 @@ import {
     analyzeDomain,
     completeChanges,
     compareRenames,
+    type ChangedRules,
     type DeclarationDiff,
     type RenameTracking,
     DOMAIN_LANGUAGE,
@@ -64,6 +65,7 @@ import {
     topicText,
     type DecisionOptions,
 } from './decisions.js';
+import { changedRulesText } from './changed-rules-text.js';
 import { defaultQuestionLedger, ledgerScope, readQuestionLedger, recordQuestionLedger, useDefaultQuestionLedger } from './question-ledger.js';
 import { questionBaseline, QuestionBaselineError, readRevisionSources, resolveModelRevision } from './question-baseline.js';
 import { compareDependencies, dependenciesText, dependencyCatalog, dependencyChangeText, dependencyNotes } from './dependencies.js';
@@ -216,13 +218,13 @@ async function runCheck(
         noKnowledge?: boolean;
         explain?: boolean;
         sources?: SourceFile[];
-        comparison?: { baseline: Awaited<ReturnType<typeof questionBaseline>>; ref: string };
+        comparison?: { baseline: Awaited<ReturnType<typeof questionBaseline>>; ref: string; detail?: 'declarations' | 'rules' };
     } = {},
-): Promise<Analysis & { declarationDiff?: DeclarationDiff }> {
+): Promise<Analysis & { declarationDiff?: DeclarationDiff; changedRules?: ChangedRules }> {
     const root = config.root;
     const sources = options.sources ?? (await loadCheckSources(config, deps));
     const model = await analyze(sources, config);
-    const comparison = options.comparison && compareRenames(options.comparison.baseline, model, options.comparison.ref, !!report);
+    const comparison = options.comparison && compareRenames(options.comparison.baseline, model, options.comparison.ref, options.comparison.detail);
     const analyzed = comparison
         ? {
               ...model,
@@ -317,7 +319,7 @@ async function runCheck(
             io.out(`  ${address}: ${names.join(', ')}`);
         }
     }
-    return analysis;
+    return { ...analysis, changedRules: comparison?.changedRules };
 }
 
 /** Runs the CLI and returns the process exit code; `deps` are wired by `main.ts` (`cliDeps`). */
@@ -433,7 +435,9 @@ Examples:
 Prints \`file:line:col - error CODE: message\` per problem (errors on stderr, warnings on stdout), followed by an
 indented \`hint:\` line when there is a suggested fix, then a summary line. With --format json, prints one JSON document
 on stdout instead: {"diagnostics": [...], "summary": {...}, "decisions": {...}}, or {"error": "..."} when the check could not run.
-Use --base <ref> to review this change. JSON includes renameTracking and a declaration diff in decisions.review.declarations.
+Use --base <ref> to review this change. The Changed rules section shows before and after text for edited rules
+and lists unchanged callers of changed functions. It shows text changes without proving what results the rules produce.
+JSON includes renameTracking and a declaration diff in decisions.review.declarations.
 Use dt ask for the requester sheet and dt show <topic> for evidence.
 Checks the Event Storming files (.dtes) too, their \`ref\`s against the .dt model; their rules start with S. An info
 (on stdout) only informs; the gaps of a storming that open hotspots keep undecided are listed before the summary.
@@ -509,7 +513,8 @@ Examples:
                         : await Promise.allSettled([
                               resolveModelRevision(cfg, opts.base).then((ref) => questionBaseline(cfg, ref, program.opts().root, program.opts().config)),
                           ]);
-                const comparison = opts.base !== undefined && base?.status === 'fulfilled' ? { baseline: base.value, ref: opts.base } : undefined;
+                const detail: Parameters<typeof compareRenames>[3] = report ? 'declarations' : opts.onlyOpen ? undefined : 'rules';
+                const comparison = opts.base !== undefined && base?.status === 'fulfilled' ? { baseline: base.value, ref: opts.base, detail } : undefined;
                 const a = await runCheck(cfg, io, deps, report, {
                     sources,
                     comparison,
@@ -522,7 +527,18 @@ Examples:
                 });
                 exitCode = a.files.length === 0 ? 3 : a.ok ? 0 : 2;
                 if (opts.scope === 'dtes') return;
-                if (base?.status === 'rejected') throw base.reason;
+                const showRules = detail === 'rules';
+                if (base?.status === 'rejected') {
+                    if (showRules && base.reason instanceof QuestionBaselineError && base.reason.exitCode === 2) {
+                        fail(base.reason.message, base.reason.exitCode);
+                        for (const line of changedRulesText(undefined, opts.lang)) io.out(line);
+                        return;
+                    }
+                    throw base.reason;
+                }
+                if (showRules && comparison) {
+                    for (const line of changedRulesText(a.changedRules, opts.lang)) io.out(line);
+                }
                 if (a.files.length === 0) {
                     if (report && a.declarationDiff) report.decisions = { review: { declarations: a.declarationDiff } };
                     return;

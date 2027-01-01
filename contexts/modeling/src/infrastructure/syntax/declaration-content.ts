@@ -1,4 +1,5 @@
 import { AstUtils, CstUtils, type AstNode, type Reference } from 'langium';
+import type { RuleClauseCaller } from '../../domain/changed-rules.js';
 import {
     compareBounds,
     comparisonKey,
@@ -20,6 +21,7 @@ import {
     outcomeId,
     parameterId,
     requirementId,
+    ruleClauseId,
     shorthandOutcomeId,
     variantId,
 } from '../../domain/ids.js';
@@ -27,7 +29,7 @@ import type { ComparisonDeclaration } from '../../domain/rename-tracking.js';
 import type { ExpressionFact } from '../../domain/rules/expressions.js';
 import type { Site } from '../../domain/source-model.js';
 import { elementIdOf } from './element-id.js';
-import { expressionText } from './format.js';
+import { expressionText, formattedMultiplicity } from './format.js';
 import * as ast from './generated/ast.js';
 import { docComment } from './labels.js';
 import { includedFields, primitiveInvariants, type FieldLike } from './model-index.js';
@@ -39,7 +41,9 @@ type Address = { id: string; key: string };
 export type Anchor = { key: string; renamed: boolean };
 
 function multiplicity(value: ast.Multiplicity | undefined): Bounds {
-    if (!value || value.optional) return { form: 'single', lower: value?.optional ? 0 : 1, upper: 1 };
+    if (!value) return { form: 'single', lower: 1, upper: 1 };
+    const spelling = formattedMultiplicity(value);
+    if (value.optional || spelling !== undefined) return { form: 'single', lower: value.optional || spelling === '?' ? 0 : 1, upper: 1 };
     return { form: 'list', lower: value.lower ?? 0, upper: value.unbounded ? null : (value.upper ?? null) };
 }
 
@@ -66,8 +70,10 @@ export function declarationContent(
     snapshot: 'base' | 'candidate',
     fileOf: FileResolver,
     facts: Iterable<ExpressionFact>,
-): Declaration[] {
+    includeRuleClauses: boolean,
+) {
     const result: Declaration[] = [];
+    const ruleClauses: RuleClauseCaller[] = [];
     const localKeys = new Map<ComparisonDeclaration, string>();
     const keyOf = (d: ComparisonDeclaration) => {
         const pair = anchors.get(d);
@@ -112,10 +118,12 @@ export function declarationContent(
     };
     const reference = (ref: Reference): DeclarationReference => (ref.ref ? refTo(ref.ref) : new DeclarationReference(ref.$refText));
     const refs = (values: readonly Reference[]) => new Set(values.map(reference));
-    const fieldShape = (f: Field | ast.Parameter): FieldShape => ({
-        type: f.type.decl ? reference(f.type.decl) : `${f.type.primitive}${f.type.scale === undefined ? '' : `(${f.type.scale})`}`,
-        multiplicity: multiplicity(f.multiplicity),
+    const shape = (type: ast.TypeRef, count: ast.Multiplicity | undefined): FieldShape => ({
+        type: type.decl ? reference(type.decl) : `${type.primitive}${type.scale === undefined ? '' : `(${type.scale})`}`,
+        multiplicity: multiplicity(count),
     });
+    const fieldShape = (f: Field | ast.Parameter) => shape(f.type, f.multiplicity);
+    const parameters = (node: ast.Command | ast.FunctionDecl) => node.params.map((param) => ({ name: param.name, ...fieldShape(param), ...labels(param) }));
     const add = (declarationKind: Target, at: Address, content: Content, node?: AstNode) => {
         const rename = node && tracked.get(node);
         result.push({ id: at.id, identity: at.key, declarationKind, content, renamed: rename ? anchors.get(rename)?.renamed : undefined });
@@ -154,15 +162,17 @@ export function declarationContent(
     };
     const expression = (node: ast.Expression) => {
         const file = fileOf(AstUtils.getDocument(node).uri.toString());
+        const callees = new Set<string>();
         const tokens = CstUtils.flattenCst(node.$cstNode!)
             .filter((leaf) => !leaf.hidden && !ast.isEquivalentMutation(leaf.astNode))
             .map((leaf) => {
                 const { line, character } = leaf.range.start;
                 const target = references.get(siteKey({ file, start: { line: line + 1, column: character + 1 } }));
+                if (target && ast.isFunctionDecl(target)) callees.add(address(target).key);
                 return target ? refTo(target) : leaf.text;
             })
             .toArray();
-        return new DeclarationExpression(expressionText(node), tokens, rangeOf(node));
+        return new DeclarationExpression(expressionText(node), tokens, rangeOf(node), [...callees]);
     };
     const invariant = (owner: Address, name: string, expr: ast.Expression | undefined, node?: ast.Invariant) => {
         add('invariant', child(owner, invariantId(owner.id, name), 'invariant', name), {
@@ -238,7 +248,7 @@ export function declarationContent(
                 factory: node.factory,
                 reaction: node.reaction,
                 ...(ast.isKind(node.$container) && { scope: refTo(node.$container) }),
-                parameters: node.params.map((param) => ({ name: param.name, ...fieldShape(param), ...labels(param) })),
+                parameters: parameters(node),
                 errors: refs(node.errors),
                 ...effects(node),
             },
@@ -329,7 +339,33 @@ export function declarationContent(
             const owner = address(node);
             if (ast.isIdType(node)) add('idType', owner, { ...labels(node), type: `${node.base}${node.scale === undefined ? '' : `(${node.scale})`}` }, node);
             for (const item of primitiveInvariants(node)) invariant(owner, item.name, item.expr, ast.isInvariant(item.node) ? item.node : undefined);
+        } else if (ast.isFunctionDecl(node)) {
+            add(
+                'function',
+                address(node),
+                {
+                    ...labels(node),
+                    parameters: parameters(node),
+                    result: shape(node.returns, node.multiplicity),
+                    expression: expression(node.body),
+                },
+                node,
+            );
         } else if (ast.isCommand(node)) command(node);
+        else if (includeRuleClauses && ast.isRuleDecl(node)) {
+            const owner = address(node);
+            for (const clause of node.clauses) {
+                const allow = ast.isAllowClause(clause);
+                const form = allow ? 'allow' : clause.form;
+                const at = child(owner, ruleClauseId(owner.id, form), 'ruleClause', form);
+                ruleClauses.push({
+                    identity: at.key,
+                    id: at.id,
+                    expression: expression(allow ? clause.guard : clause.body),
+                    ...(allow && { subject: { participant: clause.participant.$refText, command: reference(clause.command) } }),
+                });
+            }
+        }
     }
-    return result;
+    return { declarations: result, ruleClauses };
 }
