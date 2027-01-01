@@ -78,7 +78,7 @@ export function lifecyclesOf(aggregate: AggregateDecl, includeValidStates = fals
                 }
             }
         }
-        // M028 reachability is based only on declared initials; factory targets remain separate for the IR.
+        // Keep reachability from lifecycle initials separate from reachability that also starts at all factory targets.
         let initialChanged = true;
         while (initialChanged) {
             initialChanged = false;
@@ -123,7 +123,7 @@ interface LifecycleGraph {
 }
 
 /** State-changing edges and creation edges of each kind, without evaluating guards. */
-export function lifecycleGraphsOf(aggregate: AggregateDecl): LifecycleGraph[] {
+export function lifecycleGraphsOf(aggregate: AggregateDecl, { includeDeclaredInitials = false } = {}): LifecycleGraph[] {
     const states = statesOf(aggregate);
     if (!states.length) return [];
     const kinds = kindsOf(aggregate);
@@ -147,7 +147,7 @@ export function lifecycleGraphsOf(aggregate: AggregateDecl): LifecycleGraph[] {
                 }
             }
         }
-        if (!applicable.some((c) => c.factory))
+        if (includeDeclaredInitials || !applicable.some((c) => c.factory))
             for (const initial of [...initialsOf(aggregate), ...(kind ? initialsOf(kind) : [])]) addEdge(undefined, initial.target);
         return { kind, states, outgoing };
     });

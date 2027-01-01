@@ -123,8 +123,9 @@ ${members}
     ${open}
     command step(x: Bool)
       Done -> Done
-      Draft -> Draft
-      Placed -> Placed | Done`),
+      Draft -> Placed
+      Placed -> Placed | Done
+      changes reason`),
         );
         const result = await run(dir, 'check', '--for-generation', '--format', 'json');
         expect(result.code).toBe(2);

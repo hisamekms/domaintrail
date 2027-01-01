@@ -237,12 +237,16 @@ describe('dt lsp', () => {
     state Committed
     state Holding
     state Review
+    state Shipped
+    initial Draft
     create command open(id: OrderId) -> Draft changes id = id
     command authorize() Draft -> Committed
     command bypass() Draft -> Committed
     command pause() Draft -> Holding
     command hold() Holding -> Review
     command revisit() Review -> Holding
+    command finish() Draft | Shipped -> Committed
+    command archive() { outcome archived: Shipped -> Committed }
     rule AuthorizedCommit {
       requires Committed: authorize
     }
@@ -252,9 +256,15 @@ describe('dt lsp', () => {
         const file = 'sales.dt';
         const client = await start({ [file]: source });
         const diagnostics = await client.until(file, (d) => d.some(({ code }) => code === 'M053'));
-        expect(diagnostics.map(({ code }) => code)).toEqual(['M052', 'M052', 'M053']);
+        expect(diagnostics.map(({ code }) => code)).toEqual(['M052', 'M052', 'M028', 'M028', 'M053']);
         expect(diagnostics[0]?.range).toEqual({ start: at(source, 'Holding'), end: at(source, 'Holding', 'Holding'.length) });
-        expect(diagnostics[2]?.range).toEqual({ start: at(source, 'authorize', 0, 1), end: at(source, 'authorize', 'authorize'.length, 1) });
+        expect(diagnostics[4]?.range).toEqual({ start: at(source, 'authorize', 0, 1), end: at(source, 'authorize', 'authorize'.length, 1) });
+        for (const occurrence of [1, 2]) {
+            expect(diagnostics[occurrence + 1]?.range).toEqual({
+                start: at(source, 'Shipped', 0, occurrence),
+                end: at(source, 'Shipped', 'Shipped'.length, occurrence),
+            });
+        }
 
         const lines: string[] = [];
         const code = await runCli(['-r', client.root, 'check', '--json'], { out: (line) => lines.push(line), err: (line) => lines.push(line) }, cliDeps());

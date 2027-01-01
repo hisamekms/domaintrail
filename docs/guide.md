@@ -1656,7 +1656,13 @@ mapping (`emits X { a = b }`) is deferred (see ADR 0021).
 <!-- topic: lifecycle-paths -->
 ### Lifecycle paths
 
-`dt check` looks for paths from creation separately for each kind. It starts at the targets of create
+M028 reports an error at each unreachable source state in a shorthand transition or a named outcome.
+For each kind, `dt check` starts at both the declared `initial` states and the targets of create commands,
+then follows all applicable transitions and outcomes with guards ignored. If several kinds fail at the
+same source reference, the error lists those kinds together. A lifecycle without a known starting state
+has no unreachable-source errors. To fix one, add the missing path or correct the command's source state.
+
+M052 and M053 look for paths from creation separately for each kind. The search starts at the targets of create
 commands, or at the declared `initial` states when creation is outside the model. A state with no outgoing
 transition or outcome to a different state is terminal. M052 warns at each reachable state from which
 the graph offers no path to a terminal state.
@@ -5445,7 +5451,7 @@ storming](#diagnostics-of-a-storming).
 | M025 | a context's description (`///` above `context X`) is written once across the files of the context; each later one names the first |
 | M026 | (warning) a union has a variant with fields; one whose variants have none is an `enum` |
 | M027 | (warning) a field or parameter named `<stem>Id` (`ID`; `Ids` / `IDs` for several) is not typed `String`, `UUID` or the base of the ID type when `<Stem>Id` (`<Stem>ID`) is an ID type or `<Stem>` an aggregate or entity: of its context or a shared one, else of exactly one other context (none for a field of a shared context); it takes the ID type |
-| M028 | lifecycle declarations: a kind (or, without kinds, the aggregate with named outcomes) has an initial state, outcomes have valid sources and targets and change the fields of their kind, outcome names are unique, and choice and external-check annotations are well formed |
+| M028 | lifecycle declarations: source states of shorthand transitions and named outcomes are reachable from an `initial` state or create target for each kind with a known start. An aggregate with named outcomes and no kinds declares an initial state, outcomes have valid sources and targets and change the fields of their kind, outcome names are unique, and choice and external-check annotations are well formed. See [Lifecycle paths](#lifecycle-paths). |
 | M029 | unexpressed decisions in `select`, `requires` or `invariant`, and shorthand transitions with several distinct targets for one input during generation |
 | M030 | the kinds of an aggregate (ADR 0037): a common command has its behaviour in itself or in an `on` case of every kind, never both; an `on` case names a common command that is not a factory; the create commands are the kinds', one per kind; no field is named `kind`; with states, commands name their outcomes; no field of an aggregate and no parameter of its commands is named `this` or `emitted` |
 | M031 | (warning) kinds that declare nothing (a readonly enum field); `on` cases of a common command that are alike in every kind (a common behaviour); a field every kind declares with the same type (a common field); a state no kind reaches; optional fields an aggregate without kinds requires only for some values of an enum field (the fields of kinds) |
