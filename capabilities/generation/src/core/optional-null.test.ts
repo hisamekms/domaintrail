@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { check, generateFromAnalysis } from '../test-helpers.js';
@@ -41,6 +41,18 @@ beforeAll(async () => {
     checked(releasePosition(event, current, position))
   }
   function checked(value: Int?): Int { value == null ? -1 : value + 1 }
+  function fallbackTernary(found: Bool, skipped: Bool): Int {
+    (found ? 0 : (skipped ? null : null)) ?? 1
+  }
+  function missingTernary(found: Bool): Bool { (found ? 0 : null) == null }
+  function fallbackFirst(found: Bool, skipped: Bool): Int {
+    (first { found => 0, skipped => null, else => null }) ?? 1
+  }
+  function missingFirst(found: Bool): Bool { (first { found => 0, else => null }) != null }
+  function fallbackMatch(flag: Flag): Int { (match (flag) { On => 0, Off => null }) ?? 1 }
+  function missingMatch(flag: Flag): Bool { (match (flag) { On => 0, Off => null }) == null }
+  function shadow(found: Bool, undefined: Int): Int? { found ? undefined : null }
+  function fallbackShadow(found: Bool, undefined: Int): Int { (found ? 0 : null) ?? undefined }
   function due(d: Int?, now: Int): Bool { d == null || now >= d }
   function has(d: Int?): Bool { d != null }
   function zero(d: Int?): Bool { 0 == d }
@@ -58,6 +70,9 @@ beforeAll(async () => {
     id: WorkId
     deadline: Int?
     note: String?
+    distinctNames: Bool?
+    distinctSlots: Bool?
+    sameNames: Bool?
     initial Draft
     state Draft
     state Pending
@@ -68,6 +83,12 @@ beforeAll(async () => {
     }
     command label(fallback: String) Draft -> Draft, Done -> Done
       changes note = match (before) { Draft => null, Done => "done" } ?? fallback
+    command labelNested(found: Bool, fallback: String) Draft -> Draft, Done -> Done
+      changes note = match (before) { Draft => (found ? null : null), Done { extra } => extra } ?? fallback
+    command classify(names: String[0..*], slots: Slot[0..*]) Draft -> Draft, Done -> Done
+      changes distinctNames = match (before) { Draft => names.unique(), Done => null } ?? false,
+        distinctSlots = match (before) { Draft => slots.unique(s => s.released), Done => null } ?? false,
+        sameNames = match (before) { Draft => names.every(a => names.every(b => a == b)), Done => null } ?? false
     command finish(next: Int?, now: Int) {
       requires due { deadline == null || now >= deadline } else TooEarly
       outcome finished: Draft -> Done select { deadline == null }
@@ -173,6 +194,34 @@ test('generated ternary, first and enum, union, state and kind matches give unde
     expect(caller('Released', { released: 0 }, 3)).toBe(4);
 });
 
+test('generated branch results use plain undefined where it is in scope', async () => {
+    const ts = await readFile(path.join(dir, 'Tasks.ts'), 'utf8');
+    expect(ts).toContain('return ((released && (current != null)) ? current.released : undefined);');
+    expect(ts).toContain('return (found ? position : (skipped ? undefined : undefined));');
+    expect(ts).toContain("case 'Reacquired': case 'Unknown': return undefined;");
+    expect(ts).toContain('return (found ? undefined : void 0);');
+    expect(ts).toContain('((() => undefined)() ?? params.fallback)');
+    expect(ts).toContain("((() => 'done')() ?? params.fallback)");
+    expect(ts).toContain('((() => (params.found ? undefined : undefined))() ?? params.fallback)');
+    expect(ts).toContain('(work.extra ?? params.fallback)');
+});
+
+test('coalescing and null comparisons preserve value and absent branches', async () => {
+    const { fallbackTernary, missingTernary, fallbackFirst, missingFirst, fallbackMatch, missingMatch, shadow, fallbackShadow } = await import(
+        path.join(dir, 'Tasks.ts')
+    );
+    for (const found of [false, true]) {
+        expect(fallbackTernary(found, false)).toBe(found ? 0 : 1);
+        expect(missingTernary(found)).toBe(!found);
+        expect(fallbackFirst(found, true)).toBe(found ? 0 : 1);
+        expect(missingFirst(found)).toBe(found);
+        expect(fallbackMatch(found ? 'On' : 'Off')).toBe(found ? 0 : 1);
+        expect(missingMatch(found ? 'On' : 'Off')).toBe(!found);
+        expect(shadow(found, 0)).toBe(found ? 0 : undefined);
+        expect(fallbackShadow(found, 1)).toBe(found ? 0 : 1);
+    }
+});
+
 test('the generated changes contract accepts an omitted optional field for an absent branch', async () => {
     const { checkRecordWorkEnsures, decideRecordWork } = await import(path.join(dir, 'Tasks.ts'));
     const before = { id: 'work', state: 'Draft', note: 'old note' };
@@ -190,8 +239,8 @@ test('the generated changes contract accepts an omitted optional field for an ab
     }
 });
 
-test('a match specialized to an absent arm can still use a fallback', async () => {
-    const { checkLabelWorkEnsures } = await import(path.join(dir, 'Tasks.ts'));
+test('a specialized match can still use a fallback', async () => {
+    const { checkLabelWorkEnsures, checkLabelNestedWorkEnsures } = await import(path.join(dir, 'Tasks.ts'));
     for (const [state, note] of [
         ['Draft', 'fallback'],
         ['Done', 'done'],
@@ -199,6 +248,29 @@ test('a match specialized to an absent arm can still use a fallback', async () =
         const before = { id: 'work', state };
         const value = { [state]: { aggregate: { ...before, note }, events: {} } };
         expect(checkLabelWorkEnsures(before, { fallback: 'fallback' }, value)).toBeUndefined();
+    }
+    for (const before of [
+        { id: 'work', state: 'Draft' },
+        { id: 'work', state: 'Done', extra: '' },
+    ]) {
+        const note = before.extra ?? 'fallback';
+        const value = { [before.state]: { aggregate: { ...before, note }, events: {} } };
+        expect(checkLabelNestedWorkEnsures(before, { found: true, fallback: 'fallback' }, value)).toBeUndefined();
+    }
+});
+
+test('specialized matches preserve Set comparisons and their fallbacks', async () => {
+    const { checkClassifyWorkEnsures } = await import(path.join(dir, 'Tasks.ts'));
+    const cases = [
+        { state: 'Draft', names: ['a', 'b'], released: [0, 1], distinctNames: true, distinctSlots: true, sameNames: false },
+        { state: 'Draft', names: ['a', 'a'], released: [0, 0], distinctNames: false, distinctSlots: false, sameNames: true },
+        { state: 'Done', names: ['a'], released: [0], distinctNames: false, distinctSlots: false, sameNames: false },
+    ];
+    for (const { state, names, released, ...flags } of cases) {
+        const before = { id: 'work', state };
+        const params = { names, slots: released.map((value) => ({ released: value })) };
+        const value = { [state]: { aggregate: { ...before, ...flags }, events: {} } };
+        expect(checkClassifyWorkEnsures(before, params, value)).toBeUndefined();
     }
 });
 

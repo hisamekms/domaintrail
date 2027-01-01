@@ -118,6 +118,8 @@ export interface CheckEnv {
 
 interface Binding {
     js: string;
+    /** TypeScript's syntactic nullishness when definite, regardless of the inferred type. */
+    syntacticNullish?: 'always' | 'never';
     /** Whether `js` is already in parentheses as a whole. */
     wrapped?: boolean;
     /** For a string literal: its text as written. */
@@ -381,6 +383,7 @@ export class ExprCompiler {
     private temp = 0;
     /** The parameters of the check the expression being compiled is in (see `violated`). */
     private params: readonly string[] = [];
+    private undefinedParameter = false;
     /** Declared types of fields TypeScript may narrow after a successful assignment check. */
     private narrowed: ReadonlyMap<string, string> = new Map();
     /** Names a lambda variable must not take in this module, other than those of the scope. */
@@ -409,6 +412,7 @@ export class ExprCompiler {
         this.params = params;
         this.narrowed = narrowed;
         try {
+            this.undefinedParameter = params.includes('undefined');
             if (e.k === 'binary' && e.op === 'implies') return `${andOperand(this.compile(e.left, scope))} && ${negate(this.compile(e.right, scope))}`;
             // `!(A) || B`, the implication of the TS-like syntax: violated when `A && !B`
             if (e.k === 'binary' && e.op === 'or' && e.left.k === 'not')
@@ -416,13 +420,24 @@ export class ExprCompiler {
             return negate(this.compile(e, scope));
         } finally {
             this.narrowed = new Map();
+            this.undefinedParameter = false;
         }
     }
 
     /** `e` compiled in `scope` within a check whose parameters are `params` (which lambda variables do not shadow). */
     compileIn(e: ExprModel, scope: Scope, params: readonly string[]): TypedBinding {
         this.params = params;
-        return this.compile(e, scope);
+        return this.compileWithParameters(e, scope, params);
+    }
+
+    /** Track parameters even when an inner DSL binding reads a property under the same name. */
+    compileWithParameters(e: ExprModel, scope: Scope, params: readonly string[]): TypedBinding {
+        this.undefinedParameter = params.includes('undefined');
+        try {
+            return this.compile(e, scope);
+        } finally {
+            this.undefinedParameter = false;
+        }
     }
 
     /** The source text of an expression, as the IR records it. */
@@ -509,35 +524,39 @@ export class ExprCompiler {
         if (this.env.ir && !irNode && !syntheticUuidExpressions.has(e)) irMisses++;
         if (this.env.ir && (e.k === 'name' || e.k === 'member') && !irNode?.symbol && !syntheticUuidExpressions.has(e)) irSymbolMisses++;
         const bool = (js: string): Binding => ({ js });
+        const neverNullish = (b: Binding): Binding => ({ ...b, syntacticNullish: 'never' });
         /** `(js)`; `loose` when `js` is a `||` at the top. */
         const wrapped = (js: string, loose = false): Binding => ({ ...bool(`(${js})`), wrapped: true, inner: js, tight: !loose });
         /** The body of an arrow function, which needs no parentheses. */
         const body = (b: Binding): string => b.inner ?? b.js;
         switch (e.k) {
             case 'ruleState':
-            case 'ruleChange':
+            case 'ruleChange': {
                 if (!this.ruleAtom) throw new Error('Rule atoms do not compile as aggregate expressions.');
-                return wrapped(this.ruleAtom(e, this), true);
+                const atom = wrapped(this.ruleAtom(e, this), true);
+                // A state test emits a call or conjunction. A change test negates a call to sameOptional.
+                return e.k === 'ruleChange' ? neverNullish(atom) : atom;
+            }
             case 'bool':
-                return { js: String(e.value) };
+                return neverNullish({ js: String(e.value) });
             case 'null':
-                // A call keeps TypeScript's syntactic nullish check from misclassifying a branch of `??`.
-                // `void 0` also works when a domain name shadows `undefined`.
-                return { js: '(() => void 0)()' };
+                // `void 0` produces absence even in a scope that shadows `undefined`. TypeScript classifies its syntax as never nullish.
+                if (this.undefinedParameter || [...scope.values()].some((b) => /^undefined\b/.test(b.js))) return neverNullish({ js: 'void 0' });
+                return { js: 'undefined', syntacticNullish: 'always' };
             case 'int':
-                return { js: e.value < 0 ? `(${e.value})` : String(e.value) };
+                return neverNullish({ js: e.value < 0 ? `(${e.value})` : String(e.value) });
             case 'decimal':
-                return { js: quote(e.value) };
+                return neverNullish({ js: quote(e.value) });
             case 'string':
-                return { js: quote(e.value), literal: e.value };
+                return neverNullish({ js: quote(e.value), literal: e.value });
             case 'name':
                 return this.name(e, scope);
             case 'member':
                 return this.member(e, scope);
             case 'not':
-                return bool(negate(this.compile(e.operand, scope)));
+                return neverNullish(bool(negate(this.compile(e.operand, scope))));
             case 'exists':
-                return wrapped(`${this.compileNode(e.operand, scope).js} != null`);
+                return neverNullish(wrapped(`${this.compileNode(e.operand, scope).js} != null`));
             case 'count':
             case 'length': {
                 const value = this.compile(e.k === 'count' ? e.collection : e.operand, scope);
@@ -583,7 +602,7 @@ export class ExprCompiler {
                 return { js: `${fn}(${e.args.map((a) => this.compile(a, scope).js).join(', ')})` };
             }
             case 'list':
-                return { js: `[${e.items.map((i) => `${i.spread ? '...' : ''}${this.compile(i.value, scope).js}`).join(', ')}]` };
+                return neverNullish({ js: `[${e.items.map((i) => `${i.spread ? '...' : ''}${this.compile(i.value, scope).js}`).join(', ')}]` });
             case 'listMethod': {
                 const c = this.compile(e.collection, scope);
                 const p = e.param !== undefined ? this.lambdaName(e.param, scope) : `$${this.temp++}`;
@@ -597,7 +616,10 @@ export class ExprCompiler {
             }
             case 'conditional': {
                 const test = this.compile(e.test, scope);
-                return wrapped(`${test.js} ? ${this.compileNode(e.ifTrue, scope).js} : ${this.compileNode(e.ifFalse, scope).js}`, true);
+                const yes = this.compileNode(e.ifTrue, scope);
+                const no = this.compileNode(e.ifFalse, scope);
+                const result = wrapped(`${test.js} ? ${yes.js} : ${no.js}`, true);
+                return yes.syntacticNullish && yes.syntacticNullish === no.syntacticNullish ? { ...result, syntacticNullish: yes.syntacticNullish } : result;
             }
             case 'range': {
                 const v = this.compile(e.operand, scope);
@@ -623,7 +645,7 @@ export class ExprCompiler {
                     const otherPath = keyPath === leftPath ? rightPath : leftPath;
                     if (keyPath && otherPath?.[0] === e.body.param && keyPath.slice(1).join('.') === otherPath.slice(1).join('.')) {
                         const key = this.compile(e.body.body.left, new Map([...scope, [e.param, { js: p }], [e.body.param, { js: p }]]));
-                        if (scalarSetType(key.ty)) return bool(`new Set(${c.js}.map((${p}) => ${scalarSetKey(key.ty, key.js)})).size <= 1`);
+                        if (scalarSetType(key.ty)) return neverNullish(bool(`new Set(${c.js}.map((${p}) => ${scalarSetKey(key.ty, key.js)})).size <= 1`));
                     }
                 }
                 const b = this.compile(e.body, new Map([...scope, [e.param, { js: p }]]));
@@ -640,7 +662,8 @@ export class ExprCompiler {
                 const c = this.compile(e.collection, scope);
                 const elem = c.ty.k === 'list' ? c.ty.elem : c.ty;
                 if (!e.param) {
-                    if (scalarSetType(elem)) return bool(`new Set(${c.js}.map(($value) => ${scalarSetKey(elem, '$value')})).size === ${c.js}.length`);
+                    if (scalarSetType(elem))
+                        return neverNullish(bool(`new Set(${c.js}.map(($value) => ${scalarSetKey(elem, '$value')})).size === ${c.js}.length`));
                     return bool(`distinct(${c.js}, ${this.equalFn(elem)})`);
                 }
                 // the keys of two elements: the parameter as `x` and as `x2`
@@ -654,7 +677,7 @@ export class ExprCompiler {
                 });
                 if (e.keys.length === 1) {
                     const l = this.compile(e.keys[0]!, left);
-                    if (scalarSetType(l.ty)) return bool(`new Set(${c.js}.map((${a}) => ${scalarSetKey(l.ty, l.js)})).size === ${c.js}.length`);
+                    if (scalarSetType(l.ty)) return neverNullish(bool(`new Set(${c.js}.map((${a}) => ${scalarSetKey(l.ty, l.js)})).size === ${c.js}.length`));
                 }
                 return bool(`distinct(${c.js}, (${a}, ${b}) => ${same.join(' && ')})`);
             }
@@ -669,22 +692,26 @@ export class ExprCompiler {
                     case 'implies':
                         return wrapped(`${negate(l)} || ${r.js}`, true);
                     case 'eq':
-                        return wrapped(this.comparisonEqual(e, l, r));
+                        return this.comparisonEqual(e, l, r, wrapped);
                     case 'ne':
-                        return bool(`!(${this.comparisonEqual(e, l, r)})`);
+                        return neverNullish(bool(negate(this.comparisonEqual(e, l, r, wrapped))));
                     case 'lt':
                     case 'le':
                     case 'gt':
                     case 'ge':
-                        return wrapped(compare(l, r, BINARY_OP_TEXT[e.op]));
-                    case 'coalesce':
-                        return wrapped(`${l.js} ?? ${r.js}`);
+                        return neverNullish(wrapped(compare(l, r, BINARY_OP_TEXT[e.op])));
+                    case 'coalesce': {
+                        // Match specialization and the shadow-safe spelling of null can leave an operand whose
+                        // syntax is uniformly nullish or non-nullish. A call lets TypeScript accept the fallback.
+                        const left = l.syntacticNullish && hasNullResult(e.left) ? `(() => ${l.js})()` : l.js;
+                        return wrapped(`${left} ?? ${r.js}`);
+                    }
                     case 'add':
                     case 'sub':
                     case 'mul':
                     case 'div': {
                         // Int arithmetic is JavaScript's; a Decimal is a string, computed exactly by the runtime
-                        if (!isDecimal(l) && !isDecimal(r)) return wrapped(`${l.js} ${BINARY_OP_TEXT[e.op]} ${r.js}`, e.op !== 'mul');
+                        if (!isDecimal(l) && !isDecimal(r)) return neverNullish(wrapped(`${l.js} ${BINARY_OP_TEXT[e.op]} ${r.js}`, e.op !== 'mul'));
                         const fn = { add: 'decimalAdd', sub: 'decimalSub', mul: 'decimalMul', div: 'decimalDiv' }[e.op];
                         const scale = e.op === 'div' ? `, ${this.irNode(e)?.type?.scale ?? 0}` : '';
                         return { js: `${fn}(String(${l.js}), String(${r.js})${scale})` };
@@ -723,10 +750,7 @@ export class ExprCompiler {
             return { test: c.names.map((name) => `${s.js}.${tag} === '${name}'`).join(' || '), body: this.compileNode(c.body, inner) };
         });
         if (possible.size === 1) {
-            const { body } = arms[0]!;
-            // A surrounding `??` checked against the full match can still see just a literal after specialization.
-            // Keep a call expression so TypeScript allows the fallback in each specialized check.
-            return e.cases.some((c) => hasNullResult(c.body)) ? { js: `(() => ${body.js})()` } : body;
+            return arms[0]!.body;
         }
         const fallback = `$unexpectedMatch(${quote(agg.id)}, ${s.js}, ${quote(tag)})`;
         const js = arms.reduceRight((rest, a) => `${a.test} ? ${a.body.js} : ${rest}`, fallback);
@@ -766,16 +790,16 @@ export class ExprCompiler {
      * call the element's equality function, the others compare scalars. Optional operands compare by presence first.
      * The IR types a guarded operand as present. Lists keep `equal()`'s `sameList` form.
      */
-    private comparisonEqual(e: Extract<ExprModel, { k: 'binary' }>, l: TypedBinding, r: TypedBinding): string {
+    private comparisonEqual(e: Extract<ExprModel, { k: 'binary' }>, l: TypedBinding, r: TypedBinding, wrapped: (js: string) => Binding): Binding {
         const comparison = this.irNode(e)?.comparison;
         if (!comparison || comparison === 'notComparable') throw new Error(`'${this.irNode(e)?.source ?? '=='}' has no comparable IR fact`);
-        if (l.ty.k === 'opt' || r.ty.k === 'opt') return this.equal(l.ty, scalar(l, r), scalar(r, l), r.ty);
+        if (l.ty.k === 'opt' || r.ty.k === 'opt') return wrapped(this.equal(l.ty, scalar(l, r), scalar(r, l), r.ty));
         const [t, u] = [strip(l.ty), strip(r.ty)];
         const structural = comparison === 'valueObjectStructural' || comparison === 'unionStructural' || comparison === 'entityStructural';
         if (structural && t.k !== 'list') {
             const s = t.k === 'struct' || t.k === 'union' ? t : u.k === 'struct' || u.k === 'union' ? u : undefined;
             if (!s) throw new Error(`'${this.irNode(e)?.source}' is a ${comparison} comparison without an element type`);
-            return `${this.env.valueRef(s.el.id, equalName(s.el))}(${scalar(l, r)}, ${scalar(r, l)})`;
+            return wrapped(`${this.env.valueRef(s.el.id, equalName(s.el))}(${scalar(l, r)}, ${scalar(r, l)})`);
         }
         // A preceding changes check can narrow a field to a literal or a subset of its declared type.
         // Widen that field in the comparison to keep strict equality valid in TypeScript.
@@ -784,7 +808,8 @@ export class ExprCompiler {
             const declared = this.narrowed.get(value.js);
             return declared ? `(${js} as ${declared})` : js;
         };
-        return this.equal(t, operand(l, r), operand(r, l), u);
+        const result = wrapped(this.equal(t, operand(l, r), operand(r, l), u));
+        return t.k === 'list' ? result : { ...result, syntacticNullish: 'never' };
     }
 
     private name(e: Extract<ExprModel, { k: 'name' }>, scope: Scope): Binding {
@@ -822,7 +847,7 @@ export class ExprCompiler {
             case 'enumType':
             case 'unionType':
                 // The IR records which enum value or union tag was resolved at this source location.
-                if (symbol?.kind === 'enumValue' || symbol?.kind === 'unionTag') return { js: quote(m) };
+                if (symbol?.kind === 'enumValue' || symbol?.kind === 'unionTag') return { js: quote(m), syntacticNullish: 'never' };
                 throw new Error(`no enum value or union tag '${m}'`);
             case 'union':
                 if (symbol?.kind !== 'discriminator') throw new Error(`union member '${m}' has no discriminator symbol`);
@@ -1804,6 +1829,8 @@ export class CheckWriter {
         };
         const params = f.params.map((p) => `${p.name}: ${type(p)}`).join(', ');
         const returns = type({ name: f.name, type: f.returns, cardinality: f.cardinality });
+        const parameterNames = f.params.map((p) => p.name);
+        const compile = (body: ExprModel): string => this.compiler.compileWithParameters(body, scope, parameterNames).js;
         return [
             ...this.env.jsdoc([...(f.label ? [f.label] : []), ...(f.doc ? f.doc.split('\n') : []), `@returns ${f.source}`], f.location),
             `export function ${f.name}(${params}): ${returns} {`,
@@ -1812,11 +1839,11 @@ export class CheckWriter {
                 ? [
                       '    switch ($dtGetActiveMutation()) {',
                       // Keep the variant in the original entry point. Every call resolves to that same entry point.
-                      ...variants.map(({ body, token }) => `        case ${JSON.stringify(token)}: return ${this.compiler.compile(body, scope).js};`),
+                      ...variants.map(({ body, token }) => `        case ${JSON.stringify(token)}: return ${compile(body)};`),
                       '    }',
                   ]
                 : []),
-            `    return ${this.compiler.compile(f.expr, scope).js};`,
+            `    return ${compile(f.expr)};`,
             '}',
         ];
     }
