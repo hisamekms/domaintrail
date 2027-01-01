@@ -194,7 +194,7 @@ export { analyzeDomain, type DomainAnalysis } from './application/analyze.js';
 export { completeChanges, type CompletedChanges } from './infrastructure/syntax/complete-changes.js';
 
 // ---- use cases: formatting -------------------------------------------------------------------------------------
-export { formatDomain, FormatError } from './infrastructure/syntax/format.js';
+export { displayWidth, formatDomain, FormatError } from './infrastructure/syntax/format.js';
 export { mutationDefinitions, readMutationDefinitions } from './infrastructure/syntax/mutation-definitions.js';
 export {
     DOMAIN_LANGUAGE,

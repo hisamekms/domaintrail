@@ -2279,10 +2279,23 @@ uses that actor's label in the question. The developer section lists missing cor
 alternatives, unresolved traces, and the count of persistent open items outside the change.
 Use `dt show <topic> --base <ref> --full` for details on one topic. `dt check` counts persistent open items outside
 the change. `--only-open` lists these by topic and omits answered and reported decisions and change summaries.
-In text output, `dt check --base <ref>` lists changed rules before the decision summary. It shows the before and
-after text for functions, `requires`, invariants (including ID and primitive constraints), `ensures`, outcome
-`select` clauses, and values assigned by `changes`. Long expressions show excerpts around each edit and count any
-omitted edits.
+In text output, `dt check --base <ref>` lists edited rules first, then removals, then additions. Each entry links
+to its source in `file:line:column` form. Removals point to the file and line in the base revision.
+The `-` and `+` lines show before and after text for functions, `requires`, invariants (including ID and primitive
+constraints), `ensures`, outcome `select` clauses, and values assigned by `changes`. Long expressions with a few
+local edits show matching excerpts. Larger rewrites show the two text sizes in characters.
+New and removed aggregates and commands get one entry each when there are rules or commands to count.
+
+```text
+Changed rules:
+  workflow.dt:7:33 - Workflow.Existing:keep.requires.limit (changed)
+    - next < 10
+    + next < 9
+  model.dt:8:9 - Workflow.Existing:reset (removed command, base HEAD): 1 assigned value
+  workflow.dt:13:5 - Workflow.TaskFlow (new aggregate): 40 commands, 40 requirements, 40 assigned values, 40 postconditions
+  Use --json for the full declaration diff.
+```
+
 Unchanged rules that call an edited function directly or through other functions appear under that function.
 Use `--json` for the full declaration diff. The section compares text and supplies no proof about a rule's
 results. Errors in either `.dt` snapshot or in rename tracking make it incomplete. `--only-open` hides the section in text output.

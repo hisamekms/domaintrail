@@ -193,20 +193,44 @@ test('shows every changed rule kind in text and retains its declaration in JSON'
             result.out.findIndex((line) => line.startsWith('decisions:')),
         ),
     ).toEqual([
-        '  Loans.Loan.invariant.nonnegative (changed)  score >= 0 → score >= 1',
-        '  Loans.Loan:assess.changes.score (changed)  newScore + 1 → newScore + 3',
-        '  Loans.Loan:assess.ensures (changed)  after.score > 0 → after.score > 3',
-        '  Loans.Loan:assess.requires.enough (changed)  newScore > 1 → newScore > 2',
-        '  Loans.Loan:audit->accepted (select, changed)  score > 2 → score > 4',
-        '  Loans.Loan:audit->accepted.changes.score (changed)  score + 2 → score + 4',
-        '  Loans.Loan:audit->accepted.ensures (changed)  after.score > 2 → after.score > 4',
-        '  Loans.LoanId.invariant.valid (changed, accepts less)  value in 0..50 → value in 1..50',
-        '  Loans.Score.invariant.valid (changed, accepts more)  value in 0..100 → value in 0..120',
-        '  Loans.convert (changed)  (score: Int): Bool { true } → (score: Decimal): Bool? { true }',
-        '  Loans.introduced (added)  — → (note: String?, scores: Int[1..*]): Int[1..*] { scores }',
-        '  Loans.judge (changed)  score >= 80 → score > 80',
-        '  Loans.retired (removed, breaking)  (): Bool { false } → —',
-        '  1 other declaration change (see --json).',
+        '  model.dt:27:9 - Loans.Loan.invariant.nonnegative (changed)',
+        '    - score >= 0',
+        '    + score >= 1',
+        '  model.dt:20:21 - Loans.Loan:assess.changes.score (changed)',
+        '    - newScore + 1',
+        '    + newScore + 3',
+        '  model.dt:21:23 - Loans.Loan:assess.ensures (changed)',
+        '    - after.score > 0',
+        '    + after.score > 3',
+        '  model.dt:19:13 - Loans.Loan:assess.requires.enough (changed)',
+        '    - newScore > 1',
+        '    + newScore > 2',
+        '  model.dt:23:58 - Loans.Loan:audit->accepted (select, changed)',
+        '    - score > 2',
+        '    + score > 4',
+        '  model.dt:24:25 - Loans.Loan:audit->accepted.changes.score (changed)',
+        '    - score + 2',
+        '    + score + 4',
+        '  model.dt:25:27 - Loans.Loan:audit->accepted.ensures (changed)',
+        '    - after.score > 2',
+        '    + after.score > 4',
+        '  model.dt:3:22 - Loans.LoanId.invariant.valid (changed, accepts less)',
+        '    - value in 0..50',
+        '    + value in 1..50',
+        '  model.dt:4:28 - Loans.Score.invariant.valid (changed, accepts more)',
+        '    - value in 0..100',
+        '    + value in 0..120',
+        '  model.dt:7:5 - Loans.convert (changed)',
+        '    - (score: Int): Bool { true }',
+        '    + (score: Decimal): Bool? { true }',
+        '  model.dt:6:5 - Loans.judge (changed)',
+        '    - score >= 80',
+        '    + score > 80',
+        '  model.dt:8:5 - Loans.retired (removed function, breaking, base HEAD)',
+        '    - (): Bool { false }',
+        '  model.dt:9:5 - Loans.introduced (new function)',
+        '    + (note: String?, scores: Int[1..*]): Int[1..*] { scores }',
+        '  1 other declaration change. Use --json for the full declaration diff.',
     ]);
     const report = await check(root);
     const entries = review(report)!.entries;
@@ -269,9 +293,11 @@ test('shows every changed rule kind in text and retains its declaration in JSON'
     const open = await run(root, '--base', 'HEAD', '--only-open');
     expect(open.code).toBe(result.code);
     expect(open.out.join('\n')).not.toContain('Changed rules:');
-    expect((await run(root, '--base', 'HEAD', '--lang', 'ja')).out).toContain(
-        '  「Loans.LoanId.invariant.valid」 (変更、受け入れる範囲が狭い)  「value in 0..50」 → 「value in 1..50」',
-    );
+    const japanese = (await run(root, '--base', 'HEAD', '--lang', 'ja')).out;
+    const localized = japanese.indexOf('  model.dt:3:22 - Loans.LoanId.invariant.valid (変更、受け入れる範囲が狭い)');
+    expect(localized).toBeGreaterThanOrEqual(0);
+    expect(japanese.slice(localized + 1, localized + 3)).toEqual(['    - value in 0..50', '    + value in 1..50']);
+    expect(japanese.join('\n').match(/--json/g)).toHaveLength(1);
     expect((await run(root)).out.join('\n')).not.toContain('Changed rules:');
 });
 
@@ -289,7 +315,9 @@ test.each([
     const root = await prepare(model(before), model(after));
     const result = await run(root, '--base', 'HEAD');
     expect(result.code).toBe(0);
-    expect(result.out).toContain(`  Loans.judge (changed)  (${oldText}): Bool { score >= 80 } → (${newText}): Bool { score >= 80 }`);
+    const entry = result.out.indexOf('  model.dt:1:17 - Loans.judge (changed)');
+    expect(entry).toBeGreaterThanOrEqual(0);
+    expect(result.out.slice(entry + 1, entry + 3)).toEqual([`    - (${oldText}): Bool { score >= 80 }`, `    + (${newText}): Bool { score >= 80 }`]);
     const entries = review(await check(root))!.entries;
     expect(find(entries, 'Loans.judge', 'changed', 'function')).toMatchObject({
         compatibility: 'unknown',
@@ -330,10 +358,13 @@ test('keeps function names paired through a rename and lists unchanged direct an
         beforeId: 'Loans.judge',
         changes: [{ item: 'expression', before: 'score >= 80', after: 'score > 80' }],
     });
+    await rm(join(root, 'model.dt'));
+    await writeFile(join(root, 'review.dt'), model('qualifies', 'renamed from judge', '>').replaceAll('\n', '\r\n'));
     const { out } = await run(root, '--base', 'HEAD');
-    const renamed = out.indexOf('  Loans.judge → Loans.qualifies (renamed)  score >= 80 → score > 80');
+    const renamed = out.indexOf('  review.dt:4:13 - Loans.judge → Loans.qualifies (renamed)');
     expect(renamed).toBeGreaterThanOrEqual(0);
-    expect(out[renamed + 1]).toBe(
+    expect(out.slice(renamed + 1, renamed + 3)).toEqual(['    - score >= 80', '    + score > 80']);
+    expect(out[renamed + 3]).toBe(
         '    Unchanged callers: Loans.Score.invariant.direct, Loans.passesCutoff, Review.Audit.invariant.indirect, Review.Audit.invariant.throughEdited, Review.Both#never',
     );
     expect(out).toContain('    Unchanged callers: Review.Audit.invariant.throughEdited');
@@ -351,10 +382,13 @@ test('lists an unchanged caller when a new local function replaces its shared ca
     ]);
     const result = await run(root, '--base', 'HEAD');
     expect(result.code).toBe(0);
-    const added = result.out.indexOf('  Review.judge (added)  — → (score: Int): Bool { score > 80 }');
+    const added = result.out.indexOf('  model.dt:3:26 - Review.judge (new function)');
     expect(added).toBeGreaterThanOrEqual(0);
-    expect(result.out[added + 1]).toBe('    Unchanged callers: Review.Audit.invariant.cutoff');
-    expect(result.out[added + 2]).toBe('  1 other declaration change (see --json).');
+    expect(result.out.slice(added + 1, added + 4)).toEqual([
+        '    + (score: Int): Bool { score > 80 }',
+        '    Unchanged callers: Review.Audit.invariant.cutoff',
+        '  1 other declaration change. Use --json for the full declaration diff.',
+    ]);
 });
 
 test('omits the rule review in text when only structural declarations change', async () => {
@@ -367,6 +401,47 @@ test('omits the rule review in text when only structural declarations change', a
     const help = await run(root, '--help');
     expect(help.code).toBe(0);
     expect(help.out.join('\n')).toContain('It shows text changes without proving what results the rules produce.');
+});
+
+const structuralModel = (expanded: boolean, threshold = 80) => `context Loans {
+    id LoanId: Int
+    id ReportId: Int
+    function judge(score: Int): Bool { score >= ${threshold} }
+    aggregate Loan { id: LoanId ${expanded ? 'command ping()' : ''} }
+    ${expanded ? 'aggregate Report { id: ReportId score: Int }' : ''}
+}`;
+
+test.each([true, false])('omits the rule review for structural aggregate and command changes (adding: %s)', async (adding) => {
+    const root = await prepare(structuralModel(!adding), structuralModel(adding));
+    for (const [lang, heading] of [
+        ['en', 'Changed rules:'],
+        ['ja', 'ルールの変更:'],
+    ] as const) {
+        const { code, out, err } = await run(root, '--base', 'HEAD', '--lang', lang);
+        expect(code).toBe(0);
+        expect(err).toEqual([]);
+        expect(out).not.toContain(heading);
+    }
+});
+
+test('counts rule-free aggregates and commands as other declarations alongside a rule edit', async () => {
+    const root = await prepare(structuralModel(false), structuralModel(true, 90));
+    const { code, err, out } = await run(root, '--base', 'HEAD');
+    expect(code).toBe(0);
+    expect(err).toEqual([]);
+    const start = out.indexOf('Changed rules:');
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(
+        out.slice(
+            start + 1,
+            out.findIndex((line) => line.startsWith('decisions:')),
+        ),
+    ).toEqual([
+        '  model.dt:4:5 - Loans.judge (changed)',
+        '    - score >= 80',
+        '    + score >= 90',
+        '  2 other declaration changes. Use --json for the full declaration diff.',
+    ]);
 });
 
 test('ignores a function moved between files and reformatted without a content edit', async () => {
@@ -410,12 +485,13 @@ test('keeps the changed operator in a long first and truncates sorted caller IDs
     const result = await run(root, '--base', 'HEAD');
     expect(result.err).toEqual([]);
     expect(result.code).toBe(0);
-    const entry = result.out.find((line) => line.startsWith('  Loans.judge (changed)'))!;
-    expect(entry).toContain('…');
-    expect(entry).toContain('score >= 111');
-    expect(entry).toContain('score > 111');
-    expect(entry).not.toContain('score == 101');
-    expect(entry).not.toContain('score == 120');
+    const entry = result.out.indexOf('  model.dt:2:13 - Loans.judge (changed)');
+    expect(entry).toBeGreaterThanOrEqual(0);
+    const [before, after] = result.out.slice(entry + 1, entry + 3);
+    expect(before).toMatch(/^    - … .*score >= 111.* …$/);
+    expect(after).toMatch(/^    \+ … .*score > 111.* …$/);
+    expect(before).not.toContain('score == 101');
+    expect(after).not.toContain('score == 120');
     expect(result.out.find((line) => line.includes('Unchanged callers:'))).toBe(
         `    Unchanged callers: ${Array.from({ length: 6 }, (_, i) => `Loans.Score.invariant.call${i}`).join(', ')}, … (4 more)`,
     );
@@ -428,32 +504,117 @@ test('shows three separated operator edits in a long first', async () => {
     const result = await run(root, '--base', 'HEAD');
     expect(result.err).toEqual([]);
     expect(result.code).toBe(0);
-    const entry = result.out.find((line) => line.startsWith('  Loans.judge (changed)'))!;
-    const [before, after] = entry.split(' → ');
-    for (const score of edited) {
-        expect(before).toContain(`score >= ${score}`);
-        expect(after).toContain(`score > ${score}`);
+    const entry = result.out.indexOf('  model.dt:1:17 - Loans.judge (changed)');
+    expect(entry).toBeGreaterThanOrEqual(0);
+    const [before, after] = result.out.slice(entry + 1, entry + 3);
+    const oldWindows = before!
+        .slice(6)
+        .split('…')
+        .map((text) => text.trim());
+    const newWindows = after!
+        .slice(6)
+        .split('…')
+        .map((text) => text.trim());
+    expect(oldWindows).toHaveLength(5);
+    expect(oldWindows).toEqual(newWindows.map((text) => text.replace('score > ', 'score >= ')));
+    for (const [index, score] of edited.entries()) {
+        expect(oldWindows[index + 1]).toContain(`score >= ${score}`);
+        expect(newWindows[index + 1]).toContain(`score > ${score}`);
     }
     expect(before).not.toContain('score == 101');
     expect(after).not.toContain('score == 120');
-    expect(entry).not.toContain('changes omitted');
 });
 
-test('keeps the operator edit amid parameter renames and counts omitted edits', async () => {
-    const model = (parameter: string, op: string) => `context Loans { ${longJudge(parameter, (score) => (score === 110 ? op : '=='))} }`;
-    const root = await prepare(model('score', '>='), model('points', '>'));
+test('summarizes a large rewrite with its sizes and no excerpts', async () => {
+    const before = `context Loans { ${longJudge('score', () => '>=')} }`;
+    const rewritten = Array.from({ length: 12 }, (_, i) => `(points + ${i}) in ${i * 2}..${i * 2 + 3} => false`).join(', ');
+    const after = `context Loans { function judge(points: Int): Bool { first { ${rewritten}, else => true } } }`;
+    const root = await prepare(before, after);
     const result = await run(root, '--base', 'HEAD');
     expect(result.err).toEqual([]);
     expect(result.code).toBe(0);
-    const entry = result.out.find((line) => line.startsWith('  Loans.judge (changed)'))!;
-    const [before, after] = entry.split(' → ');
-    expect(before).toContain('score: Int');
-    expect(before).toContain('score >= 110');
-    expect(after).toContain('points: Int');
-    expect(after).toContain('points > 110');
-    expect(entry).toEndWith('(17 more changes omitted)');
+    const entry = result.out.findIndex((line) => line.includes(' - Loans.judge (changed)'));
+    expect(entry).toBeGreaterThanOrEqual(0);
+    const expression = find(review(await check(root))!.entries, 'Loans.judge', 'changed', 'function').changes.find(({ item }) => item === 'expression');
+    if (typeof expression?.before !== 'string' || typeof expression.after !== 'string') throw new Error('Expected two function bodies');
+    const oldSize = `(score: Int): Bool { ${expression.before} }`.length;
+    const newSize = `(points: Int): Bool { ${expression.after} }`.length;
+    expect(result.out[entry]).toEndWith(`rewritten (${oldSize} characters → ${newSize} characters)`);
+    expect(result.out[entry + 1]).toBe('  Use --json for the full declaration diff.');
     const japanese = await run(root, '--base', 'HEAD', '--lang', 'ja');
-    expect(japanese.out.find((line) => line.startsWith('  「Loans.judge」'))).toEndWith('（ほか17か所の変更を省略）');
+    expect(japanese.out[entry]).toMatch(/Loans\.judge \(変更\)  書き換え \(\d+ 文字 → \d+ 文字\)$/);
+});
+
+test('keeps wide literals and long identifiers whole in matching excerpt windows', async () => {
+    const model = (label: string) => {
+        const branches = Array.from({ length: 12 }, (_, i) => `addressForCorrespondence == "${i === 6 ? label : '宛先'}${i}" => true`).join(',\r\n');
+        return `context Loans {\r\n    function judge(addressForCorrespondence: String): Bool { first {\r\n${branches},\r\nelse => false } }\r\n}`;
+    };
+    const root = await prepare(model('東京'), model('神奈川'));
+    const result = await run(root, '--base', 'HEAD');
+    expect(result.err).toEqual([]);
+    expect(result.code).toBe(0);
+    const entry = result.out.indexOf('  model.dt:2:5 - Loans.judge (changed)');
+    expect(entry).toBeGreaterThanOrEqual(0);
+    const [before, after] = result.out.slice(entry + 1, entry + 3);
+    expect(before).toMatch(/^    - … addressForCorrespondence == "東京6" => true, {3}…$/);
+    expect(after).toMatch(/^    \+ … addressForCorrespondence == "神奈川6" => true, …$/);
+});
+
+test('summarizes new and removed aggregates and commands at their own locations', async () => {
+    const command = (name: string) => `command ${name}(next: Int)
+            requires positive { next > 0 } else Invalid
+            changes score = next
+            ensures { after.score > 0 }`;
+    const aggregate = (name: string, commands: string[]) =>
+        [
+            `    aggregate ${name} {`,
+            `        id: ${name === 'Existing' ? 'Key' : 'FlowId'}`,
+            '        score: Int',
+            ...commands.map((item) => `        ${item}`),
+            '    }',
+        ].join('\n');
+    const model = (edited: boolean) =>
+        [
+            'context Workflow {',
+            '    id Key: Int id FlowId: Int',
+            '    error Invalid',
+            aggregate('Existing', [
+                `command keep(next: Int) requires limit { next < ${edited ? 9 : 10} } else Invalid`,
+                edited ? command('refresh') : 'command reset() changes score = 0',
+            ]),
+            edited
+                ? aggregate(
+                      'TaskFlow',
+                      Array.from({ length: 40 }, (_, i) => command(`update${i}`)),
+                  )
+                : aggregate('Legacy', [command('replace')]),
+            '}',
+        ]
+            .join('\r\n')
+            .replaceAll(/(?<!\r)\n/g, '\r\n');
+    const root = await prepare(model(false), '');
+    await rm(join(root, 'model.dt'));
+    await writeFile(join(root, 'workflow.dt'), model(true));
+    const result = await run(root, '--base', 'HEAD');
+    expect(result.err).toEqual([]);
+    expect(result.code).toBe(0);
+    const start = result.out.indexOf('Changed rules:');
+    const end = result.out.findIndex((line) => line.startsWith('decisions:'));
+    expect(result.out.slice(start + 1, end)).toEqual([
+        '  workflow.dt:7:33 - Workflow.Existing:keep.requires.limit (changed)',
+        '    - next < 10',
+        '    + next < 9',
+        '  model.dt:8:9 - Workflow.Existing:reset (removed command, base HEAD): 1 assigned value',
+        '  model.dt:10:5 - Workflow.Legacy (removed aggregate, base HEAD): 1 command, 1 requirement, 1 assigned value, 1 postcondition',
+        '  workflow.dt:8:9 - Workflow.Existing:refresh (new command): 1 requirement, 1 assigned value, 1 postcondition',
+        '  workflow.dt:13:5 - Workflow.TaskFlow (new aggregate): 40 commands, 40 requirements, 40 assigned values, 40 postconditions',
+        '  Use --json for the full declaration diff.',
+    ]);
+    const japanese = await run(root, '--base', 'HEAD', '--lang', 'ja');
+    expect(japanese.out).toContain('  workflow.dt:13:5 - Workflow.TaskFlow (集約の追加): コマンド 40 件、事前条件 40 件、代入値 40 件、事後条件 40 件');
+    expect(japanese.out).toContain('  model.dt:8:9 - Workflow.Existing:reset (コマンドの削除、比較元 HEAD): 代入値 1 件');
+    expect(find(review(await check(root))!.entries, 'Workflow.TaskFlow:update39.requires.positive', 'added', 'requires')).toBeDefined();
 });
 
 test('uses one ADR 0050 entry for a move with a payload edit and compares paired references by identity', async () => {
@@ -630,7 +791,7 @@ test('marks the text comparison incomplete with static errors on either side and
     const current = await run(candidate, '--base', 'HEAD');
     expect(current.code).toBe(2);
     expect(current.out).toContain(incomplete);
-    expect(current.out).toContain('  Loans.judge (changed)  score >= 80 → score > 80');
+    expect(current.out).toContain('  model.dt:1:17 - Loans.judge (changed)');
     expect(current.lines.findIndex((line) => line.includes('Missing'))).toBeLessThan(current.lines.indexOf('Changed rules:'));
     const baseline = await prepare(invalid, valid);
     const base = await run(baseline, '--base', 'HEAD');
@@ -670,7 +831,7 @@ test('reports knowledge errors without marking the model comparison incomplete',
     const changed = await run(root, '--base', 'HEAD');
     expect(changed.code).toBe(2);
     expect(changed.lines.findIndex((line) => line.includes('error K001'))).toBeLessThan(changed.lines.indexOf('Changed rules:'));
-    expect(changed.out).toContain('  Loans.LoanId.invariant.valid (changed, accepts less)  value in 0..100 → value in 1..100');
+    expect(changed.out).toContain('  model.dt:1:34 - Loans.LoanId.invariant.valid (changed, accepts less)');
     expect(changed.out.join('\n')).not.toContain('Comparison is incomplete');
 });
 

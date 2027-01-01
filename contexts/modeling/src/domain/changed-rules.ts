@@ -10,12 +10,14 @@ import {
     type FieldShape,
 } from './declaration-diff.js';
 import { changeId } from './ids.js';
+import type { Site } from './source-model.js';
 
 type ChangeKind = DeclarationDiff['entries'][number]['kind'];
 type RuleKind = 'function' | 'invariant' | 'requires' | 'ensures' | 'select' | 'changes';
 
-export interface ChangedRule {
+interface ChangedRule {
     id: string;
+    at: Site;
     beforeId?: string;
     rule: RuleKind;
     kind: ChangeKind;
@@ -25,13 +27,23 @@ export interface ChangedRule {
     callers: string[];
 }
 
+type CountedKind = 'command' | 'invariant' | 'requires' | 'ensures' | 'select' | 'changes';
+type DeclarationSummary = {
+    id: string;
+    at: Site;
+    declaration: 'aggregate' | 'command';
+    kind: 'added' | 'removed';
+    counts: Partial<Record<CountedKind, number>>;
+};
+
 export interface ChangedRules {
-    entries: ChangedRule[];
+    entries: (ChangedRule | DeclarationSummary)[];
     otherDeclarations: number;
     incomplete: boolean;
 }
 
 type RuleVersion = { id: string; expression?: DeclarationExpression; text?: string };
+type LocatedRule = RuleVersion & { at: Site };
 type RulePair = { before?: RuleVersion; after?: RuleVersion; edit?: ChangedRule; functionKey?: string };
 export type RuleClauseCaller = {
     identity: string;
@@ -44,8 +56,8 @@ const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 function rulePair(
     rule: RuleKind,
-    before: RuleVersion | undefined,
-    after: RuleVersion | undefined,
+    before: LocatedRule | undefined,
+    after: LocatedRule | undefined,
     change?: { kind: ChangeKind; compatibility: Compatibility },
 ): RulePair {
     return {
@@ -53,6 +65,7 @@ function rulePair(
         after,
         edit: change && {
             id: (after ?? before!).id,
+            at: (after ?? before!).at,
             beforeId: before?.id,
             rule,
             kind: change.kind,
@@ -69,8 +82,8 @@ function typeText({ type, multiplicity: { form, lower, upper } }: FieldShape) {
     return `${type instanceof DeclarationReference ? type.id : type}${suffix}`;
 }
 
-function ruleVersion(declaration: Declaration, change: DeclarationPair['change']): RuleVersion {
-    const { id, declarationKind, content } = declaration;
+function ruleVersion(declaration: Declaration, change: DeclarationPair['change']): LocatedRule {
+    const { id, at, declarationKind, content } = declaration;
     const { expression, label, description, error, externalReason, result, parameters } = content;
     const hasEdit = (...items: (keyof Content)[]) => change?.changes.some(({ item }) => items.includes(item));
     const whole = change?.kind === 'added' || change?.kind === 'removed';
@@ -92,7 +105,7 @@ function ruleVersion(declaration: Declaration, change: DeclarationPair['change']
     ]
         .filter((part) => part !== undefined)
         .join(' ');
-    return { id, expression, text: text || undefined };
+    return { id, at, expression, text: text || undefined };
 }
 
 function detailedRules({ before, after, change }: DeclarationPair): { rules: RulePair[]; other: boolean } {
@@ -114,13 +127,18 @@ function detailedRules({ before, after, change }: DeclarationPair): { rules: Rul
 
     const rules: RulePair[] = [];
     const covered = new Set<string>();
-    const selection = (side: Declaration | undefined): RuleVersion | undefined => {
+    const selection = (side: Declaration | undefined): LocatedRule | undefined => {
         const value = side?.content.selection;
         if (!side || value === undefined) return undefined;
         const expression = value instanceof DeclarationExpression ? value : undefined;
         const reason = side.content.externalReason;
         const text = expression ? expression.text : JSON.stringify(value);
-        return { id: side.id, expression, text: reason === undefined ? text : `${text} @externalCheck(${JSON.stringify(reason)})` };
+        return {
+            id: side.id,
+            at: side.selectionAt ?? side.at,
+            expression,
+            text: reason === undefined ? text : `${text} @externalCheck(${JSON.stringify(reason)})`,
+        };
     };
     const selectionChanged =
         comparisonKey(before?.content.selection) !== comparisonKey(after?.content.selection) ||
@@ -144,6 +162,12 @@ function detailedRules({ before, after, change }: DeclarationPair): { rules: Rul
     const writes = (side: Declaration | undefined) => new Map([...(side?.content.writes ?? [])].map(({ field, expression }) => [field, expression]));
     const oldWrites = writes(before);
     const newWrites = writes(after);
+    const assignedValue = (side: Declaration, field: string, expression: DeclarationExpression): LocatedRule => ({
+        id: changeId(side.id, field),
+        at: side.writeSites?.get(field) ?? side.at,
+        text: expression.text,
+        expression,
+    });
     let otherWriteChanged = false;
     for (const field of new Set([...oldWrites.keys(), ...newWrites.keys()])) {
         const old = oldWrites.get(field);
@@ -158,8 +182,8 @@ function detailedRules({ before, after, change }: DeclarationPair): { rules: Rul
         rules.push(
             rulePair(
                 'changes',
-                old && { id: changeId(before!.id, field), expression: old, text: old.text },
-                next && { id: changeId(after!.id, field), expression: next, text: next.text },
+                old && assignedValue(before!, field, old),
+                next && assignedValue(after!, field, next),
                 textChanged ? partChange(!!old, !!next) : undefined,
             ),
         );
@@ -190,10 +214,41 @@ function collectCallers(functionKey: string, graph: Map<string, RulePair[]>, ids
     }
 }
 
+function countRules({ declarationKind, content }: Declaration, { declaration, counts }: DeclarationSummary) {
+    const add = (kind: CountedKind, count = 1) => {
+        if (count) counts[kind] = (counts[kind] ?? 0) + count;
+    };
+    if (declarationKind === 'command' && declaration === 'aggregate') add('command');
+    if (declarationKind === 'invariant' || declarationKind === 'requires' || declarationKind === 'ensures') add(declarationKind);
+    if (content.selection !== undefined) add('select');
+    if (content.writes) add('changes', [...content.writes].filter(({ expression }) => expression !== undefined).length);
+}
+
+const changeOrder = { changed: 0, renamed: 0, removed: 1, added: 2 };
+
 export function changedRules(declarations: DeclarationPair[], oldClauses: RuleClauseCaller[], newClauses: RuleClauseCaller[], reliable: boolean): ChangedRules {
+    const summaries = new Map<string, DeclarationSummary>();
+    for (const { before, after, change } of declarations) {
+        if (change?.kind !== 'added' && change?.kind !== 'removed') continue;
+        const { id, at, identity, declarationKind } = (after ?? before)!;
+        if (declarationKind === 'aggregate' || declarationKind === 'command') {
+            summaries.set(identity, { id, at, declaration: declarationKind, kind: change.kind, counts: {} });
+        }
+    }
     const rules: RulePair[] = [];
+    const usedSummaries = new Set<DeclarationSummary>();
     let otherDeclarations = 0;
     for (const declaration of declarations) {
+        const { before, after, change } = declaration;
+        if (change?.kind === 'added' || change?.kind === 'removed') {
+            const side = (after ?? before)!;
+            const summary = [...side.owners, side.identity].map((key) => summaries.get(key)).find((item) => item?.kind === change.kind);
+            if (summary) {
+                usedSummaries.add(summary);
+                countRules(side, summary);
+                continue;
+            }
+        }
         const detail = detailedRules(declaration);
         rules.push(...detail.rules);
         if (detail.other) otherDeclarations++;
@@ -219,7 +274,12 @@ export function changedRules(declarations: DeclarationPair[], oldClauses: RuleCl
             edit!.callers = [...ids].sort(order);
         }
     }
-    const entries = rules.flatMap(({ edit }) => edit ?? []);
-    entries.sort((a, b) => order(a.id, b.id) || order(a.rule, b.rule) || order(a.kind, b.kind));
+    const entries: ChangedRules['entries'] = rules.flatMap(({ edit }) => edit ?? []);
+    for (const summary of usedSummaries) {
+        if (Object.keys(summary.counts).length) entries.push(summary);
+        else otherDeclarations++;
+    }
+    const entryKind = (entry: ChangedRules['entries'][number]) => ('rule' in entry ? entry.rule : entry.declaration);
+    entries.sort((a, b) => changeOrder[a.kind] - changeOrder[b.kind] || order(a.id, b.id) || order(entryKind(a), entryKind(b)) || order(a.kind, b.kind));
     return { entries, otherDeclarations, incomplete: !reliable };
 }

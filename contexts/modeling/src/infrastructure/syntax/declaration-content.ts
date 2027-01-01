@@ -124,9 +124,31 @@ export function declarationContent(
     });
     const fieldShape = (f: Field | ast.Parameter) => shape(f.type, f.multiplicity);
     const parameters = (node: ast.Command | ast.FunctionDecl) => node.params.map((param) => ({ name: param.name, ...fieldShape(param), ...labels(param) }));
-    const add = (declarationKind: Target, at: Address, content: Content, node?: AstNode) => {
-        const rename = node && tracked.get(node);
-        result.push({ id: at.id, identity: at.key, declarationKind, content, renamed: rename ? anchors.get(rename)?.renamed : undefined });
+    const add = (declarationKind: Target, at: Address, content: Content, node: AstNode, container = node.$container) => {
+        const rename = tracked.get(node);
+        const selectionAt =
+            includeRuleClauses && ast.isOutcome(node) && content.selection !== undefined
+                ? siteOf(node, fileOf, node.selectExpr ? 'selectExpr' : 'selectText')
+                : undefined;
+        const writeSites =
+            includeRuleClauses && (ast.isCommand(node) || ast.isOutcome(node))
+                ? new Map(node.changes.map((write) => [write.field, siteOf(write, fileOf)]))
+                : undefined;
+        result.push({
+            id: at.id,
+            identity: at.key,
+            declarationKind,
+            content,
+            at: siteOf(node, fileOf),
+            get owners() {
+                const aggregate = AstUtils.getContainerOfType(container, ast.isAggregate);
+                const command = AstUtils.getContainerOfType(container, ast.isCommand) ?? AstUtils.getContainerOfType(container, ast.isCommandCase)?.command.ref;
+                return [aggregate, command].flatMap((owner) => (owner ? [address(owner).key] : []));
+            },
+            selectionAt,
+            writeSites,
+            renamed: rename ? anchors.get(rename)?.renamed : undefined,
+        });
     };
 
     const byNameSite = new Map<string, AstNode>();
@@ -174,43 +196,60 @@ export function declarationContent(
             .toArray();
         return new DeclarationExpression(expressionText(node), tokens, rangeOf(node), [...callees]);
     };
-    const invariant = (owner: Address, name: string, expr: ast.Expression | undefined, node?: ast.Invariant) => {
-        add('invariant', child(owner, invariantId(owner.id, name), 'invariant', name), {
-            ...(node && labels(node)),
-            ...(expr && { expression: expression(expr) }),
-            ...(node?.external && { externalReason: node.external.reason }),
-        });
+    const invariant = (owner: Address, name: string, expr: ast.Expression | undefined, node: ast.Invariant | ast.Expression) => {
+        const declaration = ast.isInvariant(node) ? node : undefined;
+        add(
+            'invariant',
+            child(owner, invariantId(owner.id, name), 'invariant', name),
+            {
+                ...(declaration && labels(declaration)),
+                ...(expr && { expression: expression(expr) }),
+                ...(declaration?.external && { externalReason: declaration.external.reason }),
+            },
+            node,
+        );
     };
     const requires = (owner: Address, node: ast.Requirement) =>
-        add('requires', child(owner, requirementId(owner.id, node.name), 'requires', node.name), {
-            ...labels(node),
-            error: reference(node.error),
-            ...(node.expr && { expression: expression(node.expr) }),
-            ...(node.external && { externalReason: node.external.reason }),
-        });
+        add(
+            'requires',
+            child(owner, requirementId(owner.id, node.name), 'requires', node.name),
+            {
+                ...labels(node),
+                error: reference(node.error),
+                ...(node.expr && { expression: expression(node.expr) }),
+                ...(node.external && { externalReason: node.external.reason }),
+            },
+            node,
+        );
     const ensures = (owner: Address, node: ast.Expression | undefined) => {
-        if (node) add('ensures', child(owner, ensuresId(owner.id), 'ensures'), { expression: expression(node) });
+        if (node) add('ensures', child(owner, ensuresId(owner.id), 'ensures'), { expression: expression(node) }, node);
     };
-    const field = (owner: Address, node: Field) =>
-        add('field', child(owner, fieldId(owner.id, node.name), 'field', node.name), {
-            ...labels(node),
-            ...fieldShape(node),
-            role: ast.isOwnsField(node) ? 'owns' : 'target' in node ? 'references' : 'field',
-            ...('target' in node && { target: reference(node.target) }),
-            ...(ast.isField(node) && { readonly: node.readonly }),
-            ...(ast.isReferenceField(node) && { unique: node.unique }),
-            ...(ast.isEventRoleField(node) && {
-                fromEmitter: node.fromEmitter,
-                ...(node.emitterReference && {
-                    emitterReference: node.emitterReference.items.length
-                        ? new Set(node.emitterReference.items.map((item) => refTo(item.ref)))
-                        : new Set([new DeclarationReference(node.emitterReference.$refText)]),
+    const field = (owner: Address, node: Field, container?: AstNode) =>
+        add(
+            'field',
+            child(owner, fieldId(owner.id, node.name), 'field', node.name),
+            {
+                ...labels(node),
+                ...fieldShape(node),
+                role: ast.isOwnsField(node) ? 'owns' : 'target' in node ? 'references' : 'field',
+                ...('target' in node && { target: reference(node.target) }),
+                ...(ast.isField(node) && { readonly: node.readonly }),
+                ...(ast.isReferenceField(node) && { unique: node.unique }),
+                ...(ast.isEventRoleField(node) && {
+                    fromEmitter: node.fromEmitter,
+                    ...(node.emitterReference && {
+                        emitterReference: node.emitterReference.items.length
+                            ? new Set(node.emitterReference.items.map((item) => refTo(item.ref)))
+                            : new Set([new DeclarationReference(node.emitterReference.$refText)]),
+                    }),
                 }),
-            }),
-        });
-    const members = (owner: Address, nodes: readonly AstNode[]) => {
+            },
+            node,
+            container,
+        );
+    const members = (owner: Address, nodes: readonly AstNode[], container?: AstNode) => {
         for (const node of nodes) {
-            if (isField(node)) field(owner, node);
+            if (isField(node)) field(owner, node, container);
             if (ast.isInvariant(node)) invariant(owner, node.name, node.expr, node);
         }
     };
@@ -227,14 +266,19 @@ export function declarationContent(
     const outcomes = (owner: Address, nodes: ast.Outcome[]) => {
         for (const node of nodes) {
             const at = child(owner, outcomeId(owner.id, node.name), 'outcome', node.name);
-            add('transition', at, {
-                from: refs(node.from),
-                to: refs([node.to]),
-                ...effects(node),
-                ...(node.selectExpr && { selection: expression(node.selectExpr) }),
-                ...(node.selectText !== undefined && { selection: node.selectText }),
-                ...(node.external && { externalReason: node.external.reason }),
-            });
+            add(
+                'transition',
+                at,
+                {
+                    from: refs(node.from),
+                    to: refs([node.to]),
+                    ...effects(node),
+                    ...(node.selectExpr && { selection: expression(node.selectExpr) }),
+                    ...(node.selectText !== undefined && { selection: node.selectText }),
+                    ...(node.external && { externalReason: node.external.reason }),
+                },
+                node,
+            );
             ensures(at, node.ensures);
         }
     };
@@ -254,18 +298,18 @@ export function declarationContent(
             },
             node,
         );
-        const transitions = new Map<string, { name: string; to: DeclarationReference; from: Set<DeclarationReference> }>();
+        const transitions = new Map<string, { name: string; to: DeclarationReference; from: Set<DeclarationReference>; node: ast.Transition }>();
         for (const transition of node.transitions) {
             for (const target of transition.to) {
                 const to = reference(target);
                 const key = comparisonKey(to);
-                const group = transitions.get(key) ?? { name: target.ref?.name ?? target.$refText, to, from: new Set() };
+                const group = transitions.get(key) ?? { name: target.ref?.name ?? target.$refText, to, from: new Set(), node: transition };
                 for (const from of transition.from) group.from.add(reference(from));
                 transitions.set(key, group);
             }
         }
-        for (const [key, { name, from, to }] of transitions) {
-            add('transition', child(owner, shorthandOutcomeId(owner.id, name), 'transition', key), { from, to: new Set([to]) });
+        for (const [key, { name, from, to, node }] of transitions) {
+            add('transition', child(owner, shorthandOutcomeId(owner.id, name), 'transition', key), { from, to: new Set([to]) }, node);
         }
         for (const requirement of node.requirements) requires(owner, requirement);
         ensures(owner, node.ensures);
@@ -321,7 +365,7 @@ export function declarationContent(
             }
             const target = ast.isAggregate(node) ? 'aggregate' : ast.isEntity(node) ? 'entity' : ast.isEventDecl(node) ? 'event' : 'valueObject';
             add(target, owner, content, node);
-            members(owner, [...included, ...node.members]);
+            members(owner, [...included, ...node.members], node);
         } else if (ast.isState(node)) {
             add('state', address(node), labels(node), node);
             members(address(node), node.members);
@@ -338,7 +382,7 @@ export function declarationContent(
         } else if (ast.isIdType(node) || ast.isPrimitiveDecl(node)) {
             const owner = address(node);
             if (ast.isIdType(node)) add('idType', owner, { ...labels(node), type: `${node.base}${node.scale === undefined ? '' : `(${node.scale})`}` }, node);
-            for (const item of primitiveInvariants(node)) invariant(owner, item.name, item.expr, ast.isInvariant(item.node) ? item.node : undefined);
+            for (const item of primitiveInvariants(node)) invariant(owner, item.name, item.expr, item.node);
         } else if (ast.isFunctionDecl(node)) {
             add(
                 'function',

@@ -435,8 +435,9 @@ Examples:
 Prints \`file:line:col - error CODE: message\` per problem (errors on stderr, warnings on stdout), followed by an
 indented \`hint:\` line when there is a suggested fix, then a summary line. With --format json, prints one JSON document
 on stdout instead: {"diagnostics": [...], "summary": {...}, "decisions": {...}}, or {"error": "..."} when the check could not run.
-Use --base <ref> to review this change. The Changed rules section shows before and after text for edited rules
-and lists unchanged callers of changed functions. It shows text changes without proving what results the rules produce.
+Use --base <ref> to review this change. The Changed rules section locates each rule and shows before and after text
+for edits. It summarizes new and removed aggregates and commands and lists unchanged callers of changed functions.
+It shows text changes without proving what results the rules produce.
 JSON includes renameTracking and a declaration diff in decisions.review.declarations.
 Use dt ask for the requester sheet and dt show <topic> for evidence.
 Checks the Event Storming files (.dtes) too, their \`ref\`s against the .dt model; their rules start with S. An info
@@ -531,15 +532,18 @@ Examples:
                 if (base?.status === 'rejected') {
                     if (showRules && base.reason instanceof QuestionBaselineError && base.reason.exitCode === 2) {
                         fail(base.reason.message, base.reason.exitCode);
-                        for (const line of changedRulesText(undefined, opts.lang)) io.out(line);
+                        for (const line of changedRulesText(undefined, opts.base, opts.lang)) io.out(line);
                         return;
                     }
                     throw base.reason;
                 }
-                if (showRules && comparison) {
-                    for (const line of changedRulesText(a.changedRules, opts.lang)) io.out(line);
-                }
+                const printRuleChanges = (showJsonHint = true) => {
+                    if (showRules && comparison) {
+                        for (const line of changedRulesText(a.changedRules, comparison.ref, opts.lang, showJsonHint)) io.out(line);
+                    }
+                };
                 if (a.files.length === 0) {
+                    printRuleChanges();
                     if (report && a.declarationDiff) report.decisions = { review: { declarations: a.declarationDiff } };
                     return;
                 }
@@ -551,9 +555,11 @@ Examples:
                         : { ...result, ...(declarationDiff && result.review && { review: { ...result.review, declarations: declarationDiff } }) };
                 } else {
                     const lines = decisionSummary(result, !a.ok, opts.lang, opts.onlyOpen);
+                    const nextPrefix = opts.lang === 'ja' ? '次の操作:' : 'next:';
+                    printRuleChanges(!lines.some((line) => line.startsWith(nextPrefix) && line.includes(' --json`')));
                     const count = a.index.elements.filter(({ $type }) => $type === 'UndecidedDecl').length;
                     if (count) {
-                        const next = lines.findIndex((line) => line.startsWith(opts.lang === 'ja' ? '次の操作:' : 'next:'));
+                        const next = lines.findIndex((line) => line.startsWith(nextPrefix));
                         lines.splice(next < 0 ? lines.length : next, 0, opts.lang === 'ja' ? `保留宣言: ${count} 件` : `undecided declarations: ${count}`);
                     }
                     for (const line of lines) io.out(line);
