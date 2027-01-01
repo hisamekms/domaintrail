@@ -176,7 +176,7 @@ describe('dt guide', () => {
             expect(types.exitCode).toBe(0);
             const run = Bun.spawnSync([process.execPath, 'test', 'equivalence.test.ts'], { cwd: dir });
             expect({ output: run.stderr.toString(), code: run.exitCode }).toEqual({
-                output: expect.stringContaining('1 pass'),
+                output: expect.stringContaining('2 pass'),
                 code: 0,
             });
         } finally {

@@ -14,6 +14,11 @@
         "section": "unions: reference",
         "from": "- `match (payer) { CUSTOMER => …, COMPANY { name } => … }` has one case per variant, each once, and gives a value of\n  one type; a case names the fields of its variant it reads.",
         "to": "- `match (payer) { when { kind: Payer.CUSTOMER }: …; when { kind: Payer.COMPANY, name }: …; }` has one case per variant, each once, and gives a value of\n  one type; a case names its variant by the tag (`kind: Payer.COMPANY`, the union's discriminator) and then the fields of its variant it reads, and ends with `;`."
+      },
+      {
+        "section": "optional-values: example",
+        "from": "    match (reading) { Recorded { count } => count, Pending => null, Unavailable => null }",
+        "to": "    match (reading) { when { kind: Reading.Recorded, count }: count; when { kind: Reading.Pending }: null; when { kind: Reading.Unavailable }: null; }"
       }
     ],
     "M3": [
@@ -26,6 +31,11 @@
         "section": "unions: reference",
         "from": "- `match (payer) { CUSTOMER => …, COMPANY { name } => … }` has one case per variant, each once, and gives a value of\n  one type; a case names the fields of its variant it reads.",
         "to": "- `match(payer).with({ kind: Payer.CUSTOMER }, p => …).with({ kind: Payer.COMPANY }, p => … p.name …).exhaustive()` has one `.with` per variant, each once, ends with `.exhaustive()`, and gives a value of\n  one type; a `.with` names its variant by the tag (`kind: Payer.COMPANY`, the union's discriminator), and its handler's parameter is the matched variant, whose fields it reads as `p.name`."
+      },
+      {
+        "section": "optional-values: example",
+        "from": "    match (reading) { Recorded { count } => count, Pending => null, Unavailable => null }",
+        "to": "    match(reading).with({ kind: Reading.Recorded }, r => r.count).with({ kind: Reading.Pending }, r => null).with({ kind: Reading.Unavailable }, r => null).exhaustive()"
       }
     ],
     "Q2": [
