@@ -125,9 +125,8 @@ function entryText(entry: Entry, base: string | undefined, lang: 'en' | 'ja') {
 
     const { beforeId, rule, before, after, callers, comparison, detailChanges } = entry;
     const address = beforeId && beforeId !== id ? `${beforeId} → ${id}` : id;
-    const status = [rule === 'select' && (ja ? '選択条件' : 'select'), change, compatibility[lang][entry.compatibility], baseNote]
-        .filter(Boolean)
-        .join(separator);
+    const direction = entry.promisesLess ? (ja ? '保証が弱い' : 'promises less') : compatibility[lang][entry.compatibility];
+    const status = [rule === 'select' && (ja ? '選択条件' : 'select'), change, direction, baseNote].filter(Boolean).join(separator);
     const lines = [`  ${location} - ${address} (${status})`];
     if (compactEquivalent(entry)) {
         const details = callerText(callers, ja, separator).map((line) => line.trim());

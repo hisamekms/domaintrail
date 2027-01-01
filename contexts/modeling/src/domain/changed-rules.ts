@@ -1,23 +1,26 @@
+import { commandPromises } from './command-promises.js';
 import {
     comparisonKey,
     DeclarationExpression,
     DeclarationReference,
     recordRuleComparison,
+    type Bounds,
     type CallerComparison,
     type Compatibility,
     type Content,
     type Declaration,
     type DeclarationDiff,
     type DeclarationPair,
+    type Emit,
     type FieldShape,
     type RulePartComparison,
 } from './declaration-diff.js';
-import { changeId } from './ids.js';
+import { changeId, emitsId } from './ids.js';
 import type { RuleComparison, ruleComparator } from './rules/rule-comparison.js';
 import type { Site } from './source-model.js';
 
 type ChangeKind = DeclarationDiff['entries'][number]['kind'];
-type RuleKind = 'function' | 'invariant' | 'requires' | 'ensures' | 'select' | 'changes';
+type RuleKind = 'function' | 'invariant' | 'requires' | 'ensures' | 'select' | 'changes' | 'emits';
 const ruleDetails = ['label', 'description', 'parameters', 'result', 'externalReason', 'error'] as const;
 type RuleDetail = (typeof ruleDetails)[number];
 
@@ -33,6 +36,7 @@ interface ChangedRule {
     detailChanges: readonly RuleDetail[];
     comparison: RuleComparison;
     callers: CallerComparison[];
+    promisesLess?: boolean;
 }
 
 type CountedKind = 'command' | 'invariant' | 'requires' | 'ensures' | 'select' | 'changes';
@@ -98,9 +102,12 @@ function rulePair(
     };
 }
 
-function typeText({ type, multiplicity: { form, lower, upper } }: FieldShape) {
-    const suffix = form === 'list' ? `[${lower}..${upper ?? '*'}]` : lower === 0 ? '?' : '';
-    return `${type instanceof DeclarationReference ? type.id : type}${suffix}`;
+function multiplicityText({ form, lower, upper }: Bounds) {
+    return form === 'list' ? `[${lower}..${upper ?? '*'}]` : lower === 0 ? '?' : '';
+}
+
+function typeText({ type, multiplicity }: FieldShape) {
+    return `${type instanceof DeclarationReference ? type.id : type}${multiplicityText(multiplicity)}`;
 }
 
 function ruleVersion(declaration: Declaration, change: DeclarationPair['change']): LocatedRule {
@@ -129,13 +136,15 @@ function ruleVersion(declaration: Declaration, change: DeclarationPair['change']
     return { id, at, expression, text: text || undefined };
 }
 
-function detailedRules({ before, after, change }: DeclarationPair): { rules: RulePair[]; other: boolean } {
+function detailedRules(pair: DeclarationPair, promises: ReturnType<typeof commandPromises> | undefined): { rules: RulePair[]; other: boolean } {
+    const { before, after, change } = pair;
     const declaration = after ?? before!;
     const { declarationKind } = declaration;
     if (declarationKind === 'function' || declarationKind === 'invariant' || declarationKind === 'requires' || declarationKind === 'ensures') {
         // A reference can resolve to a different declaration even though the rule text stayed the same.
         const details = ruleDetails.filter((detail) => change?.changes.some(({ item }) => item === detail));
         const rule = rulePair(declarationKind, before && ruleVersion(before, change), after && ruleVersion(after, change), change, details);
+        if (rule.edit && declarationKind === 'ensures' && before && !after && promises?.removedPostcondition(before)) rule.edit.promisesLess = true;
         rule.bindingOnly =
             declarationKind !== 'function' &&
             change?.kind === 'changed' &&
@@ -201,17 +210,71 @@ function detailedRules({ before, after, change }: DeclarationPair): { rules: Rul
             continue;
         }
         const valueChanged = comparisonKey(old) !== comparisonKey(next);
-        rules.push(
-            rulePair(
-                'changes',
-                old && assignedValue(before!, field, old),
-                next && assignedValue(after!, field, next),
-                valueChanged ? partChange(!!old, !!next) : undefined,
-            ),
+        const rule = rulePair(
+            'changes',
+            old && assignedValue(before!, field, old),
+            next && assignedValue(after!, field, next),
+            valueChanged ? partChange(!!old, !!next) : undefined,
         );
+        if (rule.edit && old && !next && newWrites.has(field) && promises?.removedValue(pair, field, old)) rule.edit.promisesLess = true;
+        rules.push(rule);
     }
     if (!otherWriteChanged) covered.add('writes');
+    if (before && after && change?.changes.some(({ item }) => item === 'emits')) {
+        const emissions = changedEmissions(before, after, promises?.retained(pair) ?? false);
+        rules.push(...emissions.rules);
+        if (emissions.covered) covered.add('emits');
+    }
     return { rules, other: !!change && (change.kind !== 'changed' || change.changes.some(({ item }) => !covered.has(item))) };
+}
+
+function changedEmissions(before: Declaration, after: Declaration, retained: boolean) {
+    const index = (side: Declaration) => {
+        const entries = new Map<string, Emit[]>();
+        for (const emit of side.content.emits ?? []) {
+            const { event, from, to } = emit;
+            const key = comparisonKey({ event, from: from ?? null, to: to ?? null });
+            if (!entries.has(key)) entries.set(key, []);
+            entries.get(key)!.push(emit);
+        }
+        return entries;
+    };
+    const version = (side: Declaration, { event, multiplicity, from, to }: Emit): LocatedRule => {
+        const states = (refs: Set<DeclarationReference> | undefined) => [...(refs ?? [])].map(({ id }) => id.split('#').at(-1)!).sort();
+        const sources = states(from);
+        const targets = states(to);
+        const pattern = [sources.join(' | '), '->', targets.join(' | ')].filter(Boolean).join(' ');
+        const when = from || to ? ` when ${pattern}` : '';
+        return {
+            id: emitsId(side.id, event.id, from || to ? { from: sources, to: targets } : undefined),
+            at: side.at,
+            text: `emits ${event.id}${multiplicityText(multiplicity)}${when}`,
+        };
+    };
+    const old = index(before);
+    const next = index(after);
+    const rules: RulePair[] = [];
+    let covered = true;
+    for (const key of new Set([...old.keys(), ...next.keys()])) {
+        const previous = old.get(key) ?? [];
+        const current = next.get(key) ?? [];
+        if (comparisonKey(new Set(previous)) === comparisonKey(new Set(current))) continue;
+        if (previous.length !== 1 || current.length !== 1) {
+            covered = false;
+            continue;
+        }
+        const [a] = previous;
+        const [b] = current;
+        const rule = rulePair('emits', version(before, a), version(after, b), { kind: 'changed', compatibility: 'unknown' });
+        if (
+            retained &&
+            a.event.identity &&
+            (b.multiplicity.lower < a.multiplicity.lower || (b.multiplicity.upper ?? Infinity) > (a.multiplicity.upper ?? Infinity))
+        )
+            rule.edit!.promisesLess = true;
+        rules.push(rule);
+    }
+    return { rules, covered };
 }
 
 function callersByFunction(rules: RulePair[], side: 'before' | 'after') {
@@ -268,6 +331,7 @@ export function changedRules(
     const byDeclaration = new Map<DeclarationPair, RulePair[]>();
     const compareRule = (rule: RulePair) => (rule.comparison ??= compare(rule.before?.expression?.source, rule.after?.expression?.source, rule.rule));
     const usedSummaries = new Set<DeclarationSummary>();
+    const promises = reliable ? commandPromises(declarations) : undefined;
     let otherDeclarations = 0;
     for (const declaration of declarations) {
         const { before, after, change } = declaration;
@@ -281,7 +345,7 @@ export function changedRules(
                 grouped = true;
             }
         }
-        const detail = detailedRules(declaration);
+        const detail = detailedRules(declaration, promises);
         byDeclaration.set(declaration, detail.rules);
         rules.push(...detail.rules);
         for (const rule of detail.rules) {
@@ -293,7 +357,7 @@ export function changedRules(
     // Allocate the shared proof budget to explicit edits before following any callers.
     for (const [declaration, detail] of byDeclaration) {
         if (!declaration.change) continue;
-        const direct = detail.find(({ rule }) => rule !== 'select' && rule !== 'changes');
+        const direct = detail.find(({ rule }) => rule !== 'select' && rule !== 'changes' && rule !== 'emits');
         if (direct) recordRuleComparison(declaration, compareRule(direct));
         else {
             const parts = detail.flatMap((rule): RulePartComparison[] => {
@@ -304,6 +368,8 @@ export function changedRules(
         }
         for (const rule of detail) {
             if (!rule.edit) continue;
+            if (rule.edit.promisesLess) (declaration.change.weakenedRules ??= []).push(rule.edit.id);
+            if (rule.rule === 'emits') continue;
             rule.edit.comparison = compareRule(rule);
             rule.edit.compatibility = direct ? declaration.change.compatibility : 'unknown';
         }
