@@ -2283,10 +2283,16 @@ In text output, `dt check --base <ref>` lists edits, removals and additions, the
 with proven equal results at the end. Each entry links to its source in `file:line:column` form. Removals point
 to the file and line in the base revision.
 The `-` and `+` lines show before and after text for functions, `requires`, invariants (including ID and primitive
-constraints), `ensures`, outcome `select` clauses, and values assigned by `changes`. Long expressions with a few
+constraints), `ensures`, outcome `select` clauses, values assigned by `changes`, and changed `emits` multiplicities. Long expressions with a few
 local edits show matching excerpts. Larger rewrites show the two text sizes in characters. A long new function's
 entry starts with its text size.
 New and removed aggregates and commands get one entry each when there are rules or commands to count.
+
+`promises less` marks a retained contract that loses a value assignment or postcondition, or lets an outcome emit fewer
+or more instances of an event than previously allowed. For example, changing `emits Raised` to `emits Raised?` allows
+the outcome to omit the event. The review leaves the direction open when it cannot establish a loss, such as when
+another clause may express the same guarantee. In JSON, the declaration entry's optional `weakenedRules` lists
+the IDs marked `promises less`.
 
 ```text
 Changed rules:
@@ -5654,6 +5660,9 @@ generated domain and test module paths, relative to the working directory. A con
 the other exports per module. An aggregate summary leaves out per-command helper types (`Unavailable`,
 `FromAnyState` and `NotForKind`). `dt show <Aggregate>.<command> --full` lists those types and implementation
 declarations. Line numbers start at 1 and refer to the output from the current model.
+
+In `dt show --full`, an outcome lists a bare `changes balance` as `sets balance (value not stated)`.
+The field can still be constrained by an `ensures` clause or an invariant.
 
 The up-to-date check compares the generated modules with the configured output paths (or the defaults). If a file is
 missing or differs, the section says `generated code is out of date` and gives the regeneration command. Output

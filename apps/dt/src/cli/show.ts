@@ -108,6 +108,14 @@ export interface Outcome {
 }
 
 export function outcomesOf(agg: AggregateModel, c: CommandModel): Outcome[] {
+    return resolvedOutcomes(agg, c).map(({ valuesNotStated: _, ...outcome }) => outcome);
+}
+
+function resolvedOutcomes(agg: AggregateModel, c: CommandModel): (Outcome & { valuesNotStated: Set<string> })[] {
+    const valuesNotStated = ({ changes, assignments }: Pick<CommandModel, 'changes' | 'assignments'>) => {
+        const stated = new Set(assignments.map(({ field }) => field));
+        return new Set(changes.filter((field) => !stated.has(field)));
+    };
     const pairs: [string | undefined, string | undefined][] = [];
     for (const t of c.transitions) {
         for (const from of t.from.length ? t.from : [undefined]) {
@@ -124,11 +132,12 @@ export function outcomesOf(agg: AggregateModel, c: CommandModel): Outcome[] {
                 .filter((e) => emitApplies(e, from, to))
                 .map(({ event, multiplicity, lower, upper }: EmitModel) => ({ event, multiplicity, lower, ...(upper !== undefined && { upper }) })),
             sets: fields.set.map((f) => f.name),
+            valuesNotStated: valuesNotStated(c),
             carries: fields.carried.map((f) => f.name),
             drops: fields.dropped.map((f) => f.name),
         };
     });
-    const named = (outcome: OutcomeModel, kinds?: readonly string[]): Outcome[] =>
+    const named = (outcome: OutcomeModel, kinds?: readonly string[]) =>
         (c.factory ? [undefined] : outcome.from).map((from) => {
             const fields = outcomeFields(agg, c, from, outcome.to, outcome, kinds?.length === 1 ? kinds[0] : undefined);
             return {
@@ -140,6 +149,7 @@ export function outcomesOf(agg: AggregateModel, c: CommandModel): Outcome[] {
                 to: outcome.to,
                 emits: outcome.emits.map(({ event, multiplicity, lower, upper }) => ({ event, multiplicity, lower, ...(upper !== undefined && { upper }) })),
                 sets: fields.set.map((f) => f.name),
+                valuesNotStated: valuesNotStated(outcome),
                 carries: fields.carried.map((f) => f.name),
                 drops: fields.dropped.map((f) => f.name),
             };
@@ -546,7 +556,7 @@ function commandLines(model: DomainModel, agg: AggregateModel, c: CommandModel, 
         lines.push(
             `${i2}emits ${c.emits.map((e) => `${nameFrom(ctx, e.event)}${e.multiplicity}${e.when ? ` when ${outcomePatternText(e.when)}` : ''}`).join(', ')}`,
         );
-    const outcomes = outcomesOf(agg, c);
+    const outcomes = resolvedOutcomes(agg, c);
     if (detail !== 'aggregate' || c.emits.some((e) => e.when) || outcomes.some((o) => o.name)) {
         lines.push(`${i2}outcomes`);
         for (const o of outcomes) {
@@ -555,7 +565,7 @@ function commandLines(model: DomainModel, agg: AggregateModel, c: CommandModel, 
             );
             if (detail === 'full') {
                 const parts = [
-                    `sets ${o.sets.join(', ') || '-'}`,
+                    `sets ${o.sets.map((field) => (o.valuesNotStated.has(field) ? `${field} (value not stated)` : field)).join(', ') || '-'}`,
                     `carries ${o.carries.join(', ') || '-'}`,
                     ...(o.drops.length ? [`drops ${o.drops.join(', ')}`] : []),
                 ];

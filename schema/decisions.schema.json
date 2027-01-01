@@ -2494,6 +2494,13 @@
             }
           ]
         },
+        "weakenedRules": {
+          "description": "Rule IDs marked as promising less in the changed-rules report.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        },
         "compatibility": { "enum": ["equivalent", "strengthened", "relaxed", "breaking", "unknown"] },
         "basis": {
           "enum": [

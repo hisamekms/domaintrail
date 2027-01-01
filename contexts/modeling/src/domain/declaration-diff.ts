@@ -84,6 +84,12 @@ export type Bounds = { form: 'single' | 'list'; lower: number; upper: number | n
 export type FieldShape = { type: string | DeclarationReference; multiplicity: Bounds };
 type Parameter = FieldShape & { name: string; label?: string; description?: string };
 type Write = { field: string; expression?: DeclarationExpression };
+export type Emit = {
+    event: DeclarationReference;
+    multiplicity: Bounds;
+    from?: Set<DeclarationReference>;
+    to?: Set<DeclarationReference>;
+};
 type StructuredContent = {
     label?: string | string[];
     description?: string | string[];
@@ -98,6 +104,7 @@ type StructuredContent = {
     parameters?: Parameter[];
     result?: FieldShape;
     writes?: Set<Write>;
+    emits?: Set<Emit>;
     persistent?: boolean;
     payload?: Record<string, FieldShape>;
 };
@@ -111,6 +118,8 @@ export interface Declaration {
     at: Site;
     /** Enclosing aggregate and command identities, outermost first. */
     owners: string[];
+    /** Immediate owner of a requirement, postcondition or named outcome. */
+    contractOwner?: string;
     selectionAt?: Site;
     writeSites?: ReadonlyMap<string, Site>;
     /** An accepted ADR 0050 pair, including moves that preserve the stable ID. */
@@ -134,6 +143,7 @@ type Entry = {
     compatibility: Compatibility;
     basis: string;
     comparison?: DeclarationComparison;
+    weakenedRules?: string[];
 };
 
 export interface DeclarationDiff {

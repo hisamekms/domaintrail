@@ -116,6 +116,43 @@ describe('dt show', () => {
         expect(result.out).not.toContain('  events');
     });
 
+    test('full outcome details distinguish written values from bare changes', async () => {
+        const dir = await workspace({
+            'accounts.dt': `context Banking {
+  id AccountId: UUID
+  aggregate Account {
+    id: AccountId
+    balance: Int
+    fee: Int
+    initial Open
+    state Open
+    kind Personal {
+      command withdraw() {
+        outcome withdrawn: Open -> Open
+          changes balance, fee = before.fee + 1
+          ensures { after.balance >= 0 }
+      }
+    }
+  }
+  id LedgerId: UUID
+  aggregate Ledger {
+    id: LedgerId
+    balance: Int
+    command adjust() changes balance ensures { after.balance >= 0 }
+  }
+}`,
+        });
+        const result = await run('-r', dir, 'show', 'Account.withdraw', '--full');
+        expect(result.code).toBe(0);
+        expect(result.err).toEqual([]);
+        expect(result.out).toContain('      sets balance (value not stated), fee; carries id');
+        const compact = await run('-r', dir, 'show', 'Account.withdraw');
+        expect(compact.out).toContain('      sets balance, fee');
+        const legacy = await run('-r', dir, 'show', 'Ledger.adjust', '--full');
+        expect(legacy.code).toBe(0);
+        expect(legacy.out).toContain('      sets balance (value not stated); carries id');
+    });
+
     test('a state: its fields, invariants and the commands that enter and leave it', async () => {
         const r = await shop('Sales.Order.Confirmed');
         expect(r.code).toBe(0);

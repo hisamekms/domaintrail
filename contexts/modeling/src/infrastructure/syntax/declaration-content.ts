@@ -124,7 +124,7 @@ export function declarationContent(
     });
     const fieldShape = (f: Field | ast.Parameter) => shape(f.type, f.multiplicity);
     const parameters = (node: ast.Command | ast.FunctionDecl) => node.params.map((param) => ({ name: param.name, ...fieldShape(param), ...labels(param) }));
-    const add = (declarationKind: Target, at: Address, content: Content, node: AstNode, container = node.$container) => {
+    const add = (declarationKind: Target, at: Address, content: Content, node: AstNode, container = node.$container, contractOwner?: string) => {
         const rename = tracked.get(node);
         const selectionAt =
             includeRuleClauses && ast.isOutcome(node) && content.selection !== undefined
@@ -147,6 +147,7 @@ export function declarationContent(
             },
             selectionAt,
             writeSites,
+            contractOwner,
             renamed: rename ? anchors.get(rename)?.renamed : undefined,
         });
     };
@@ -225,9 +226,11 @@ export function declarationContent(
                 ...(node.external && { externalReason: node.external.reason }),
             },
             node,
+            node.$container,
+            owner.key,
         );
     const ensures = (owner: Address, node: ast.Expression | undefined) => {
-        if (node) add('ensures', child(owner, ensuresId(owner.id), 'ensures'), { expression: expression(node) }, node);
+        if (node) add('ensures', child(owner, ensuresId(owner.id), 'ensures'), { expression: expression(node) }, node, node.$container, owner.key);
     };
     const field = (owner: Address, node: Field, container?: AstNode) =>
         add(
@@ -258,7 +261,7 @@ export function declarationContent(
             if (ast.isInvariant(node)) invariant(owner, node.name, node.expr, node);
         }
     };
-    const effects = (node: ast.Command | ast.Outcome): Content => ({
+    const effects = (node: ast.Command | ast.Outcome) => ({
         writes: new Set(node.changes.map((change) => ({ field: change.field, ...(change.value && { expression: expression(change.value) }) }))),
         emits: new Set(
             node.emits.map((emit) => ({
@@ -283,6 +286,8 @@ export function declarationContent(
                     ...(node.external && { externalReason: node.external.reason }),
                 },
                 node,
+                node.$container,
+                owner.key,
             );
             ensures(at, node.ensures);
         }

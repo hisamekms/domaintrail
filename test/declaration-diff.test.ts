@@ -62,6 +62,152 @@ async function reportValidator() {
 
 const review = (report: Report) => report.decisions?.review?.declarations;
 
+test.each([true, false])('reports changes to command promises in both directions (weaker: %s)', async (weaker) => {
+    const account = (relaxed: boolean) => `
+context Banking {
+  id AccountId: UUID
+  event Raised {}
+  event Logged {}
+  aggregate Account {
+    id: AccountId
+    balance: Int
+    command withdraw(amount: Int)
+      changes balance${relaxed ? '' : ' = before.balance - amount'}
+      emits Raised${relaxed ? '?' : ''}, Logged[1..${relaxed ? '*' : '2'}]
+      ${relaxed ? '' : 'ensures { after.balance >= 0 }'}
+  }
+}`;
+    const root = await prepare(account(!weaker), account(weaker));
+    const result = await run(root, '--base', 'HEAD');
+    expect(result.code).toBe(0);
+    const output = result.out.join('\n');
+    expect(output).toContain('Changed rules:');
+    expect(output).not.toContain('other declaration change');
+    expect(output).toContain(`    - emits Banking.Raised${weaker ? '' : '?'}\n    + emits Banking.Raised${weaker ? '?' : ''}`);
+    expect(output).toContain(`    - emits Banking.Logged[1..${weaker ? '2' : '*'}]\n    + emits Banking.Logged[1..${weaker ? '*' : '2'}]`);
+    expect(output.match(/promises less/g) ?? []).toHaveLength(weaker ? 4 : 0);
+    const report = await check(root);
+    expect((await reportValidator())(report)).toBe(true);
+    expect(report.diagnostics.filter(({ severity }) => severity === 'error')).toEqual([]);
+    const weakened = review(report)!
+        .entries.flatMap(({ weakenedRules }) => weakenedRules ?? [])
+        .sort();
+    expect(weakened).toEqual(
+        weaker ? ['changes.balance', 'emits.Banking.Logged', 'emits.Banking.Raised', 'ensures'].map((part) => `Banking.Account:withdraw.${part}`) : [],
+    );
+    if (weaker) expect((await run(root, '--base', 'HEAD', '--lang', 'ja')).out.join('\n').match(/保証が弱い/g)).toHaveLength(4);
+});
+
+test('lists a multiplicity change even when it is the only rule edit', async () => {
+    const model = (multiplicity: string) => `
+context Banking {
+  id AccountId: UUID
+  event Raised { accountId: AccountId }
+  aggregate Account {
+    id: AccountId
+    command raise() emits Raised${multiplicity}
+  }
+}`;
+    const root = await prepare(model('[2..4]'), model('[1..3]'));
+    const result = await run(root, '--base', 'HEAD');
+    expect(result.code).toBe(0);
+    const output = result.out.join('\n');
+    expect(output).toContain('Changed rules:');
+    expect(output).toContain('Banking.Account:raise.emits.Banking.Raised (changed, promises less)');
+    expect(output).toContain('    - emits Banking.Raised[2..4]\n    + emits Banking.Raised[1..3]');
+    expect(output).not.toContain('other declaration change');
+    expect((await check(root)).diagnostics).toEqual([]);
+});
+
+test('marks guarantees lost in a retained kind case outcome and a command with several targets', async () => {
+    const model = (edited: boolean) => `
+context Banking {
+  id AccountId: UUID
+  event Raised {}
+  aggregate Account {
+    id: AccountId
+    balance: Int
+    state Open
+    state Closed
+    command settle() {}
+    kind Personal {
+      initial Open
+      on settle {
+        outcome settled: Open -> Closed
+          changes balance${edited ? '' : ' = 0'}
+          emits Raised${edited ? '?' : ''}
+          ${edited ? '' : 'ensures { after.balance >= 0 }'}
+      }
+    }
+    kind Business {
+      initial Open
+      on settle { outcome settled: Open -> Closed }
+    }
+  }
+  id TransferId: UUID
+  aggregate Transfer {
+    id: TransferId
+    balance: Int
+    initial Open
+    state Open
+    state Sent
+    state Returned
+    command send(amount: Int) Open -> Sent | Returned
+      changes balance${edited ? '' : ' = before.balance - amount'}
+      emits Raised${edited ? '?' : ''} when -> Sent
+      ${edited ? '' : 'ensures { match (after) { Sent => after.balance >= 0, Returned => true } }'}
+  }
+}`;
+    const root = await prepare(model(false), model(true));
+    const result = await run(root, '--base', 'HEAD');
+    expect(result.code).toBe(0);
+    const output = result.out.join('\n');
+    expect(output.match(/promises less/g)).toHaveLength(6);
+    expect(output).toMatch(/Personal:on:settle->settled\.ensures \(removed, promises less/);
+    expect(output).toContain('Banking.Transfer:send.ensures (removed, promises less');
+    expect(output).toContain('    + emits Banking.Raised? when -> Sent');
+});
+
+test.each([true, false])('leaves promise direction open for preserved and moved guarantees (forward: %s)', async (forward) => {
+    const model = (edited: boolean) => `
+context Banking {
+  id AccountId: UUID
+  event Raised {}
+  error Rejected {}
+  aggregate Account {
+    id: AccountId
+    balance: Int
+    initial Open
+    state Open
+    state Closed
+    command duplicate(amount: Int) Open -> Open
+      requires positive { amount > 0 } else Rejected
+      ${edited ? '' : 'ensures { amount > 0 && amount > 0 }'}
+    command express() Open -> Closed
+      ${edited ? 'changes balance = 0' : 'changes balance ensures { match (after) { Closed => after.balance == 0 } }'}
+    command carry() Open -> Open ${edited ? '' : 'changes balance = before.balance + 1'}
+    command rewrite(n: Int) Open -> Open changes balance = ${edited ? 'first { n > 0 => n, else => 0 }' : 'n > 0 ? n : 0'}
+    command move(amount: Int)
+      ${edited ? '{ outcome stayed: Open -> Open changes balance ensures { after.balance > amount } }' : 'Open -> Open changes balance ensures { after.balance > amount }'}
+    ${edited ? '' : 'command lost() Open -> Open changes balance = 0 emits Raised ensures { after.balance >= 0 }'}
+    command branches() {
+      outcome kept: Open -> Open
+      ${edited ? '' : 'outcome gone: Closed -> Open changes balance = 0 emits Raised ensures { after.balance >= 0 }'}
+    }
+  }
+}`;
+    const root = await prepare(model(!forward), model(forward));
+    const result = await run(root, '--base', 'HEAD');
+    expect(result.code).toBe(0);
+    const output = result.out.join('\n');
+    expect(output).toContain('Banking.Account:express.ensures');
+    expect(output).toContain('Banking.Account:carry.changes.balance');
+    expect(output).toMatch(/rewrite\.changes\.balance .*same result for every input/);
+    expect(output).toContain('Banking.Account:branches->gone.ensures');
+    expect(output).not.toContain('promises less');
+    expect(review(await check(root))!.entries.every(({ weakenedRules }) => weakenedRules === undefined)).toBe(true);
+});
+
 function find(entries: Entry[], id: string, kind: Entry['kind'], declarationKind?: Entry['declarationKind']) {
     const found = entries.filter(
         (entry) => (entry.afterId ?? entry.beforeId) === id && entry.kind === kind && (!declarationKind || entry.declarationKind === declarationKind),
