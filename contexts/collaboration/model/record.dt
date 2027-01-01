@@ -145,7 +145,7 @@ context Collaboration {
     /// 記録を書き足す: 済みの付け外しを続けてまとめる、お願いに行方を書く。どう書き足すかはコード（`domain/records.ts`）が決める。
     command revise(fact: RecordFact, revisedAt: Timestamp) "記録を書き足す"
       Written -> Written
-      changes fact, revisedAt
+      changes fact, revisedAt = revisedAt
       emits RecordRevised
   }
 

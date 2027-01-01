@@ -60,7 +60,7 @@ context Collaboration {
     command collaborate(collaboratedAt: Timestamp) "共同編集にする"
       Open -> Open
       requires solo "ひとりのセッション" { mode == SessionMode.Solo } else NotSolo
-      changes mode
+      changes mode = SessionMode.Collab
       emits SessionCollaborated
 
     /// いまの道のりを決める（ない: 決めない、いちばん新しい進行中の道のりになる）。決めるのはファシリテーター（参加者のは
@@ -70,7 +70,7 @@ context Collaboration {
       requires facilitatorChooses "ファシリテーターが決める" {
         chosenByRole == ParticipantRole.Facilitator
       } else FacilitatorOnly
-      changes currentJourney
+      changes currentJourney = journey
       emits JourneyChosen
 
     /// セッションを終えるのはファシリテーター。

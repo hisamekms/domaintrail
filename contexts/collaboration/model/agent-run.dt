@@ -443,13 +443,13 @@ context Collaboration {
     command nameHotspot(name: StormingLocalName "AI が付けた名前", renamed: RevisionId "書き換えたあとのリビジョン") "ホットスポットの名前を付ける"
       Edited -> Edited
       requires renamedChanges "手直しはファイルを変える" { renamed != baseRevision } else ChangedMismatch
-      changes hotspotName, resultRevision
+      changes hotspotName = name, resultRevision = renamed
       emits RunHotspotNamed
 
     /// 手直しとあとの AI の作業の食い違いを記す、または人が選んだ印を付ける。
     command noteConflict(conflict: EditConflict "食い違い") "食い違いを記す"
       Edited -> Edited
-      changes conflict
+      changes conflict = conflict
       emits RunEditConflicted
 
     /// 順が来た打ち消しの実行を、サーバーがエージェントを使わずに機械的に打ち消した（または、打ち消すものがもうなかった）。
@@ -467,7 +467,7 @@ context Collaboration {
     command leaveToAgent(obstacle: RevertObstacle "わけ") "AI に任せる"
       Queued -> Queued
       requires inputReverts "入力は打ち消しの依頼" { input.requests.every(r => (r.reverts != null)) } else InputMismatch
-      changes revertObstacle
+      changes revertObstacle = obstacle
       emits RevertLeftToAgent
 
     /// 開始の前に取ったワークスペースのスナップショットが基準リビジョンになる。

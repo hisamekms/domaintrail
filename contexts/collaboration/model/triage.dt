@@ -107,7 +107,7 @@ context Collaboration {
     /// AI 宛てのメッセージの仕分けを始める（送ったとき、またはファシリテーターが AI に送ったとき）。
     create command open(id: TriageId, session: ActiveSession, request: AddressableRequest, addressedBy: AddressedBy, addressedByParticipant: ParticipantId, openedAt: Timestamp) "仕分けを始める"
       -> Pending
-      changes id = id, session = session, request = request, addressedBy = addressedBy, addressedByParticipant = addressedByParticipant, steps, openedAt = openedAt
+      changes id = id, session = session, request = request, addressedBy = addressedBy, addressedByParticipant = addressedByParticipant, steps = [], openedAt = openedAt
       emits TriageOpened
 
     /// カスケードの段（機械的な判定・Clef・軽いモデル）の答えを記録する。答えが決まれば仕分け済み、わからなければ仕分け中のまま
@@ -133,7 +133,7 @@ context Collaboration {
         select {
           step.verdict != TriageVerdict.Unknown || step.stage == TriageStage.Model
         }
-        changes steps, kind, decidedBy, decidedAt
+        changes steps, kind, decidedBy = step.stage, decidedAt = recordedAt
         emits TriageStepRecorded,
               TriageDecided
     }
@@ -154,7 +154,7 @@ context Collaboration {
               && step.verdict == TriageVerdict.Consultation
           )
       } else TriageNotOverridable
-      changes steps, kind, decidedBy, decidedAt
+      changes steps, kind = step.verdict, decidedBy = step.stage, decidedAt = overriddenAt
       emits TriageOverridden
 
     /// ファシリテーターが、AI 宛てでないと決まったメッセージを AI に送り直す。カスケードを飛ばして相談とし、ファシリテーターが
@@ -165,7 +165,7 @@ context Collaboration {
         byRole == ParticipantRole.Facilitator
       } else FacilitatorOnly
       requires decidedNotForAi "AI 宛てでないと決まった" { kind == TriageVerdict.NotForAi } else RequestAlreadyAddressed
-      changes addressedBy, addressedByParticipant, steps, kind, decidedBy, decidedAt
+      changes addressedBy = AddressedBy.Facilitator, addressedByParticipant = by, steps, kind = TriageVerdict.Consultation, decidedBy = TriageStage.Facilitator, decidedAt = readdressedAt
       emits TriageReaddressed
 
     /// 仕分けの行き先（回答・変更案・実行）を記録する。1回だけ。
@@ -175,7 +175,7 @@ context Collaboration {
       requires outcomeFits "結論に合う行き先" {
         kind != TriageVerdict.NotForAi && (!(to.kind == TriageOutcome.Answer) || kind == TriageVerdict.Consultation)
       } else TriageNotConcludable
-      changes outcome
+      changes outcome = to
       emits TriageConcluded
   }
 
