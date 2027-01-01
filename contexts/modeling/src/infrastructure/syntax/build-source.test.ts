@@ -122,6 +122,8 @@ function toExprModel(e: Expr): ExprModel {
         case 'bool':
         case 'string':
             return { k: e.k, value: e.value } as ExprModel;
+        case 'null':
+            return { k: 'null' };
         case 'int':
             return { k: 'int', value: e.negative ? -e.value : e.value };
         case 'decimal':

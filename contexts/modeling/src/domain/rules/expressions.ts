@@ -1180,6 +1180,9 @@ export function checkRuleExpression(rule: RuleDecl, body: Expr, model: SourceMod
 type ExprOf<K extends Expr['k']> = Extract<Expr, { k: K }>;
 type MatchCase = ExprOf<'match'>['cases'][number];
 
+/** A branch consisting only of absence still needs a sibling to supply its value type. */
+type BranchType = Ty | { k: 'absent' };
+
 export const equivalentMutationPlacement = '@equivalentMutation is only allowed on an arm of a Bool-valued match on an enum or union inside a function.';
 
 export function isNegatableMatch(result: Ty | undefined, subject: Ty | undefined): boolean {
@@ -1203,14 +1206,11 @@ class ExprChecker {
     ) {}
 
     check(e: Expr, scope: Scope): Ty {
-        const t = this.infer(e, scope);
-        if (t.k !== 'error')
-            this.sink?.({
-                expression: e,
-                type: t,
-                ...(this.symbols.has(e) ? { symbol: this.symbols.get(e) } : {}),
-                ...(this.comparisons.has(e) ? { comparison: this.comparisons.get(e) } : {}),
-            });
+        return this.requireValue(e, this.checkBranch(e, scope));
+    }
+
+    private checkBranch(e: Expr, scope: Scope): BranchType {
+        const t = this.inferBranch(e, scope);
         if (t.k === 'enumType' || t.k === 'unionType' || t.k === 'ctx') {
             this.rules.error('M009', `'${showType(t)}' is not a value.`, e.at);
             return ERROR;
@@ -1219,19 +1219,32 @@ class ExprChecker {
     }
 
     private infer(e: Expr, scope: Scope): Ty {
+        return this.requireValue(e, this.inferBranch(e, scope));
+    }
+
+    private requireValue(e: Expr, type: BranchType): Ty {
+        if (type.k !== 'absent') return type;
+        // The parser reports misplaced literals, including ones outside the expressions checked here.
+        if (e.k !== 'null') {
+            this.rules.error('M009', 'At least one branch must give a value to determine the result type.', e.at);
+        }
+        return ERROR;
+    }
+
+    private inferBranch(e: Expr, scope: Scope): BranchType {
         const type = this.inferNode(e, scope);
-        if (type.k !== 'error')
+        if (type.k === 'error') this.sink?.unresolved?.(e);
+        else if (type.k !== 'absent')
             this.sink?.({
                 expression: e,
                 type,
                 ...(this.symbols.has(e) ? { symbol: this.symbols.get(e) } : {}),
                 ...(this.comparisons.has(e) ? { comparison: this.comparisons.get(e) } : {}),
             });
-        else this.sink?.unresolved?.(e);
         return type;
     }
 
-    private inferNode(e: Expr, scope: Scope): Ty {
+    private inferNode(e: Expr, scope: Scope): BranchType {
         switch (e.k) {
             case 'ruleState':
             case 'ruleChange':
@@ -1244,6 +1257,8 @@ class ExprChecker {
                 return { k: 'prim', name: 'String', literal: true };
             case 'bool':
                 return BOOL;
+            case 'null':
+                return { k: 'absent' };
             case 'name':
                 return this.name(e.name, e, scope);
             case 'member':
@@ -1347,7 +1362,7 @@ class ExprChecker {
                 this.matchSubjects.add(e.subject);
                 const subject = this.check(e.subject, scope);
                 const result = this.match(e, subject, scope);
-                if (scope.inFunction && !isNegatableMatch(result, subject)) {
+                if (scope.inFunction && (result.k === 'absent' || !isNegatableMatch(result, subject))) {
                     for (const arm of e.cases) {
                         if (arm.equivalentMutation) this.rules.error('M009', equivalentMutationPlacement, arm.equivalentMutation.at);
                     }
@@ -1456,22 +1471,25 @@ class ExprChecker {
                 const test = this.check(e.test, scope);
                 if (test.k !== 'error' && !isBool(test))
                     this.rules.error('M009', `The condition of '${spelling}' must be Bool, but has type '${showType(test)}'.`, e.testAt);
-                const branch = (x: Expr, holds: boolean): Ty => {
+                const branch = (x: Expr, holds: boolean): BranchType => {
                     const paths = guards(e.test, holds);
                     if (paths.length) this.sink?.({ expression: x, paths });
-                    return this.check(x, this.guardedScope(scope, e.test, holds));
+                    return this.checkBranch(x, this.guardedScope(scope, e.test, holds));
                 };
                 const a = branch(e.ifTrue, true);
                 const b = branch(e.ifFalse, false);
                 if (a.k === 'error' || b.k === 'error') return ERROR;
                 if ([this.aggregateResult(a, e.ifTrue), this.aggregateResult(b, e.ifFalse)].some(Boolean)) return ERROR;
-                const base = (t: Ty): Ty => (t.k === 'opt' ? t.inner : t);
-                if (!equatable(base(a), base(b))) {
-                    this.rules.error('M009', `'${spelling}' gives '${showType(a)}' or '${showType(b)}': both branches must have the same type.`, e.at);
+                const joined = joinBranches(a, b, equatable);
+                if (!joined) {
+                    this.rules.error(
+                        'M009',
+                        `'${spelling}' gives '${showBranchType(a)}' or '${showBranchType(b)}': both branches must have the same type.`,
+                        e.at,
+                    );
                     return ERROR;
                 }
-                const joined = joinScale(base(a), base(b));
-                return a.k === 'opt' || b.k === 'opt' ? { k: 'opt', inner: joined } : joined;
+                return joined;
             }
             case 'range': {
                 const v = this.check(e.operand, scope);
@@ -1622,7 +1640,7 @@ class ExprChecker {
      * of a list, case of `match` or branch of `? :` gives it, so it is passed to a function only by its name. Whether
      * `t`, the type of `x` there, is the aggregate (reported).
      */
-    private aggregateResult(t: Ty, x: Expr): boolean {
+    private aggregateResult(t: BranchType, x: Expr): boolean {
         if (t.k !== 'frame') return false;
         this.rules.error(
             'M009',
@@ -1667,10 +1685,10 @@ class ExprChecker {
             this.rules.error('M021', `'this' is the aggregate in 'match (this)': it cannot name a lambda parameter or a binding.`, at, `give it another name`);
     }
 
-    private matchEnum(e: ExprOf<'match'>, subject: Extract<Ty, { k: 'enum' }>, scope: Scope): Ty {
+    private matchEnum(e: ExprOf<'match'>, subject: Extract<Ty, { k: 'enum' }>, scope: Scope): BranchType {
         const { decl } = subject;
         const seen = new Set<string>();
-        let result: Ty | undefined;
+        let result: BranchType | undefined;
         for (const c of e.cases) {
             for (const token of c.names) {
                 const value = decl.values.find((v) => v.name === token.name);
@@ -1699,7 +1717,7 @@ class ExprChecker {
         return this.exhaustiveValueMatch(e.subjectAt, decl.name, decl.values, seen, result);
     }
 
-    private match(e: ExprOf<'match'>, subject: Ty, scope: Scope): Ty {
+    private match(e: ExprOf<'match'>, subject: Ty, scope: Scope): BranchType {
         if (subject.k === 'error') return ERROR;
         if (subject.k === 'frame' && subject.aggregate) return this.matchAggregate(e, subject, subject.aggregate, scope);
         if (subject.k === 'union') return this.matchUnion(e, subject.decl, scope);
@@ -1723,9 +1741,9 @@ class ExprChecker {
         return ERROR;
     }
 
-    private matchUnion(e: ExprOf<'match'>, u: UnionDecl, scope: Scope): Ty {
+    private matchUnion(e: ExprOf<'match'>, u: UnionDecl, scope: Scope): BranchType {
         const seen = new Set<string>();
-        let result: Ty | undefined;
+        let result: BranchType | undefined;
         for (const c of e.cases) {
             for (const { name, at } of c.names) {
                 if (u.variants.some((v) => v.name === name)) this.seeMatchName(seen, 'Variant', { name, at });
@@ -1773,7 +1791,7 @@ class ExprChecker {
         return this.exhaustiveValueMatch(e.at, u.name, u.variants, seen, result);
     }
 
-    private exhaustiveValueMatch(at: Site, name: string, values: readonly { name: string }[], seen: ReadonlySet<string>, result?: Ty): Ty {
+    private exhaustiveValueMatch(at: Site, name: string, values: readonly { name: string }[], seen: ReadonlySet<string>, result?: BranchType): BranchType {
         const missing = values.filter((v) => !seen.has(v.name)).map((v) => v.name);
         if (missing.length) {
             this.rules.error('M009', `'match' over '${name}' has no case for ${quoted(missing)}.`, at);
@@ -1793,12 +1811,17 @@ class ExprChecker {
         seen.add(name);
     }
 
-    private checkMatchBody(c: MatchCase, scope: Scope, result?: Ty): Ty | undefined {
-        const t = this.check(c.body, scope);
+    private checkMatchBody(c: MatchCase, scope: Scope, result?: BranchType): BranchType | undefined {
+        const t = this.checkBranch(c.body, scope);
         if (t.k === 'error' || this.aggregateResult(t, c.body)) return result;
-        const joined = joinCase(result, t);
+        if (!result) return t;
+        const joined = joinBranches(result, t, (a, b) => assignable(a, b, false) || assignable(b, a, false));
         if (!joined) {
-            this.rules.error('M009', `The cases of 'match' give '${showType(result!)}' and '${showType(t)}': every case must have the same type.`, c.at);
+            this.rules.error(
+                'M009',
+                `The cases of 'match' give '${showBranchType(result)}' and '${showBranchType(t)}': every case must have the same type.`,
+                c.at,
+            );
             return result;
         }
         return joined;
@@ -1809,7 +1832,7 @@ class ExprChecker {
      * in there, or for each kind (ADR 0037), never both; a case reads the fields it names (common ones, its state's or
      * its kind's), and in it the subject is in that state or kind, for a `match` inside it.
      */
-    private matchAggregate(e: ExprOf<'match'>, subjectTy: Extract<Ty, { k: 'frame' }>, frame: AggregateFrame, scope: Scope): Ty {
+    private matchAggregate(e: ExprOf<'match'>, subjectTy: Extract<Ty, { k: 'frame' }>, frame: AggregateFrame, scope: Scope): BranchType {
         const { agg } = frame;
         const subject = e.subject.text;
         const states = statesOf(agg);
@@ -1846,7 +1869,7 @@ class ExprChecker {
         const what = by === 'state' ? frame.statesWhat : frame.kindsWhat;
         const Which = by === 'state' ? 'State' : 'Kind';
         const seen = new Set<string>();
-        let result: Ty | undefined;
+        let result: BranchType | undefined;
         for (const c of e.cases) {
             const valid = new Set<string>();
             for (const token of c.names) {
@@ -2520,15 +2543,19 @@ class ExprChecker {
     }
 }
 
-/**
- * The type of the cases of a `match` so far (`result`) with one more case of type `t`: they agree by type, their scales
- * aside (the join takes the larger, and scale fit checks it where it is placed); `undefined` when they do not agree.
- */
-function joinCase(result: Ty | undefined, t: Ty): Ty | undefined {
-    if (!result) return t;
-    if (!assignable(result, t, false) && !assignable(t, result, false)) return undefined;
-    const inner = joinScale(result.k === 'opt' ? result.inner : result, t.k === 'opt' ? t.inner : t);
-    return result.k === 'opt' || t.k === 'opt' ? { k: 'opt', inner } : inner;
+const showBranchType = (t: BranchType): string => (t.k === 'absent' ? 'null' : showType(t));
+
+const optionalBranch = (t: BranchType): BranchType => (t.k === 'absent' || t.k === 'opt' ? t : { k: 'opt', inner: t });
+
+/** Join the present types, including their scales. Absence makes the result optional once a branch supplies a value type. */
+function joinBranches(a: BranchType, b: BranchType, compatible: (a: Ty, b: Ty) => boolean): BranchType | undefined {
+    if (a.k === 'absent') return optionalBranch(b);
+    if (b.k === 'absent') return optionalBranch(a);
+    const left = a.k === 'opt' ? a.inner : a;
+    const right = b.k === 'opt' ? b.inner : b;
+    if (!compatible(left, right)) return undefined;
+    const joined = joinScale(left, right);
+    return a.k === 'opt' || b.k === 'opt' ? optionalBranch(joined) : joined;
 }
 
 function comparisonKind(l: Ty, r: Ty, ordering: boolean): NonNullable<ExpressionFact['comparison']> {

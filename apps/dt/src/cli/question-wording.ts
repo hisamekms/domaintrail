@@ -101,6 +101,8 @@ export function predicateWording(model: DomainModel, { expression, participants 
             }
             case 'bool':
                 return expr.value ? (ja ? 'はい' : 'yes') : ja ? 'いいえ' : 'no';
+            case 'null':
+                return ja ? '値なし' : 'no value';
             case 'decimal':
             case 'int':
                 return `${expr.negative ? '−' : ''}${expr.value}`;

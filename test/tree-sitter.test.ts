@@ -70,6 +70,22 @@ describe('tree-sitter grammar', () => {
         expect(problems('context A { aggregate G { command c() -> } }')).not.toEqual([]);
     });
 
+    test('parses null branch results with the committed grammar', async () => {
+        const source = `context Review {
+          enum Action { Approve Revise Withdraw }
+          function position(action: Action, keep: Bool, n: Int): Int? {
+            first {
+              keep => (null),
+              else => match (action) { Approve | Revise => keep ? null : n, Withdraw => (null) }
+            }
+          }
+        }`;
+        for (const text of [source, formatDomain(source)]) {
+            expect(problems(text)).toEqual([]);
+            expect((await analyzeDomain([{ path: 'review.dt', text }])).diagnostics).toEqual([]);
+        }
+    });
+
     test.each(['true and false', 'true or false', 'not true', 'true implies false'])('rejects legacy expression %s', (expr) => {
         expect(problems(`context A { function f(): Bool { ${expr} } }`)).not.toEqual([]);
         expect(problems(`context A { rule R "label" { for a: A, b: B by a never (${expr}) } }`)).not.toEqual([]);

@@ -2,6 +2,9 @@
 import { describe, expect, test } from 'bun:test';
 import { diffModels } from './diff.js';
 import { check, plain } from '../test-helpers.js';
+import { commandEffects } from './rules/correlation.js';
+import { successIdentity } from './rules/question-identity.js';
+import { commandsOf } from './source-model.js';
 
 describe('diff', () => {
     test('identifies added, changed and removed elements, states and commands', async () => {
@@ -93,5 +96,30 @@ describe('changes in the DSL', () => {
         const before = await work('command x() Draft -> Draft changes title');
         const after = await work('command x() Draft -> Draft changes title, note');
         expect(plain(diffModels(before.model, after.model!))).toEqual({ added: [], changed: ['Tasks.Work', 'Tasks.Work:x'], removed: [] });
+    });
+
+    test('model diffs and question identities distinguish an absent branch from false', async () => {
+        const load = (branch: string) =>
+            check({
+                'tasks.dt': `context Tasks {
+                  id WorkId: UUID
+                  aggregate Work {
+                    id: WorkId
+                    flag: Bool?
+                    command setFlag(keep: Bool, value: Bool) changes flag = keep ? value : ${branch}
+                  }
+                }`,
+            });
+        const before = await load('false');
+        const after = await load('null');
+        expect(after.diagnostics).toEqual([]);
+        expect(plain(diffModels(before.model, after.model!))).toEqual({ added: [], changed: ['Tasks.Work', 'Tasks.Work:setFlag'], removed: [] });
+        const identity = (analysis: Awaited<ReturnType<typeof load>>) => {
+            const aggregate = analysis.sourceModel!.elements.find((el) => el.kind === 'aggregate')!;
+            const [command] = commandsOf(aggregate);
+            return successIdentity({ command, after: { facts: new Map() }, effect: commandEffects(aggregate, command)[0] });
+        };
+        expect(identity(after)).not.toEqual(identity(before));
+        expect(identity(await load('(null)'))).toEqual(identity(after));
     });
 });

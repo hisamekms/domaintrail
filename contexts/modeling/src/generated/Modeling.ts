@@ -343,6 +343,8 @@ export type ExprModel =
           readonly k: 'bool';
           readonly value: boolean;
       }
+    /** An absent result in a branch of `? :`, `first`, or `match`. */
+    | { readonly k: 'null'; }
     /** @invariant integer.value: value contains only integers */
     | {
           readonly k: 'int';

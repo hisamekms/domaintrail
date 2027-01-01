@@ -95,6 +95,11 @@ Amended (2026-12-30): use the ordered `first { condition => result, …, else =>
 [ADR 0055](0055-first-expression.md) for priority rules. A `? :` else chain still evaluates as written and warns
 once at its start. `match` retains its unordered, exhaustive cases.
 
+Amended (2027-01-01): `null` may be a whole branch result of `? :`, `first` (including `else`), or `match` in addition
+to its use in `== null` and `!= null`. A branch of `null` makes the result optional, including when the other branches
+already give an optional value. Nested branches can supply the value type. At least one branch must supply it without
+inference from the surrounding expression (M009). Generated branches give `undefined` for absence.
+
 ## Rejected alternatives
 
 - Freeze syntax before the AI trial, which would preempt evidence on the still-open `match` form and quantifier names.

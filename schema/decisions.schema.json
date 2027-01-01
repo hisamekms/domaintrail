@@ -124,6 +124,7 @@
           "enum": ["never", "settled", "allow"]
         },
         "body": {
+          "description": "The expression tree as written. The node for a null branch result has \"k\": \"null\".",
           "type": "object",
           "required": ["k"],
           "properties": {

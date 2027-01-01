@@ -1034,7 +1034,7 @@ test('navigates to enum values and renames alternatives in grouped matches', asy
     const source = `context Intake {
       enum Other { Approve Revise }
       function unrelated(a: Other): Bool { match (a) { Approve | Revise => false } }
-      function blocked(a: Action): Bool { match (a) { Withdraw | Resume => false, Approve | Revise => true } }
+      function blocked(a: Action): Bool? { match (a) { Withdraw | Resume => null, Approve | Revise => true } }
       function rejected(a: Action): Bool { match (a) { Revise => true, Approve | Withdraw | Resume => false } }
       function answer(): Action { Action.Revise }
     }`;

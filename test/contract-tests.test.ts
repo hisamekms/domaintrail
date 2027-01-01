@@ -87,7 +87,7 @@ context Shop {
     command add(line: Line, limit: Int)
       Open -> Open
       requires fresh { lines.every(l => l.code != line.code) } else Duplicate
-      requires underLimit { lines.length < limit } else Full
+      requires underLimit { (limit > 0 ? lines.length < limit : null) ?? false } else Full
       requires allowed "許可された商品" else Forbidden
       changes lines = [...before.lines, line]
       emits Added[2..3]

@@ -28,6 +28,7 @@ import {
     isFunctionDecl,
     isIdType,
     isMatchExpr,
+    isMatchCase,
     isMemberAccess,
     isNameRef,
     isNullLiteral,
@@ -43,8 +44,11 @@ import {
     isUnionDecl,
     isValueObject,
     isVerifiedDecl,
+    isWhenCase,
+    isWithCase,
     type ContextElement,
     type Model,
+    type NullLiteral,
     type Policy,
 } from './generated/ast.js';
 import { undecidedDiagnostics } from './undecided.js';
@@ -199,7 +203,7 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                     "write 'first { condition => result, nextCondition => nextResult, else => fallback }'",
                 );
             }
-            if (isNullLiteral(node) && node.$cstNode && !nullComparison(node.$container)) {
+            if (isNullLiteral(node) && node.$cstNode && !nullComparison(node.$container) && !isBranchResult(node)) {
                 const r = node.$cstNode.range;
                 diagnostics.push({
                     file: resolveFile(doc.uri.toString()),
@@ -207,7 +211,7 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                     end: { line: r.end.line + 1, column: r.end.character + 1 },
                     severity: 'error',
                     code: 'M009',
-                    message: "'null' is compared with an optional value: 'x == null' or 'x != null'.",
+                    message: "'null' may be a whole branch result of '? :', 'first' or 'match', or compared with an optional value using '==' or '!='.",
                     elementId: elementIdOf(node),
                 });
                 continue;
@@ -250,6 +254,13 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
             });
         }
     return { documents, index, diagnostics, syntaxOk, resolveFile };
+}
+
+function isBranchResult(node: NullLiteral): boolean {
+    const parent = node.$container;
+    if (isConditionalExpr(parent)) return parent.ifTrue === node || parent.ifFalse === node;
+    if (isFirstBranch(parent)) return parent.result === node;
+    return (isMatchCase(parent) || isWhenCase(parent) || isWithCase(parent)) && parent.body === node;
 }
 
 /**

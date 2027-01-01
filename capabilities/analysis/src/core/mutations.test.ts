@@ -96,6 +96,27 @@ test('finds conditions in ternary branches, negations, calls and lambdas', async
     ]);
 });
 
+test('mutates conditions around null branches without negating an optional match arm', async () => {
+    const changes = await changesFor(
+        `context Veil {
+          enum Shade { Pale Deep Dull }
+          function weight(a: Bool, b: Bool, shade: Shade): Bool? {
+            first {
+              a => null,
+              else => match (shade) { Pale | Dull => null, Deep => b ? true : null }
+            }
+          }
+        }`,
+        'Veil.weight',
+    );
+    expect(changes.map(({ mutation, before, after }) => [mutation.kind, before, after])).toEqual([
+        ['first condition', 'a', '(true)'],
+        ['first condition', 'a', '(false)'],
+        ['ternary condition', 'b', '(true)'],
+        ['ternary condition', 'b', '(false)'],
+    ]);
+});
+
 test('toggles comparison tokens throughout function expressions and skips direct ternary tests', async () => {
     const text = `context Veil {
   enum Shade { Pale Deep }

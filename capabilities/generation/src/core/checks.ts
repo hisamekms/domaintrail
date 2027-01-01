@@ -503,6 +503,7 @@ export class ExprCompiler {
         return { ...result, ty: type };
     }
 
+    /** Also used directly for branch results, where absence on its own has no IR value type. */
     private compileNode(e: ExprModel, scope: Scope): Binding {
         const irNode = this.irNode(e);
         if (this.env.ir && !irNode && !syntheticUuidExpressions.has(e)) irMisses++;
@@ -519,6 +520,10 @@ export class ExprCompiler {
                 return wrapped(this.ruleAtom(e, this), true);
             case 'bool':
                 return { js: String(e.value) };
+            case 'null':
+                // A call keeps TypeScript's syntactic nullish check from misclassifying a branch of `??`.
+                // `void 0` also works when a domain name shadows `undefined`.
+                return { js: '(() => void 0)()' };
             case 'int':
                 return { js: e.value < 0 ? `(${e.value})` : String(e.value) };
             case 'decimal':
@@ -532,7 +537,7 @@ export class ExprCompiler {
             case 'not':
                 return bool(negate(this.compile(e.operand, scope)));
             case 'exists':
-                return wrapped(`${this.compile(e.operand, scope).js} != null`);
+                return wrapped(`${this.compileNode(e.operand, scope).js} != null`);
             case 'count':
             case 'length': {
                 const value = this.compile(e.k === 'count' ? e.collection : e.operand, scope);
@@ -554,7 +559,7 @@ export class ExprCompiler {
                     // Use the declared enum even when TypeScript knows the subject is a particular literal.
                     const declared = this.irNode(e.subject)!.type!.name;
                     const type = this.env.typeRef(declared);
-                    const cases = e.cases.map((c) => `${c.names.map((name) => `case '${name}':`).join(' ')} return ${this.compile(c.body, scope).js};`);
+                    const cases = e.cases.map((c) => `${c.names.map((name) => `case '${name}':`).join(' ')} return ${this.compileNode(c.body, scope).js};`);
                     return {
                         js: `(() => { const ${subject} = ${s.js} as ${type}; switch (${subject}) { ${cases.join(' ')} default: return $unexpectedMatch(${quote(declared)}, ${subject}); } })()`,
                     };
@@ -564,7 +569,7 @@ export class ExprCompiler {
                 const tag = u.el.discriminator;
                 const arms = e.cases.map((c) => {
                     const inner: Scope = new Map([...scope, ...c.bindings.map((b): [string, Binding] => [b, { js: `${subject}.${b}` }])]);
-                    return { test: c.names.map((name) => `${subject}?.${tag} === '${name}'`).join(' || '), js: this.compile(c.body, inner).js };
+                    return { test: c.names.map((name) => `${subject}?.${tag} === '${name}'`).join(' || '), js: this.compileNode(c.body, inner).js };
                 });
                 const fallback = `$unexpectedMatch(${quote(u.el.id)}, ${subject}, ${quote(tag)})`;
                 const js = arms.reduceRight((rest, a) => `${a.test} ? ${a.js} : ${rest}`, fallback);
@@ -592,7 +597,7 @@ export class ExprCompiler {
             }
             case 'conditional': {
                 const test = this.compile(e.test, scope);
-                return wrapped(`${test.js} ? ${this.compile(e.ifTrue, scope).js} : ${this.compile(e.ifFalse, scope).js}`, true);
+                return wrapped(`${test.js} ? ${this.compileNode(e.ifTrue, scope).js} : ${this.compileNode(e.ifFalse, scope).js}`, true);
             }
             case 'range': {
                 const v = this.compile(e.operand, scope);
@@ -715,9 +720,14 @@ export class ExprCompiler {
                 ),
                 ...c.bindings.map((b): [string, Binding] => [b, { js: `${s.js}.${b}` }]),
             ]);
-            return { test: c.names.map((name) => `${s.js}.${tag} === '${name}'`).join(' || '), body: this.compile(c.body, inner) };
+            return { test: c.names.map((name) => `${s.js}.${tag} === '${name}'`).join(' || '), body: this.compileNode(c.body, inner) };
         });
-        if (possible.size === 1) return arms[0]!.body;
+        if (possible.size === 1) {
+            const { body } = arms[0]!;
+            // A surrounding `??` checked against the full match can still see just a literal after specialization.
+            // Keep a call expression so TypeScript allows the fallback in each specialized check.
+            return e.cases.some((c) => hasNullResult(c.body)) ? { js: `(() => ${body.js})()` } : body;
+        }
         const fallback = `$unexpectedMatch(${quote(agg.id)}, ${s.js}, ${quote(tag)})`;
         const js = arms.reduceRight((rest, a) => `${a.test} ? ${a.body.js} : ${rest}`, fallback);
         return { js: `(${js})`, wrapped: true, inner: js, tight: false };
@@ -845,6 +855,12 @@ export class ExprCompiler {
                 throw new Error(`no field '${m}'`);
         }
     }
+}
+
+function hasNullResult(e: ExprModel): boolean {
+    if (e.k === 'conditional') return hasNullResult(e.ifTrue) || hasNullResult(e.ifFalse);
+    if (e.k === 'match') return e.cases.some((c) => hasNullResult(c.body));
+    return e.k === 'null';
 }
 
 /** The direct subexpressions of an expression. */

@@ -27,6 +27,8 @@ context Modeling {
     bool {
       value: Bool
     }
+    /// An absent result in a branch of `? :`, `first`, or `match`.
+    null {}
     int {
       value: Int
     }
