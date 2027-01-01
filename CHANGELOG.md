@@ -9,6 +9,41 @@ code).
 **After upgrading domaintrail**, read the **Upgrading** section of every version between the one you had and the new
 one, oldest first, and follow its steps. This file is in the package: `node_modules/domaintrail/CHANGELOG.md`.
 
+## [0.23.0] - 2027-01-01
+
+### Upgrading
+
+- Rerun `dt generate ts`. `domaintrail/testing` 0.23 rejects contract tests generated with 0.22 at load time.
+  The generated files change only in the version they record.
+- If you use `dt mutate`, rerun it and review the new mutations and changed verdicts. A CI job that uses its
+  exit code can now fail on an unchanged model. Add tests with their own expected results in files matched by
+  `mutate.tests`. Generated suites no longer provide coverage, even in files that contain only those suites. See
+  [Mutation testing in practice](docs/guide.md#mutation-testing-in-practice).
+- Use `domaintrail/testing` from the same upgraded version wherever your tests call `modelBased`.
+
+### Added
+
+- `dt mutate` replaces each written `requires` condition with `true` in turn. It skips declared checks without
+  an expression and clauses already written as `true`. For a surviving clause, the report says whether a
+  selected test violated it. If no selected test calls a command's generated check, the skipped clauses get
+  one notice with no effect on the exit code.
+- Use `dt mutate --only Context.Aggregate` to select an aggregate's commands, or `--only Context.Aggregate.command`
+  for a single command. `--changed <ref>` also selects new and changed commands and lists removed clauses,
+  including those of removed commands.
+- Comparison boundary mutations in model functions switch `<` and `<=` or `>` and `>=`. A comparison that forms
+  the entire condition of a ternary is left out, even with parentheses. If a boundary mutation survives, test
+  the value at the limit. See [Mutation testing with `dt mutate`](docs/guide.md#mutation-testing-with-dt-mutate).
+
+### Changed
+
+- `dt mutate` skips generated contract and rule scenario cases registered through the generated `register`
+  because their expectations can follow the changed model and skew verdicts. Keep files that call the generated
+  cases directly out of `mutate.tests`.
+- During `dt mutate`, `modelBased` checks with a generated spec run on the unchanged model because their
+  expectations follow the changed model. They contribute no mutation coverage, and mutations that require
+  separate generation exclude runs that use those specs. Ordinary test runs are unaffected by either change.
+  See [Mutation testing in practice](docs/guide.md#mutation-testing-in-practice).
+
 ## [0.22.0] - 2026-12-31
 
 ### Upgrading
@@ -1640,6 +1675,7 @@ The first published version.
 - The Live View (`dt view`): the context map, the structure diagram (three levels), the catalog, the state diagram,
   the inspector with the source, problems and changes, updated on every save; in Japanese or English, light or dark.
 
+[0.23.0]: https://github.com/hisamekms/domaintrail/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/hisamekms/domaintrail/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/hisamekms/domaintrail/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/hisamekms/domaintrail/compare/v0.19.0...v0.20.0
