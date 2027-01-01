@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2027-01-01
-- Related: [ADR 0041](0041-check-verify-boundary-and-results.md), [ADR 0054](0054-model-mutation-tests.md), [ADR 0055](0055-first-expression.md)
+- Related: [ADR 0041](0041-check-verify-boundary-and-results.md), [ADR 0046](0046-generated-decisions-check-their-contracts.md), [ADR 0054](0054-model-mutation-tests.md), [ADR 0055](0055-first-expression.md)
 
 ## Context
 
@@ -70,7 +70,30 @@ and can fall back to the condition's span.
 An exhaustive match names every alternative even when an enclosing guard rules one out. The check preserves
 null and nonzero guards required by the type checker, including guards in compound conditions. Incomplete
 guard analysis conservatively protects potential guards and the Boolean structure that carries them. Existing
-`first` diagnostics keep their established behavior. The analysis covers individual
-rules and type declarations. Requirements across a command, outcome contracts taken together, and overlap
-or gaps between outcome selectors need a separate analysis. Tests and `dt mutate` still check whether a
-satisfiable condition has the intended boundary.
+`first` diagnostics keep their established behavior. Tests and `dt mutate` check whether a satisfiable
+condition has the intended boundary.
+
+### Commands
+
+Analyze each kind and source state of a command independently. Parameters and source fields keep their type
+constraints, including collection bounds and invariants of present value objects and entities. Nested records
+use the same bound on declaration expansion. Union variant invariants and list element invariants are outside
+this proof. Source invariants apply before common requirements, followed by requirements from the kind's `on`
+case. The first requirement that makes the conjunction impossible gets M064. A requirement implied by the
+preceding rules or a selector ruled out by those requirements gets M067. Reuse existing M061–M063 findings
+when they already explain the same issue.
+
+For each result, add the condition that only that outcome selects to the premises. Bind explicit assignments to their values over
+the parameters and `before`, and carry fields using the same name, type and multiplicity rules as generation.
+A result that cannot meet a target invariant gets M065. A result that cannot meet `ensures` gets M066. Unspecified
+changes, fields introduced without an assignment, event payloads and externally supplied predicates are unknown.
+Combine occurrences of the same conflict and name the affected sources when it holds only in part of the command.
+
+Outcome overlap and gaps require a concrete witness (M068 and M069). Try values around written comparison
+boundaries and evaluate the lowered rules with the concrete values, including source invariants and all preceding
+requirements. A surviving symbolic branch alone does not establish a witness. With an open check that could
+exclude the input or change a gap into an applicable choice, omit the witness. An input constraint omitted after
+exhausting the lowering budget also precludes a witness. Generate scalar candidates, including canonical temporal
+values, and compose supported record fields and empty lists. A required union or nonempty list has no concrete
+candidate in this search. Use the existing bounded refutation and explanation budgets and a separate bounded,
+deterministic search for concrete inputs.

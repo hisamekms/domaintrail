@@ -21,7 +21,8 @@ import {
     type StateDecl,
 } from '../source-model.js';
 import { isBool } from '../types.js';
-import { contradiction, ProofBudget, ProofLimit, type Condition } from './condition-proof.js';
+import { checkCommandConditions } from './command-conditions.js';
+import { contradiction, minimize, ProofBudget, withinBudget, type Condition } from './condition-proof.js';
 import { guardFacts, nonZeroKey, pathOf } from './expression-guards.js';
 import { ExpressionProof, brief, holds, type InvariantGroup, type Visit } from './expression-proof.js';
 import { childExprs, predicateShape, type ExpressionFact } from './expressions.js';
@@ -247,17 +248,6 @@ function typedPresence(proof: ExpressionProof, root: Visit, context: readonly Co
     }
     read(root);
     return [...present.values()];
-}
-
-/** Try removing each fact in turn within the explanation budget. */
-function minimize(context: readonly Condition[], candidates: readonly Condition[], budget: ProofBudget): Condition[] {
-    let needed = [...candidates];
-    for (let i = 0; i < needed.length;) {
-        const rest = [...needed.slice(0, i), ...needed.slice(i + 1)];
-        if (contradiction([...context, ...rest], budget)) needed = rest;
-        else i++;
-    }
-    return needed;
 }
 
 function expressionParts(node: Visit, op: 'and' | 'or', budget: ProofBudget): Visit[] {
@@ -513,15 +503,6 @@ function constantFindings(
     return findings;
 }
 
-function withinBudget<T>(run: () => T): T | undefined {
-    try {
-        return run();
-    } catch (error) {
-        if (!(error instanceof ProofLimit)) throw error;
-        return undefined;
-    }
-}
-
 function invariantFinding(
     group: InvariantGroup,
     facts: ReadonlyMap<Expr, ExpressionFact>,
@@ -561,7 +542,7 @@ function invariantFinding(
     };
 }
 
-/** Checks each expression independently and each declaration's invariants as a conjunction. */
+/** Checks declaration constraints, expressions and the rules that run together for a command. */
 export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, ExpressionFact>, rules: RuleSink): void {
     const errorsByFile = new Map<string, Diagnostic[]>();
     const firstByFile = new Map<string, Diagnostic[]>();
@@ -577,7 +558,8 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
         diagnostics.push(d);
         map.set(d.file, diagnostics);
     }
-    const invalid = (expr: Expr) => !facts.get(expr)?.type || (errorsByFile.get(expr.at.file)?.some((d) => touches(d, expr.at)) ?? false);
+    const invalidSite = (site: Site) => errorsByFile.get(site.file)?.some((d) => touches(d, site)) ?? false;
+    const invalid = (expr: Expr) => !facts.get(expr)?.type || invalidSite(expr.at);
     const legacyFirst = (expr: Expr) =>
         firstByFile.get(expr.at.file)?.some((d) => comparison(d.start, expr.at.start) <= 0 && comparison(d.end, expr.at.end) >= 0) ?? false;
     // The lowering must also avoid following an ill-typed callee or primitive constraint.
@@ -588,7 +570,7 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
     for (const root of roots) if (invalid(root)) validFacts.delete(root);
 
     const findings: Finding[] = [];
-    const functions = new Map(model.fragments.flatMap((fragment) => fragment.functions).map((f) => [f, f] as const));
+    const functions = new Map<Declared, FunctionDecl>(model.fragments.flatMap((fragment) => fragment.functions).map((f) => [f, f] as const));
     // Free parameters keep their declared types. Establish intrinsic Boolean results before examining callers.
     const constantFunctions = new Map<FunctionDecl, boolean>();
     for (const f of functions.values()) {
@@ -602,6 +584,7 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
     }
     const grouped = new Set<Expr>();
     const additionalInvariantFindings: Finding[] = [];
+    const emptyAggregates = new Map<AggregateDecl, InvariantGroup[]>();
     for (const group of invariantGroups(model)) {
         for (const expr of group.own) grouped.add(expr);
         if (!group.own.length || [...group.own, ...group.inherited].some(invalid)) continue;
@@ -610,6 +593,11 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
         const empty = established ?? checkGroup(false);
         if (established && established !== 'inherited') findings.push(established);
         else if (empty && empty !== 'inherited') additionalInvariantFindings.push(empty);
+        if (empty && group.aggregate) {
+            const groups = emptyAggregates.get(group.aggregate) ?? [];
+            groups.push(group);
+            emptyAggregates.set(group.aggregate, groups);
+        }
         if (empty || group.combined) continue;
         for (const expr of group.own) {
             const found = withinBudget(() => {
@@ -654,4 +642,24 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
             rules.error(code, message, at);
         } else rules.warning(code, message, at);
     }
+
+    checkCommandConditions(model, validFacts, functions, rules, {
+        invalidSite,
+        empty: (agg, kind, state) =>
+            emptyAggregates.get(agg)?.some((group) => (!group.kind || group.kind === kind) && (!group.state || group.state === state)) ?? false,
+        constant: (expr, value) => {
+            const declaration = expr.k === 'call' ? facts.get(expr)?.symbol?.declaration : undefined;
+            const callee = declaration && functions.get(declaration);
+            const constant = findings.some(({ code, at }) => code === 'M062' && (touches(at, expr.at) || (callee && touches(at, callee.expr.at))));
+            if (!constant) return false;
+            return (
+                withinBudget(() => {
+                    const scope = facts.get(expr)?.scope;
+                    const selfFields = scope?.command ? new Set(scope.fields) : undefined;
+                    const proof = new ExpressionProof(validFacts, functions, { selfFields });
+                    return fixedValue(proof, proof.lower(expr), [])?.value === value;
+                }) ?? false
+            );
+        },
+    });
 }

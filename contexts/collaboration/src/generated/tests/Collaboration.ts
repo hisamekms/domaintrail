@@ -1171,7 +1171,7 @@ export function contract(impl: Implementation, options: Options): testing.Suite 
                 name: 'Request.send',
                 run: impl.Request.send,
                 ensures: Collaboration.checkSendRequestEnsures,
-                input: () => fc.tuple(fc.record({ id: a.RequestId, session: a.ActiveSession, author: a.ParticipantId, targets: testing.many(a.TargetSnapshot, 0, 20), body: a.Text, sentAt: testing.cast<Timestamp>(scalar.Timestamp), replyTo: a.ReplyableTarget, mentions: testing.many(a.MentionableParticipant, 0, 20), viewedAt: a.ViewedAt }, { requiredKeys: ['id', 'session', 'author', 'targets', 'body', 'sentAt', 'mentions'] })),
+                input: () => fc.tuple(fc.record({ id: a.RequestId, session: a.ActiveSession, author: a.ParticipantId, targets: testing.many(a.TargetSnapshot, 0), body: a.Text, sentAt: testing.cast<Timestamp>(scalar.Timestamp), replyTo: a.ReplyableTarget, mentions: testing.many(a.MentionableParticipant, 0), viewedAt: a.ViewedAt }, { requiredKeys: ['id', 'session', 'author', 'targets', 'body', 'sentAt', 'mentions'] })),
                 examples: options.examples?.Request?.commands?.send ?? [],
                 factory: true,
                 requires: [{ name: 'atMostTwentyTargets', error: 'Collaboration.TooManyTargets' }, { name: 'distinctTargets', error: 'Collaboration.DuplicateTarget' }, { name: 'noWorkspaceTarget', error: 'Collaboration.WorkspaceTarget' }, { name: 'atMostTwentyMentions', error: 'Collaboration.TooManyMentions' }, { name: 'distinctMentions', error: 'Collaboration.DuplicateMention' }],

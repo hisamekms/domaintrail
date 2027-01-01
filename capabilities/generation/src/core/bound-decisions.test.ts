@@ -105,7 +105,7 @@ describe('bound command constructors', () => {
         dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-bound-decisions-'));
         probeRoot = dir;
         const analysis = await check({ 'shop.dt': MODEL });
-        expect(analysis.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        expect(analysis.diagnostics.filter((d) => d.severity === 'error').map(({ code }) => code)).toEqual(['M064', 'M066']);
         const generated = generateFromAnalysis(analysis);
         code = generated.find((file) => file.path === 'Shop.ts')!.content;
         index = generated.find((file) => file.path === 'index.ts')!.content;
@@ -170,6 +170,127 @@ describe('bound command constructors', () => {
         expect(body).toContain('applicable:');
         expect(body).toContain('choices: checkChooseOrderChoice({})');
         expect(body).toContain('ensures: checkChooseOrderEnsures');
+    });
+
+    test('replays the reported refusal, overlap and gap in generated constructors', async () => {
+        const source = `context Review {
+  id ReviewId: UUID
+  value Period { start: Int end: Int invariant positive { start > 0 } invariant ordered { start <= end } }
+  error TooLow
+  error TooHigh
+  aggregate Rating {
+    id: ReviewId
+    initial Pending
+    initial Accepted
+    initial Rejected
+    state Pending
+    state Accepted
+    state Rejected
+    create command refuse(id: ReviewId, score: Int, ratedAt: Timestamp, period: Period)
+      -> Pending
+      requires high { score >= 80 } else TooLow
+      requires low { score < 80 } else TooHigh
+      changes id = id
+    create command overlap(id: ReviewId, score: Int, ratedAt: Timestamp, period: Period) {
+      outcome accept: -> Accepted select { score >= 80 } changes id = id
+      outcome reject: -> Rejected select { score <= 80 } changes id = id
+    }
+    create command gap(id: ReviewId, score: Int, ratedAt: Timestamp, period: Period) {
+      outcome accept: -> Accepted select { score > 80 } changes id = id
+      outcome reject: -> Rejected select { score < 80 } changes id = id
+    }
+  }
+}`;
+        const analysis = await check({ 'review.dt': source });
+        expect(analysis.diagnostics.map(({ code }) => code)).toEqual(['M064', 'M068', 'M069']);
+        const generatedDir = path.join(dir, 'reported-inputs');
+        await mkdir(generatedDir);
+        for (const file of generateFromAnalysis(analysis)) await writeFile(path.join(generatedDir, file.path), file.content);
+        const Review = await import(path.join(generatedDir, 'Review.ts'));
+        const { ok, parseTimestamp } = await import(path.join(generatedDir, '_runtime.ts'));
+        const input = (code: string) => {
+            const message = analysis.diagnostics.find((d) => d.code === code)!.message;
+            const id = /id = "([^"]+)"/.exec(message)?.[1];
+            const score = /score = (-?\d+)/.exec(message)?.[1];
+            const ratedAt = parseTimestamp(/ratedAt = "([^"]+)"/.exec(message)?.[1] ?? '');
+            const period = JSON.parse(/period = (\{[^}]+\})/.exec(message)?.[1] ?? 'null');
+            expect(id).toBeDefined();
+            expect(score).toBe('80');
+            expect(ratedAt).toBeDefined();
+            expect(period).toEqual({ start: 1, end: 1 });
+            expect(Review.checkPeriod(period)).toEqual([]);
+            return { id, score: Number(score), ratedAt, period };
+        };
+        let calls = 0;
+        const refuse = Review.decideRefuseRating(() => {
+            calls++;
+            return ok({ Pending: { set: { id: input('M064').id }, events: {} } });
+        });
+        expect(refuse(input('M064'))).toEqual({ ok: false, error: { type: 'Review.TooHigh' } });
+        expect(calls).toBe(0);
+
+        const accept = ({ id }: { id: string }) => ok({ accept: { set: { id }, events: {} } });
+        const overlap = input('M068');
+        expect(Review.checkOverlapRatingChoice({})(overlap)).toEqual({ accept: true, reject: true });
+        expect(() => Review.decideOverlapRating(accept)(overlap)).toThrow('DomainTrail choice contract violated');
+        const gap = input('M069');
+        expect(Review.checkGapRatingChoice({})(gap)).toEqual({ accept: false, reject: false });
+        expect(() => Review.decideGapRating(accept)(gap)).toThrow('DomainTrail choice contract violated');
+    });
+
+    test.each(['Decimal', 'Decimal(1)'])('replays decimal choice witnesses for %s at and between boundaries', async (type) => {
+        const source = `context Review {
+  id RatingId: UUID
+  aggregate Rating {
+    id: RatingId
+    initial Accepted
+    initial Rejected
+    state Accepted
+    state Rejected
+    create command overlap(id: RatingId, score: ${type}) {
+      outcome accept: -> Accepted select { score >= 0.5 } changes id = id
+      outcome reject: -> Rejected select { score <= 0.5 } changes id = id
+    }
+    create command gapAt(id: RatingId, score: ${type}) {
+      outcome accept: -> Accepted select { score > 0.5 } changes id = id
+      outcome reject: -> Rejected select { score < 0.5 } changes id = id
+    }
+    create command gapBetween(id: RatingId, score: ${type}) {
+      outcome accept: -> Accepted select { score >= 0.6 } changes id = id
+      outcome reject: -> Rejected select { score <= 0.5 } changes id = id
+    }
+  }
+}`;
+        const analysis = await check({ 'review.dt': source });
+        const unscaled = type === 'Decimal';
+        expect(analysis.diagnostics.map(({ code }) => code)).toEqual(unscaled ? ['M068', 'M069', 'M069'] : ['M068', 'M069']);
+        const generatedDir = await mkdtemp(path.join(dir, 'decimal-inputs-'));
+        for (const file of generateFromAnalysis(analysis)) await writeFile(path.join(generatedDir, file.path), file.content);
+        const Review = await import(path.join(generatedDir, 'Review.ts'));
+        const { parseDecimal, decimalCompare } = await import(path.join(generatedDir, '_runtime.ts'));
+        const id = '00000000-0000-4000-8000-000000000000';
+        const scoreOf = (command: string) => {
+            const message = analysis.diagnostics.find(({ message }) => message.startsWith(`Command '${command}'`))?.message;
+            const score = parseDecimal(/score = "([^"]+)"/.exec(message ?? '')?.[1] ?? '');
+            expect(score).toBeDefined();
+            return score;
+        };
+        const overlap = scoreOf('overlap');
+        expect(overlap).toBe('0.5');
+        expect(Review.checkOverlapRatingChoice({})({ id, score: overlap })).toEqual({ accept: true, reject: true });
+        const gapAt = scoreOf('gapAt');
+        expect(gapAt).toBe('0.5');
+        expect(Review.checkGapAtRatingChoice({})({ id, score: gapAt })).toEqual({ accept: false, reject: false });
+        const between = Review.checkGapBetweenRatingChoice({});
+        if (unscaled) {
+            const score = scoreOf('gapBetween');
+            expect(decimalCompare(score, '0.5')).toBe(1);
+            expect(decimalCompare(score, '0.6')).toBe(-1);
+            expect(between({ id, score })).toEqual({ accept: false, reject: false });
+        } else {
+            expect(between({ id, score: parseDecimal('0.5') })).toEqual({ accept: false, reject: true });
+            expect(between({ id, score: parseDecimal('0.6') })).toEqual({ accept: true, reject: false });
+        }
     });
 
     test('emits kind on-case constructors with their requirement check and postconditions', async () => {

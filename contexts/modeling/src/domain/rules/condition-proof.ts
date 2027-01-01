@@ -24,16 +24,38 @@ export class ProofBudget {
 
 export class ProofLimit extends Error {}
 
+export function withinBudget<T>(run: () => T): T | undefined {
+    try {
+        return run();
+    } catch (error) {
+        if (!(error instanceof ProofLimit)) throw error;
+        return undefined;
+    }
+}
+
+/** Try removing each fact in turn within the explanation budget. */
+export function minimize(context: readonly Condition[], candidates: readonly Condition[], budget: ProofBudget): Condition[] {
+    let needed = [...candidates];
+    for (let i = 0; i < needed.length;) {
+        const rest = [...needed.slice(0, i), ...needed.slice(i + 1)];
+        if (contradiction([...context, ...rest], budget)) needed = rest;
+        else i++;
+    }
+    return needed;
+}
+
 // Numeric constants are exact. Only values with a known step round open bounds.
 export const UNIT = 10n ** 60n;
 export type Scalar = bigint | string | boolean;
 export interface Term {
     id: number;
     constant?: Scalar;
+    fractionalDigits?: number;
     integer?: boolean;
     step?: bigint;
     finite?: readonly Scalar[];
     shift?: { base: Term; offset: bigint };
+    lengthOf?: Term;
 }
 
 export const LESS = 1;
@@ -175,16 +197,41 @@ function possibleOrders(pair: Pair, state: State, budget: ProofBudget): number {
             }
         return possible;
     }
-    const strictlyAbove = (lower: Bound | undefined, upper: Bound | undefined): boolean =>
-        !!lower && !!upper && (lower.point > upper.point || (lower.point === upper.point && (lower.open || upper.open)));
-    if (strictlyAbove(left?.lower, right?.upper)) return GREATER;
-    if (strictlyAbove(right?.lower, left?.upper)) return LESS;
-    return ORDER;
+    function bound(term: Term, domain: Domain | undefined, end: 'lower' | 'upper'): Bound | undefined {
+        const direct = domain?.[end];
+        if (!term.shift) return direct;
+        const base = state.domains.get(term.shift.base.id)?.[end];
+        if (!base) return direct;
+        const point = base.point + term.shift.offset;
+        // Binary64 addition is monotone and exact at safe integer endpoints.
+        if (base.point < -MAX_SAFE || base.point > MAX_SAFE || point < -MAX_SAFE || point > MAX_SAFE) return direct;
+        if (!direct || (end === 'lower' ? point > direct.point : point < direct.point)) return { point, open: false };
+        return direct;
+    }
+    const separated = (lower: Bound | undefined, upper: Bound | undefined, side: number): number => {
+        if (!lower || !upper || lower.point < upper.point) return ORDER;
+        return lower.point === upper.point && !lower.open && !upper.open ? side | EQUAL : side;
+    };
+    const aTerm = pair.left;
+    const bTerm = pair.right;
+    let possible = separated(bound(aTerm, left, 'lower'), bound(bTerm, right, 'upper'), GREATER);
+    possible &= separated(bound(bTerm, right, 'lower'), bound(aTerm, left, 'upper'), LESS);
+    if ((aTerm.shift?.base ?? aTerm).id === (bTerm.shift?.base ?? bTerm).id) {
+        // A shift can round back to its input, but it cannot move in the opposite direction.
+        const difference = (aTerm.shift?.offset ?? 0n) - (bTerm.shift?.offset ?? 0n);
+        possible &= difference === 0n ? EQUAL : EQUAL | (difference > 0n ? GREATER : LESS);
+    }
+    return possible;
 }
 
 function pairConflict(pair: Pair, state: State, budget: ProofBudget): readonly string[] | undefined {
     if (possibleOrders(pair, state, budget) & pair.mask) return undefined;
-    return [...pair.reasons, ...(state.domains.get(pair.left.id)?.reasons ?? []), ...(state.domains.get(pair.right.id)?.reasons ?? [])];
+    return [
+        ...pair.reasons,
+        ...[pair.left, pair.right].flatMap((term) =>
+            [term.id, ...(term.shift ? [term.shift.base.id] : [])].flatMap((id) => state.domains.get(id)?.reasons ?? []),
+        ),
+    ];
 }
 
 function assertRelation(
@@ -204,7 +251,7 @@ function assertRelation(
         const id = typeof point === 'bigint' ? shiftBound(term, point)[0].id : term.id;
         for (const pair of state.pairs.values()) {
             budget.spend();
-            if (pair.left.id !== id && pair.right.id !== id) continue;
+            if (pair.left.id !== id && pair.right.id !== id && pair.left.shift?.base.id !== id && pair.right.shift?.base.id !== id) continue;
             const conflict = pairConflict(pair, state, budget);
             if (conflict) return conflict;
         }

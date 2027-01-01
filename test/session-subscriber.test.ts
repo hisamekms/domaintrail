@@ -40,6 +40,8 @@ const FAKE = path.join(import.meta.dir, 'fixtures', 'agent', 'fake-claude.mjs');
 const DT = { command: process.execPath, args: [path.join(ROOT, 'bin', 'dt.ts')] };
 /** Short leases, applied often: a run whose subscriber stops heartbeating fails within a second or two. */
 const LEASE_MS = 1500;
+/** Give the subscriber time to heartbeat while a loaded host captures revisions for several runs. */
+const MULTI_RUN_LEASE_MS = 15_000;
 
 const dirs: string[] = [];
 const cleanups: (() => Promise<unknown>)[] = [];
@@ -212,6 +214,11 @@ async function until(ctx: Context, run: string, states: string[], timeoutMs = 20
         if (Date.now() > deadline) throw new Error(`run ${run} is ${found?.state}, not ${states.join('/')}`);
         await Bun.sleep(50);
     }
+}
+
+async function expectCompleted(ctx: Context, run: string): Promise<void> {
+    const ended = await until(ctx, run, ['Completed', 'Failed']);
+    expect(ended.state, ended.state === 'Failed' ? `Run ${run} failed with ${ended.reason}` : undefined).toBe('Completed');
 }
 
 async function waitFor<T>(what: string, probe: () => Promise<T | undefined> | T | undefined, timeoutMs = 15_000): Promise<T> {
@@ -670,13 +677,13 @@ describe('the pipeline', () => {
     integration(
         'a workspace with knowledge: the runner reads it through dt mcp, which its Claude Code starts from outside the workspace; none without',
         async () => {
-            const ctx = await setup();
+            const ctx = await setup(MULTI_RUN_LEASE_MS);
             const file = path.join(ctx.root, 'domaintrail.jsonc');
             const knowledge = { config: resolveConfig(await readFile(file, 'utf8'), file), approval: undefined };
             // no knowledge/ yet: nothing to read, no tools, the prompt does not name them, nothing said
             const first = await queue(ctx, [await request(ctx, ctx.bob, { kind: 'Workspace' }, 'Something.')]);
             const without = await subscribe(ctx, await ctx.plan([{}]), { knowledge, once: true });
-            expect((await until(ctx, first, ['Completed', 'Failed'])).state).toBe('Completed');
+            await expectCompleted(ctx, first);
             await without.subscriber.done;
             const [plain] = await ctx.invocations();
             expect(plain.args).not.toContain('--mcp-config');
@@ -688,7 +695,7 @@ describe('the pipeline', () => {
             const second = await queue(ctx, [await request(ctx, ctx.bob, { kind: 'Workspace' }, 'Something else.')]);
             const call = { tool: 'knowledge_for_element', arguments: { element: 'OrderToCash.OrderPlaced' } };
             const { log } = await subscribe(ctx, await ctx.plan([{}, { mcp: call }]), { knowledge });
-            expect((await until(ctx, second, ['Completed', 'Failed'])).state).toBe('Completed');
+            await expectCompleted(ctx, second);
             const [, invocation] = await ctx.invocations();
             expect(log).toContain('knowledge: the answers and the runs read it through dt mcp');
             expect(invocation.args).toEqual(expect.arrayContaining(['mcp__domaintrail__knowledge_for_element', 'mcp__domaintrail__knowledge_get']));
@@ -767,7 +774,7 @@ describe('the pipeline', () => {
     integration(
         'the journey file written by dt while a run runs (the facilitator unmarks a step): the run completes, and the next run is claimed',
         async () => {
-            const ctx = await setup();
+            const ctx = await setup(MULTI_RUN_LEASE_MS);
             const file = path.join(ctx.root, 'domaintrail.journey.json');
             const flag = path.join(await scratch('domaintrail-flag-'), 'go');
             const run = await queue(ctx, [await request(ctx, ctx.bob, { kind: 'Workspace' }, 'Something.')]);
@@ -782,12 +789,12 @@ describe('the pipeline', () => {
             expect(await readFile(file, 'utf8')).not.toBe(before);
             await writeFile(flag, '');
 
-            expect((await until(ctx, run, ['Completed', 'Failed'])).state).toBe('Completed');
+            await expectCompleted(ctx, run);
             expect(log.some((l) => l.includes('changed files other than .dt/.dtes sources'))).toBe(false);
             expect(await readFile(path.join(ctx.root, RETURNS), 'utf8')).toContain('event ReturnCancelled');
             // the subscriber goes on: the next run is claimed and run
             const next = await queue(ctx, [await request(ctx, ctx.bob, { kind: 'Workspace' }, 'Next.')]);
-            expect((await until(ctx, next, ['Completed', 'Failed'])).state).toBe('Completed');
+            await expectCompleted(ctx, next);
             expect(log.some((l) => l.includes('not claiming further runs'))).toBe(false);
             // the agent may read the journey file, never edit it
             const [invocation] = await ctx.invocations();
@@ -1054,7 +1061,7 @@ describe('reverting a run', () => {
 
     integration('a conflict waits for the AI: the subscriber gets the run reverted with its diff; an older subscriber is refused the run', async () => {
         // Give the three fake-agent runs time to heartbeat on a loaded runner.
-        const ctx = await setup(15_000);
+        const ctx = await setup(MULTI_RUN_LEASE_MS);
         const relabel = { path: RETURNS, replace: ['"返品を取り消した"', '"返品がキャンセルされた"'] as [string, string] };
         const revertStep: Step = {
             edits: [{ path: RETURNS, replace: ['  event ReturnCancelled "返品がキャンセルされた"\n', ''] }],

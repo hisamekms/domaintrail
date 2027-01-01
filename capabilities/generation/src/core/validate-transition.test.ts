@@ -133,6 +133,7 @@ describe('validate<Aggregate>Transition', () => {
         dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-transition-'));
         const analysis = await check({ 'orders.dt': MODEL });
         expect(analysis.diagnostics).toEqual([
+            expect.objectContaining({ code: 'M069', severity: 'warning', elementId: 'Shop.Order:save', message: expect.stringContaining('note = ""') }),
             expect.objectContaining({ code: 'M052', severity: 'warning', elementId: 'Shop.Guarded#S1' }),
             expect.objectContaining({ code: 'M052', severity: 'warning', elementId: 'Shop.Guarded#S2' }),
         ]);

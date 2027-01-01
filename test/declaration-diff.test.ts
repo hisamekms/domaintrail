@@ -81,10 +81,10 @@ context Sales "${label}" {
         initial Open
         create command start(id: GroupId) -> Open changes id = id
         command ${version === 'Old' ? 'old' : 'new'}() Open -> ${version}State
-        command run() "${label}" {
+        command run(ready: Bool) "${label}" {
             requires allowed "${label}" { true } else Rejected
             requires ${version === 'Old' ? 'old' : 'new'}Check { true } else Rejected
-            outcome accepted: Open -> ${version === 'Old' ? 'Closed' : 'Open'} select { true } ensures { ${version === 'Old' ? 'true' : 'false'} }
+            outcome accepted: Open -> ${version === 'Old' ? 'Closed' : 'Open'} select { true } ensures { ${version === 'Old' ? 'true' : 'ready'} }
             outcome ${version === 'Old' ? 'old' : 'new'}Branch: ${version}State -> Closed ensures { true }
         }
     }

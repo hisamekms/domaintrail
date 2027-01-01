@@ -1,6 +1,7 @@
 import {
     discriminatorOf,
     fieldsOf,
+    includedFields,
     invariantsOf,
     kindFields,
     kindsOf,
@@ -42,12 +43,19 @@ import { childExprs, predicateShape, type ExpressionFact } from './expressions.j
 type ExprOf<K extends Expr['k']> = Extract<Expr, { k: K }>;
 type SymbolFact = NonNullable<ExpressionFact['symbol']>;
 type Field = FieldDecl | ParamDecl;
-type Bindings = ReadonlyMap<string, Value>;
-type Value =
+export type Bindings = ReadonlyMap<string, Value>;
+export type Value =
     | { k: 'absent'; id: number }
     | { k: 'term'; id: number; term: Term }
     | { k: 'bool'; id: number; formula: Formula }
     | { k: 'choice'; id: number; test: Formula; yes: Value; no: Value };
+
+export interface InputValue {
+    value: Value;
+    type: Ty;
+    allowsEmptyList: boolean;
+    fields?: ReadonlyMap<string, InputValue>;
+}
 
 export interface Visit {
     expr: Expr;
@@ -64,6 +72,7 @@ interface Edge {
 
 interface ProofOptions {
     selfFields?: ReadonlySet<object>;
+    command?: boolean;
     constantFunctions?: ReadonlyMap<FunctionDecl, boolean>;
     /** Keep the lowering and search order that produced existing M061 diagnostics. */
     sourceOrder?: boolean;
@@ -107,6 +116,8 @@ export class ExpressionProof {
     private readonly formulaKeys = new Map<Formula, number>();
     private readonly formulas = new Map<string, number>();
     private readonly typed = new Set<number>();
+    private readonly frames = new Map<number, { fields: ReadonlyMap<string, Value>; state?: string; kind?: string }>();
+    hasOpaqueOperations = false;
     private next: number;
     private nesting = 0;
 
@@ -134,6 +145,7 @@ export class ExpressionProof {
             if (!(error instanceof ProofLimit)) throw error;
             this.assumptions.length = assumptions;
             for (const id of scope.typed) this.typed.delete(id);
+            this.hasOpaqueOperations = true;
             return undefined;
         } finally {
             this.expansion = undefined;
@@ -195,6 +207,7 @@ export class ExpressionProof {
 
     /** A fresh value widens an operation whose lowering could not be completed. */
     private unknown(optional: boolean): Value {
+        this.hasOpaqueOperations = true;
         const id = this.next++;
         const value: Value = { k: 'term', id, term: { id } };
         if (!optional) return value;
@@ -317,35 +330,113 @@ export class ExpressionProof {
         const raw = this.term(key, { integer: base === 'Int', step, finite });
         let present: Formula = true;
         if (ty?.k === 'opt') present = this.truth(this.term(['presence', raw.id], { finite: [false, true] }), 'the optional value is present');
-        if (constrain && (type?.k === 'dp' || type?.k === 'id') && !this.typed.has(raw.id) && depth < MAX_CALL_DEPTH) {
-            this.expandDeclaration(() => {
-                this.constrain(raw.id);
-                const env = new Map([['value', raw]]);
-                for (const { expr } of primitiveInvariants(type.decl)) {
-                    if (!expr || !this.valid(expr)) continue;
-                    const value = this.lower(expr, env, depth + 1).value;
-                    const reason = `constraint ${brief(expr)} of '${type.decl.name}'`;
-                    this.assumptions.push(holds(any(not(present), this.truth(value, reason)), true, reason));
-                }
-            });
-        }
+        if (constrain && (type?.k === 'dp' || type?.k === 'id') && !this.typed.has(raw.id))
+            this.expandDeclaration(() => this.primitiveConstraints(type.decl, raw, present, depth));
         return this.choice(present, raw, ABSENT);
+    }
+
+    private primitiveConstraints(decl: DomainPrimitiveDecl, raw: Value, present: Formula, depth: number): void {
+        const invariants = primitiveInvariants(decl);
+        if (depth >= MAX_CALL_DEPTH) {
+            if (invariants.length) this.hasOpaqueOperations = true;
+            return;
+        }
+        this.constrain(raw.id);
+        const env = new Map([['value', raw]]);
+        for (const { expr, name } of invariants) {
+            const label = this.options.command && !decl.constraint ? `invariant '${name}'` : 'constraint';
+            const reason = `${label}${expr ? ` ${brief(expr)}` : ''} of '${decl.name}'`;
+            this.assumeInvariant(expr, env, present, depth, reason);
+        }
+    }
+
+    private assumeInvariant(expr: Expr | undefined, env: Bindings, present: Formula, depth: number, reason: string): void {
+        if (!expr || !this.valid(expr)) {
+            if (this.options.command) this.hasOpaqueOperations = true;
+            return;
+        }
+        const value = this.lower(expr, env, depth + 1).value;
+        this.assumptions.push(holds(any(not(present), this.truth(value, reason)), true, reason));
     }
 
     private bindingKey(binding: object, name: string): string {
         return `${this.objectId(binding)}:${name}`;
     }
 
-    private field(receiver: Value, name: string, type: Ty | undefined, depth: number, declaration?: object): Value {
-        return this.map(receiver, (leaf) =>
-            leaf.k === 'absent' ? ABSENT : this.typedValue(['field', leaf.id, name, declaration && this.objectId(declaration)], type, depth, true),
-        );
+    private field(receiver: Value, name: string, type: Ty | undefined, depth: number, declaration?: object, constrain = true): Value {
+        return this.map(receiver, (leaf) => {
+            if (leaf.k === 'absent') return ABSENT;
+            const frame = this.frames.get(leaf.id);
+            return (
+                frame?.fields.get(name) ??
+                this.typedValue(['field', leaf.id, name, declaration && this.objectId(declaration)], type, depth, constrain && !frame)
+            );
+        });
     }
 
     fieldBinding(declaration: Field, self?: Value): Value {
-        return self
-            ? this.field(self, declaration.name, memberType(declaration), 0, declaration)
-            : this.typedValue(['name', this.objectId(declaration)], memberType(declaration), 0, true);
+        const type = memberType(declaration);
+        if (self) return this.field(self, declaration.name, type, 0, declaration);
+        return this.typedValue(['name', this.objectId(declaration)], type, 0, true);
+    }
+
+    /** Bind each input and its declared constraints to the same terms that command rules read. */
+    commandInput(declaration: Field): InputValue {
+        const type = memberType(declaration);
+        const value = this.typedValue(['name', this.objectId(declaration)], type, 0, false);
+        const input = { type, value, allowsEmptyList: declaration.multiplicity?.lower === 0 };
+        const base = type.k === 'opt' ? type.inner : type;
+        if (base.k !== 'struct' && base.k !== 'id' && base.k !== 'dp' && base.k !== 'list') return input;
+        return this.expandDeclaration(() => this.constrainInput(declaration, input, true, 0)) ?? input;
+    }
+
+    private constrainInput(declaration: Field, input: InputValue, parentPresent: Formula, depth: number): InputValue {
+        if (depth >= MAX_CALL_DEPTH) throw new ProofLimit();
+        const { value, type } = input;
+        const base = type.k === 'opt' ? type.inner : type;
+        const raw = value.k === 'choice' ? value.yes : value;
+        const present = value.k === 'choice' ? all(parentPresent, value.test) : parentPresent;
+        if (base.k === 'id' || base.k === 'dp') this.primitiveConstraints(base.decl, raw, present, depth);
+        const multiplicity = declaration.multiplicity;
+        if (base.k === 'list' && multiplicity && ((multiplicity.lower ?? 0) > 0 || !multiplicity.unbounded)) {
+            const { lower = 0, upper } = multiplicity;
+            const reason = `multiplicity of '${declaration.name}'`;
+            const length = this.lengthTerm(raw);
+            const bound = (point: number, mask: number) =>
+                this.assumptions.push(holds(any(not(present), this.compare(length, this.literal(BigInt(point) * UNIT), mask, reason)), true, reason));
+            if (lower > 0 && Number.isSafeInteger(lower)) bound(lower, GREATER | EQUAL);
+            if (upper !== undefined && !multiplicity.unbounded && Number.isSafeInteger(upper)) bound(upper, LESS | EQUAL);
+        }
+        if (base.k !== 'struct') return input;
+
+        const decl = base.decl;
+        const fields = new Map<string, InputValue>();
+        const env = new Map<string, Value>();
+        for (const field of [...includedFields(decl).map(({ field }) => field), ...fieldsOf(decl.members)]) {
+            const type = memberType(field);
+            const value = this.field(raw, field.name, type, depth, field, false);
+            fields.set(field.name, this.constrainInput(field, { value, type, allowsEmptyList: field.multiplicity?.lower === 0 }, present, depth + 1));
+            this.bindMember(env, field, value);
+        }
+        for (const { name, expr } of invariantsOf(decl.members)) {
+            const reason = `invariant '${name}' of '${decl.name}'${expr ? ` (${brief(expr)})` : ''}`;
+            this.assumeInvariant(expr, env, present, depth, reason);
+        }
+        return { ...input, fields };
+    }
+
+    commandFrame(fields: ReadonlyMap<string, Value>, state?: StateDecl, kind?: KindDecl): Value {
+        const id = this.next++;
+        this.frames.set(id, { fields, state: state?.name, kind: kind?.name });
+        return { k: 'term', id, term: { id } };
+    }
+
+    bindMember(env: Map<string, Value>, declaration: Field, value: Value): void {
+        env.set(this.bindingKey(declaration, declaration.name), value);
+    }
+
+    unsetField(field: FieldDecl): Value {
+        return this.typedValue(['unset', this.next++], memberType(field), 0, false);
     }
 
     groupBindings(group: InvariantGroup): Bindings {
@@ -381,6 +472,10 @@ export class ExpressionProof {
             const bound = env.get(this.bindingKey(symbol.declaration, symbol.name));
             if (bound) return bound;
             const declared = this.typeOf(expr, true);
+            // A bare field shared by several states resolves to the first state's declaration.
+            // A command proof has the actual source frame, whose field can come from another state.
+            const frame = this.options.command && symbol.kind === 'field' ? env.get('this') : undefined;
+            if (frame) return this.field(frame, symbol.name, declared, depth, symbol.declaration);
             if (this.options.selfFields?.has(symbol.declaration))
                 return this.field(this.term(['frame', 'this']), symbol.name, declared, depth, symbol.declaration);
             return this.typedValue(['name', this.objectId(symbol.declaration)], declared, depth, true);
@@ -416,15 +511,24 @@ export class ExpressionProof {
         if (expr.k === 'int' && Number.isSafeInteger(expr.value)) return this.literal(BigInt(expr.negative ? -expr.value : expr.value) * UNIT);
         if (expr.k === 'decimal' && expr.value.length <= 250) {
             const [whole, fraction = ''] = expr.value.split('.');
-            if (fraction.length <= 60) return this.literal(BigInt(whole + fraction.padEnd(60, '0')) * (expr.negative ? -1n : 1n));
+            if (fraction.length <= 60) {
+                const value = this.literal(BigInt(whole + fraction.padEnd(60, '0')) * (expr.negative ? -1n : 1n));
+                if (this.options.command && value.k === 'term') value.term.fractionalDigits = Math.max(value.term.fractionalDigits ?? 0, fraction.length);
+                return value;
+            }
         }
+        this.hasOpaqueOperations = true;
         return this.term(['number', expr.k, expr.negative, expr.value]);
     }
 
-    private readLength(input: Value, expr: Expr, depth: number): Value {
+    private lengthTerm(input: Value): Value {
+        return this.term(['length', input.id], { integer: true, step: UNIT, lengthOf: input.k === 'term' ? input.term : undefined });
+    }
+
+    private readLength(input: Value, expr: Expr): Value {
         const actual = input.k === 'term' && input.term.constant;
         if (typeof actual === 'string' && actual.length <= 4096) return this.literal(BigInt(Array.from(actual).length) * UNIT);
-        const value = this.typedValue(['length', input.id], { k: 'prim', name: 'Int' }, depth, false);
+        const value = this.lengthTerm(input);
         if (!this.typed.has(value.id)) {
             this.constrain(value.id);
             const reason = 'the fact that a length is at least 0';
@@ -434,6 +538,9 @@ export class ExpressionProof {
     }
 
     private arithmetic(expr: ExprOf<'binary'>, left: Value, right: Value): Value {
+        if (this.options.command && (left.k === 'choice' || right.k === 'choice')) {
+            return this.map(left, (a) => this.map(right, (b) => this.arithmetic(expr, a, b)));
+        }
         const op = expr.op;
         const a = left.k === 'term' ? left.term : undefined;
         const b = right.k === 'term' ? right.term : undefined;
@@ -450,17 +557,21 @@ export class ExpressionProof {
                 return this.term(['shift', base.id, String(offset)], { integer: true, step: UNIT, shift: { base, offset } });
             }
         }
+        this.hasOpaqueOperations = true;
         return this.typedValue(['arithmetic', op, left.id, right.id], type, 0, false);
     }
 
     private temporal(expr: Expr): boolean {
         const declared = this.typeOf(expr, true);
-        return ['Date', 'Time', 'Timestamp', 'YearMonth', 'TimeZone'].some(
-            (name) => declared && basePrimitive(declared.k === 'opt' ? declared.inner : declared) === name,
+        const base = declared && basePrimitive(declared.k === 'opt' ? declared.inner : declared);
+        return (
+            ['Date', 'Time', 'Timestamp', 'YearMonth', 'TimeZone'].some((name) => base === name) ||
+            (this.options.command === true && (base === 'DateTime' || base === 'ZonedDateTime'))
         );
     }
 
     private opaque(expr: Expr, inputs: readonly Value[], depth: number, shape?: string): Value {
+        this.hasOpaqueOperations = true;
         return this.typedValue(['opaque', shape ?? expr.k, inputs.map((x) => x.id)], this.typeOf(expr), depth, false);
     }
 
@@ -481,6 +592,8 @@ export class ExpressionProof {
     }
 
     private frameTag(subject: Value, agg: AggregateDecl, by: 'state' | 'kind'): Value {
+        const actual = this.frames.get(subject.id)?.[by];
+        if (actual !== undefined) return this.literal(actual);
         const alternatives = by === 'state' ? statesOf(agg) : kindsOf(agg);
         return this.term(['discriminator', subject.id, by], { finite: alternatives.map((d) => d.name) });
     }
@@ -607,9 +720,9 @@ export class ExpressionProof {
                 case 'exists':
                     return this.bool(this.present(child(expr.operand)));
                 case 'length':
-                    return this.readLength(child(expr.operand), expr, depth);
+                    return this.readLength(child(expr.operand), expr);
                 case 'count':
-                    return this.readLength(child(expr.collection), expr, depth);
+                    return this.readLength(child(expr.collection), expr);
                 case 'conditional': {
                     const test = child(expr.test);
                     const ifTrue = child(expr.ifTrue, context(expr.test, test, true));
