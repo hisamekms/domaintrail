@@ -630,26 +630,26 @@ describe('dt show generated TypeScript', () => {
         const dir = await workspace({
             'sales.dt': `context Sales {
   value OrderItem { sku: String }
-  /// More than fifty items.
-  function isBulk(items: OrderItem[0..*]): Bool { items.length > 50 }
+  /// More than fifty items when the order is ready.
+  function isBulk(ready: Bool, items: OrderItem[0..*]): Bool? { ready ? items.length > 50 : null }
 }`,
         });
         const qualified = await run('-r', dir, 'show', 'Sales.isBulk');
         expect(qualified.code).toBe(0);
         expect(qualified.out.slice(0, tsIndex(qualified.out) - 1)).toEqual([
-            '/// More than fifty items.',
-            'function Sales.isBulk(items: OrderItem[0..*]): Bool  // sales.dt:4',
+            '/// More than fifty items when the order is ready.',
+            'function Sales.isBulk(ready: Bool, items: OrderItem[0..*]): Bool?  // sales.dt:4',
         ]);
         expect(tsText(qualified.out)).toMatch(/function isBulk :\d+/);
         expect(await run('-r', dir, 'show', 'isBulk')).toEqual(qualified);
         const context = await run('-r', dir, 'show', 'Sales');
-        expect(context.out).toContain('  function isBulk(items: OrderItem[0..*]): Bool  // sales.dt:4');
+        expect(context.out).toContain('  function isBulk(ready: Bool, items: OrderItem[0..*]): Bool?  // sales.dt:4');
         expect(tsText(context.out)).not.toContain('isBulk');
         const doc = await json(dir, 'Sales.isBulk');
         expect(doc).toMatchObject({
             show: 'function',
             context: 'Sales',
-            function: { name: 'isBulk', source: 'items.length > 50', location: { file: 'sales.dt', line: 4 } },
+            function: { name: 'isBulk', source: 'ready ? items.length > 50 : null', location: { file: 'sales.dt', line: 4 } },
             ts: { exports: [{ kind: 'function', name: 'isBulk', element: 'Sales.isBulk' }] },
         });
         expect(doc.function).not.toHaveProperty('expr');

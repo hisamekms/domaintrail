@@ -222,7 +222,7 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
         if (isRuleStateAtom(e))
             return { ...base, k: 'ruleState', participant: e.subject.$refText, operator: e.operator, selectors: e.selectors.map((r) => r.$refText) };
         if (isRuleChangeAtom(e)) return { ...base, k: 'ruleChange', participant: e.subject.$refText, field: e.field.$refText };
-        if (isNullLiteral(e)) return { ...base, k: 'bool', value: false }; // `null` alone is reported (parse.ts)
+        if (isNullLiteral(e)) return { ...base, k: 'null' };
         if (isNotExpr(e)) return { ...base, k: 'not', operand: expr(e.operand) };
         if (isBinaryExpr(e))
             return {

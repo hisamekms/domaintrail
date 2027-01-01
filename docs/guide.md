@@ -1042,6 +1042,19 @@ the valid states and named outcomes per kind; restored data and migrations remai
 - Optional values: `x != null` (it is present) and `x == null`. `x != null` narrows `x` on the right of `&&`, and
   `x == null` narrows it on the right of `||`: `note == null || note.length > 0`; a field read through the aggregate
   too: `before.note == null || before.note.length > 0`.
+- A whole branch of `? :`, `first` (including `else`), or `match` can give `null`. A `null` branch makes the result
+  optional, and at least one branch must give a value that determines its type. A function that can give no value
+  declares `T?`. There is no assertion that bypasses a presence check. Use a union with named variants when the reason
+  for the absence matters.
+
+  ```dt
+  context Slots {
+    function releasePosition(released: Bool, position: Int): Int? {
+      released ? position : null
+    }
+  }
+  ```
+
 - `x?.f` reads a field of an optional `x` and is absent when `x` is: `address?.city` is a `String?`. `a ?? b` is `a`
   when it is present, else `b` (of the same type): `(note ?? "").length`. `address?.city != null` narrows both
   `address` and `address.city`.

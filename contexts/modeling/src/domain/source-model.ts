@@ -405,6 +405,7 @@ export interface ContextFragment {
 export type Expr = ExprBase &
     (
         | { k: 'bool'; value: boolean }
+        | { k: 'null' }
         /** The value as written, without its sign (`negative`). */
         | { k: 'int'; value: number; negative: boolean }
         | { k: 'decimal'; value: string; negative: boolean }

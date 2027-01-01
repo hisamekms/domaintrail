@@ -1,0 +1,115 @@
+import { expect, test } from 'bun:test';
+import { analyzeDomain } from '../../application/analyze.js';
+import { semanticIROf } from '../semantic.js';
+
+const analyze = (body: string) => analyzeDomain([{ path: 'branches.dt', text: `context Branches { ${body} }` }]);
+const errors = async (body: string) => (await analyze(body)).diagnostics.filter(({ severity }) => severity === 'error');
+
+test.each([
+    'a ? null : b ? null : x',
+    'a ? x : b ? null : (null)',
+    'a ? (b ? null : null) : x',
+    'first { a => (null), b => null, else => x }',
+    'first { a => x, b => null, else => null }',
+    'match (v) { A | B => (null), C => x }',
+    'match (v) { C => x, A | B => null }',
+    'a ? match (v) { A => null, B | C => null } : x',
+    'match (v) { A | B => first { a => null, else => null }, C => x }',
+])('makes %s optional in either branch order', async (body) => {
+    for (const input of ['Int', 'Int?']) {
+        const analysis = await analyze(`
+          enum Choice { A B C }
+          function pick(a: Bool, b: Bool, v: Choice, x: ${input}): Int? { ${body} }
+        `);
+        expect(analysis.diagnostics.filter(({ severity }) => severity === 'error')).toEqual([]);
+        const ir = semanticIROf(analysis).expressions.find(({ root }) => root === 'Branches.pick');
+        expect(ir?.type).toMatchObject({ name: 'Int', cardinality: 'optional' });
+    }
+});
+
+test.each([
+    'a ? (null) : null',
+    'first { a => null, else => (a ? null : null) }',
+    'match (v) { A => (a ? null : null), B => (null) }',
+    '(a ? null : null) ?? 1',
+])('requires a value branch in %s', async (body) => {
+    expect(await errors(`enum Choice { A B } function pick(a: Bool, v: Choice): Int? { ${body} }`)).toMatchObject([
+        { code: 'M009', message: expect.stringContaining('At least one branch must give a value') },
+    ]);
+});
+
+test.each([
+    ['Int?', 'null'],
+    ['Int?', 'accept((null))'],
+    ['Int[0..*]', '[1, null]'],
+    ['Int?', 'x ?? null'],
+    ['Int', '1 + (null)'],
+    ['Bool', 'a && null'],
+    ['Int', 'null ? 1 : 0'],
+    ['Int', 'first { null => 1, else => 0 }'],
+    ['Bool', 'null == null'],
+])('rejects a misplaced null in %s { %s }', async (returns, body) => {
+    expect(
+        await errors(`
+        function accept(x: Int?): Int? { x }
+        function pick(a: Bool, x: Int?): ${returns} { ${body} }
+    `),
+    ).toContainEqual(expect.objectContaining({ code: 'M009', message: expect.stringContaining("'null' may be a whole branch result") }));
+});
+
+test('checks the type of each present branch and enforces optional results at use sites', async () => {
+    const diagnostics = await errors(`
+      enum Choice { A B C }
+      primitive Position: Int
+      primitive Count: Int
+      function take(x: Int): Int { x }
+      function wrongReturn(a: Bool, n: Int): Int { a ? n : null }
+      function wrongArgument(a: Bool, n: Int): Int { take(a ? n : null) }
+      function wrongOperand(a: Bool, n: Int): Int { (a ? n : null) + 1 }
+      function wrongTernary(a: Bool, b: Bool): Int? { a ? (b ? null : "text") : 1 }
+      function wrongFirst(a: Bool, b: Bool, p: Position, n: Count): Position? { first { a => p, b => null, else => n } }
+      function wrongMatch(v: Choice, p: Position, n: Int): Position? { match (v) { A => null, B => p, C => n } }
+      function wrongScale(a: Bool, b: Bool, p: Decimal(2), q: Decimal(3)): Decimal(2)? { a ? p : b ? null : q }
+    `);
+    expect(diagnostics).toMatchObject([
+        { code: 'M032', message: expect.stringContaining("body has type 'Int?'") },
+        { code: 'M032', message: expect.stringContaining("is a 'Int?'") },
+        { code: 'M009', message: expect.stringContaining("Operator '+' requires Int or Decimal operands, but got 'Int?'") },
+        { code: 'M009', message: expect.stringContaining('both branches must have the same type') },
+        { code: 'M009', message: expect.stringContaining('both branches must have the same type') },
+        { code: 'M009', message: expect.stringContaining('every case must have the same type') },
+        { code: 'M009', message: expect.stringContaining("body has type 'Decimal(3)?'") },
+    ]);
+});
+
+test('keeps domain primitive identity and joins Decimal scales around null branches', async () => {
+    const analysis = await analyze(`
+      primitive Position: Int
+      enum Choice { A B C }
+      function positionLeft(a: Bool, x: Position): Position? { a ? x : null }
+      function positionRight(a: Bool, x: Position?): Position? { a ? null : x }
+      function decimalLeft(v: Choice, x: Decimal(1), y: Decimal(3)): Decimal(3)? {
+        match (v) { A => x, B => null, C => y }
+      }
+      function decimalRight(v: Choice, x: Decimal(1), y: Decimal(3)): Decimal(3)? {
+        match (v) { C => y, B => null, A => x }
+      }
+    `);
+    expect(analysis.diagnostics).toEqual([]);
+    const typeOf = (name: string) => semanticIROf(analysis).expressions.find(({ root }) => root === `Branches.${name}`)?.type;
+    for (const name of ['positionLeft', 'positionRight']) expect(typeOf(name)).toMatchObject({ name: 'Branches.Position', cardinality: 'optional' });
+    for (const name of ['decimalLeft', 'decimalRight']) expect(typeOf(name)).toMatchObject({ name: 'Decimal', cardinality: 'optional', scale: 3 });
+});
+
+test('reports a lone null in changes without advising the caller to omit the field', async () => {
+    const diagnostics = await errors(`
+      id WorkId: UUID
+      aggregate Work {
+        id: WorkId
+        note: String?
+        command clear() changes note = (null)
+      }
+    `);
+    expect(diagnostics).toMatchObject([{ code: 'M009', message: expect.stringContaining("'null' may be a whole branch result") }]);
+    expect(diagnostics[0].hint).toBeUndefined();
+});

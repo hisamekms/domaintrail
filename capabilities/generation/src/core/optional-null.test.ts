@@ -14,8 +14,33 @@ beforeAll(async () => {
   error TooEarly { note: String? }
   event Finished { total: Int }
   enum Flag { On Off }
+  enum SlotEvent { Reacquired Released StageRecorded Unknown }
   value Detail { note: String? }
   union Content { Text { detail: Detail? } Empty }
+  union Reading { Found { position: Int? } Missed Skipped }
+  value Slot { released: Int }
+  function ternary(released: Bool, current: Slot?): Int? {
+    released && current != null ? current.released : (null)
+  }
+  function firstPosition(found: Bool, skipped: Bool, position: Int): Int? {
+    first { found => position, skipped => (null), else => null }
+  }
+  function releasePosition(event: SlotEvent, current: Slot?, position: Int): Int? {
+    match (event) { Reacquired | Unknown => null, Released => position, StageRecorded => current?.released }
+  }
+  function readPosition(reading: Reading, include: Bool): Int? {
+    match (reading) { Missed | Skipped => (include ? null : null), Found { position } => position }
+  }
+  function byState(work: Work): String? {
+    match (work) { Draft | Pending => null, Done { extra } => extra }
+  }
+  function byKind(work: Channel): Int? {
+    match (work) { Online { position } => position, Mail | Phone => (null) }
+  }
+  function caller(event: SlotEvent, current: Slot?, position: Int): Int {
+    checked(releasePosition(event, current, position))
+  }
+  function checked(value: Int?): Int { value == null ? -1 : value + 1 }
   function due(d: Int?, now: Int): Bool { d == null || now >= d }
   function has(d: Int?): Bool { d != null }
   function zero(d: Int?): Bool { 0 == d }
@@ -35,7 +60,14 @@ beforeAll(async () => {
     note: String?
     initial Draft
     state Draft
+    state Pending
     state Done { extra: String? }
+    command record(keep: Bool, text: String) {
+      outcome recorded: Draft -> Draft
+        changes note = keep ? text : null
+    }
+    command label(fallback: String) Draft -> Draft, Done -> Done
+      changes note = match (before) { Draft => null, Done => "done" } ?? fallback
     command finish(next: Int?, now: Int) {
       requires due { deadline == null || now >= deadline } else TooEarly
       outcome finished: Draft -> Done select { deadline == null }
@@ -44,6 +76,13 @@ beforeAll(async () => {
         ensures { after.deadline == null && (emitted.Finished == null || emitted.Finished.total > 0) }
       outcome waiting: Draft -> Draft select { deadline != null }
     }
+  }
+  id ChannelId: UUID
+  aggregate Channel {
+    id: ChannelId
+    kind Online { position: Int }
+    kind Mail {}
+    kind Phone {}
   }
   aggregate Entry {
     id: EntryId
@@ -100,6 +139,67 @@ test('generated functions distinguish absence from falsy values', async () => {
     expect(sameContent({ kind: 'Text', detail: { note: '' } }, { kind: 'Text', detail: {} })).toBe(false);
     expect(label({ note: '' })).toBe('');
     expect(enabled(false)).toBe(false);
+});
+
+test('generated ternary, first and enum, union, state and kind matches give undefined for null branches', async () => {
+    const { ternary, firstPosition, releasePosition, readPosition, byState, byKind, checked, caller } = await import(path.join(dir, 'Tasks.ts'));
+    const cases = [
+        [ternary(false, { released: 0 }), undefined],
+        [ternary(true, undefined), undefined],
+        [ternary(true, { released: 0 }), 0],
+        [firstPosition(true, true, 0), 0],
+        [firstPosition(false, true, 0), undefined],
+        [firstPosition(false, false, 0), undefined],
+        [releasePosition('Released', undefined, 0), 0],
+        [releasePosition('Reacquired', { released: 0 }, 3), undefined],
+        [releasePosition('Unknown', { released: 0 }, 3), undefined],
+        [releasePosition('StageRecorded', { released: 0 }, 3), 0],
+        [releasePosition('StageRecorded', undefined, 3), undefined],
+        [readPosition({ kind: 'Found', position: 0 }, false), 0],
+        [readPosition({ kind: 'Missed' }, true), undefined],
+        [readPosition({ kind: 'Skipped' }, false), undefined],
+        [byState({ state: 'Done', extra: '' }), ''],
+        [byState({ state: 'Draft' }), undefined],
+        [byState({ state: 'Pending' }), undefined],
+        [byKind({ kind: 'Online', position: 0 }), 0],
+        [byKind({ kind: 'Mail' }), undefined],
+        [byKind({ kind: 'Phone' }), undefined],
+    ];
+    for (const [result, expected] of cases) {
+        expect(result).toBe(expected);
+        if (typeof expected !== 'string') expect(checked(result)).toBe(expected === undefined ? -1 : 1);
+    }
+    expect(caller('Reacquired', { released: 0 }, 3)).toBe(-1);
+    expect(caller('Released', { released: 0 }, 3)).toBe(4);
+});
+
+test('the generated changes contract accepts an omitted optional field for an absent branch', async () => {
+    const { checkRecordWorkEnsures, decideRecordWork } = await import(path.join(dir, 'Tasks.ts'));
+    const before = { id: 'work', state: 'Draft', note: 'old note' };
+    for (const [keep, note] of [
+        [true, ''],
+        [false, undefined],
+    ] as const) {
+        const params = { keep, text: '' };
+        const set = note === undefined ? {} : { note };
+        const decide = decideRecordWork({ Draft: () => ({ ok: true, value: { recorded: { set: { note }, events: {} } } }) });
+        const aggregate = { id: 'work', state: 'Draft', ...set };
+        expect(decide(before, params)).toEqual({ ok: true, value: { recorded: { aggregate, events: {} } } });
+        expect(checkRecordWorkEnsures(before, params, { recorded: { aggregate, events: {} } })).toBeUndefined();
+        expect(checkRecordWorkEnsures(before, params, { recorded: { aggregate: before, events: {} } })).toMatchObject({ kind: 'changes', field: 'note' });
+    }
+});
+
+test('a match specialized to an absent arm can still use a fallback', async () => {
+    const { checkLabelWorkEnsures } = await import(path.join(dir, 'Tasks.ts'));
+    for (const [state, note] of [
+        ['Draft', 'fallback'],
+        ['Done', 'done'],
+    ]) {
+        const before = { id: 'work', state };
+        const value = { [state]: { aggregate: { ...before, note }, events: {} } };
+        expect(checkLabelWorkEnsures(before, { fallback: 'fallback' }, value)).toBeUndefined();
+    }
 });
 
 test('generated constructors, command checks and rules read absent fields without rewriting records', async () => {
@@ -164,9 +264,12 @@ test('generated TypeScript continues to reject null arguments and fields', async
     const probe = path.join(dir, 'typecheck.ts');
     await writeFile(
         probe,
-        `import { due, checkWindow } from './Tasks.js';
+        `import { due, checkWindow, firstPosition, releasePosition } from './Tasks.js';
 due(undefined, -5);
 checkWindow({ deadline: undefined });
+const optional: number | undefined = releasePosition('Reacquired', undefined, 0);
+// @ts-expect-error -- the function can return undefined.
+const required: number = firstPosition(false, false, 0);
 // @ts-expect-error -- absence is represented by undefined in the function's type.
 due(null, -5);
 // @ts-expect-error -- absence is represented by undefined in the field's type.

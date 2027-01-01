@@ -458,7 +458,7 @@ function exprModel(e: Expression): ExprModel {
         const exists: ExprModel = { k: 'exists', operand: exprModel(nullCompared.operand) };
         return nullCompared.present ? exists : { k: 'not', operand: exists };
     }
-    if (isNullLiteral(e)) return { k: 'bool', value: false }; // `null` alone is reported (parse.ts)
+    if (isNullLiteral(e)) return { k: 'null' };
     if (isBinaryExpr(e)) return { k: 'binary', op: BINARY_OPS[e.op], left: exprModel(e.left), right: exprModel(e.right) };
     if (isMatchExpr(e))
         return {

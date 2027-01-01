@@ -335,6 +335,7 @@ Primary infers Expression:
     | {infer ContainsExpr} 'contains' '(' collection=Expression ',' element=Expression ')'
     | {infer QuantifierExpr} quantifier=('all' | 'any') '(' collection=Expression ',' param=LambdaParam '=>' body=Expression ')'
     | {infer ListLiteral} '[' (items+=ListElement (',' items+=ListElement)*)? ']'
+    // The checker permits null as a whole conditional, first or match branch result, or in == null / != null.
     | {infer NullLiteral} null?='null'
     | {infer BoolLiteral} value=('true' | 'false')
     | {infer DecimalLiteral} negative?='-'? value=DECIMAL
