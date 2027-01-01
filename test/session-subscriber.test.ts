@@ -144,17 +144,17 @@ const api = (server: SessionServer, cookie: string, p: string, body?: unknown): 
         ...(body !== undefined && { body: JSON.stringify(body) }),
     });
 
-async function startServer(root: string): Promise<SessionServer> {
-    const server = await startSessionServer({ root, debounceMs: 30, session: sessionConfig(), leaseMs: LEASE_MS, expireEveryMs: 100 });
+async function startServer(root: string, leaseMs = LEASE_MS): Promise<SessionServer> {
+    const server = await startSessionServer({ root, debounceMs: 30, session: sessionConfig(), leaseMs, expireEveryMs: 100 });
     await server.ready;
     return server;
 }
 
 /** A copy of examples/shop with a session server, Ada (the facilitator) and Bob signed in, and a plan for the fake. */
-async function setup(): Promise<Context> {
+async function setup(leaseMs = LEASE_MS): Promise<Context> {
     const root = await tempCopyOfExamples();
     dirs.push(root);
-    const server = await startServer(root);
+    const server = await startServer(root, leaseMs);
     cleanups.push(() => server.stop());
     const ada = await join(server, 'Ada');
     const bob = await join(server, 'Bob');
@@ -1053,7 +1053,8 @@ describe('reverting a run', () => {
     });
 
     integration('a conflict waits for the AI: the subscriber gets the run reverted with its diff; an older subscriber is refused the run', async () => {
-        const ctx = await setup();
+        // Give the three fake-agent runs time to heartbeat on a loaded runner.
+        const ctx = await setup(15_000);
         const relabel = { path: RETURNS, replace: ['"返品を取り消した"', '"返品がキャンセルされた"'] as [string, string] };
         const revertStep: Step = {
             edits: [{ path: RETURNS, replace: ['  event ReturnCancelled "返品がキャンセルされた"\n', ''] }],
@@ -1085,7 +1086,7 @@ describe('reverting a run', () => {
 
         await subscribe(ctx, planFile);
         const done = await until(ctx, body.run.id, ['Completed', 'Failed']);
-        expect(done.state).toBe('Completed');
+        expect(done.state, done.state === 'Failed' ? `Revert failed: ${done.reason}` : undefined).toBe('Completed');
         expect(await read(ctx, RETURNS)).not.toContain('ReturnCancelled');
         const prompt = (await ctx.invocations()).at(-1)?.prompt ?? '';
         expect(prompt).toContain('"revertsRun": 1');

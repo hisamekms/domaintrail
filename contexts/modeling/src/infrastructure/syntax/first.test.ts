@@ -49,9 +49,10 @@ test('warns only about repeated conditions, literal false, and branches after li
 });
 
 test('warns once per ternary else chain, including a chain written inside a first branch', async () => {
-    expect((await check('a ? 1 : b ? 2 : a ? 3 : 4')).diagnostics).toHaveLength(1);
-    expect((await check('first { a => a ? 1 : 2, else => 3 }')).diagnostics).toEqual([]);
-    expect((await check('first { a => a ? 1 : b ? 2 : 3, else => 4 }')).diagnostics).toHaveLength(1);
+    const codes = async (expr: string) => (await check(expr)).diagnostics.map((d) => d.code).sort();
+    expect(await codes('a ? 1 : b ? 2 : a ? 3 : 4')).toEqual(['M009', 'M062']);
+    expect(await codes('first { a => b ? 1 : 2, else => 3 }')).toEqual([]);
+    expect(await codes('first { a => b ? 1 : a ? 2 : 3, else => 4 }')).toEqual(['M009', 'M062']);
 });
 
 test('first stays a field, parameter, command, function and enum value name', async () => {

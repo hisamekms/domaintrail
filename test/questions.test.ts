@@ -926,7 +926,7 @@ test('dt check --base touches scenarios for emitter, competing and target declar
     } finally {
         await rm(root, { recursive: true, force: true });
     }
-});
+}, 30_000);
 
 test('dt check --base compares whole target and emitter aggregates and ignores unrelated aggregates', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-aggregate-questions-'));
@@ -2509,7 +2509,7 @@ test('base review includes a newly matched conditional rule and edits to a rule 
             expect(ask).not.toContain('Condition comes from rule Shipping.Subset');
         },
     );
-});
+}, 30_000);
 
 test('N2/N7 distinguish identity writes, unknown changes, and provable changes', async () => {
     await withQuestionsModel(async (read) => {

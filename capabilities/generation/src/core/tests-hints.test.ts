@@ -28,7 +28,9 @@ describe('contract test hints', () => {
                 state Conflicting { invariant tooManyLines { lines.length > 8 } }
             }
         `);
-        expect(analysis.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        expect(analysis.diagnostics.filter((d) => d.severity === 'error')).toEqual([
+            expect.objectContaining({ code: 'M061', message: expect.stringContaining("'Order.Conflicting' admit no value") }),
+        ]);
         const source = generateFromAnalysis(analysis, {}, { dir: 'tests' }).find((f) => f.path === 'tests/_inputs.ts')!.content;
         expect(source).toMatch(/DraftOrder: \(\) => .*lines: testing\.many\(testing\.cast<string>\(scalar\.String\), 0, 8\)/);
         expect(source).toMatch(/PlacedOrder: \(\) => .*lines: testing\.many\(testing\.cast<string>\(scalar\.String\), 6, 8\)/);

@@ -41,11 +41,6 @@
     "Q2": [
       {
         "section": "aggregates: example",
-        "from": "      items.every(item => item.quantity > 0)",
-        "to": "      items.forall(item => item.quantity > 0)"
-      },
-      {
-        "section": "aggregates: example",
         "from": "addresses.some(a => a.city == \"Tokyo\" || !(a.city == \"Osaka\"))",
         "to": "addresses.exists(a => a.city == \"Tokyo\" || !(a.city == \"Osaka\"))"
       },

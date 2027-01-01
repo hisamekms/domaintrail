@@ -217,6 +217,7 @@ ${members}
         }
       }`,
             conditions: ['!x', 'x', 'x'],
+            constantConditions: ['match (after) { Draft => true }', 'match (after) { Done => match (before) { Draft => true } }'],
             initials: [],
             bodyHas: [
                 'outcome toDraft: Draft | Placed -> Draft',
@@ -306,7 +307,15 @@ ${members}
                     .replace('    state Done\n', `    state Done\n${initials.map((state) => `    initial ${state}\n`).join('')}`);
                 await writeFile(path.join(dir, 'model.dt'), fixedSource);
                 const fixed = await run(dir, 'check', '--for-generation', '--format', 'json');
-                expect(JSON.parse(fixed.out.join('\n')).diagnostics).toEqual([]);
+                expect(JSON.parse(fixed.out.join('\n')).diagnostics).toEqual(
+                    (fixture.constantConditions ?? []).map((condition) =>
+                        expect.objectContaining({
+                            code: 'M062',
+                            severity: 'warning',
+                            message: expect.stringContaining(`'${condition}' is always true`),
+                        }),
+                    ),
+                );
                 expect(fixed.code).toBe(0);
             }
         });

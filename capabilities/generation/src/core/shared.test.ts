@@ -4,7 +4,7 @@ import { generateFromAnalysis, check } from '../test-helpers.js';
 
 const COMMON = `shared context Common "共通" {
   terms { currency: "通貨" }
-  enum Currency { JPY USD }
+  enum Currency { JPY USD EUR }
   value Money { amount: Decimal currency: Currency }
   primitive Email: String { value.matches("@") }
 }`;

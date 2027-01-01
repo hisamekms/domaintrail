@@ -8,7 +8,7 @@ exports[`the Live View payload of examples/shop with its stormings 1`] = `
     "nodes": 5,
     "sha": "e071f5575a6c3fc9",
   },
-  "all": "c5d78164fff82760",
+  "all": "013f72171b37ed2b",
   "base": null,
   "baseline": {
     "kind": "previous",
@@ -62,7 +62,7 @@ exports[`the Live View payload of examples/shop with its stormings 1`] = `
     "Sales",
   ],
   "layoutEngine": "elk",
-  "model": "49b97a5927c696c7",
+  "model": "60415c57b80dad49",
   "modelVersion": 1,
   "overview": {
     "edges": 5,
@@ -70,7 +70,7 @@ exports[`the Live View payload of examples/shop with its stormings 1`] = `
     "nodes": 11,
     "sha": "ea7fa79a0f268706",
   },
-  "sources": "873891b6f945f547",
+  "sources": "5192b61a29299efa",
   "stale": false,
   "states": {
     "Billing.Invoice": {
@@ -246,7 +246,7 @@ exports[`the Live View payload of examples/shop without stormings 1`] = `
     "nodes": 5,
     "sha": "e071f5575a6c3fc9",
   },
-  "all": "c1d6a81196a85f79",
+  "all": "db00216b6e923e88",
   "base": null,
   "baseline": {
     "kind": "previous",
@@ -282,7 +282,7 @@ exports[`the Live View payload of examples/shop without stormings 1`] = `
     "Sales",
   ],
   "layoutEngine": "elk",
-  "model": "49b97a5927c696c7",
+  "model": "60415c57b80dad49",
   "modelVersion": 1,
   "overview": {
     "edges": 5,
@@ -290,7 +290,7 @@ exports[`the Live View payload of examples/shop without stormings 1`] = `
     "nodes": 11,
     "sha": "ea7fa79a0f268706",
   },
-  "sources": "a4c4f69e9d22e00a",
+  "sources": "79aa2766b838808e",
   "stale": false,
   "states": {
     "Billing.Invoice": {
@@ -373,7 +373,7 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
     "nodes": 5,
     "sha": "e071f5575a6c3fc9",
   },
-  "all": "a4a6270dbfe9ce62",
+  "all": "dcfa5cc344358066",
   "base": {
     "aggregates": {
       "edges": 2,
@@ -393,7 +393,7 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
       "nodes": 3,
       "sha": "976d0279bc8c3dd8",
     },
-    "model": "49b97a5927c696c7",
+    "model": "60415c57b80dad49",
     "overview": {
       "edges": 5,
       "id": "structure-overview",
@@ -462,7 +462,7 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
     "Sales",
   ],
   "layoutEngine": "elk",
-  "model": "00e5673067843576",
+  "model": "cf32bbe7451e3c56",
   "modelVersion": 2,
   "overview": {
     "edges": 5,
@@ -470,7 +470,7 @@ exports[`the Live View payload of examples/shop after a change to a .dt file: th
     "nodes": 11,
     "sha": "ea7fa79a0f268706",
   },
-  "sources": "c8210bf3592c157a",
+  "sources": "2046b03bbf2e2db6",
   "stale": false,
   "states": {
     "Billing.Invoice": {

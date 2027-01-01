@@ -15,6 +15,7 @@ import { checkDescriptions } from '../domain/rules/descriptions.js';
 import { checkEventIds } from '../domain/rules/events.js';
 import { checkFieldSets } from '../domain/rules/field-sets.js';
 import { checkIdioms } from '../domain/rules/idioms.js';
+import { checkConditions } from '../domain/rules/conditions.js';
 import { checkInvariants, type ExpressionFact } from '../domain/rules/expressions.js';
 import type { Expr } from '../domain/source-model.js';
 import { checkKinds } from '../domain/rules/kinds.js';
@@ -112,6 +113,7 @@ export async function analyzeDomain(
                     : fact,
             );
         });
+        checkConditions(sourceModel, expressionFacts, rules);
         checkLabels(sourceModel, rules);
     }
 
