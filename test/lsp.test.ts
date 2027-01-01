@@ -228,6 +228,32 @@ describe('dt lsp', () => {
         expect(await client.until('common.dt', () => true)).toEqual([]);
     });
 
+    test('publishes expression findings with the same severity and sites as dt check', async () => {
+        const source = `context Sales {
+  primitive Empty: Int { value in 5..2 }
+  function qualifiesForReview(x: Int, unused: Int): Bool { x > 4 || x <= 4 }
+}
+`;
+        const file = 'sales.dt';
+        const client = await start({ [file]: source });
+        const diagnostics = await client.until(file, (d) => d.some(({ code }) => code === 'M062'));
+        expect(diagnostics.map(({ code, severity }) => [code, severity])).toEqual([
+            ['M061', 1],
+            ['M063', 2],
+            ['M062', 2],
+        ]);
+        expect(diagnostics[2]?.range).toEqual({ start: at(source, 'x <= 4'), end: at(source, 'x <= 4', 'x <= 4'.length) });
+        expect(asCheckLines(diagnostics)).toEqual(await checkOutput(client.root, file));
+
+        const warningOnly = source.replace('  primitive Empty: Int { value in 5..2 }\n', '');
+        const root = await workspace({ [file]: warningOnly });
+        const output: string[] = [];
+        const code = await runCli(['-r', root, 'check'], { out: (line) => output.push(line), err: (line) => output.push(line) }, cliDeps());
+        expect(code).toBe(0);
+        expect(output.join('\n')).toContain('warning M062');
+        expect(output.join('\n')).toContain('warning M063');
+    });
+
     test('publishes lifecycle paths with the same codes and ranges as dt check --json', async () => {
         const source = `context Sales {
   id OrderId: UUID
@@ -494,7 +520,7 @@ describe('dt lsp', () => {
         const file = 'dispatch.dt';
         const client = await start({ [file]: source });
         // The review probe compares two different ID types and the event lacks a shipment ID. Both operand names still resolve.
-        expect((await client.until(file, () => true)).map((diagnostic) => diagnostic.code)).toEqual(['M009', 'M017']);
+        expect((await client.until(file, () => true)).map((diagnostic) => diagnostic.code)).toEqual(['M009', 'M017', 'M062']);
         type Edit = { range: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string };
         const rename = async (position: { line: number; character: number }, newName: string) => {
             const { changes } = await client.request<{ changes: Record<string, Edit[]> }>('textDocument/rename', file, position, { newName });
@@ -1033,7 +1059,7 @@ test('navigates to enum values and renames alternatives in grouped matches', asy
     const declaration = 'shared context Review { enum Action { Approve Revise Withdraw Resume } }';
     const source = `context Intake {
       enum Other { Approve Revise }
-      function unrelated(a: Other): Bool { match (a) { Approve | Revise => false } }
+      function unrelated(a: Other): Bool { match (a) { Approve | Revise => a == Other.Approve } }
       function blocked(a: Action): Bool? { match (a) { Withdraw | Resume => null, Approve | Revise => true } }
       function rejected(a: Action): Bool { match (a) { Revise => true, Approve | Withdraw | Resume => false } }
       function answer(): Action { Action.Revise }

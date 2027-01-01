@@ -38,9 +38,15 @@ function presenceShape(ir: ReturnType<typeof semanticIROf>) {
 test('first and its ternary chain have the same lowering, narrowing, and generated behavior', async () => {
     const analyses = await Promise.all([FIRST, TERNARY].map((body) => analyzeDomain([{ path: 'review.dt', text: source(body) }])));
     const [first, ternary] = analyses;
-    expect(first.diagnostics).toEqual([]);
+    const constantGuard = expect.objectContaining({
+        severity: 'warning',
+        code: 'M062',
+        message: expect.stringContaining("'stops(blocked)' is always true"),
+    });
+    expect(first.diagnostics).toEqual([constantGuard]);
     expect(ternary.diagnostics).toEqual([
         expect.objectContaining({ severity: 'warning', code: 'M009', hint: expect.stringContaining('first { condition => result,') }),
+        constantGuard,
     ]);
     expect(first.model?.contexts[0].functions.map(({ expr }) => expr)).toEqual(ternary.model?.contexts[0].functions.map(({ expr }) => expr));
     const [firstIR, ternaryIR] = analyses.map((analysis) => semanticIROf(analysis));
@@ -60,7 +66,7 @@ test('first and its ternary chain have the same lowering, narrowing, and generat
                 return output.join('\n');
             };
             const checked = await run('check');
-            if (body === TERNARY) expect(checked).toContain('1 warning(s)');
+            expect(checked).toContain(body === TERNARY ? '2 warning(s)' : '1 warning(s)');
             expect(await run('verify')).toContain('0 error(s)');
             await run('generate', 'ts');
         }

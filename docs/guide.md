@@ -310,10 +310,6 @@ context Sales { // a bounded context; may be split across files
     owns shipTo: Address? // ? = optional
     note: String?
 
-    invariant quantitiesPositive { // applies to every state; sees the common fields
-      items.every(item => item.quantity > 0)
-    }
-
     create command place(id: OrderId, customer: CustomerId)
       -> Draft
       changes id = id, items, customer = customer
@@ -1099,6 +1095,19 @@ condition, exactly one final `else`, and commas between branches. A trailing com
 It warns under M009 once per `? :` chain with a `first` example, and when a branch repeats a previous condition,
 has a literal `false` condition, or follows a literal `true` condition. These warnings leave the exit code unchanged.
 `@equivalentMutation` on a `first` branch is an M009 error.
+
+#### Constant conditions
+
+`dt check` reports types whose constraints cannot hold together (M061), conditions that are always true or
+always false where they run (M062), and function parameters the body never reads (M063). For example,
+`s >= 80 || s < 80` is always true. In `first { s >= 60 => high, s >= 90 => top, else => low }`,
+the second test runs only with `s < 60`.
+
+The check uses constraints of domain primitives, earlier conditions and the selected case of `match`. It leaves
+literal booleans, the required cases of exhaustive matches and null checks needed for type narrowing alone.
+It follows a bounded number of model function calls and proves only what its interval and finite-value analysis
+can decide. A shifted boundary, such as `>` in place of `>=`, can still describe a valid condition. Cover that
+boundary with tests and [mutation testing](#mutation-testing-with-dt-mutate).
 
 <!-- topic: optional-values -->
 ### Optional and limited values
@@ -5473,6 +5482,9 @@ storming](#diagnostics-of-a-storming).
 | M058 | (error, `--base`) a move points within the same parent. Use `renamed from` |
 | M059 | (warning, `--base`) a carried comparison clause is stale and can be removed |
 | M060 | (warning, `--base`) a persistent event disappeared without a valid declaration claiming it |
+| M061 | (error) the constraints of a type or its invariants cannot all hold, including constraints on its fields |
+| M062 | (warning) a condition is always true or false where it is evaluated |
+| M063 | (warning) a function parameter is never read by its body |
 | G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |

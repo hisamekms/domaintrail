@@ -440,7 +440,7 @@ context Shop { id CustomerId: UUID aggregate Customer { id: CustomerId balance: 
             name: 'reason',
         });
         expect(source('CancelReason.Other')?.symbol).toEqual({ id: 'Sales.CancelReason=Other', kind: 'enumValue', name: 'Other' });
-        expect(source('item.quantity')?.symbol).toEqual({ id: 'Sales.OrderItem.quantity', kind: 'field', name: 'quantity' });
+        expect(source('item.sku')?.symbol).toEqual({ id: 'Sales.OrderItem.sku', kind: 'field', name: 'sku' });
         expect(source('item.unitPrice.currency')?.symbol).toEqual({ id: 'Common.Money.currency', kind: 'field', name: 'currency' });
         expect(source('note')?.type).toEqual({ name: 'String', cardinality: 'optional', tag: false });
         const lambda = nodes.find((node) => node.symbol?.kind === 'lambda' && node.symbol.name === 'item');

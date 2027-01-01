@@ -1,0 +1,563 @@
+import {
+    discriminatorOf,
+    fieldsOf,
+    invariantsOf,
+    kindFields,
+    kindsOf,
+    primitiveInvariants,
+    statesOf,
+    type AggregateDecl,
+    type Declared,
+    type DomainPrimitiveDecl,
+    type Expr,
+    type FieldDecl,
+    type FunctionDecl,
+    type KindDecl,
+    type ParamDecl,
+    type Site,
+    type StateDecl,
+} from '../source-model.js';
+import { basePrimitive, memberType, scaleOf, type AggregateFrame, type Ty } from '../types.js';
+import {
+    all,
+    any,
+    choose,
+    contradiction,
+    EQUAL,
+    GREATER,
+    LESS,
+    not,
+    ProofBudget,
+    ProofLimit,
+    UNIT,
+    type Condition,
+    type Formula,
+    type Scalar,
+    type Term,
+} from './condition-proof.js';
+import { childExprs, predicateShape, type ExpressionFact } from './expressions.js';
+
+type ExprOf<K extends Expr['k']> = Extract<Expr, { k: K }>;
+type SymbolFact = NonNullable<ExpressionFact['symbol']>;
+type Field = FieldDecl | ParamDecl;
+type Bindings = ReadonlyMap<string, Value>;
+type Value =
+    | { k: 'absent'; id: number }
+    | { k: 'term'; id: number; term: Term }
+    | { k: 'bool'; id: number; formula: Formula }
+    | { k: 'choice'; id: number; test: Formula; yes: Value; no: Value };
+
+export interface Visit {
+    expr: Expr;
+    value: Value;
+    children: Edge[];
+}
+
+interface Edge {
+    visit: Visit;
+    when?: Condition;
+    invariants?: readonly Condition[];
+}
+
+export interface InvariantGroup {
+    name: string;
+    at: Site;
+    own: readonly Expr[];
+    inherited: readonly Expr[];
+    fields: readonly FieldDecl[];
+    primitive?: DomainPrimitiveDecl;
+    aggregate?: AggregateDecl;
+    state?: StateDecl;
+    kind?: KindDecl;
+    combined?: true;
+}
+
+const ABSENT: Value = { k: 'absent', id: 0 };
+const MAX_CALL_DEPTH = 5;
+const MAX_EXPRESSION_DEPTH = 256;
+const MASKS = { '==': EQUAL, '!=': LESS | GREATER, '<': LESS, '<=': LESS | EQUAL, '>': GREATER, '>=': GREATER | EQUAL } as const;
+export const brief = (expr: Expr) => `'${expr.text.length <= 100 ? expr.text : `${expr.text.slice(0, 97)}…`}'`;
+export const holds = (formula: Formula, truth = true, reason?: string): Condition => ({ formula, holds: truth, reason });
+const isFieldSymbol = (symbol: SymbolFact): symbol is SymbolFact & { declaration: Field } =>
+    (symbol.kind === 'field' || symbol.kind === 'parameter') && !!symbol.declaration;
+const pathReason = (expr: Expr, truth: boolean) => `the fact that ${brief(expr)} is ${truth}`;
+
+/**
+ * Lowers a typed expression to terms and Boolean conditions. Uninterpreted operations keep their identity
+ * and can correlate with an identical operation over the same inputs. Each check starts with a fresh budget.
+ */
+export class ExpressionProof {
+    readonly budget = new ProofBudget();
+    private readonly assumptions: Condition[] = [];
+    private readonly objects = new Map<object, number>();
+    private readonly values = new Map<string, Value>();
+    private readonly formulaKeys = new Map<Formula, number>();
+    private readonly formulas = new Map<string, number>();
+    private readonly typed = new Set<number>();
+    private next = 1;
+    private nesting = 0;
+
+    constructor(
+        private readonly facts: ReadonlyMap<Expr, ExpressionFact>,
+        private readonly functions: ReadonlyMap<Declared, FunctionDecl>,
+        private readonly selfFields = new Set<object>(),
+    ) {}
+
+    /** Conjoin any number of tests in this expression environment. */
+    refute(conditions: readonly Condition[]): readonly string[] | undefined {
+        return contradiction([...this.assumptions, ...conditions], this.budget);
+    }
+
+    private objectId(object: object): number {
+        const existing = this.objects.get(object);
+        if (existing !== undefined) return existing;
+        const id = this.next++;
+        this.objects.set(object, id);
+        return id;
+    }
+
+    private intern(key: unknown[], make: (id: number) => Value): Value {
+        this.budget.spend();
+        const serialized = JSON.stringify(key);
+        const old = this.values.get(serialized);
+        if (old) return old;
+        const value = make(this.next++);
+        this.values.set(serialized, value);
+        return value;
+    }
+
+    private term(key: unknown[], properties: Omit<Term, 'id'> = {}): Value {
+        return this.intern(key, (id) => ({ k: 'term', term: { id, ...properties }, id }));
+    }
+
+    private literal(constant: Scalar): Value {
+        return this.term(['literal', typeof constant, String(constant)], { constant });
+    }
+
+    private formulaId(formula: Formula): number {
+        const cached = this.formulaKeys.get(formula);
+        if (cached !== undefined) return cached;
+        this.budget.spend();
+        const shape =
+            typeof formula === 'boolean'
+                ? [formula]
+                : formula.k === 'relation'
+                  ? [formula.k, formula.left.id, formula.right.id, formula.mask]
+                  : formula.k === 'not'
+                    ? [formula.k, this.formulaId(formula.inner)]
+                    : [formula.k, ...formula.parts.map((part) => this.formulaId(part))];
+        const key = JSON.stringify(shape);
+        const id = this.formulas.get(key) ?? this.next++;
+        this.formulas.set(key, id);
+        this.formulaKeys.set(formula, id);
+        return id;
+    }
+
+    private bool(formula: Formula): Value {
+        const { id } = this.intern(['bool', this.formulaId(formula)], (id) => ({ k: 'bool', formula, id }));
+        return { k: 'bool', formula, id };
+    }
+
+    private choice(test: Formula, yes: Value, no: Value): Value {
+        if (typeof test === 'boolean') return test ? yes : no;
+        if (yes.id === no.id) return yes;
+        return this.intern(['choice', this.formulaId(test), yes.id, no.id], (id) => ({ k: 'choice', test, yes, no, id }));
+    }
+
+    private expand(value: Value, read: (value: Exclude<Value, { k: 'choice' }>) => Formula): Formula {
+        this.budget.spend();
+        return value.k === 'choice' ? choose(value.test, this.expand(value.yes, read), this.expand(value.no, read)) : read(value);
+    }
+
+    private map(value: Value, read: (value: Exclude<Value, { k: 'choice' }>) => Value): Value {
+        this.budget.spend();
+        return value.k === 'choice' ? this.choice(value.test, this.map(value.yes, read), this.map(value.no, read)) : read(value);
+    }
+
+    truth(value: Value, reason: string): Formula {
+        return this.compare(value, this.literal(true), EQUAL, reason);
+    }
+
+    private present(value: Value): Formula {
+        return this.expand(value, (leaf) => leaf.k !== 'absent');
+    }
+
+    private compare(left: Value, right: Value, mask: number, reason: string): Formula {
+        return this.expand(left, (a) =>
+            this.expand(right, (b) => {
+                if (a.k === 'absent' || b.k === 'absent') {
+                    return a.k === b.k ? !!(mask & EQUAL) : !(mask & EQUAL);
+                }
+                if (a.k === 'bool' || b.k === 'bool') {
+                    const yes = this.literal(true);
+                    const l = a.k === 'bool' ? a.formula : this.compare(a, yes, EQUAL, reason);
+                    const r = b.k === 'bool' ? b.formula : this.compare(b, yes, EQUAL, reason);
+                    const equal = choose(l, r, not(r));
+                    return mask & EQUAL ? equal : not(equal);
+                }
+                return { k: 'relation', left: a.term, right: b.term, mask, reason };
+            }),
+        );
+    }
+
+    private typedValue(key: unknown[], ty: Ty | undefined, depth: number, constrain: boolean): Value {
+        const type = ty?.k === 'opt' ? ty.inner : ty;
+        const base = type && basePrimitive(type);
+        const finite =
+            type?.k === 'enum'
+                ? type.decl.values.map((v) => v.name)
+                : type?.k === 'tag'
+                  ? type.decl.variants.map((v) => v.name)
+                  : base === 'Bool'
+                    ? [false, true]
+                    : undefined;
+        const scale = type && scaleOf(type);
+        const step = base === 'Int' ? UNIT : base === 'Decimal' && scale !== undefined && scale >= 0 && scale <= 60 ? 10n ** BigInt(60 - scale) : undefined;
+        const raw = this.term(key, { integer: base === 'Int', step, finite });
+        let present: Formula = true;
+        if (ty?.k === 'opt') present = this.truth(this.term(['presence', raw.id], { finite: [false, true] }), 'the optional value is present');
+        if (constrain && (type?.k === 'dp' || type?.k === 'id') && !this.typed.has(raw.id) && depth < MAX_CALL_DEPTH) {
+            this.typed.add(raw.id);
+            const env = new Map([['value', raw]]);
+            for (const { expr } of primitiveInvariants(type.decl)) {
+                if (!expr || !this.valid(expr)) continue;
+                const value = this.lower(expr, env, depth + 1).value;
+                const reason = `constraint ${brief(expr)} of '${type.decl.name}'`;
+                this.assumptions.push(holds(any(not(present), this.truth(value, reason)), true, reason));
+            }
+        }
+        return this.choice(present, raw, ABSENT);
+    }
+
+    private bindingKey(binding: object, name: string): string {
+        return `${this.objectId(binding)}:${name}`;
+    }
+
+    private field(receiver: Value, name: string, type: Ty | undefined, depth: number, declaration?: object): Value {
+        return this.map(receiver, (leaf) =>
+            leaf.k === 'absent' ? ABSENT : this.typedValue(['field', leaf.id, name, declaration && this.objectId(declaration)], type, depth, true),
+        );
+    }
+
+    fieldBinding(declaration: Field, self?: Value): Value {
+        return self
+            ? this.field(self, declaration.name, memberType(declaration), 0, declaration)
+            : this.typedValue(['name', this.objectId(declaration)], memberType(declaration), 0, true);
+    }
+
+    groupBindings(group: InvariantGroup): Bindings {
+        if (group.primitive?.base) {
+            const { base, scale } = group.primitive;
+            return new Map([['value', this.typedValue(['value'], { k: 'prim', name: base, scale }, 0, false)]]);
+        }
+        const self = group.aggregate && this.term(['frame', 'this']);
+        const result = new Map(group.fields.map((f) => [this.bindingKey(f, f.name), this.fieldBinding(f, self)]));
+        if (self && group.aggregate) {
+            result.set('this', self);
+            for (const [by, declaration] of [
+                ['state', group.state],
+                ['kind', group.kind],
+            ] as const) {
+                if (!declaration) continue;
+                const why = `being in ${by} '${declaration.name}' of '${group.aggregate.name}'`;
+                const tag = this.frameTag(self, group.aggregate, by);
+                this.assumptions.push(holds(this.compare(tag, this.literal(declaration.name), EQUAL, why), true, why));
+            }
+        }
+        return result;
+    }
+
+    private readName(expr: ExprOf<'name'>, env: Bindings, depth: number): Value {
+        const symbol = this.facts.get(expr)?.symbol;
+        if (symbol?.binding) {
+            const local = env.get(this.bindingKey(symbol.binding, symbol.name));
+            if (local) return local;
+        }
+        if (symbol?.kind === 'value' && env.has('value')) return env.get('value')!;
+        if (symbol && isFieldSymbol(symbol)) {
+            const bound = env.get(this.bindingKey(symbol.declaration, symbol.name));
+            if (bound) return bound;
+            const declared = this.typeOf(expr, true);
+            if (this.selfFields.has(symbol.declaration)) return this.field(this.term(['frame', 'this']), symbol.name, declared, depth, symbol.declaration);
+            return this.typedValue(['name', this.objectId(symbol.declaration)], declared, depth, true);
+        }
+        if (symbol?.kind === 'lambdaVariable' && symbol.binding) {
+            return env.get(this.bindingKey(symbol.binding, symbol.name)) ?? this.term(['unbound', this.objectId(expr)]);
+        }
+        if (symbol?.kind === 'frame') return env.get(expr.name) ?? this.term(['frame', expr.name]);
+        if (symbol?.declaration) return this.term(['declaration', this.objectId(symbol.declaration)]);
+        return this.term(['name', expr.name]);
+    }
+
+    private typeOf(expr: Expr, declared = false): Ty | undefined {
+        const fact = this.facts.get(expr);
+        const symbol = fact?.symbol;
+        if (!declared || !symbol) return fact?.type;
+        if (isFieldSymbol(symbol)) {
+            if (fact?.type?.k === 'frame') return fact.type;
+            return memberType(symbol.declaration);
+        }
+        if (symbol.bindingDeclaration) return memberType(symbol.bindingDeclaration);
+        return fact?.type;
+    }
+
+    private valid(expr: Expr): boolean {
+        return this.facts.has(expr) && this.facts.get(expr)?.type?.k !== 'error';
+    }
+
+    private numeric(expr: ExprOf<'int'> | ExprOf<'decimal'>): Value {
+        if (expr.k === 'int' && Number.isSafeInteger(expr.value)) return this.literal(BigInt(expr.negative ? -expr.value : expr.value) * UNIT);
+        if (expr.k === 'decimal' && expr.value.length <= 250) {
+            const [whole, fraction = ''] = expr.value.split('.');
+            if (fraction.length <= 60) return this.literal(BigInt(whole + fraction.padEnd(60, '0')) * (expr.negative ? -1n : 1n));
+        }
+        return this.term(['number', expr.k, expr.negative, expr.value]);
+    }
+
+    private readLength(input: Value, expr: Expr, depth: number): Value {
+        const actual = input.k === 'term' && input.term.constant;
+        if (typeof actual === 'string' && actual.length <= 4096) return this.literal(BigInt(Array.from(actual).length) * UNIT);
+        const value = this.typedValue(['length', input.id], { k: 'prim', name: 'Int' }, depth, false);
+        if (!this.typed.has(value.id)) {
+            this.typed.add(value.id);
+            const reason = 'the fact that a length is at least 0';
+            this.assumptions.push(holds(this.compare(value, this.literal(0n), GREATER | EQUAL, brief(expr)), true, reason));
+        }
+        return value;
+    }
+
+    private arithmetic(expr: ExprOf<'binary'>, left: Value, right: Value): Value {
+        const op = expr.op;
+        const a = left.k === 'term' ? left.term : undefined;
+        const b = right.k === 'term' ? right.term : undefined;
+        const type = this.typeOf(expr);
+        const integer = type?.k === 'prim' && type.name === 'Int';
+        if (integer && a && b && (op === '+' || op === '-')) {
+            if (typeof a.constant === 'bigint' && typeof b.constant === 'bigint') {
+                const result = op === '+' ? a.constant + b.constant : a.constant - b.constant;
+                if (result >= -BigInt(Number.MAX_SAFE_INTEGER) * UNIT && result <= BigInt(Number.MAX_SAFE_INTEGER) * UNIT) return this.literal(result);
+            }
+            const [base, c] = typeof a.constant === 'bigint' && op === '+' ? [b, a] : [a, b];
+            if (base.integer && !base.shift && base.constant === undefined && typeof c.constant === 'bigint') {
+                const offset = op === '+' ? c.constant : -c.constant;
+                return this.term(['shift', base.id, String(offset)], { integer: true, step: UNIT, shift: { base, offset } });
+            }
+        }
+        return this.typedValue(['arithmetic', op, left.id, right.id], type, 0, false);
+    }
+
+    private temporal(expr: Expr): boolean {
+        const declared = this.typeOf(expr, true);
+        return ['Date', 'Time', 'Timestamp', 'YearMonth', 'TimeZone'].some(
+            (name) => declared && basePrimitive(declared.k === 'opt' ? declared.inner : declared) === name,
+        );
+    }
+
+    private opaque(expr: Expr, inputs: readonly Value[], depth: number, shape?: string): Value {
+        return this.typedValue(['opaque', shape ?? expr.k, inputs.map((x) => x.id)], this.typeOf(expr), depth, false);
+    }
+
+    private opaqueLambda(expr: Expr, env: Bindings, depth: number): Value {
+        // The syntax shape binds local names. Attach resolved identities only for the free reads.
+        const captures: Value[] = [];
+        const local = new Set<Expr>();
+        const collect = (node: Expr): void => {
+            this.budget.spend();
+            const symbol = this.facts.get(node)?.symbol;
+            if (node.k === 'name' && !(symbol?.binding && local.has(symbol.binding))) captures.push(this.readName(node, env, depth));
+            if (node.k === 'call' && symbol?.declaration) captures.push(this.term(['function', this.objectId(symbol.declaration)]));
+            local.add(node);
+            childExprs(node).forEach(collect);
+        };
+        collect(expr);
+        return this.opaque(expr, captures, depth, predicateShape(expr));
+    }
+
+    private frameTag(subject: Value, agg: AggregateDecl, by: 'state' | 'kind'): Value {
+        const alternatives = by === 'state' ? statesOf(agg) : kindsOf(agg);
+        return this.term(['discriminator', subject.id, by], { finite: alternatives.map((d) => d.name) });
+    }
+
+    private match(expr: ExprOf<'match'>, subject: Value, env: Bindings, depth: number, children: Edge[]): Value {
+        const type = this.typeOf(expr.subject);
+        const frame = type?.k === 'frame' ? type.aggregate : undefined;
+        const byState = frame && expr.cases.some((c) => c.names.some((n) => statesOf(frame.agg).some((s) => s.name === n.name)));
+        const tag = frame
+            ? this.frameTag(subject, frame.agg, byState ? 'state' : 'kind')
+            : type?.k === 'union'
+              ? this.field(
+                    subject,
+                    discriminatorOf(type.decl),
+                    type.decl.tagType?.target ? { k: 'enum', decl: type.decl.tagType.target } : { k: 'tag', decl: type.decl },
+                    depth,
+                )
+              : subject;
+        const arms: { test: Formula; value: Value }[] = [];
+        for (const arm of expr.cases) {
+            const reason = `the '${arm.names.map((n) => n.name).join(' | ')}' case of 'match (${expr.subject.text})'`;
+            const test = any(...arm.names.map(({ name }) => this.compare(tag, this.literal(name), EQUAL, reason)));
+            const bindings = new Map(env);
+            for (const name of arm.bindings) {
+                const member = this.matchField(type, arm.names[0].name, name);
+                bindings.set(this.bindingKey(arm.body, name), this.field(subject, name, member && memberType(member), depth, member));
+            }
+            const visit = this.lower(arm.body, bindings, depth);
+            const invariants =
+                frame && type?.k === 'frame' && type.param && depth === 0
+                    ? this.caseInvariants(frame, subject, tag, byState ? 'state' : 'kind', arm.names)
+                    : undefined;
+            children.push({ visit, when: holds(test, true, reason), invariants });
+            arms.push({ test, value: visit.value });
+        }
+        // The type checker enforces exhaustiveness.
+        let result = arms.pop()?.value ?? this.opaque(expr, [subject], depth);
+        for (const { test, value } of arms.reverse()) result = this.choice(test, value, result);
+        return result;
+    }
+
+    /** A case on a function's aggregate input can use the invariants declared for that alternative. */
+    private caseInvariants(frame: AggregateFrame, subject: Value, tag: Value, by: 'state' | 'kind', names: readonly { name: string }[]): Condition[] {
+        const alternatives = by === 'state' ? statesOf(frame.agg) : kindsOf(frame.agg);
+        const out: Condition[] = [];
+        for (const alternative of alternatives) {
+            if (!names.some(({ name }) => name === alternative.name)) continue;
+            const env = new Map<string, Value>();
+            for (const field of [...frame.common.values(), ...fieldsOf(alternative.members)]) {
+                env.set(this.bindingKey(field, field.name), this.field(subject, field.name, memberType(field), 0, field));
+            }
+            for (const { name, expr } of invariantsOf(alternative.members)) {
+                if (!expr || !this.valid(expr)) continue;
+                const reason = `invariant '${name}' of ${by} '${alternative.name}' (${brief(expr)})`;
+                const test = this.compare(tag, this.literal(alternative.name), EQUAL, reason);
+                const value = this.lower(expr, env, 1).value;
+                out.push(holds(any(not(test), this.truth(value, reason)), true, reason));
+            }
+        }
+        return out;
+    }
+
+    private matchField(type: Ty | undefined, alternative: string, name: string): Field | undefined {
+        if (type?.k === 'union') return fieldsOf(type.decl.variants.find((v) => v.name === alternative)?.members ?? []).find((f) => f.name === name);
+        if (type?.k !== 'frame' || !type.aggregate) return undefined;
+        const { agg } = type.aggregate;
+        const state = statesOf(agg).find((s) => s.name === alternative);
+        const kind = kindsOf(agg).find((k) => k.name === alternative);
+        return (
+            (state && fieldsOf(state.members).find((f) => f.name === name)) || (kind && kindFields(kind).find((f) => f.name === name)) || type.fields.get(name)
+        );
+    }
+
+    lower(expr: Expr, env: Bindings = new Map(), depth = 0): Visit {
+        this.budget.spend();
+        if (this.nesting >= MAX_EXPRESSION_DEPTH) throw new ProofLimit();
+        this.nesting++;
+        try {
+            return this.lowerNode(expr, env, depth);
+        } finally {
+            this.nesting--;
+        }
+    }
+
+    private lowerNode(expr: Expr, env: Bindings, depth: number): Visit {
+        const children: Edge[] = [];
+        const child = (node: Expr, when?: Condition, bindings = env) => {
+            const visit = this.lower(node, bindings, depth);
+            children.push({ visit, when });
+            return visit.value;
+        };
+        const context = (node: Expr, value: Value, truth: boolean, earlier = false) =>
+            holds(this.truth(value, brief(node)), truth, earlier ? `the fact that ${brief(node)} comes first and is false here` : pathReason(node, truth));
+        const evaluate = (): Value => {
+            switch (expr.k) {
+                case 'name':
+                    return this.readName(expr, env, depth);
+                case 'null':
+                    return ABSENT;
+                case 'int':
+                case 'decimal':
+                    return this.numeric(expr);
+                case 'bool':
+                case 'string':
+                    return this.literal(expr.value);
+                case 'member': {
+                    const receiver = child(expr.receiver);
+                    const symbol = this.facts.get(expr)?.symbol;
+                    if (symbol?.kind === 'enumValue' || symbol?.kind === 'unionTag') return this.literal(symbol.name);
+                    const declared = this.typeOf(expr, true);
+                    const type = expr.optional && symbol?.kind === 'discriminator' && declared?.k === 'opt' ? declared.inner : declared;
+                    return this.field(receiver, expr.member, type, depth, symbol?.kind === 'field' ? symbol.declaration : undefined);
+                }
+                case 'not':
+                    return this.bool(not(this.truth(child(expr.operand), brief(expr.operand))));
+                case 'exists':
+                    return this.bool(this.present(child(expr.operand)));
+                case 'length':
+                    return this.readLength(child(expr.operand), expr, depth);
+                case 'count':
+                    return this.readLength(child(expr.collection), expr, depth);
+                case 'conditional': {
+                    const test = child(expr.test);
+                    const ifTrue = child(expr.ifTrue, context(expr.test, test, true));
+                    const ifFalse = child(expr.ifFalse, context(expr.test, test, false, !!expr.firstBranch));
+                    return this.choice(this.truth(test, brief(expr.test)), ifTrue, ifFalse);
+                }
+                case 'match':
+                    return this.match(expr, child(expr.subject), env, depth, children);
+                case 'range': {
+                    const value = child(expr.operand);
+                    const lower = child(expr.lower);
+                    const upper = child(expr.upper);
+                    if ([expr.operand, expr.lower, expr.upper].some((e) => this.temporal(e))) return this.opaque(expr, [value, lower, upper], depth);
+                    return this.bool(all(this.compare(value, lower, GREATER | EQUAL, brief(expr)), this.compare(value, upper, LESS | EQUAL, brief(expr))));
+                }
+                case 'binary': {
+                    const left = child(expr.left);
+                    const { op } = expr;
+                    if (op === 'and' || op === 'or' || op === 'implies') {
+                        const right = child(expr.right, context(expr.left, left, op !== 'or'));
+                        const a = this.truth(left, brief(expr.left));
+                        const b = this.truth(right, brief(expr.right));
+                        return this.bool(op === 'and' ? all(a, b) : any(op === 'implies' ? not(a) : a, b));
+                    }
+                    if (op === '??') {
+                        const present = this.present(left);
+                        const fallback = child(expr.right, holds(present, false, `${brief(expr.left)} is absent`));
+                        return this.map(left, (leaf) => (leaf.k === 'absent' ? fallback : leaf));
+                    }
+                    const right = child(expr.right);
+                    if (op === '+' || op === '-' || op === '*' || op === '/') return this.arithmetic(expr, left, right);
+                    if (left.id !== right.id && [expr.left, expr.right].some((e) => this.temporal(e))) return this.opaque(expr, [left, right], depth, op);
+                    return this.bool(this.compare(left, right, MASKS[op], brief(expr)));
+                }
+                case 'call': {
+                    const args = expr.args.map((arg) => child(arg));
+                    const declaration = this.facts.get(expr)?.symbol?.declaration;
+                    const f = declaration && this.functions.get(declaration);
+                    if (!f || !this.valid(f.expr) || depth >= MAX_CALL_DEPTH) return this.opaque(expr, args, depth, f ? f.id : expr.name);
+                    const values = new Map(f.params.map((param, i) => [this.bindingKey(param, param.name), args[i]!]));
+                    return this.lower(f.expr, values, depth + 1).value;
+                }
+                case 'quantifier':
+                case 'listMethod':
+                case 'unique': {
+                    child(expr.collection);
+                    const collection = this.typeOf(expr.collection);
+                    const bindings = new Map(env);
+                    if (expr.param)
+                        bindings.set(
+                            this.bindingKey(expr, expr.param),
+                            this.typedValue(['lambda', this.objectId(expr)], collection?.k === 'list' ? collection.elem : undefined, depth, true),
+                        );
+                    if (expr.k === 'unique') expr.keys.forEach((key) => child(key, undefined, bindings));
+                    else if (expr.body) child(expr.body, undefined, bindings);
+                    return this.opaqueLambda(expr, env, depth);
+                }
+                default: {
+                    const inputs = childExprs(expr).map((node) => child(node));
+                    return this.opaque(expr, inputs, depth, predicateShape(expr));
+                }
+            }
+        };
+        return { expr, value: evaluate(), children };
+    }
+}

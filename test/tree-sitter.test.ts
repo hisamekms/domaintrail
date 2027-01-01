@@ -76,7 +76,7 @@ describe('tree-sitter grammar', () => {
           function position(action: Action, keep: Bool, n: Int): Int? {
             first {
               keep => (null),
-              else => match (action) { Approve | Revise => keep ? null : n, Withdraw => (null) }
+              else => match (action) { Approve | Revise => n > 0 ? null : n, Withdraw => (null) }
             }
           }
         }`;

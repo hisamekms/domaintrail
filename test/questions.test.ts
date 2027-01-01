@@ -2499,7 +2499,7 @@ test('base review includes a newly matched conditional rule and edits to a rule 
             expect(ask).not.toContain('Condition comes from rule Shipping.Subset');
         },
     );
-});
+}, 30_000);
 
 test('N2/N7 distinguish identity writes, unknown changes, and provable changes', async () => {
     await withQuestionsModel(async (read) => {

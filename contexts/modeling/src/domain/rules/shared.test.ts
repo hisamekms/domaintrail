@@ -23,7 +23,8 @@ describe('shared contexts', () => {
   }
 }`,
         });
-        expect(a.diagnostics).toEqual([]);
+        expect(a.diagnostics).toEqual([expect.objectContaining({ code: 'M062', severity: 'warning', message: expect.stringContaining('is always true') })]);
+        expect(a.diagnostics[0]?.message).not.toContain('Email');
         const m = a.model!;
         expect(plain(m.contexts.filter((c) => c.shared).map((c) => c.name))).toEqual(['Common']);
         expect(element(m, 'Sales.Customer').fields.map((f) => f.type)).toMatchObject([

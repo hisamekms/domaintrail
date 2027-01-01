@@ -16,7 +16,7 @@ context Sales {
     references customer: CustomerId -> Customer
     note: String?
 
-    invariant quantitiesPositive "数量は正の値" { items.every(item => item.quantity > 0) }
+    // The Quantity type enforces the item bounds.
     invariant distinctSkus "商品コードは明細ごとに一意" { items.unique(item => item.sku) }
     /// 請求額を1つの金額にまとめられるよう、注文の単価は1つの通貨で揃える。
     invariant singleCurrency "単価の通貨が揃っている" {
