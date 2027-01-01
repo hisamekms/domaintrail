@@ -2302,26 +2302,44 @@ uses that actor's label in the question. The developer section lists missing cor
 alternatives, unresolved traces, and the count of persistent open items outside the change.
 Use `dt show <topic> --base <ref> --full` for details on one topic. `dt check` counts persistent open items outside
 the change. `--only-open` lists these by topic and omits answered and reported decisions and change summaries.
-In text output, `dt check --base <ref>` lists edited rules first, then removals, then additions. Each entry links
-to its source in `file:line:column` form. Removals point to the file and line in the base revision.
+In text output, `dt check --base <ref>` lists edits, removals and additions, then collects expression-only edits
+with proven equal results at the end. Each entry links to its source in `file:line:column` form. Removals point
+to the file and line in the base revision.
 The `-` and `+` lines show before and after text for functions, `requires`, invariants (including ID and primitive
 constraints), `ensures`, outcome `select` clauses, and values assigned by `changes`. Long expressions with a few
-local edits show matching excerpts. Larger rewrites show the two text sizes in characters.
+local edits show matching excerpts. Larger rewrites show the two text sizes in characters. A long new function's
+entry starts with its text size.
 New and removed aggregates and commands get one entry each when there are rules or commands to count.
 
 ```text
 Changed rules:
-  workflow.dt:7:33 - Workflow.Existing:keep.requires.limit (changed)
+  workflow.dt:7:33 - Workflow.Existing:keep.requires.limit (changed, accepts less)
     - next < 10
     + next < 9
+    one example: next = 9: accepted → refused
+  workflow.dt:12:5 - Workflow.hasMatch (changed)
+    - code.matches("A[0-9]+")
+    + code.matches("B[0-9]+")
+    result not compared (the comparison does not support this expression or its constraints)
   model.dt:8:9 - Workflow.Existing:reset (removed command, base HEAD): 1 assigned value
   workflow.dt:13:5 - Workflow.TaskFlow (new aggregate): 40 commands, 40 requirements, 40 assigned values, 40 postconditions
+  Changes with the same result:
+  workflow.dt:5:5 - Workflow.judge (changed) — same result for every input
   Use --json for the full declaration diff.
 ```
 
+The example shows one input where the results differ. A comparison may cover only inputs valid in both
+revisions, for example when a type constraint changes. The report says when it uses that restriction.
+`same result for every input` records a proof, such as for a rewrite from `? :` to `first`. Expression-only edits
+appear at the end with one line per rule. Other edits, such as a changed return type or error, appear alongside
+the comparison. `result not compared` includes a reason such as a changed parameter type,
+an unsupported operation, or a reached comparison limit.
+
 Unchanged rules that call an edited function directly or through other functions appear under that function.
-Use `--json` for the full declaration diff. The section compares text and supplies no proof about a rule's
-results. Errors in either `.dt` snapshot or in rename tracking make it incomplete. `--only-open` hides the section in text output.
+The report counts callers with proven equal results together and gives an example for each compared caller
+whose result changed. Use `--json` for the full declaration diff and the comparison for each caller.
+Errors in either `.dt` snapshot or in rename tracking make the comparison incomplete.
+`--lang ja` displays the comparison in Japanese. `--only-open` hides the section in text output.
 Static diagnostics and exit codes still apply. With `--only-open --json`, `decisions` contains the open topic
 counts in `open`, the in-scope open decision IDs and orders in `items`, unresolved closable obligations in `lines`,
 and out-of-scope items in `persistent`.
@@ -5873,11 +5891,13 @@ generation refused) is an `error` message in the document, e.g. `{ "error": "Roo
 `diagnostics` and `summary` are there whenever the check ran.
 
 A completed `dt check --base <ref> --json` comparison includes `renameTracking` alongside these fields.
-It also includes `decisions.review.declarations`, a beta declaration diff with `schemaVersion: 2` and an `entries`
+It also includes `decisions.review.declarations`, a beta declaration diff with `schemaVersion: 3` and an `entries`
 array. Each entry gives its stable declaration IDs, the kind of edit (`added`, `removed`, `changed`, or `renamed`),
 and the changed items with before and after values. An accepted rename or move can carry content edits in the same
-entry. `compatibility` is `strengthened`, `relaxed`, `breaking`, or `unknown`, and `basis` gives the rule or the reason
-the class is unknown. Treat `unknown` as possibly relaxed when gating changes. This field is also present with
+entry. For rules, `comparison` records a proof of the same result, an example with input values and both results,
+or a reason the result was not compared. `compatibility` is `equivalent`, `strengthened`, `relaxed`, `breaking`, or
+`unknown`, and `basis` gives the rule or the reason the class is unknown. Treat `unknown` as possibly relaxed when
+gating changes. This field is also present with
 `--only-open`. See [ADR 0053](adr/0053-declaration-diff-and-compatibility.md) for the schema and rules.
 
 The following fragment shows a declared move and an unresolved rename candidate.

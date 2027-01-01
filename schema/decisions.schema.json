@@ -2288,9 +2288,85 @@
       "additionalProperties": false,
       "required": ["schemaVersion", "entries"],
       "properties": {
-        "schemaVersion": { "const": 2 },
+        "schemaVersion": { "const": 3 },
         "entries": { "type": "array", "items": { "$ref": "#/definitions/declarationChange" } }
       }
+    },
+    "ruleComparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["same", "different", "not-compared"] },
+        "domain": { "const": "common-inputs" },
+        "direction": { "enum": ["strengthened", "relaxed"] },
+        "reason": { "enum": ["missing-expression", "invalid-snapshot", "changed-types", "missing-input", "unsupported-expression", "budget", "undecided"] },
+        "example": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["inputs", "before", "after"],
+          "properties": {
+            "inputs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "value"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "value": { "$ref": "#/definitions/ruleComparisonValue" }
+                }
+              }
+            },
+            "before": { "$ref": "#/definitions/ruleComparisonValue" },
+            "after": { "$ref": "#/definitions/ruleComparisonValue" }
+          }
+        },
+        "callers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "rule", "comparison"],
+            "properties": {
+              "id": { "type": "string" },
+              "rule": { "enum": ["function", "invariant", "requires", "ensures", "select", "changes", "clause"] },
+              "comparison": { "$ref": "#/definitions/ruleComparison" }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "same" } } },
+          "then": { "properties": { "example": false, "direction": false, "reason": false } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "different" } } },
+          "then": { "required": ["example"], "properties": { "reason": false } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "not-compared" } } },
+          "then": { "required": ["reason"], "properties": { "example": false, "direction": false, "domain": false } }
+        }
+      ]
+    },
+    "ruleComparisonValue": {
+      "oneOf": [
+        { "type": ["null", "boolean", "integer", "string"] },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["decimal"],
+          "properties": { "decimal": { "type": "string", "pattern": "^-?[0-9]+\\.[0-9]+$" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enum"],
+          "properties": { "enum": { "type": "string" } }
+        }
+      ]
     },
     "declarationChange": {
       "type": "object",
@@ -2367,7 +2443,34 @@
             }
           }
         },
-        "compatibility": { "enum": ["strengthened", "relaxed", "breaking", "unknown"] },
+        "comparison": {
+          "oneOf": [
+            { "$ref": "#/definitions/ruleComparison" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "rules"],
+              "properties": {
+                "kind": { "const": "parts" },
+                "rules": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["id", "rule", "comparison"],
+                    "properties": {
+                      "id": { "type": "string" },
+                      "rule": { "enum": ["select", "changes"] },
+                      "comparison": { "$ref": "#/definitions/ruleComparison" }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "compatibility": { "enum": ["equivalent", "strengthened", "relaxed", "breaking", "unknown"] },
         "basis": {
           "enum": [
             "invalid-snapshot",
@@ -2394,6 +2497,8 @@
             "range-widened",
             "mixed-range-changes",
             "expression-implication-undecided",
+            "result-equivalence-proven",
+            "condition-implication-proven",
             "no-decisive-rule"
           ]
         }
