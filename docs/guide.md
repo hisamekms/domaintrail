@@ -2554,6 +2554,17 @@ Each enum `<Name>` also exports `<Name>Values`, a readonly tuple of literal name
 comments on the type. An empty enum has an empty tuple and its guard always returns false. For example, import
 `Review` from the generated index to use `Review.ActionValues` and `Review.isAction`.
 
+Derive a rule's value list from the generated enum and function, so it follows the model. This works well for one enum
+or another small set of values:
+
+```ts
+const blockedActions = Review.ActionValues.filter(Review.blocked);
+```
+
+For rules with several parameters, use [the `equivalent` comparison](#compare-a-generated-function-with-its-previous-implementation);
+it already explains how to choose candidates and that a pass covers only the supplied combinations. DomainTrail generates
+and checks the domain layer; translating a rule to another system and checking the translation belongs to the application.
+
 Generated contexts expose `commandRuleRefusals`, the set of `never` rule IDs that can refuse each command,
 and a typed `ruleRefused(command, rule, root)` constructor. It takes a local `Aggregate.command` key and returns
 `RuleRefused` with `type`, `rule`, `clause: 'never'`, the qualified `command`, and the binding's `root` key.
