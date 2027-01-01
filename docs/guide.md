@@ -139,7 +139,7 @@ change the DSL, not the implementation: never emit an event or set a field only 
 |---|---|
 | Written | Edit the model first, run `dt fmt`, then `dt check` and fix static errors. Use `--base <ref>` against the starting commit when changing an existing model. |
 | Answered | Send the sheet with `dt ask --base <base> --record`. Use `dt show <topic> --full` for the evidence behind an order. Record the answers you receive and quote reported lines in the requester's words. |
-| Review the model | Rerun `dt check` to review stated answers and obligations. |
+| Review the model | Rerun `dt check --base <ref>` to review changed rules, stated answers and obligations. |
 | Holds in the implementation | Run `dt generate ts`, implement the contracts and type-check the code. `dt` does not run the TypeScript compiler. Contract tests need `generate.ts.tests` configured unless you generate rule scenarios with the `tests` rule level. Run the generated tests with your test runner. A passing scenario covers the binding and schedule it exercised. |
 
 `dt open` starts the Live View, a browser page where people watch the model update as files are saved (with a chat to
@@ -2259,6 +2259,13 @@ uses that actor's label in the question. The developer section lists missing cor
 alternatives, unresolved traces, and the count of persistent open items outside the change.
 Use `dt show <topic> --base <ref> --full` for details on one topic. `dt check` counts persistent open items outside
 the change. `--only-open` lists these by topic and omits answered and reported decisions and change summaries.
+In text output, `dt check --base <ref>` lists changed rules before the decision summary. It shows the before and
+after text for functions, `requires`, invariants (including ID and primitive constraints), `ensures`, outcome
+`select` clauses, and values assigned by `changes`. Long expressions show excerpts around each edit and count any
+omitted edits.
+Unchanged rules that call an edited function directly or through other functions appear under that function.
+Use `--json` for the full declaration diff. The section compares text and supplies no proof about a rule's
+results. Errors in either `.dt` snapshot or in rename tracking make it incomplete. `--only-open` hides the section in text output.
 Static diagnostics and exit codes still apply. With `--only-open --json`, `decisions` contains the open topic
 counts in `open`, the in-scope open decision IDs and orders in `items`, unresolved closable obligations in `lines`,
 and out-of-scope items in `persistent`.
@@ -5801,7 +5808,7 @@ generation refused) is an `error` message in the document, e.g. `{ "error": "Roo
 `diagnostics` and `summary` are there whenever the check ran.
 
 A completed `dt check --base <ref> --json` comparison includes `renameTracking` alongside these fields.
-It also includes `decisions.review.declarations`, a beta declaration diff with `schemaVersion: 1` and an `entries`
+It also includes `decisions.review.declarations`, a beta declaration diff with `schemaVersion: 2` and an `entries`
 array. Each entry gives its stable declaration IDs, the kind of edit (`added`, `removed`, `changed`, or `renamed`),
 and the changed items with before and after values. An accepted rename or move can carry content edits in the same
 entry. `compatibility` is `strengthened`, `relaxed`, `breaking`, or `unknown`, and `basis` gives the rule or the reason

@@ -242,5 +242,6 @@ export { ruleObservations } from './domain/rules/rule-observations.js';
 
 export { compareRenames } from './application/compare-renames.js';
 export type { DeclarationDiff } from './domain/declaration-diff.js';
+export type { ChangedRules } from './domain/changed-rules.js';
 export type { RenameComparison, RenameTracking } from './domain/rename-tracking.js';
 export { isRenameDeclaration, renameExpressionReferences } from './infrastructure/syntax/rename-declarations.js';

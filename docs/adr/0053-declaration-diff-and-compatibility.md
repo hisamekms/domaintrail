@@ -140,3 +140,24 @@ Neither the classes nor their basis strings affect `dt check` exit codes.
 
 A consumer can inspect all in-scope changes from one comparison and gate on compatibility classes and their bases.
 Conservative rules leave changes such as indirect changes to referenced payload types for review on their own entries.
+
+## Amendment 2027-01-01
+
+Add `function` as a declaration target and advance the beta declaration diff to `schemaVersion: 2`.
+A function uses its qualified ID, for example `Loans.judge`, with the usual label and description.
+Its `parameters` are ordered and use the same shape as command parameters. Its `result` has a type and
+multiplicity, and its `expression` is formatted DSL text. Apply ADR 0050 pairing to functions and their
+references. Formatting and file location remain outside the comparison.
+
+After the invalid-snapshot rule, classify a function addition as `unknown` (`function-added`) and a removal as
+`breaking` (`function-removed`). A change to its parameter names, order, types or multiplicities, or its result
+type or multiplicity is `unknown` (`function-signature-changed`). Otherwise a function body edit is `unknown`
+(`expression-implication-undecided`), including edits to a range used as the body of a function. Address-only
+and documentation-only edits keep the existing fallback.
+
+Before the decision summary, text output lists changed functions, invariants (including ID and primitive
+constraints), requirements, postconditions, selections and values assigned by `changes`. When there are
+changed rules, the section also summarizes other declaration edits in one line and points to `--json`.
+The comparison shows text changes. It supplies no proof about a rule's results. Unchanged rules that directly
+or indirectly call a changed function appear under the function. Errors in either `.dt` snapshot or in rename
+tracking make the section incomplete. `--only-open` omits the section in text mode.

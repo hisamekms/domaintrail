@@ -10,6 +10,7 @@ export type Target =
     | 'transition'
     | 'command'
     | 'event'
+    | 'function'
     | 'invariant'
     | 'requires'
     | 'ensures';
@@ -34,6 +35,7 @@ type Item =
     | 'reaction'
     | 'scope'
     | 'parameters'
+    | 'result'
     | 'errors'
     | 'writes'
     | 'emits'
@@ -70,20 +72,32 @@ export class DeclarationExpression {
         readonly text: string,
         readonly tokens: Value[],
         readonly range?: { operand: string; lower: Bound; upper: Bound },
+        readonly callees: readonly string[] = [],
     ) {}
 }
 
 export type Bounds = { form: 'single' | 'list'; lower: number; upper: number | null };
 export type FieldShape = { type: string | DeclarationReference; multiplicity: Bounds };
-export type Content = Partial<Record<Item, Value>> & {
+type Parameter = FieldShape & { name: string; label?: string; description?: string };
+type Write = { field: string; expression?: DeclarationExpression };
+type StructuredContent = {
+    label?: string | string[];
+    description?: string | string[];
     type?: FieldShape['type'];
     multiplicity?: Bounds;
     from?: Set<DeclarationReference>;
     to?: Set<DeclarationReference>;
     expression?: DeclarationExpression;
+    selection?: DeclarationExpression | string;
+    externalReason?: string;
+    error?: DeclarationReference;
+    parameters?: Parameter[];
+    result?: FieldShape;
+    writes?: Set<Write>;
     persistent?: boolean;
     payload?: Record<string, FieldShape>;
 };
+export type Content = StructuredContent & Partial<Record<Exclude<Item, keyof StructuredContent>, Value>>;
 
 export interface Declaration {
     id: string;
@@ -94,7 +108,7 @@ export interface Declaration {
     renamed?: boolean;
 }
 
-type Compatibility = 'strengthened' | 'relaxed' | 'breaking' | 'unknown';
+export type Compatibility = 'strengthened' | 'relaxed' | 'breaking' | 'unknown';
 type Kind = 'added' | 'removed' | 'changed' | 'renamed';
 type Change = { item: Item; before: JsonValue; after: JsonValue };
 type Entry = {
@@ -110,7 +124,7 @@ type Entry = {
 };
 
 export interface DeclarationDiff {
-    schemaVersion: 1;
+    schemaVersion: 2;
     entries: Entry[];
 }
 
@@ -168,6 +182,13 @@ function classify(kind: Kind, target: Target, before: Content, after: Content, c
         if (target === 'event' && before.persistent) return result('breaking', 'persistent-event-removed');
     }
     if (kind === 'added' && target === 'command') return result('relaxed', 'command-added');
+    if (target === 'function') {
+        if (kind === 'added') return result('unknown', 'function-added');
+        if (kind === 'removed') return result('breaking', 'function-removed');
+        const parameters = (content: Content) => content.parameters?.map(({ name, type, multiplicity }) => ({ name, type, multiplicity }));
+        if (changed('result') || comparisonKey(parameters(before)) !== comparisonKey(parameters(after))) return result('unknown', 'function-signature-changed');
+        if (changed('expression')) return result('unknown', 'expression-implication-undecided');
+    }
     if (target === 'invariant' || target === 'requires') {
         if (kind === 'added') return result('strengthened', 'constraint-added');
         if (kind === 'removed') return result('relaxed', 'constraint-removed');
@@ -253,13 +274,15 @@ function index(declarations: Declaration[]) {
 
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-export function declarationDiff(base: Declaration[], candidate: Declaration[], reliable: boolean): DeclarationDiff {
+export type DeclarationPair = { before?: Declaration; after?: Declaration; change?: Entry };
+
+export function compareDeclarations(base: Declaration[], candidate: Declaration[], reliable: boolean): DeclarationPair[] {
     const old = index(base);
     const next = index(candidate);
-    const entries: Entry[] = [];
+    const pairs: DeclarationPair[] = [];
     const add = (before: Declaration | undefined, after: Declaration | undefined, certain: boolean) => {
         const change = entry(before, after, certain);
-        if (change) entries.push(change);
+        pairs.push({ before, after, change });
     };
     for (const key of new Set([...old.keys(), ...next.keys()])) {
         const before = old.get(key) ?? [];
@@ -270,6 +293,11 @@ export function declarationDiff(base: Declaration[], candidate: Declaration[], r
             for (const d of after) add(undefined, d, false);
         }
     }
+    return pairs;
+}
+
+export function declarationDiff(pairs: DeclarationPair[]): DeclarationDiff {
+    const entries = pairs.flatMap(({ change }) => change ?? []);
     entries.sort((a, b) => order(a.afterId ?? a.beforeId!, b.afterId ?? b.beforeId!) || order(a.declarationKind, b.declarationKind) || order(a.kind, b.kind));
-    return { schemaVersion: 1, entries };
+    return { schemaVersion: 2, entries };
 }
