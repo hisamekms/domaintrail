@@ -24,8 +24,9 @@ bunx tsc -p examples/shop                  # 6. the compiler checks src/ against
 (cd examples/shop && bun src/demo.ts)      #    and a walk through the shop
 ```
 
-When the contract and the implementation disagree, the DSL is changed, not the implementation. Writing this example
-did that twice: an order's items had no rule about currencies, so its total could not be one `Money`
+When the contract and the implementation disagree, decide from the business rule which side is wrong and fix that side.
+Writing this example changed the DSL twice because its business rules called for it: an order's items had no rule about
+currencies, so its total could not be one `Money`
 (`singleCurrency` and `requires sameCurrency … else CurrencyMismatch` in `sales/order.dt`); and `Invoice.pay` declared
 an error `AlreadyPaid` it could never return, since it accepts only open invoices (removed; paying a paid invoice is
 rejected by the application, as `NotAllowed`). `InvoicePaid` became `persistent`: a payment is a record to keep.
