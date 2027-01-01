@@ -6,12 +6,13 @@ This page takes you from "what is this" to a working loop: an AI agent writes th
 review the model in the browser. It is written for people. Agents can find topics with `dt guide` and read them as
 needed. The full reference is available in [guide.md](guide.md) and through `dt guide --all`.
 
-DomainTrail is a language for domain models (`.dt` files) and a CLI, `dt`. The model states the **structure and the
-contracts** of a domain — bounded contexts, aggregates and their states, commands with their requirements and events,
-invariants — and is their single source of truth. `dt check` checks it, `dt open` shows it live in the browser, and
-`dt generate ts` turns it into TypeScript types, command contracts, checks of the invariants, and contract tests for
-your implementation. It never generates business logic: that is written by hand (or by the agent) against the
-generated types, and the compiler and the tests hold it to the model.
+DomainTrail is a language for domain models (`.dt` files) and a CLI, `dt`. The model states a domain's **structure,
+contracts and rules** — bounded contexts, aggregates and their states, commands, invariants, and expressions in domain
+terms, including decisions as `function` — and is their single source of truth. `dt check` checks it, `dt open` shows it
+live in the browser, and `dt generate ts` turns it into TypeScript types, contracts, code that follows one to one from
+model expressions, and contract tests for your implementation. The application writes how a command computes its result
+in `decide` where the model leaves it open, checks marked `@externalCheck`, factories of verified types, and everything
+outside the domain layer.
 
 ## Working with an AI agent
 

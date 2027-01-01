@@ -1,6 +1,6 @@
 # DomainTrail guide
 
-Check models. Generate TypeScript contracts. Write business logic in code.
+Check models. Generate TypeScript from rules. Write open parts in code.
 
 <!-- topic: quick -->
 ## Quick reference
@@ -2519,8 +2519,10 @@ description.
 - A command says what it needs (`requires`), what it changes, and exactly which events it emits (`emits` is exhaustive:
   see [Command events](#command-events)). A failure is a named error, and it emits nothing.
 - Reactions between aggregates or contexts are `policy`s on events, not commands calling commands.
-- The DSL holds structure and contracts only. Business logic is written by hand in `decide` against the generated
-  types; do not try to encode it in the model.
+- The DSL holds structure, contracts and rules expressible in domain terms, including decisions as `function`. Write
+  those expressions in the model. The application writes how a command computes its result in `decide` where the model
+  leaves it open, plus checks marked `@externalCheck`, factories of verified types, and everything outside the domain
+  layer.
 
 **From a storming.** When a storming feeds the context (its brief says so), take the Design Level's commands,
 aggregates and events as the starting point, not as the answer: the model has to state invariants the storming did
@@ -2998,21 +3000,23 @@ Each module's path is relative to the working directory. Its exports appear as `
 from the current model's generated output. If the files on disk differ, `dt show` gives the command to regenerate them.
 Use `--format json` for full declarations and individual export paths.
 
-The generated files are the **contract**, your code is the **implementation**:
+The generated files are the **contract and the implementation of stated expressions**, your code fills the **open parts**:
 
 - Generated: types — the shapes of the model, the command signatures (`ConfirmOrderCommand`, `OrderCommands`) and their
   decisions (`ConfirmOrderDecision`), and the constructor signatures of domain primitives (`MakeQuantity`) — plus
   data without logic: one shape constant per aggregate (`OrderShape`), the field names used by generated constructors, and one
   availability constant (`OrderAvailability`), the source states of each command (see
-  [Bound command constructors](#bound-command-constructors)) — plus logic
-  derived 1:1 from DSL expressions: the checks of invariants and requirements, the equality of value types and the
-  constructors of domain primitives (see [Generated checks](#generated-checks)). Invariants and requirements also
+  [Bound command constructors](#bound-command-constructors)) — plus code derived 1:1 from DSL expressions: model
+  `function` bodies, `select` decisions, `ensures` and the checks of invariants and requirements, the equality of value
+  types and the constructors of domain primitives (see [Generated checks](#generated-checks)). Invariants and
+  requirements also
   appear as JSDoc (`@invariant`, `@requires`). `_runtime.ts` holds public helpers (`ok`, `err`, `outcome`, `eventList`,
   `fromAnyState`, `parseDecimal`, and the generated constructors' internal decision helpers) that are the same for every model.
-- Yours: the behaviour — command implementations (returning the error of the first requirement that does not hold;
-  pure functions, see [Pure commands](#pure-commands)), the factories of verified types (the checks outside the
-  aggregate, see [Verified types](#verified-types)) and the constraints the DSL does not express, which you pass to
-  the generated checks — in your own files, which import the generated modules (never the other way round) and are
+- Yours: how a command computes its result in `decide` where the model leaves it open (returning the error of the first
+  requirement that does not hold; pure functions, see [Pure commands](#pure-commands)), checks marked `@externalCheck`,
+  the factories of verified types (the checks outside the aggregate, see [Verified types](#verified-types)), and
+  everything outside the domain layer, such as storage and transport. Keep these in your own files, which import the
+  generated modules (never the other way round) and are
   type-checked against them. Your code may call the generated checks, or implement its own (a hand-written
   `Make<Name>` like the one below); the generated tests use the generated checks as the oracle either way.
 
