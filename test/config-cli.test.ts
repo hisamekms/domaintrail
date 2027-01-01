@@ -33,6 +33,56 @@ async function run(...args: string[]) {
     return { code, out, err };
 }
 
+describe('dt verify', () => {
+    const notice = 'Warning: dt verify is deprecated and will be removed in a later version. dt check runs the same static checks.';
+
+    test('is hidden from root help but documents the migration in its own help', async () => {
+        const root = await run('--help');
+        expect(root.code).toBe(0);
+        expect(root.out.join('\n')).not.toMatch(/\bverify\b/);
+
+        const verify = await run('verify', '--help');
+        expect(verify.code).toBe(0);
+        expect(verify.err).toEqual([]);
+        const help = verify.out.join('\n');
+        expect(help).toContain('Deprecated');
+        expect(help).toMatch(/Outcome\s+dt verify\s+dt check/);
+        expect(help).toMatch(/Success\s+0\s+0/);
+        expect(help).toMatch(/Static error\s+1\s+2/);
+        expect(help).toMatch(/Syntax error \(SYNTAX\)\s+3\s+2/);
+        expect(help).toMatch(/No sources\s+1\s+3/);
+    });
+
+    test.each([
+        ['success', MODEL, 0, 0],
+        ['static error', 'context S { value V { field: Missing } }', 1, 2],
+        ['syntax error', 'context S {', 3, 2],
+        ['no sources', undefined, 1, 3],
+    ] as const)('keeps its exit code for %s and prints one notice on stderr', async (_outcome, source, verifyCode, checkCode) => {
+        const dir = await project(source === undefined ? {} : { 's.dt': source });
+        const verify = await run('-r', dir, 'verify');
+        expect(verify.code).toBe(verifyCode);
+        expect(verify.err.filter((line) => line.includes('deprecated'))).toEqual([notice]);
+        expect(verify.out.join('\n')).not.toContain('TLA+');
+        expect(verify.err.join('\n')).not.toContain('TLA+');
+        expect((await run('-r', dir, 'check')).code).toBe(checkCode);
+    });
+
+    test('uses -c to select sources relative to the explicit config even with a different -r', async () => {
+        const root = await project({});
+        const dir = await project({
+            'custom.jsonc': '{ "sources": ["model/*.dt"] }',
+            'model/s.dt': MODEL,
+            'ignored.dt': 'context Broken {',
+        });
+        expect(await run('-r', root, '-c', path.join(dir, 'custom.jsonc'), 'verify')).toEqual({
+            code: 0,
+            out: ['1 file(s) checked: 0 error(s), 0 warning(s).'],
+            err: [notice],
+        });
+    });
+});
+
 describe('CLI with a config', () => {
     test('rule levels select scenario generation per context', async () => {
         const fixtures = new URL('../contexts/modeling/src/domain/rules/fixtures/', import.meta.url);
@@ -54,7 +104,6 @@ describe('CLI with a config', () => {
         expect((await generate()).code).toBe(0);
         expect(await readdir(generated)).not.toContain('tests');
         expect(await readdir(generated)).not.toContain('Ordering.dependencies.ts');
-        expect(await verify()).toMatchObject({ code: 0, out: expect.arrayContaining(['TLA+ rule verification is not available yet.']) });
 
         await writeFile(config, JSON.stringify({ rules: { default: 'tests', contexts: { Dispatch: 'tests', Stock: 'off', Ordering: 'questions' } } }));
         expect((await generate()).code).toBe(0);

@@ -5,8 +5,7 @@
 - Amends: [ADR 0024](0024-event-storming-dsl.md) (exit code 1 on any error), [ADR
   0032](0032-dtes-design-level-grammar.md) (severity info and `summary.infos`)
 - [ADR 0049](0049-rule-decisions-and-verification.md) supersedes the proposed exit codes below for `dt check`
-  and `dt generate ts`. The current `dt verify` runs only the static prerequisite and exits 0 on success, 1 for
-  static content errors or missing sources, and 3 for syntax, configuration, I/O or usage errors.
+  and `dt generate ts`. See the amendment below for the deprecation of `dt verify`.
 
 ## Context
 
@@ -44,3 +43,11 @@ exit 1. `verify` runs `check` first and does not explore after static errors.
 check-kind codes](../plans/formal-verification/results-schema.md#rule-code-audit-and-check-kind-codes), [Exit
 codes and error reporting](../plans/formal-verification/results-schema.md#exit-codes-and-error-reporting), and
 [Architecture and command boundary](../plans/formal-verification.md#architecture-and-command-boundary).
+
+## Amendment (2027-01-01) — deprecate `dt verify`
+
+Formal verification work stopped. Deprecate `dt verify` because its name implies a guarantee beyond the static
+checks it runs. Use `dt check` for those checks. Hide `verify` from the top-level help and print a deprecation notice
+on stderr when it runs. Keep its existing checks and exit codes until removal in a later version. The codes are 0
+on success, 1 for static content errors or missing sources, and 3 for syntax (`SYNTAX`), configuration, I/O or usage
+errors. Keep `dt verify --help` available with a comparison of both commands' exit codes for CI migration.
