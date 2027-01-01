@@ -33,7 +33,9 @@ type Test = { expr: Expr; condition: Condition; name: string };
 type Invariant = { declaration: InvariantDecl; owner: AggregateDecl | KindDecl | StateDecl };
 type Result = { outcome?: OutcomeDecl; target?: StateDecl };
 type Source = { state?: StateDecl; kind?: KindDecl; requirements: RequirementDecl[]; results: Result[] };
-type Report = (code: DecisionRule, at: Site, subject: string, reason: string) => void;
+type SourceScope = { states: boolean; kinds: boolean };
+type RedundantRule = RequirementDecl | OutcomeDecl;
+type Report = (code: DecisionRule, at: Site, subject: string, reason: string, redundantRule?: RedundantRule) => void;
 
 interface EarlierFindings {
     invalidSite: (site: Site) => boolean;
@@ -47,6 +49,7 @@ interface Finding {
     subject: string;
     reason: string;
     source: Source;
+    redundantRule?: RedundantRule;
 }
 
 interface ResultFinding {
@@ -103,8 +106,14 @@ function invariantName({ declaration, owner }: Invariant): string {
     return `invariant '${declaration.name}'${from}`;
 }
 
-function sourceLabel({ state, kind }: Source): string {
-    return [kind && `kind '${kind.name}'`, state && `source state '${state.name}'`].filter(Boolean).join(' and ');
+function sourceLabel({ state, kind }: Source, scope?: SourceScope): string {
+    return [kind && (scope?.kinds ?? true) && `kind '${kind.name}'`, state && (scope?.states ?? true) && `source state '${state.name}'`]
+        .filter(Boolean)
+        .join(' and ');
+}
+
+function covers(source: Source, rule: RedundantRule): boolean {
+    return 'from' in rule ? source.results.some(({ outcome }) => outcome === rule) : source.requirements.includes(rule);
 }
 
 function resultScope(findings: readonly ResultFinding[]): string {
@@ -157,7 +166,6 @@ function reportResultFindings(command: CommandDecl, sources: readonly Source[], 
     }
 }
 
-const resultLabel = ({ outcome, target }: Result): string => (outcome ? `outcome '${outcome.name}'` : target ? `result to state '${target.name}'` : 'result');
 const asRule = (name: string, expr: Expr): string => `${name} (${brief(expr)})`;
 const explain = (reasons: readonly string[], prefix: string) => (reasons.length ? ` ${prefix} ${reasons.join(' and ')}` : '');
 
@@ -181,10 +189,12 @@ function checkChoiceWitnesses(
     selectors: readonly Selector[],
     input: readonly WitnessInput[],
     premises: readonly Condition[],
+    proof: ExpressionProof,
     commandAt: Site,
-    exampleText: (values: string) => string,
+    exampleText: (values: readonly string[]) => string,
     report: Report,
 ): void {
+    const context = proof.withAssumptions(premises);
     withinBudget(() => {
         const overlapBudget = new ProofBudget();
         const witnessBudget = new ProofBudget();
@@ -195,7 +205,7 @@ function checkChoiceWitnesses(
                 overlapBudget.spend();
                 const right = selectors[j]!;
                 if (!right.condition || right.dead || covered.has(`${i}:${j}`)) continue;
-                const path = [...premises, left.condition, right.condition];
+                const path = [...context, left.condition, right.condition];
                 if (contradiction(path, overlapBudget)) continue;
                 const example = commandWitness(input, path, witnessBudget);
                 if (!example) continue;
@@ -208,13 +218,14 @@ function checkChoiceWitnesses(
                 });
                 selected.sort((a, b) => a - b);
                 const texts = selected.flatMap((index) => selectors[index]!.test?.name ?? []);
+                const used = selected.flatMap((index) => selectors[index]!.condition ?? []);
                 const names = selected.map((index) => `'${selectors[index]!.name}'`);
                 const selection = names.length === 2 ? `both ${names.join(' and ')}` : names.join(', ');
                 report(
                     'M068',
                     right.test?.expr.at ?? left.test?.expr.at ?? commandAt,
                     `has overlapping outcomes ${names.join(' and ')}`,
-                    `. ${exampleText(example.text)} selects ${selection}${explain(texts, 'under')}`,
+                    `. ${exampleText(example.describe([...premises, ...used]))} selects ${selection}${explain(texts, 'under')}`,
                 );
                 for (const [offset, index] of selected.entries()) {
                     for (let k = offset + 1; k < selected.length; k++) {
@@ -226,7 +237,7 @@ function checkChoiceWitnesses(
         }
     });
 
-    // A single selector that never holds already has its own diagnostic, as do several selectors that all fail.
+    // Check choice boundaries here. The per-selector proofs handle selectors that never hold.
     if (selectors.every(({ dead }) => dead)) return;
     const none = [...premises];
     for (const { condition } of selectors) {
@@ -234,11 +245,12 @@ function checkChoiceWitnesses(
         none.push({ ...condition, holds: false });
     }
     withinBudget(() => {
-        if (contradiction(none, new ProofBudget())) return;
-        const example = commandWitness(input, none);
+        const path = proof.withAssumptions(none);
+        if (contradiction(path, new ProofBudget())) return;
+        const example = commandWitness(input, path);
         if (!example) return;
         const texts = selectors.flatMap(({ test }) => test?.name ?? []);
-        report('M069', commandAt, 'has a gap in its outcomes', `. ${exampleText(example.text)} selects no outcome${explain(texts, 'under')}`);
+        report('M069', commandAt, 'has a gap in its outcomes', `. ${exampleText(example.describe(none))} selects no outcome${explain(texts, 'under')}`);
     });
 }
 
@@ -246,6 +258,7 @@ function checkSource(
     agg: AggregateDecl,
     command: CommandDecl,
     source: Source,
+    scope: SourceScope,
     fields: readonly FieldDecl[],
     proof: ExpressionProof,
     earlier: EarlierFindings,
@@ -307,13 +320,15 @@ function checkSource(
     let open = beforeInvariants.some(({ declaration }) => !declaration.expr);
     const refute = (path: readonly Condition[], condition?: Condition) =>
         withinBudget(() => proof.refute(condition ? [...path, condition] : path, new ProofBudget()));
-    const report: Report = (code, at, subject, reason) => {
-        findings.push({ code, at, subject, reason, source });
+    const premisesSurvive = () => withinBudget(() => proof.refute(premises, new ProofBudget()) === undefined);
+    const report: Report = (code, at, subject, reason, redundantRule) => {
+        findings.push({ code, at, subject, reason, source, redundantRule });
     };
     const cite = (path: readonly Condition[], condition: Condition, reasons: readonly string[]) => reasonFor(proof.withAssumptions(path), condition, reasons);
-    const exampleText = (values: string) =>
-        [state && `before.state = '${state.name}'`, kind && !command.factory && `before.kind = '${kind.name}'`, values].filter(Boolean).join(', ') ||
-        'The empty input';
+    const exampleText = (values: readonly string[]) =>
+        [...values, state && scope.states && `before.state = '${state.name}'`, kind && scope.kinds && !command.factory && `before.kind = '${kind.name}'`]
+            .filter(Boolean)
+            .join(', ') || 'The empty input';
 
     for (const requirement of requirements) {
         const { expr, name, exprAt } = requirement;
@@ -328,17 +343,18 @@ function checkSource(
             if (!earlier.constant(expr, false) && !refute(premises)) {
                 const why = cite(premises, condition, conflict);
                 const rejected = { ...condition, holds: false };
+                const path = [...premises, rejected];
                 const example =
-                    open || proof.hasOpaqueOperations ? undefined : withinBudget(() => commandWitness(input, proof.withAssumptions([...premises, rejected])));
-                const witness = example ? `. ${exampleText(example.text)} reaches '${name}' and is refused` : '';
+                    open || proof.hasOpaqueOperations ? undefined : withinBudget(() => commandWitness(input, proof.withAssumptions(path))?.describe(path));
+                const witness = example ? `. ${exampleText(example)} reaches '${name}' and is refused` : '';
                 report('M064', exprAt, `always refuses at ${written}`, explain(why, 'because it conflicts with') + witness);
             }
             return;
         }
         const rejected = { ...condition, holds: false };
         const redundant = expr.k !== 'bool' && refute(premises, rejected);
-        if (redundant && !earlier.constant(expr, true) && !refute(premises)) {
-            report('M067', exprAt, `never refuses at ${written}`, explain(cite(premises, rejected, redundant), 'because it is ensured by'));
+        if (redundant && !earlier.constant(expr, true) && premisesSurvive()) {
+            report('M067', exprAt, `never refuses at ${written}`, explain(cite(premises, rejected, redundant), 'because it is ensured by'), requirement);
         }
         premises.push(condition);
     }
@@ -348,15 +364,17 @@ function checkSource(
         return expr && test(expr, decision, asRule(`select of '${outcome.name}'`, expr));
     });
     const dead = choices.map((choice, i) => {
-        if (!choice) return false;
+        const result = results[i]!;
+        if (!choice || !result.outcome) return false;
         const reasons = refute(premises, choice.condition);
         if (!reasons) return false;
-        if (!earlier.constant(choice.expr, false) && !refute(premises)) {
+        if (!earlier.constant(choice.expr, false) && premisesSurvive()) {
             report(
                 'M067',
                 choice.expr.at,
-                `can never select ${resultLabel(results[i]!)} with ${choice.name}`,
+                `can never select outcome '${result.outcome.name}' with ${choice.name}`,
                 explain(cite(premises, choice.condition, reasons), 'because it conflicts with'),
+                result.outcome,
             );
         }
         return true;
@@ -368,7 +386,7 @@ function checkSource(
                 ? [{ name: outcome.name, test: choices[i], condition: choices[i]?.condition ?? (outcome.select ? undefined : holds(true)), dead: dead[i]! }]
                 : [],
         );
-        checkChoiceWitnesses(selectors, input, proof.withAssumptions(premises), command.nameAt, exampleText, report);
+        checkChoiceWitnesses(selectors, input, premises, proof, command.nameAt, exampleText, report);
     }
 
     for (const [i, result] of results.entries()) {
@@ -477,6 +495,10 @@ export function checkCommandConditions(
         for (const command of commandsOf(agg)) {
             if (earlier.invalidSite(command.at)) continue;
             const sources = commandSources(agg, command);
+            const scope = {
+                states: new Set(sources.map(({ state }) => state)).size > 1,
+                kinds: new Set(sources.map(({ kind }) => kind)).size > 1,
+            };
             const findings: Finding[] = [];
             const resultFindings: ResultFinding[] = [];
             for (const source of sources) {
@@ -487,7 +509,7 @@ export function checkCommandConditions(
                     continue;
                 const proof = new ExpressionProof(facts, functions, { command: true });
                 const fields = [...common, ...(source.kind ? kindFields(source.kind) : [])];
-                withinBudget(() => checkSource(agg, command, source, fields, proof, earlier, findings, resultFindings));
+                withinBudget(() => checkSource(agg, command, source, scope, fields, proof, earlier, findings, resultFindings));
             }
             const groups = new Map<string, Finding[]>();
             for (const finding of findings) {
@@ -498,12 +520,19 @@ export function checkCommandConditions(
                 groups.set(key, group);
             }
             for (const group of groups.values()) {
-                const { code, at, subject, reason } = group[0]!;
-                const whole = new Set(group.map((finding) => finding.source)).size === sources.length;
+                const { code, at, subject, reason, redundantRule } = group[0]!;
+                const reported = new Set(group.map((finding) => finding.source));
+                if (redundantRule) {
+                    if (sources.some((source) => covers(source, redundantRule) && !reported.has(source))) continue;
+                    const detail = group.every((finding) => finding.reason === reason) ? reason : '';
+                    rules.warning(code, `Command '${command.name}' ${subject}${detail}.`, at);
+                    continue;
+                }
+                const whole = reported.size === sources.length;
                 const reasons = new Map<string, Set<string>>();
                 for (const finding of group) {
                     const labels = reasons.get(finding.reason) ?? new Set();
-                    const label = sourceLabel(finding.source);
+                    const label = sourceLabel(finding.source, scope);
                     if (label) labels.add(label);
                     reasons.set(finding.reason, labels);
                 }

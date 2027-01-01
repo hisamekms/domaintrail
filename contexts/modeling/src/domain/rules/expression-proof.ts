@@ -75,8 +75,14 @@ interface ProofOptions {
     constantFunctions?: ReadonlyMap<FunctionDecl, boolean>;
     /** Keep the lowering and search order that produced existing M061 diagnostics. */
     sourceOrder?: boolean;
-    /** The revision comparison validates the supported expression subset before lowering it. */
-    comparison?: { budget: ProofBudget; read: (expr: Expr) => Value | undefined };
+    /** The revision comparison supplies shared inputs and checks its supported expression subset. */
+    comparison?: {
+        budget: ProofBudget;
+        maxDepth: number;
+        read: (expr: Expr, depth: number) => Value | undefined;
+        field: (receiver: Value, name: string, variant?: string) => Value;
+        typeKey: (type: Ty) => string;
+    };
 }
 
 export interface InvariantGroup {
@@ -178,6 +184,10 @@ export class ExpressionProof {
 
     equalResults(left: Value, right: Value): Formula {
         return this.compare(left, right, EQUAL, 'the results agree');
+    }
+
+    comparisonTag(name: string): Value {
+        return this.literal(name);
     }
 
     comparisonPresence(value: Value): Formula {
@@ -380,13 +390,21 @@ export class ExpressionProof {
         return `${this.objectId(binding)}:${name}`;
     }
 
-    private field(receiver: Value, name: string, type: Ty | undefined, depth: number, declaration?: object, constrain = true): Value {
+    private field(
+        receiver: Value,
+        name: string,
+        type: Ty | undefined,
+        depth: number,
+        declaration?: object,
+        options?: { variant?: string; constrain?: boolean },
+    ): Value {
         return this.map(receiver, (leaf) => {
             if (leaf.k === 'absent') return ABSENT;
+            if (this.options.comparison) return this.options.comparison.field(leaf, name, options?.variant);
             const frame = this.frames.get(leaf.id);
             return (
                 frame?.fields.get(name) ??
-                this.typedValue(['field', leaf.id, name, declaration && this.objectId(declaration)], type, depth, constrain && !frame)
+                this.typedValue(['field', leaf.id, name, declaration && this.objectId(declaration)], type, depth, options?.constrain !== false && !frame)
             );
         });
     }
@@ -431,7 +449,7 @@ export class ExpressionProof {
         const env = new Map<string, Value>();
         for (const field of [...includedFields(decl).map(({ field }) => field), ...fieldsOf(decl.members)]) {
             const type = memberType(field);
-            const value = this.field(raw, field.name, type, depth, field, false);
+            const value = this.field(raw, field.name, type, depth, field, { constrain: false });
             fields.set(field.name, this.constrainInput(field, { value, type, allowsEmptyList: field.multiplicity?.lower === 0 }, present, depth + 1));
             this.bindMember(env, field, value);
         }
@@ -608,6 +626,62 @@ export class ExpressionProof {
         return this.opaque(expr, captures, depth, predicateShape(expr));
     }
 
+    private comparisonShape(expr: Expr): string | undefined {
+        switch (expr.k) {
+            case 'contains':
+                return expr.k;
+            case 'matches':
+                return JSON.stringify([expr.k, expr.pattern]);
+            case 'list':
+                return JSON.stringify([expr.k, expr.items.map(({ spread }) => spread)]);
+            default:
+                return undefined;
+        }
+    }
+
+    private walkComparison(expr: Expr, visit: (expr: Expr) => void, depth = 0): void {
+        this.budget.spend();
+        if (depth >= (this.options.comparison?.maxDepth ?? MAX_EXPRESSION_DEPTH)) throw new ProofLimit();
+        visit(expr);
+        for (const child of childExprs(expr)) this.walkComparison(child, visit, depth + 1);
+    }
+
+    private comparisonLambda(expr: ExprOf<'listMethod' | 'quantifier' | 'unique'>, env: Bindings, depth: number): Value {
+        const collection = this.lower(expr.collection, env, depth).value;
+        const captures = [collection];
+        const names = new Map<string, string>();
+        const local = new Set<Expr>([expr]);
+        const types: (string | undefined)[] = [];
+        const collect = (node: Expr): void => {
+            const symbol = this.facts.get(node)?.symbol;
+            const type = this.typeOf(node, true);
+            const typeKey = type && this.options.comparison?.typeKey(type);
+            types.push(typeKey);
+            if (node.k === 'name' && !(symbol?.binding && local.has(symbol.binding))) {
+                const value =
+                    symbol?.kind === 'type' || symbol?.kind === 'context' ? this.term(['type-reference', typeKey]) : this.lower(node, env, depth).value;
+                names.set(node.name, `capture:${value.id}`);
+                captures.push(value);
+            }
+            // Functions inside an uninterpreted lambda can have changed bodies.
+            if (node.k === 'call' && symbol?.declaration) captures.push(this.term(['function', this.objectId(symbol.declaration)]));
+            local.add(node);
+        };
+        if (expr.k === 'unique') for (const key of expr.keys) this.walkComparison(key, collect);
+        else if (expr.body) this.walkComparison(expr.body, collect);
+        const placeholder: Expr = { k: 'name', name: '@collection', at: expr.collectionAt, text: '' };
+        return this.opaque(expr, captures, depth, JSON.stringify([predicateShape({ ...expr, collection: placeholder }, names), types]));
+    }
+
+    private usedMatchBindings(body: Expr): Set<string> {
+        const names = new Set<string>();
+        this.walkComparison(body, (expr) => {
+            const symbol = this.facts.get(expr)?.symbol;
+            if (symbol?.binding === body) names.add(symbol.name);
+        });
+        return names;
+    }
+
     private frameTag(subject: Value, agg: AggregateDecl, by: 'state' | 'kind'): Value {
         const actual = this.frames.get(subject.id)?.[by];
         if (actual !== undefined) return this.literal(actual);
@@ -634,9 +708,14 @@ export class ExpressionProof {
             const reason = `the '${arm.names.map((n) => n.name).join(' | ')}' case of 'match (${expr.subject.text})'`;
             const test = any(...arm.names.map(({ name }) => this.compare(tag, this.literal(name), EQUAL, reason)));
             const bindings = new Map(env);
+            const used = this.options.comparison && arm.bindings.length ? this.usedMatchBindings(arm.body) : undefined;
             for (const name of arm.bindings) {
+                if (used && !used.has(name)) continue;
                 const member = this.matchField(type, arm.names[0].name, name);
-                bindings.set(this.bindingKey(arm.body, name), this.field(subject, name, member && memberType(member), depth, member));
+                bindings.set(
+                    this.bindingKey(arm.body, name),
+                    this.field(subject, name, member && memberType(member), depth, member, { variant: arm.names[0].name }),
+                );
             }
             const visit = this.lower(arm.body, bindings, depth);
             const invariants =
@@ -685,7 +764,7 @@ export class ExpressionProof {
     }
 
     lower(expr: Expr, env: Bindings = new Map(), depth = 0): Visit {
-        if (this.nesting >= MAX_EXPRESSION_DEPTH) {
+        if (this.nesting >= (this.options.comparison?.maxDepth ?? MAX_EXPRESSION_DEPTH)) {
             if (this.expansion || this.options.sourceOrder || this.options.comparison) throw new ProofLimit();
             return { expr, value: this.unknown(this.typeOf(expr)?.k === 'opt'), children: [], incomplete: true };
         }
@@ -713,7 +792,7 @@ export class ExpressionProof {
             branch: { test: brief(node), earlier },
         });
         const evaluate = (): Value => {
-            const input = this.options.comparison?.read(expr);
+            const input = this.options.comparison?.read(expr, depth);
             if (input) return input;
             switch (expr.k) {
                 case 'name':
@@ -727,8 +806,9 @@ export class ExpressionProof {
                 case 'string':
                     return this.literal(expr.value);
                 case 'member': {
-                    const receiver = child(expr.receiver);
                     const symbol = this.facts.get(expr)?.symbol;
+                    if (this.options.comparison && (symbol?.kind === 'enumValue' || symbol?.kind === 'unionTag')) return this.literal(symbol.name);
+                    const receiver = child(expr.receiver);
                     if (symbol?.kind === 'enumValue' || symbol?.kind === 'unionTag') return this.literal(symbol.name);
                     const declared = this.typeOf(expr, true);
                     const type = expr.optional && symbol?.kind === 'discriminator' && declared?.k === 'opt' ? declared.inner : declared;
@@ -779,7 +859,10 @@ export class ExpressionProof {
                 case 'call': {
                     const args = expr.args.map((arg) => child(arg));
                     const f = this.functionOf(expr);
-                    if (!f || !this.valid(f.expr) || depth >= MAX_CALL_DEPTH) return this.opaque(expr, args, depth, f ? f.id : expr.name);
+                    if (!f || !this.valid(f.expr) || depth >= MAX_CALL_DEPTH) {
+                        if (this.options.comparison) throw new ProofLimit();
+                        return this.opaque(expr, args, depth, f ? f.id : expr.name);
+                    }
                     const constant = this.options.constantFunctions?.get(f);
                     const type = this.typeOf(expr);
                     if (depth === 0 && this.options.constantFunctions && type && isBool(type) && (!f.params.length || constant !== undefined)) {
@@ -800,6 +883,7 @@ export class ExpressionProof {
                 case 'quantifier':
                 case 'listMethod':
                 case 'unique': {
+                    if (this.options.comparison) return this.comparisonLambda(expr, env, depth);
                     child(expr.collection);
                     const collection = this.typeOf(expr.collection);
                     const bindings = new Map(env);
@@ -814,7 +898,8 @@ export class ExpressionProof {
                 }
                 default: {
                     const inputs = childExprs(expr).map((node) => child(node));
-                    return this.opaque(expr, inputs, depth, predicateShape(expr));
+                    const comparisonShape = this.options.comparison && this.comparisonShape(expr);
+                    return this.opaque(expr, inputs, depth, comparisonShape || predicateShape(expr));
                 }
             }
         };

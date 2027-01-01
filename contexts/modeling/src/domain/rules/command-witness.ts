@@ -57,32 +57,14 @@ function evaluate(formula: Formula, inputs: ReadonlyMap<number, Candidate>, budg
     }
 }
 
-function termsIn(conditions: readonly Condition[], budget: ProofBudget) {
-    const hints = new Map<number, Set<Scalar>>();
-    const shared = new Set<number>();
-    const constants = new Set<Scalar>();
-    let fractionalDigits = 0;
+function visitTerms(conditions: readonly Condition[], budget: ProofBudget, visitPair: (term: Term, other: Term) => void): void {
     function visit(formula: Formula): void {
         budget.spend();
         if (typeof formula === 'boolean') return;
         switch (formula.k) {
             case 'relation':
-                for (const [term, other] of [
-                    [formula.left, formula.right],
-                    [formula.right, formula.left],
-                ] as const) {
-                    const id = term.shift?.base.id ?? term.id;
-                    const point = other.constant;
-                    if (point === undefined) {
-                        if (term.constant === undefined) shared.add(id);
-                    } else if (term.constant === undefined) {
-                        fractionalDigits = Math.max(fractionalDigits, other.fractionalDigits ?? 0);
-                        const points = hints.get(id) ?? new Set();
-                        points.add(typeof point === 'bigint' ? point - (term.shift?.offset ?? 0n) : point);
-                        hints.set(id, points);
-                        constants.add(point);
-                    }
-                }
+                visitPair(formula.left, formula.right);
+                visitPair(formula.right, formula.left);
                 break;
             case 'not':
                 visit(formula.inner);
@@ -97,6 +79,26 @@ function termsIn(conditions: readonly Condition[], budget: ProofBudget) {
         }
     }
     for (const { formula } of conditions) visit(formula);
+}
+
+function termsIn(conditions: readonly Condition[], budget: ProofBudget) {
+    const hints = new Map<number, Set<Scalar>>();
+    const shared = new Set<number>();
+    const constants = new Set<Scalar>();
+    let fractionalDigits = 0;
+    visitTerms(conditions, budget, (term, other) => {
+        if (term.constant !== undefined) return;
+        const id = term.shift?.base.id ?? term.id;
+        const point = other.constant;
+        if (point === undefined) shared.add(id);
+        else {
+            fractionalDigits = Math.max(fractionalDigits, other.fractionalDigits ?? 0);
+            const points = hints.get(id) ?? new Set();
+            points.add(typeof point === 'bigint' ? point - (term.shift?.offset ?? 0n) : point);
+            hints.set(id, points);
+            constants.add(point);
+        }
+    });
     return { hints, shared, constants, fractionalDigits };
 }
 
@@ -225,19 +227,41 @@ export function commandWitness(fields: readonly WitnessInput[], conditions: read
         return false;
     }
 
-    function render({ term, base, optional, fields }: Step): string | undefined {
-        if (optional && bindings.get(optional.id) === false) return undefined;
-        if (!fields) return show(bindings.get(term.id), base);
-        const members: string[] = [];
-        for (const [name, field] of fields) {
-            const rendered = render(field);
-            if (rendered !== undefined) members.push(`${JSON.stringify(name)}: ${rendered}`);
-        }
-        return `{${members.join(', ')}}`;
-    }
     if (!search(0)) return undefined;
     return {
-        text: roots.map(([label, step]) => `${label} = ${render(step) ?? 'null'}`).join(', '),
+        describe: (visible: readonly Condition[]): string[] => {
+            const used = new Set<number>();
+            visitTerms(visible, new ProofBudget(), (term) => {
+                for (let input: Term | undefined = term; input && !used.has(input.id); input = input.lengthOf ?? input.shift?.base) {
+                    used.add(input.id);
+                }
+            });
+            const example: string[] = [];
+            function render(label: string, { term, base, optional, fields, end }: Step, index: number): void {
+                const presentRead = optional && used.has(optional.id);
+                if (optional && bindings.get(optional.id) === false) {
+                    if (presentRead || inputs.slice(index, end).some(({ term, optional }) => used.has(term.id) || (optional && used.has(optional.id)))) {
+                        example.push(`${label} = null`);
+                    }
+                } else if (fields) {
+                    const before = example.length;
+                    let child = index + 1;
+                    for (const [name, field] of fields) {
+                        render(`${label}.${name}`, field, child);
+                        child = field.end;
+                    }
+                    if (presentRead && before === example.length) example.push(`${label} is present`);
+                } else if (presentRead || used.has(term.id)) {
+                    example.push(`${label} = ${show(bindings.get(term.id), base)}`);
+                }
+            }
+            let index = 0;
+            for (const [label, step] of roots) {
+                render(label, step, index);
+                index = step.end;
+            }
+            return example;
+        },
         passes: (condition: Condition) => evaluate(condition.formula, bindings, budget) === condition.holds,
     };
 }

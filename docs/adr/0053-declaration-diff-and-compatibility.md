@@ -185,7 +185,8 @@ If the proof compares only inputs valid in both revisions, record `domain: "comm
 The text states that scope. Unsupported expression shapes, inputs, or constraints can prevent a comparison.
 The example search skips partial assignments that rule out a difference or violate an input constraint.
 It tries Decimal bounds and short intermediate values before adjacent values at maximum precision.
-Work budgets bound the proof and concrete input search per rule and across the whole review.
+Work budgets bound the proof and concrete input search to 65,536 units per comparison and 400,000
+units across the whole review.
 
 For an edited function, `comparison.callers` carries comparisons for its unchanged direct and transitive
 callers. JSON retains those caller IDs. Text counts the callers with the same result, lists verified examples
@@ -203,3 +204,17 @@ The comparison records this direction as well. A restricted or unavailable resul
 compatibility class and basis established by the structural and range rules. Mixed and undecided edits retain
 their existing fallbacks. These comparisons also appear in `--only-open --json`. Exit codes and
 `--only-open` text behavior keep their existing rules.
+
+### Amendment 2027-01-01: Value inputs in rule comparisons
+
+Advance the beta declaration diff to `schemaVersion: 4`. The comparison follows value fields through
+nested values, optional values, case bindings, and function arguments. Each revision supplies constraints
+for its own value types and fields. A candidate example must have a valid completion in both revisions.
+For a case, only the active variant needs to satisfy its field constraints and invariants.
+
+The example keeps the `inputs` array of `{ name, value }` objects. A field name is its dotted path
+from the input, such as `state.hold.kind`. A presence test on an optional value can report
+`{ "present": true }` when the value is present and the result does not need any of its fields.
+Uncompared results with reason `unsupported-expression` can carry a `construct` code for the text
+explanation. Text omits the comparison line for additions, removals, and edits without a pair of
+expressions. JSON retains their comparison reason.

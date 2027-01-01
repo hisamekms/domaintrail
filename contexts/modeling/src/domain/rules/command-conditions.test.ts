@@ -32,6 +32,8 @@ test('locates a contradiction at the requirement that completes it and cites onl
         }),
     ]);
     expect(diagnostics[0]?.message).not.toContain('unrelated');
+    expect(diagnostics[0]?.message).toContain("score = 80, enabled = true reaches 'low'");
+    expect(diagnostics[0]?.message).not.toContain('before.');
     expect(await findings(source.replace('score < 80', 'score <= 80'))).toEqual([]);
 });
 
@@ -66,6 +68,34 @@ test('uses the valid source state and reports only the affected state', async ()
     ).toEqual([expect.objectContaining({ code: 'M064', message: expect.stringContaining("source state 'High'") })]);
 });
 
+const resume = (merge: string, invariant = '') => `
+    hold: String
+    initial Plan
+    initial Check
+    initial Merge
+    state Plan
+    state Check
+    state Merge { ${invariant} }
+    command resume() Plan -> Plan, Check -> Check, Merge -> Merge
+        requires ordinary {
+            match (this) { Plan => true, Check => true, Merge => ${merge} }
+        } else Refused
+`;
+
+test('leaves a shared requirement alone when it can refuse in one source state', async () => {
+    expect(await findings(resume('hold != "stale"'))).toEqual([]);
+});
+
+test('reports one warning when a requirement never refuses in any source state', async () => {
+    const diagnostics = await findings(resume('hold != "stale"', 'invariant current { hold != "stale" }'));
+    expect(diagnostics).toEqual([expect.objectContaining({ code: 'M067', message: expect.stringContaining("never refuses at requirement 'ordinary'") })]);
+    expect(diagnostics[0]?.message).not.toContain('in source state');
+});
+
+test('leaves a shared requirement alone when a source state is undecidable', async () => {
+    expect(await findings(resume('hold.matches("[a-z]+")', 'invariant current { hold == "fresh" }'))).toEqual([]);
+});
+
 test('checks common requirements before an on case and includes kind invariants', async () => {
     const source = `
         initial Open
@@ -86,9 +116,37 @@ test('checks common requirements before an on case and includes kind invariants'
     `;
     const diagnostics = await findings(source);
     expect(diagnostics.map(({ code }) => code)).toEqual(['M067', 'M064']);
-    expect(diagnostics[0]?.message).toContain("kind 'Retail' and source state 'Open' because it is ensured by requirement 'positive'");
+    expect(diagnostics[0]?.message).toContain("never refuses at requirement 'stillPositive' ('value >= 0') because it is ensured by requirement 'positive'");
     expect(diagnostics[1]?.message).toContain("invariant 'small' of kind 'Retail' ('quantity < 5')");
+    expect(diagnostics[1]?.message).toContain("value = 1, before.quantity = 0, before.kind = 'Retail'");
+    expect(diagnostics[1]?.message).not.toContain('before.state');
     expect(await findings(source.replace('value >= 0', 'value > 5').replace('quantity >= 5', 'quantity >= 4'))).toEqual([]);
+});
+
+test('checks a common requirement across kinds and an on requirement across its states', async () => {
+    const source = `
+        initial Open
+        initial Closed
+        state Open
+        state Closed
+        command set()
+            requires ordinary { quantity > 0 } else Refused
+        kind Retail {
+            invariant stock { quantity > 1 }
+            on set {
+                requires local { match (this) { Open => true, Closed => quantity > 10 } } else Refused
+                outcome kept: Open | Closed -> Open
+            }
+        }
+        kind Wholesale {
+            on set { outcome kept: Open | Closed -> Open }
+        }
+    `;
+    expect(await findings(source)).toEqual([]);
+    const local = await findings(source.replace('quantity > 10', 'quantity > 0'));
+    expect(local).toEqual([expect.objectContaining({ code: 'M067', message: expect.stringContaining("never refuses at requirement 'local'") })]);
+    const common = await findings(source.replace('kind Wholesale {', 'kind Wholesale { invariant reserve { quantity > 1 }'));
+    expect(common).toEqual([expect.objectContaining({ code: 'M067', message: expect.stringContaining("never refuses at requirement 'ordinary'") })]);
 });
 
 test('checks create results against aggregate invariants', async () => {
@@ -394,11 +452,35 @@ test.each([
     expect(diagnostics).toEqual([expect.objectContaining({ code })]);
     const message = diagnostics[0]?.message;
     expect(message).toContain('score = 80');
-    expect(message).toContain('ratedAt = "2000-01-01T00:00:00.000Z"');
-    expect(message).toContain('before.createdAt = "2000-01-01T00:00:00.000Z"');
-    expect(message).toContain('before.openedOn = "2000-01-01"');
-    expect(message).toContain('period = {"start": 1, "end": 1}');
-    expect(message).toContain('before.window = {"start": 1, "end": 1}');
+    for (const unused of ['ratedAt', 'before.id', 'before.state', 'before.createdAt', 'before.openedOn', 'period.', 'before.window']) {
+        expect(message).not.toContain(unused);
+    }
+});
+
+test('shows the read inputs in order and distinguishes the source only when it varies', async () => {
+    const source = `
+        window: Period
+        initial Open
+        initial Closed
+        state Open
+        state Closed
+        state Done
+        command rate(score: Int, cap: Period) {
+            outcome accept: Open -> Done select { score >= cap.end && quantity >= window.start }
+            outcome reject: Open -> Open select { score <= cap.end && quantity <= window.start }
+            outcome resume: Closed -> Open
+        }
+    `;
+    const diagnostics = await findings(source, 'value Period { start: Int end: Int }');
+    expect(diagnostics).toContainEqual(
+        expect.objectContaining({
+            code: 'M068',
+            message: expect.stringContaining("score = 0, cap.end = 0, before.quantity = 0, before.window.start = 0, before.state = 'Open'"),
+        }),
+    );
+    const witness = diagnostics.find(({ code }) => code === 'M068')?.message;
+    expect(witness).not.toContain('cap.start =');
+    expect(witness).not.toContain('before.window.end =');
 });
 
 test('uses invariants of input value objects when they are present', async () => {
@@ -430,10 +512,31 @@ test('uses invariants of input value objects when they are present', async () =>
 test('omits a witness when lowering an input type constraint is cut short', async () => {
     const source = choices('score >= 80', 'select { score <= 80 }').replace('score: Int', 'score: Int, code: RatingCode');
     expect(await findings(source, 'primitive RatingCode: String { value == "AAA" }')).toEqual([
-        expect.objectContaining({ code: 'M068', message: expect.stringContaining('code = "AAA"') }),
+        expect.objectContaining({ code: 'M068', message: expect.stringContaining('score = 80') }),
     ]);
     const constraint = Array.from({ length: 270 }, (_, i) => `value == "Code${i}"`).join(' || ');
     expect(await findings(source, `primitive RatingCode: String { ${constraint} }`)).toEqual([]);
+});
+
+test('reports a dead outcome only when it cannot be selected from any of its source states', async () => {
+    const source = `
+        initial Open
+        initial Closed
+        initial Waiting
+        state Open { invariant small { quantity <= 80 } }
+        state Closed { invariant capped { quantity <= 81 } }
+        state Waiting
+        state Done
+        command rate() {
+            outcome accept: Open | Closed -> Done select { quantity > 80 }
+            outcome reject: Open | Closed -> Done select { quantity <= 80 }
+            outcome resume: Waiting -> Done
+        }
+    `;
+    expect(await findings(source)).toEqual([]);
+    const dead = await findings(source.replace('quantity <= 81', 'quantity <= 80'));
+    expect(dead).toEqual([expect.objectContaining({ code: 'M067', message: expect.stringContaining("can never select outcome 'accept'") })]);
+    expect(dead[0]?.message).not.toContain('in source state');
 });
 
 test('reports a selector that no admitted input can satisfy', async () => {

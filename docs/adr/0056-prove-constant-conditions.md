@@ -79,9 +79,11 @@ Analyze each kind and source state of a command independently. Parameters and so
 constraints, including collection bounds and invariants of present value objects and entities. Nested records
 use the same bound on declaration expansion. Union variant invariants and list element invariants are outside
 this proof. Source invariants apply before common requirements, followed by requirements from the kind's `on`
-case. The first requirement that makes the conjunction impossible gets M064. A requirement implied by the
-preceding rules or a selector ruled out by those requirements gets M067. Reuse existing M061–M063 findings
-when they already explain the same issue.
+case. The first requirement that makes the conjunction impossible gets M064. M067 requires a proof that
+the requirement never refuses or the outcome never selects in every kind and source state that the written
+rule covers. A requirement in an `on` case covers only the sources of that case. An undecided combination
+prevents the finding. Report a redundant written rule once. Reuse existing M061–M063 findings when they
+already explain the same issue.
 
 For each result, add the condition that only that outcome selects to the premises. Bind explicit assignments to their values over
 the parameters and `before`, and carry fields using the same name, type and multiplicity rules as generation.
@@ -91,8 +93,11 @@ Combine occurrences of the same conflict and name the affected sources when it h
 
 Outcome overlap and gaps require a concrete witness (M068 and M069). Try values around written comparison
 boundaries and evaluate the lowered rules with the concrete values, including source invariants and all preceding
-requirements. A surviving symbolic branch alone does not establish a witness. With an open check that could
-exclude the input or change a gap into an applicable choice, omit the witness. An input constraint omitted after
+requirements. The text of M064, M068 and M069 shows the parameters and then the source fields read by the rules
+in the witness, qualifying the source state or kind only when the command has more than one. The verification
+uses the complete input, including its declared constraints. A surviving symbolic branch alone does not establish
+a witness. With an open check that could exclude the input or change a gap into an applicable choice, omit the
+witness. An input constraint omitted after
 exhausting the lowering budget also precludes a witness. Generate scalar candidates, including canonical temporal
 values, and compose supported record fields and empty lists. A required union or nonempty list has no concrete
 candidate in this search. Use the existing bounded refutation and explanation budgets and a separate bounded,

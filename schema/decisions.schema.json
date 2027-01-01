@@ -2288,7 +2288,7 @@
       "additionalProperties": false,
       "required": ["schemaVersion", "entries"],
       "properties": {
-        "schemaVersion": { "const": 3 },
+        "schemaVersion": { "const": 4 },
         "entries": { "type": "array", "items": { "$ref": "#/definitions/declarationChange" } }
       }
     },
@@ -2301,6 +2301,21 @@
         "domain": { "const": "common-inputs" },
         "direction": { "enum": ["strengthened", "relaxed"] },
         "reason": { "enum": ["missing-expression", "invalid-snapshot", "changed-types", "missing-input", "unsupported-expression", "budget", "undecided"] },
+        "construct": {
+          "enum": [
+            "quantifier",
+            "regular-expression",
+            "arithmetic",
+            "rounding",
+            "numeric-literal",
+            "rule-clause",
+            "aggregate-match",
+            "structural-comparison",
+            "input-constraint",
+            "opaque-operation",
+            "expression"
+          ]
+        },
         "example": {
           "type": "object",
           "additionalProperties": false,
@@ -2314,7 +2329,12 @@
                 "required": ["name", "value"],
                 "properties": {
                   "name": { "type": "string" },
-                  "value": { "$ref": "#/definitions/ruleComparisonValue" }
+                  "value": {
+                    "oneOf": [
+                      { "$ref": "#/definitions/ruleComparisonValue" },
+                      { "type": "object", "additionalProperties": false, "required": ["present"], "properties": { "present": { "const": true } } }
+                    ]
+                  }
                 }
               }
             },
@@ -2348,6 +2368,10 @@
         {
           "if": { "properties": { "kind": { "const": "not-compared" } } },
           "then": { "required": ["reason"], "properties": { "example": false, "direction": false, "domain": false } }
+        },
+        {
+          "if": { "required": ["construct"] },
+          "then": { "required": ["reason"], "properties": { "reason": { "const": "unsupported-expression" } } }
         }
       ]
     },

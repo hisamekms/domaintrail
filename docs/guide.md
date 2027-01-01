@@ -1131,10 +1131,16 @@ without a value and an emitted event's payload are unknown. The diagnostics name
 the proof applies only there. A shared assignment or contract that breaks the same rule across several results
 gets one diagnostic.
 
-M067 warns about a requirement that cannot refuse or an outcome that cannot be selected. A choice boundary can
-also admit two outcomes (M068) or leave an admitted input with no outcome (M069). For example, `score >= 80`
-and `score <= 80` both select at `score = 80`. These two warnings include a concrete input checked against the
-applicable rules. An earlier requirement with `score != 80` prevents that overlap. A declared or external check
+M067 warns when a requirement cannot refuse in any kind or source state where it applies, or when an
+outcome cannot be selected from any of its kinds or source states. A requirement in an `on` case is checked
+across the sources of that case. A requirement can return true in some states and still matter in others.
+If the check cannot prove the rule redundant for every applicable combination, it leaves it alone.
+
+A choice boundary can admit two outcomes (M068) or leave an admitted input with no outcome (M069).
+For example, `score >= 80` and `score <= 80` both select at `score = 80`. The check verifies the full input
+and shows the values used by the rules it checked, with parameters before source fields. It shows the source
+state or kind when that part of the source varies across the command. An earlier requirement with
+`score != 80` prevents that overlap. A declared or external check
 that could rule out a witness leaves the choice undecided, as does an input constraint whose expansion exceeds
 the proof budget. The witness search can build scalar inputs, including canonical temporal values, records, and
 empty lists where allowed. It skips overlap and gap warnings when a required input needs a union variant or a
@@ -2320,7 +2326,7 @@ Changed rules:
   workflow.dt:12:5 - Workflow.hasMatch (changed)
     - code.matches("A[0-9]+")
     + code.matches("B[0-9]+")
-    result not compared (the comparison does not support this expression or its constraints)
+    result not compared (uses a regular expression)
   model.dt:8:9 - Workflow.Existing:reset (removed command, base HEAD): 1 assigned value
   workflow.dt:13:5 - Workflow.TaskFlow (new aggregate): 40 commands, 40 requirements, 40 assigned values, 40 postconditions
   Changes with the same result:
@@ -2328,8 +2334,10 @@ Changed rules:
   Use --json for the full declaration diff.
 ```
 
-The example shows one input where the results differ. A comparison may cover only inputs valid in both
-revisions, for example when a type constraint changes. The report says when it uses that restriction.
+The example shows the fields involved in one input where the results differ, using paths such as
+`state.hold.kind = Held`. A comparison may cover only inputs valid in both revisions, for example when a
+type constraint changes. The report says when it uses that restriction. Adding or removing a rule leaves
+only one version of the expression, so its entry has no result comparison.
 `same result for every input` records a proof, such as for a rewrite from `? :` to `first`. Expression-only edits
 appear at the end with one line per rule. Other edits, such as a changed return type or error, appear alongside
 the comparison. `result not compared` includes a reason such as a changed parameter type,
@@ -5570,7 +5578,7 @@ storming](#diagnostics-of-a-storming).
 | M064 | (error) the requirements of a command cannot all hold for a valid source |
 | M065 | (error) a command result cannot satisfy an invariant of its aggregate, kind or target state |
 | M066 | (error) a command result cannot satisfy its `ensures` |
-| M067 | (warning) a command requirement never refuses or an outcome can never be selected |
+| M067 | (warning) a requirement never refuses or an outcome can never be selected in any applicable kind and source state |
 | M068 | (warning) a verified input selects more than one applicable outcome |
 | M069 | (warning) a verified input passes the requirements and selects no outcome |
 | G001 | (`dt check --for-generation`, `dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
@@ -5891,7 +5899,7 @@ generation refused) is an `error` message in the document, e.g. `{ "error": "Roo
 `diagnostics` and `summary` are there whenever the check ran.
 
 A completed `dt check --base <ref> --json` comparison includes `renameTracking` alongside these fields.
-It also includes `decisions.review.declarations`, a beta declaration diff with `schemaVersion: 3` and an `entries`
+It also includes `decisions.review.declarations`, a beta declaration diff with `schemaVersion: 4` and an `entries`
 array. Each entry gives its stable declaration IDs, the kind of edit (`added`, `removed`, `changed`, or `renamed`),
 and the changed items with before and after values. An accepted rename or move can carry content edits in the same
 entry. For rules, `comparison` records a proof of the same result, an example with input values and both results,

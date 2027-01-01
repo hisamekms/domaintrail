@@ -917,7 +917,7 @@ test('dt check --base touches scenarios for emitter, competing and target declar
         const empty = await run(...args, '--json');
         expect(empty.code).toBe(3);
         expect(JSON.parse(empty.out[0]!)).toEqual({
-            decisions: { review: { declarations: { schemaVersion: 3, entries: expect.any(Array) } } },
+            decisions: { review: { declarations: { schemaVersion: 4, entries: expect.any(Array) } } },
             renameTracking: { correspondences: [], ambiguous: [] },
             diagnostics: [],
             summary: { files: 0, errors: 0, warnings: 0 },
@@ -1371,7 +1371,7 @@ test('a new event role turns a policy automatic without editing its declaration'
         await expectReportSchema(sheet);
         expect(sheet.bindingChanges).toEqual(report.bindingChanges);
         const { declarations, ...review }: BaseReview & { declarations: DeclarationDiff } = report.review;
-        expect(declarations.schemaVersion).toBe(3);
+        expect(declarations.schemaVersion).toBe(4);
         expect(sheet.review).toEqual(review);
         const topic = review.topics.find(({ bindingIds }) => bindingIds.includes('Dispatch.CancelShipmentOnOrderCancelled'))!;
         expect(topic.bindingIds).toContain('Ordering.OrderCancelled.orderId');
@@ -2008,7 +2008,7 @@ async function reviewModel(
         await expectReportSchema(JSON.parse(output.out[0]!));
         await expectReportSchema(sheet);
         const { declarations, ...review } = report.review;
-        expect(declarations.schemaVersion).toBe(3);
+        expect(declarations.schemaVersion).toBe(4);
         expect(sheet.review).toEqual(review);
         expect(sheet.bindingChanges).toEqual(report.bindingChanges);
         const text = (await Promise.all([showTopics(args), runAsk(args), run(...args)])).map(({ out }) => out.join('\n'));

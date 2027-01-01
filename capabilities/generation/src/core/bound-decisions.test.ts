@@ -210,14 +210,13 @@ describe('bound command constructors', () => {
         const { ok, parseTimestamp } = await import(path.join(generatedDir, '_runtime.ts'));
         const input = (code: string) => {
             const message = analysis.diagnostics.find((d) => d.code === code)!.message;
-            const id = /id = "([^"]+)"/.exec(message)?.[1];
             const score = /score = (-?\d+)/.exec(message)?.[1];
-            const ratedAt = parseTimestamp(/ratedAt = "([^"]+)"/.exec(message)?.[1] ?? '');
-            const period = JSON.parse(/period = (\{[^}]+\})/.exec(message)?.[1] ?? 'null');
-            expect(id).toBeDefined();
+            expect(message).not.toMatch(/\b(?:id|ratedAt|period) = /);
             expect(score).toBe('80');
+            const id = '00000000-0000-4000-8000-000000000000';
+            const ratedAt = parseTimestamp('2000-01-01T00:00:00.000Z');
+            const period = { start: 1, end: 1 };
             expect(ratedAt).toBeDefined();
-            expect(period).toEqual({ start: 1, end: 1 });
             expect(Review.checkPeriod(period)).toEqual([]);
             return { id, score: Number(score), ratedAt, period };
         };
