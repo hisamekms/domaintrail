@@ -71,11 +71,16 @@ describe('M049 policy delivery', () => {
             model.replace('  policy RefundOnCancel when OrderCancelled -> Invoice.refund', '').replace('reaction command refund', 'command refund'),
             rule(),
         ],
-        ['refund is impossible even without the rule', model.replace('refund() Paid -> Refunded', 'refund() Refunded -> Refunded'), rule()],
         ['an event has no modeled emitter', model.replace(' emits OrderCancelled', ''), rule()],
         ['a legacy lifecycle has no initial', model.replace('    initial Open\n', ''), rule()],
     ])('%s produces no M049', async (_name, source, clause) => {
         expect(await inspect(source, clause)).toEqual([]);
+    });
+
+    test('an unreachable refund source produces M028 without a policy delivery conflict', async () => {
+        const source = model.replace('refund() Paid -> Refunded', 'refund() Refunded -> Refunded');
+        const { diagnostics } = await analyzeDomain([{ path: 'model.dt', text: insert(source, rule()) }]);
+        expect(diagnostics).toMatchObject([{ code: 'M028', severity: 'error', elementId: 'Sales.Invoice:refund' }]);
     });
 
     test('tracks emissions by outcome and checks every emitter', async () => {

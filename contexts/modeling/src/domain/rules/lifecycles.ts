@@ -13,8 +13,12 @@ import {
     type CommandDecl,
     type KindDecl,
     type OutcomeDecl,
+    type Ref,
     type SourceModel,
+    type StateDecl,
 } from '../source-model.js';
+
+const casesOf = (kind: KindDecl | undefined, cmd: CommandDecl): CommandCaseDecl[] => kind?.cases.filter((c) => c.command.text === cmd.name) ?? [];
 
 function annotation(rule: { expr?: unknown; externalReason?: string; at: import('../source-model.js').Site }, name: string, rules: RuleSink): void {
     if (rule.externalReason === undefined) return;
@@ -72,9 +76,16 @@ export function checkLifecycles(model: SourceModel, rules: RuleSink): void {
         checkPaths(agg, rules);
         const kinds = kindsOf(agg);
         const commands = commandsOf(agg);
-        const casesOf = (kind: KindDecl | undefined, cmd: CommandDecl): CommandCaseDecl[] => kind?.cases.filter((c) => c.command.text === cmd.name) ?? [];
         const newCommands = commands.filter((c) => c.outcomes.length || kinds.some((k) => casesOf(k, c).length));
         const declaredInitials = agg.members.some((m) => m.kind === 'initial') || kinds.some((k) => k.members.some((m) => m.kind === 'initial'));
+        // A common command with both its own behavior and kind cases is already reported by M030.
+        const mixed = new Set(
+            commands.filter(
+                (c) =>
+                    !c.ofKind && (c.outcomes.length || c.transitions.length || c.changes.length || c.emits.length) && kinds.some((k) => casesOf(k, c).length),
+            ),
+        );
+        checkTransitionSources(agg, commands, mixed, rules);
         if (!kinds.length && !newCommands.length && !declaredInitials) continue;
         for (const k of kinds)
             for (const c of k.cases)
@@ -88,13 +99,6 @@ export function checkLifecycles(model: SourceModel, rules: RuleSink): void {
                 declaration(req, req.name, rules);
             }
 
-        // a common command with a behaviour of its own and kind cases too is M030's: no outcome errors that follow from it
-        const mixed = new Set(
-            commands.filter(
-                (c) =>
-                    !c.ofKind && (c.outcomes.length || c.transitions.length || c.changes.length || c.emits.length) && kinds.some((k) => casesOf(k, c).length),
-            ),
-        );
         // the common fields, those of its field sets (`with`) included
         const common = [...includedFields(agg).map((x) => x.field), ...commonFields(agg)];
         const stateNames = new Set(statesOf(agg).map((s) => s.name));
@@ -167,10 +171,6 @@ export function checkLifecycles(model: SourceModel, rules: RuleSink): void {
                 for (const o of outcomes) {
                     if (cmd.factory && !initial.has(o.to.text))
                         rules.error('M028', `Create outcome '${o.name}' must end at an initial state for kind '${label}'.`, o.to.at);
-                    if (!cmd.factory)
-                        for (const source of o.from)
-                            if (!reachable.has(source.text))
-                                rules.error('M028', `Source state '${source.text}' of outcome '${o.name}' is unreachable for kind '${label}'.`, source.at);
                 }
                 const bySource = new Map<string, OutcomeDecl[]>();
                 for (const o of outcomes)
@@ -192,6 +192,36 @@ export function checkLifecycles(model: SourceModel, rules: RuleSink): void {
             if (cmd.transitions.length || cmd.changes.length || cmd.emits.length)
                 rules.error('M028', `Command '${cmd.name}' mixes named outcomes with legacy transitions, changes or emits.`, cmd.nameAt);
         }
+    }
+}
+
+function checkTransitionSources(aggregate: AggregateDecl, commands: CommandDecl[], mixed: ReadonlySet<CommandDecl>, rules: RuleSink): void {
+    const findings = new Map<Ref<StateDecl>, { command: string; outcome?: string; kinds: string[] }>();
+    for (const graph of lifecycleGraphsOf(aggregate, { includeDeclaredInitials: true })) {
+        const reachable = pathsFromCreation(graph);
+        if (!reachable.size) continue;
+        for (const cmd of commands) {
+            if (cmd.factory || mixed.has(cmd) || (cmd.ofKind && cmd.ofKind !== graph.kind?.name)) continue;
+            const outcomes = [...cmd.outcomes, ...casesOf(graph.kind, cmd).flatMap((c) => c.outcomes)];
+            const steps = [...cmd.transitions, ...outcomes];
+            for (const step of steps) {
+                for (const source of step.from) {
+                    if (!source.target || reachable.has(source.target)) continue;
+                    const finding = findings.get(source) ?? { command: cmd.name, outcome: 'name' in step ? step.name : undefined, kinds: [] };
+                    if (graph.kind) finding.kinds.push(graph.kind.name);
+                    findings.set(source, finding);
+                }
+            }
+        }
+    }
+    for (const [source, { command, outcome, kinds }] of findings) {
+        const owner = `${outcome ? `outcome '${outcome}' in ` : ''}command '${command}'`;
+        const scope = kinds.length ? ` for ${kinds.length === 1 ? 'kind' : 'kinds'} ${kinds.map((kind) => `'${kind}'`).join(', ')}` : '';
+        rules.error(
+            'M028',
+            `Source state '${source.text}' of ${owner} is unreachable${scope}. No create command, initial state, or transition from a reachable state leads there.`,
+            source.at,
+        );
     }
 }
 
