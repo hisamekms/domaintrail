@@ -4,7 +4,7 @@ import { commandEffects } from './correlation.js';
 import type { CommandStep, QuestionFinding, QuestionPath } from './question-paths.js';
 import { positionsOf } from './rule-grid.js';
 
-export type Literal = boolean | number | string | { enum: string };
+export type Literal = boolean | number | string | null | { enum: string };
 export interface RecordState {
     state?: string;
     kind?: string;
@@ -29,6 +29,8 @@ export type QuestionOrder = 'pathFirst' | 'emitterFirst';
 
 export function literal(expr: Expr | undefined, context: string, source: SourceModel): Literal | undefined {
     switch (expr?.k) {
+        case 'null':
+            return null;
         case 'bool':
         case 'string':
             return expr.value;
@@ -53,7 +55,7 @@ export function literal(expr: Expr | undefined, context: string, source: SourceM
 }
 
 export const equalLiteral = (left: Literal, right: Literal) =>
-    typeof left === 'object' && typeof right === 'object' ? left.enum === right.enum : left === right;
+    left !== null && right !== null && typeof left === 'object' && typeof right === 'object' ? left.enum === right.enum : left === right;
 const recordKey = ({ state, kind }: RecordState) => JSON.stringify([state, kind]);
 
 export function questionScenarios(model: DomainModel, source: SourceModel) {

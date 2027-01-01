@@ -70,7 +70,7 @@ describe('tree-sitter grammar', () => {
         expect(problems('context A { aggregate G { command c() -> } }')).not.toEqual([]);
     });
 
-    test('parses null branch results with the committed grammar', async () => {
+    test('parses null branch results and changes with the committed grammar', async () => {
         const source = `context Review {
           enum Action { Approve Revise Withdraw }
           function position(action: Action, keep: Bool, n: Int): Int? {
@@ -79,7 +79,16 @@ describe('tree-sitter grammar', () => {
               else => match (action) { Approve | Revise => n > 0 ? null : n, Withdraw => (null) }
             }
           }
+          id NoteId: UUID
+          aggregate Note {
+            id: NoteId
+            text: String?
+            initial Open
+            state Open
+            command clear() { outcome cleared: Open -> Open changes text=null }
+          }
         }`;
+        expect(formatDomain(source)).toContain('changes text = null');
         for (const text of [source, formatDomain(source)]) {
             expect(problems(text)).toEqual([]);
             expect((await analyzeDomain([{ path: 'review.dt', text }])).diagnostics).toEqual([]);

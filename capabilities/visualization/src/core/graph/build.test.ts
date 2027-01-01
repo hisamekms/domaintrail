@@ -155,11 +155,12 @@ describe('State View graph', () => {
   id AId: UUID
   aggregate A {
     id: AId
+    note: String?
     state Open
     state Held
     state Closed
-    create command open() -> Open | Held changes id
-    command keep() Open -> Open, Held -> Held
+    create command open() -> Open | Held changes id, note = null
+    command keep() Open -> Open, Held -> Held changes note = null
     command step()
       Open -> Held
       Held -> Closed

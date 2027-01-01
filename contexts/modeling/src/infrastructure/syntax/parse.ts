@@ -14,6 +14,7 @@ import { equivalentMutationPlacement } from '../../domain/rules/expressions.js';
 import {
     isAggregate,
     isAllowClause,
+    isChange,
     isConditionalExpr,
     isContext,
     isEntity,
@@ -203,7 +204,7 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                     "write 'first { condition => result, nextCondition => nextResult, else => fallback }'",
                 );
             }
-            if (isNullLiteral(node) && node.$cstNode && !nullComparison(node.$container) && !isBranchResult(node)) {
+            if (isNullLiteral(node) && node.$cstNode && !nullComparison(node.$container) && !isBranchResult(node) && !isChange(node.$container)) {
                 const r = node.$cstNode.range;
                 diagnostics.push({
                     file: resolveFile(doc.uri.toString()),
@@ -211,7 +212,8 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                     end: { line: r.end.line + 1, column: r.end.character + 1 },
                     severity: 'error',
                     code: 'M009',
-                    message: "'null' may be a whole branch result of '? :', 'first' or 'match', or compared with an optional value using '==' or '!='.",
+                    message:
+                        "'null' may be a whole branch result of '? :', 'first' or 'match', the whole value in 'changes x = null' for an optional field, or compared with an optional value using '==' or '!='.",
                     elementId: elementIdOf(node),
                 });
                 continue;

@@ -124,12 +124,13 @@ describe('dt show', () => {
     id: AccountId
     balance: Int
     fee: Int
+    note: String?
     initial Open
     state Open
     kind Personal {
       command withdraw() {
         outcome withdrawn: Open -> Open
-          changes balance, fee = before.fee + 1
+          changes balance, fee = before.fee + 1, note = null
           ensures { after.balance >= 0 }
       }
     }
@@ -145,9 +146,9 @@ describe('dt show', () => {
         const result = await run('-r', dir, 'show', 'Account.withdraw', '--full');
         expect(result.code).toBe(0);
         expect(result.err).toEqual([]);
-        expect(result.out).toContain('      sets balance (value not stated), fee; carries id');
+        expect(result.out).toContain('      sets balance (value not stated), fee, note; carries id');
         const compact = await run('-r', dir, 'show', 'Account.withdraw');
-        expect(compact.out).toContain('      sets balance, fee');
+        expect(compact.out).toContain('      sets balance, fee, note');
         const legacy = await run('-r', dir, 'show', 'Ledger.adjust', '--full');
         expect(legacy.code).toBe(0);
         expect(legacy.out).toContain('      sets balance (value not stated); carries id');

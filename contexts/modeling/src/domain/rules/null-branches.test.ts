@@ -54,7 +54,12 @@ test.each([
         function accept(x: Int?): Int? { x }
         function pick(a: Bool, x: Int?): ${returns} { ${body} }
     `),
-    ).toContainEqual(expect.objectContaining({ code: 'M009', message: expect.stringContaining("'null' may be a whole branch result") }));
+    ).toContainEqual(
+        expect.objectContaining({
+            code: 'M009',
+            message: expect.stringContaining("the whole value in 'changes x = null' for an optional field"),
+        }),
+    );
 });
 
 test('checks the type of each present branch and enforces optional results at use sites', async () => {
@@ -101,15 +106,72 @@ test('keeps domain primitive identity and joins Decimal scales around null branc
     for (const name of ['decimalLeft', 'decimalRight']) expect(typeOf(name)).toMatchObject({ name: 'Decimal', cardinality: 'optional', scale: 3 });
 });
 
-test('reports a lone null in changes without advising the caller to omit the field', async () => {
+test('a whole null assignment is allowed in creates, shorthand transitions and named outcomes', async () => {
+    expect(
+        await errors(`
+          id WorkId: UUID
+          aggregate Work {
+            id: WorkId
+            note: String?
+            initial Open
+            state Open
+            state Held
+            create command open(id: WorkId) -> Open changes id = id, note = null
+            command clear() Open -> Open | Held changes note = (null)
+            command reset() { outcome reset: Held -> Open changes note = null }
+          }
+          id ChannelId: UUID
+          aggregate Channel {
+            id: ChannelId
+            state Open
+            command reset()
+            kind Mail {
+              address: String?
+              create command openMail(id: ChannelId) { outcome opened: -> Open changes id = id, address = null }
+              on reset { outcome cleared: Open -> Open changes address = null }
+            }
+            kind Phone {
+              number: String?
+              create command openPhone(id: ChannelId) { outcome opened: -> Open changes id = id, number = null }
+              on reset { outcome cleared: Open -> Open changes number = null }
+            }
+          }
+        `),
+    ).toEqual([]);
+});
+
+test.each([
+    ['String', "give 'note' a value of its declared type, or declare it with '?' if it can be absent"],
+    ['String[0..*]', "write 'changes note = []' to empty the list"],
+    ['String[1..*]', "give 'note' a value that satisfies its declared type and multiplicity in each target"],
+])('rejects null for a field declared %s and suggests a valid alternative', async (type, hint) => {
     const diagnostics = await errors(`
       id WorkId: UUID
       aggregate Work {
         id: WorkId
-        note: String?
+        note: ${type}
         command clear() changes note = (null)
       }
     `);
-    expect(diagnostics).toMatchObject([{ code: 'M009', message: expect.stringContaining("'null' may be a whole branch result") }]);
-    expect(diagnostics[0].hint).toBeUndefined();
+    expect(diagnostics).toMatchObject([
+        {
+            code: 'M021',
+            message: "Cannot assign 'null' to 'note' in 'changes': the field is not optional.",
+            hint,
+        },
+    ]);
+});
+
+test('rejects a null assignment when just one target has a required field', async () => {
+    expect(
+        await errors(`
+          id WorkId: UUID
+          aggregate Work {
+            id: WorkId
+            state Open { note: String? }
+            state Held { note: String }
+            command clear() Open -> Open | Held changes note = null
+          }
+        `),
+    ).toMatchObject([{ code: 'M021', message: expect.stringContaining("'note' in 'changes': the field is not optional") }]);
 });
