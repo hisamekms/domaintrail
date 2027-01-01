@@ -113,7 +113,6 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   to review a change, `--only-open` to recheck open decisions, and `--json` for structured output.
   `--no-knowledge` skips knowledge.
   `--scope dtes` reports only storming diagnostics, uses `.dt` for refs and skips journey and knowledge checks.
-- `dt verify` — static prerequisite only; TLA+ rule verification not yet available.
 - `dt generate ts` — check and write TypeScript and any configured contract tests. Report export changes per context (20 names, then counts).
 - `dt mutate` — find gaps in tests of model functions and command requirements (experimental, `dt guide mutate`).
 - `dt ask` — a Markdown sheet for the requester. Use `--base <ref>` for questions about a change, `--lang ja` for
@@ -140,7 +139,7 @@ change the DSL, not the implementation: never emit an event or set a field only 
 |---|---|
 | Written | Edit the model first, run `dt fmt`, then `dt check` and fix static errors. Use `--base <ref>` against the starting commit when changing an existing model. |
 | Answered | Send the sheet with `dt ask --base <base> --record`. Use `dt show <topic> --full` for the evidence behind an order. Record the answers you receive and quote reported lines in the requester's words. |
-| Holds in the model | Rerun `dt check` to review stated answers and obligations. `dt verify` currently runs the static prerequisite and reports that TLA+ rule verification is unavailable. |
+| Review the model | Rerun `dt check` to review stated answers and obligations. |
 | Holds in the implementation | Run `dt generate ts`, implement the contracts and type-check the code. `dt` does not run the TypeScript compiler. Contract tests need `generate.ts.tests` configured unless you generate rule scenarios with the `tests` rule level. Run the generated tests with your test runner. A passing scenario covers the binding and schedule it exercised. |
 
 `dt open` starts the Live View, a browser page where people watch the model update as files are saved (with a chat to
@@ -5837,8 +5836,10 @@ The following fragment shows a declared move and an unresolved rename candidate.
 
 Warnings and info can appear on a successful check. For a decision topic, `dt show <topic>` exits 0 when found,
 1 when missing or hidden, 2 on model syntax errors, and 3 on configuration, I/O or usage errors. For other lookups see
-[Looking up one element](#looking-up-one-element). `dt verify` currently runs static checks only. It exits 0 when
-they pass, 1 for static content errors or missing sources, and 3 for syntax, configuration, I/O or usage errors.
+[Looking up one element](#looking-up-one-element).
+
+`dt verify` is deprecated and will be removed in a later version. Use `dt check` for the same static checks.
+If a CI job depends on the old exit codes, compare them in `dt verify --help` before switching.
 
 For the exit codes specific to `dt mutate`, see [Mutation testing with `dt mutate`](#mutation-testing-with-dt-mutate).
 
@@ -5945,8 +5946,8 @@ count includes distinct topics hidden in either revision.
 
 A context override can be a level string or an object with `level` and an optional `open` setting. The default
 `open: "report"` lists items without failing. `open: "fail"` makes `dt check` exit 1 for in-scope open items in a
-visible topic that touches the context as target or emitter. Reported lines never affect the exit code. The decision commands,
-`dt generate ts`, and `dt verify` check the override names against the current model.
+visible topic that touches the context as target or emitter. Reported lines never affect the exit code. The decision
+commands and `dt generate ts` check the override names against the current model.
 
 **Knowledge: `knowledge`.** Where the knowledge taken from the sessions is kept, which project it belongs to, and when it
 is extracted from the talk ([Knowledge from the sessions](#knowledge-from-the-sessions)). Every key is optional; with `cloudflare`, `project` and `url` are required.

@@ -547,17 +547,28 @@ Examples:
         );
 
     program
-        .command('verify')
-        .description('Run the static prerequisite for formal verification.')
+        .command('verify', { hidden: true })
+        .description('Deprecated. Use dt check to run the same static checks.')
         .exitOverride((error) => {
             if (error.exitCode !== 0) error.exitCode = 3;
             throw error;
         })
         .addHelpText(
             'after',
-            '\nTLA+ rule verification is not available yet.\nExit codes: 0 when checks pass, 1 for static errors or missing sources, 3 for syntax, configuration, I/O or usage errors.',
+            `
+This command will be removed in a later version. Update CI jobs to use dt check and account for the exit codes below.
+
+Outcome                        dt verify   dt check
+Success                        0           0
+Static error                   1           2
+Syntax error (SYNTAX)          3           2
+No sources                     1           3
+Configuration, I/O or usage    3           3
+
+dt check can also exit 1 for open decisions configured to fail.`,
         )
         .action(async () => {
+            io.err('Warning: dt verify is deprecated and will be removed in a later version. dt check runs the same static checks.');
             try {
                 const cfg = await config();
                 const analysis = await runCheck(cfg, io, deps);
@@ -566,7 +577,6 @@ Examples:
                     return;
                 }
                 if (analysis.model) checkRuleContexts(cfg, contextNames(analysis.model));
-                io.out('TLA+ rule verification is not available yet.');
             } catch (error) {
                 if (error instanceof ConfigError || error instanceof CliError || (error instanceof Error && errorCode(error))) {
                     throw new CliError(error.message, 3);
