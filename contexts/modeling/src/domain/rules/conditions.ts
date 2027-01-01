@@ -21,7 +21,7 @@ import {
     type StateDecl,
 } from '../source-model.js';
 import { isBool } from '../types.js';
-import { contradiction, ProofLimit, type Condition, type ProofBudget } from './condition-proof.js';
+import { contradiction, ProofBudget, ProofLimit, type Condition } from './condition-proof.js';
 import { guardFacts, nonZeroKey, pathOf } from './expression-guards.js';
 import { ExpressionProof, brief, holds, type InvariantGroup, type Visit } from './expression-proof.js';
 import { childExprs, predicateShape, type ExpressionFact } from './expressions.js';
@@ -127,15 +127,18 @@ const isLogical = (expr: Expr): boolean => expr.k === 'binary' && (expr.op === '
 function neededGuards(root: Visit, facts: ReadonlyMap<Expr, ExpressionFact>, budget: ProofBudget): Set<Expr> {
     const needed = new Set<Expr>();
     const values = new Map<Expr, number>();
-    let canNeedGuard = false;
+    let presence = false;
+    let division = false;
+    let incomplete = false;
     const step = () => budget.spend();
     // A syntactic guard applies only to reads of the same binding, including inside lambdas and match cases.
     const guardKey = (key: string, value: number): string => `${value}:${key}`;
     function index(node: Visit): void {
-        step();
         const { expr, value, children } = node;
         values.set(expr, value.id);
-        if (expr.k === 'exists' || (expr.k === 'binary' && expr.op === '/')) canNeedGuard = true;
+        if (expr.k === 'exists') presence = true;
+        if (expr.k === 'binary' && expr.op === '/') division = true;
+        if (node.incomplete) incomplete = true;
         for (const { visit } of children) index(visit);
     }
 
@@ -181,16 +184,29 @@ function neededGuards(root: Visit, facts: ReadonlyMap<Expr, ExpressionFact>, bud
     }
 
     // Protect the Boolean structure that carries a required fact while still checking each of its other operands.
-    function protect(node: Visit): boolean {
-        step();
-        const children = node.children.map(({ visit }) => protect(visit));
-        if ((node.expr.k === 'not' || isLogical(node.expr)) && children.some(Boolean)) needed.add(node.expr);
-        return needed.has(node.expr);
+    function protect({ expr, children }: Visit, conservative: boolean): boolean {
+        const protectedChildren = children.map(({ visit }) => protect(visit, conservative));
+        const structure = expr.k === 'not' || isLogical(expr);
+        if (structure && protectedChildren.some(Boolean)) needed.add(expr);
+        if (conservative && !structure) {
+            // An incomplete scan cannot certify removal of a potential guard.
+            const potential =
+                ((presence || incomplete) && expr.k === 'exists') ||
+                ((division || incomplete) && expr.k === 'binary' && (guardFacts(expr, true).length || guardFacts(expr, false).length));
+            if (potential) needed.add(expr);
+        }
+        return needed.has(expr);
     }
 
     index(root);
-    if (canNeedGuard) inspect(root, new Set());
-    if (needed.size) protect(root);
+    if (incomplete) protect(root, true);
+    else if (presence || division) {
+        const complete = withinBudget(() => {
+            inspect(root, new Set());
+            return true;
+        });
+        if (!complete || needed.size) protect(root, !complete);
+    }
     return needed;
 }
 
@@ -199,25 +215,31 @@ interface Constant {
     reasons: readonly string[];
 }
 
-function fixedValue(proof: ExpressionProof, { expr, value }: Visit, context: readonly Condition[]): Constant | undefined {
-    const formula = proof.truth(value, brief(expr));
-    const impossibleTrue = proof.refute([...context, holds(formula)]);
-    const impossibleFalse = proof.refute([...context, holds(formula, false)]);
-    if (!!impossibleTrue === !!impossibleFalse) return undefined;
-    return impossibleTrue ? { value: false, reasons: impossibleTrue } : { value: true, reasons: impossibleFalse! };
+function fixedValue(proof: ExpressionProof, { expr, value }: Visit, context: readonly Condition[], explanationBudget?: ProofBudget): Constant | undefined {
+    const formula = proof.truth(value, brief(expr), explanationBudget ?? new ProofBudget());
+    const refute = (truth: boolean) => {
+        const run = () => ({ reasons: proof.refute([...context, holds(formula, truth)], explanationBudget ?? new ProofBudget()) });
+        return explanationBudget ? run() : withinBudget(run);
+    };
+    const impossibleTrue = refute(true);
+    const impossibleFalse = refute(false);
+    if (!!impossibleTrue?.reasons === !!impossibleFalse?.reasons) return undefined;
+    if ((!impossibleTrue || !impossibleFalse) && context.length && withinBudget(() => proof.refute(context, new ProofBudget()))) return undefined;
+    return impossibleTrue?.reasons ? { value: false, reasons: impossibleTrue.reasons } : { value: true, reasons: impossibleFalse!.reasons! };
 }
 
 const along = ({ when, invariants }: Visit['children'][number], context: readonly Condition[]): readonly Condition[] =>
     when || invariants ? [...context, ...(when ? [when] : []), ...(invariants ?? [])] : context;
 
 /** Confirm which optional inputs are already known present when the test reads them. */
-function typedPresence(proof: ExpressionProof, root: Visit, context: readonly Condition[]): Condition[] {
+function typedPresence(proof: ExpressionProof, root: Visit, context: readonly Condition[], budget: ProofBudget): Condition[] {
     const present = new Map<number, Condition>();
     function read(node: Visit): void {
-        proof.budget.spend();
+        budget.spend();
         if (!present.has(node.value.id)) {
-            const formula = proof.narrowedPresence(node);
-            if (formula !== undefined && formula !== true && proof.refute([...context, holds(formula, false)])) present.set(node.value.id, holds(formula));
+            const formula = proof.narrowedPresence(node, budget);
+            if (formula !== undefined && formula !== true && proof.refute([...context, holds(formula, false)], budget))
+                present.set(node.value.id, holds(formula));
         }
         const { k } = node.expr;
         const children = k === 'quantifier' || k === 'listMethod' || k === 'unique' ? node.children.slice(0, 1) : node.children;
@@ -227,21 +249,21 @@ function typedPresence(proof: ExpressionProof, root: Visit, context: readonly Co
     return [...present.values()];
 }
 
-/** Try removing each fact in turn, reusing the budget that established the result. */
-function minimize(proof: ExpressionProof, context: readonly Condition[], candidates: readonly Condition[]): Condition[] {
+/** Try removing each fact in turn within the explanation budget. */
+function minimize(context: readonly Condition[], candidates: readonly Condition[], budget: ProofBudget): Condition[] {
     let needed = [...candidates];
     for (let i = 0; i < needed.length;) {
         const rest = [...needed.slice(0, i), ...needed.slice(i + 1)];
-        if (contradiction([...context, ...rest], proof.budget)) needed = rest;
+        if (contradiction([...context, ...rest], budget)) needed = rest;
         else i++;
     }
     return needed;
 }
 
-function expressionParts(node: Visit, op: 'and' | 'or', proof: ExpressionProof): Visit[] {
+function expressionParts(node: Visit, op: 'and' | 'or', budget: ProofBudget): Visit[] {
     const parts: Visit[] = [];
     function collect(visit: Visit) {
-        proof.budget.spend();
+        budget.spend();
         if (visit.expr.k === 'binary' && visit.expr.op === op) {
             for (const { visit: child } of visit.children) collect(child);
         } else parts.push(visit);
@@ -250,15 +272,116 @@ function expressionParts(node: Visit, op: 'and' | 'or', proof: ExpressionProof):
     return parts;
 }
 
-function supportingFacts(proof: ExpressionProof, fixed: Constant, context: readonly Condition[], typing: readonly Condition[], tests: readonly Condition[]) {
+interface ConstantSubject {
+    node: Visit;
+    fixed: Constant;
+    at: Site;
+    text: string;
+    chain?: { connector: 'and' | 'or'; parts: readonly Visit[]; tests: readonly Condition[] };
+}
+
+/** Select the earliest settling part, keeping only the span needed for its proof. */
+function constantSubject(
+    proof: ExpressionProof,
+    node: Visit,
+    fixed: Constant,
+    context: readonly Condition[],
+    skipped: (visit: Visit) => boolean,
+    budget: ProofBudget,
+    preceding: readonly Condition[] = [],
+): ConstantSubject {
+    const { expr, children } = node;
+    const bare = { node, fixed, at: expr.at, text: expr.text };
+    const inner = children[0]?.visit;
+    if (expr.k === 'not' && inner && !skipped(inner)) {
+        budget.spend();
+        return constantSubject(proof, inner, { ...fixed, value: !fixed.value }, context, skipped, budget, preceding);
+    }
+    const op = expr.k === 'binary' ? expr.op : undefined;
+    const connector = op === 'and' && !fixed.value ? 'and' : op === 'or' && fixed.value ? 'or' : undefined;
+    if (!connector) return bare;
+
+    const parts = expressionParts(node, connector, budget);
+    const pass = connector === 'and';
+    const candidates = parts.map((part) => withinBudget(() => holds(proof.truth(part.value, brief(part.expr), new ProofBudget(512)), pass)));
+    const path = [...context, ...preceding];
+    // A proof about one operand can survive an inconclusive search of the prefix that reaches it.
+    for (const [i, part] of parts.entries()) {
+        const test = candidates[i];
+        if (!test) continue;
+        if (part.expr.k === 'bool' || !skipped(part)) {
+            const reasons = withinBudget(() => {
+                const probe = new ProofBudget(512);
+                return contradiction([test], probe) ?? proof.refute([...context, test], probe);
+            });
+            if (reasons) {
+                const unreachable = withinBudget(() => proof.refute(path, new ProofBudget())) || withinBudget(() => proof.unreachable(path, new ProofBudget()));
+                if (unreachable) break;
+                return constantSubject(proof, part, { value: fixed.value, reasons }, context, skipped, budget, path.slice(context.length));
+            }
+        }
+        path.push(test);
+    }
+    const tests = candidates.filter((test) => test !== undefined);
+    if (tests.length !== parts.length) return bare;
+    const refute = (from: number, to: number) => proof.refute([...context, ...tests.slice(from, to)], budget);
+    // A prefix that settles the chain prevents later operands from being evaluated. Find the
+    // earliest such prefix, then discard as much of its beginning as the proof permits.
+    let start = 0;
+    let end = parts.length - 1;
+    while (start < end) {
+        const middle = Math.floor((start + end) / 2);
+        if (refute(0, middle + 1)) end = middle;
+        else start = middle + 1;
+    }
+    start = 0;
+    let last = end;
+    while (start < last) {
+        const middle = Math.ceil((start + last) / 2);
+        if (refute(middle, end + 1)) start = middle;
+        else last = middle - 1;
+    }
+    const reasons = refute(start, end + 1);
+    const before = [...preceding, ...tests.slice(0, start)];
+    const selectedPath = [...context, ...before];
+    if (!reasons || (preceding.length && proof.refute(selectedPath, budget)) || proof.unreachable(selectedPath, budget)) {
+        return { ...bare, chain: { connector, parts, tests } };
+    }
+    const narrowed = { value: fixed.value, reasons };
+    const first = parts[start]!;
+    if (start === end) {
+        return skipped(first) && first.expr.k !== 'bool'
+            ? { ...bare, chain: { connector, parts, tests } }
+            : constantSubject(proof, first, narrowed, context, skipped, budget, before);
+    }
+    const selected = parts.slice(start, end + 1);
+    const at = { ...first.expr.at, end: parts[end]!.expr.at.end };
+    const whole = comparison(at.start, bare.at.start) === 0 && comparison(at.end, bare.at.end) === 0;
+    return {
+        node,
+        fixed: narrowed,
+        at,
+        text: whole ? bare.text : selected.map((part) => part.expr.text).join(connector === 'and' ? ' && ' : ' || '),
+        chain: { connector, parts: selected, tests: tests.slice(start, end + 1) },
+    };
+}
+
+function supportingFacts(
+    proof: ExpressionProof,
+    fixed: Constant,
+    context: readonly Condition[],
+    typing: readonly Condition[],
+    tests: readonly Condition[],
+    budget: ProofBudget,
+) {
     const available = proof.withAssumptions(context);
     if (!available.length) return [];
     const reported = new Set(fixed.reasons);
     const used = available.filter(({ reason }) => reason !== undefined && reported.has(reason));
     const required = [...typing, ...tests];
     // Check the solver's reported causes before discarding the other facts.
-    const facts = used.length < available.length && contradiction([...required, ...used], proof.budget) ? used : available;
-    return minimize(proof, required, facts);
+    const facts = used.length < available.length && contradiction([...required, ...used], budget) ? used : available;
+    return minimize(required, facts, budget);
 }
 
 function factText(condition: Condition): string {
@@ -268,45 +391,36 @@ function factText(condition: Condition): string {
         : (condition.reason ?? 'the branch condition');
 }
 
-function explainConstant(proof: ExpressionProof, node: Visit, fixed: Constant, context: readonly Condition[]): string {
+function explainConstant(proof: ExpressionProof, subject: ConstantSubject, context: readonly Condition[], budget: ProofBudget): string {
+    const { node, fixed, chain } = subject;
     const { expr, value } = node;
-    let subject = node;
-    let result = fixed.value;
-    while (subject.expr.k === 'not' && subject.children[0]) {
-        subject = subject.children[0].visit;
-        result = !result;
-    }
-
-    const op = subject.expr.k === 'binary' ? subject.expr.op : undefined;
-    const connector = op === 'and' && !result ? 'and' : op === 'or' && result ? 'or' : undefined;
-    const parts = connector ? expressionParts(subject, connector, proof) : [];
-    const tests = parts.length
-        ? parts.map((part) => holds(proof.truth(part.value, brief(part.expr)), connector === 'and'))
-        : [holds(proof.truth(value, brief(expr)), !fixed.value)];
-    const typing = context.length ? typedPresence(proof, node, context) : [];
-    const facts = supportingFacts(proof, fixed, context, typing, tests);
+    if (expr.k === 'bool') return `the literal gives ${fixed.value}`;
+    const tests = chain?.tests ?? [holds(proof.truth(value, brief(expr), budget), !fixed.value)];
+    const typing = context.length ? typedPresence(proof, node, context, budget) : [];
+    const facts = supportingFacts(proof, fixed, context, typing, tests, budget);
     const evidence = facts.map(factText).join(' and ');
 
-    if (parts.length > 1) {
+    if (chain) {
         // A guard inside a short-circuit operand is not a typing assumption for the whole expression.
         // Keep the actual written parts, including negation, instead of describing the solver's negated query.
-        const relevant = new Set(minimize(proof, [...typing, ...facts], tests));
-        const names = parts.filter((_, i) => relevant.has(tests[i]!)).map((part) => brief(part.expr));
+        const relevant = new Set(minimize([...typing, ...facts], tests, budget));
+        const causes = chain.parts.filter((_, i) => relevant.has(tests[i]!));
+        const names = causes.map((part) => brief(part.expr));
         if (names.length > 1) {
             const combined =
-                connector === 'and'
+                chain.connector === 'and'
                     ? `${names.join(' and ')} cannot ${names.length === 2 ? 'both' : 'all'} hold`
                     : `${names.join(' or ')} ${evidence ? 'must hold' : 'always holds'}`;
             return `${combined}${evidence ? ` given ${evidence}` : ''}`;
         }
-        if (names.length === 1 && !evidence) return `${names[0]} gives ${result}`;
     }
 
-    const inner = subject.expr;
+    const inner = node.expr;
+    const result = fixed.value;
     if (
         inner.k === 'match' &&
-        subject.children.length > 1 &&
-        subject.children.slice(1).every((edge) => fixedValue(proof, edge.visit, along(edge, context))?.value === result)
+        node.children.length > 1 &&
+        node.children.slice(1).every((edge) => fixedValue(proof, edge.visit, along(edge, context), budget)?.value === result)
     )
         return `every case gives ${result}${evidence ? ` given ${evidence}` : ''}`;
 
@@ -323,7 +437,6 @@ function explainConstant(proof: ExpressionProof, node: Visit, fixed: Constant, c
     if (inner.k === 'conditional' && inner.ifTrue.k === 'bool' && inner.ifFalse.k === 'bool' && inner.ifTrue.value === inner.ifFalse.value)
         return `both branches give ${result}`;
     if (inner.k === 'binary' && !isLogical(inner) && inner.op !== '??') return `${brief(inner.left)} and ${brief(inner.right)} always compare this way`;
-    if (inner.k === 'bool') return `the literal gives ${result}`;
     const partsInProof = [...new Set(fixed.reasons.filter((reason) => reason.startsWith("'") && reason !== brief(expr)))];
     if (inner.k === 'call') {
         const tests = partsInProof.length ? ` because ${partsInProof.join(' and ')} ${partsInProof.length === 1 ? 'fixes' : 'fix'} its result` : '';
@@ -340,46 +453,61 @@ function constantFindings(
     legacyFirst: (expr: Expr) => boolean,
 ): Finding[] {
     const findings: Finding[] = [];
-    const needed = neededGuards(root, facts, proof.budget);
+    const needed = neededGuards(root, facts, new ProofBudget());
     const skipped = ({ expr }: Visit): boolean => expr.k === 'bool' || proof.isConstantCall(expr) || legacyFirst(expr) || needed.has(expr);
-    /** Find the test that settles the result, following short-circuit evaluation at each level. */
-    function cause(node: Visit, context: readonly Condition[]): Site {
-        proof.budget.spend();
-        const { expr, children } = node;
-        const left = children[0]?.visit;
-        if (expr.k === 'not' && left && !skipped(left)) return cause(left, context);
-        const right = children[1];
-        if (!isLogical(expr) || !left || !right?.when) return expr.at;
 
-        const first = fixedValue(proof, left, context);
-        if (first && first.value !== right.when.holds) return skipped(left) ? expr.at : cause(left, context);
-
-        // The right operand returns the whole expression's value whenever evaluation reaches it.
-        if (!skipped(right.visit)) {
-            const next = along(right, context);
-            if (!proof.refute(next) && !proof.unreachable(next)) return cause(right.visit, next);
-        }
-        return first && !skipped(left) ? cause(left, context) : expr.at;
+    function walkEdge(node: Visit, edge: Visit['children'][number], context: readonly Condition[]): void {
+        const child = edge.visit.expr;
+        const op = node.expr.k === 'binary' ? node.expr.op : undefined;
+        const settlingLiteral = child.k === 'bool' && (child.value ? op === 'or' : op === 'and');
+        walk(edge.visit, along(edge, context), settlingLiteral);
     }
 
-    function walk(node: Visit, context: readonly Condition[]): void {
-        proof.budget.spend();
+    function walkBefore(node: Visit, target: Visit, context: readonly Condition[]): void {
+        if (node === target) return;
+        for (const edge of node.children) {
+            const next = along(edge, context);
+            const { start, end } = edge.visit.expr.at;
+            if (comparison(start, target.expr.at.start) <= 0 && comparison(target.expr.at.end, end) <= 0) {
+                walkBefore(edge.visit, target, next);
+                return;
+            }
+            walkEdge(node, edge, context);
+        }
+    }
+
+    function walk(node: Visit, context: readonly Condition[], settlingLiteral = false): void {
         const { expr, children } = node;
         if (legacyFirst(expr)) return;
         const type = facts.get(expr)?.type;
-        if (type && isBool(type) && !skipped(node)) {
-            const fixed = fixedValue(proof, node, context);
-            if (fixed && !proof.unreachable(context)) {
-                const why = explainConstant(proof, node, fixed, context);
+        if (type && isBool(type) && (settlingLiteral || !skipped(node))) {
+            const fixed = withinBudget(() => fixedValue(proof, node, context));
+            if (fixed && !withinBudget(() => proof.unreachable(context, new ProofBudget()))) {
+                const subject = withinBudget(() => constantSubject(proof, node, fixed, context, skipped, new ProofBudget())) ?? {
+                    node,
+                    fixed,
+                    at: expr.at,
+                    text: expr.text,
+                };
+                if (subject.node.expr.k === 'conditional') {
+                    // A constant test or branch is more specific than the conditional's overall result.
+                    const before = findings.length;
+                    for (const edge of subject.node.children) walkEdge(subject.node, edge, context);
+                    if (findings.length > before) return;
+                }
+                if (subject.node.expr.k === 'bool') walkBefore(node, subject.node, context);
+                const why =
+                    withinBudget(() => explainConstant(proof, subject, context, new ProofBudget())) ??
+                    `the opposite result conflicts with ${explain(subject.fixed.reasons, 'the conditions here')}`;
                 findings.push({
                     code: 'M062',
-                    at: cause(node, context),
-                    message: `Condition ${brief(expr)} is always ${fixed.value} here. ${why.charAt(0).toUpperCase() + why.slice(1)}.`,
+                    at: subject.at,
+                    message: `Condition ${brief(subject)} is always ${subject.fixed.value} here. ${why.charAt(0).toUpperCase() + why.slice(1)}.`,
                 });
                 return;
             }
         }
-        for (const edge of children) walk(edge.visit, along(edge, context));
+        for (const edge of children) walkEdge(node, edge, context);
     }
     walk(root, extra);
     return findings;
@@ -440,11 +568,11 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
         const empty = withinBudget(() => {
             const proof = new ExpressionProof(validFacts, functions);
             const env = proof.groupBindings(group);
-            const constraint = (expr: Expr) => holds(proof.truth(proof.lower(expr, env).value, brief(expr)), true, brief(expr));
+            const constraint = (expr: Expr) => holds(proof.truth(proof.lower(expr, env).value, brief(expr), new ProofBudget()), true, brief(expr));
             const inherited = group.inherited.map(constraint);
             const own = group.own.map(constraint);
-            if (proof.refute(inherited)) return true;
-            const reasons = proof.refute([...inherited, ...own]);
+            if (withinBudget(() => proof.refute(inherited, new ProofBudget()))) return true;
+            const reasons = proof.refute([...inherited, ...own], new ProofBudget());
             if (!reasons) return false;
             const cause = group.own.findLast((expr) => reasons.includes(brief(expr)));
             findings.push({
@@ -454,12 +582,17 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
             });
             return true;
         });
-        if (empty !== false || group.combined) continue;
+        if (empty === true || group.combined) continue;
         for (const expr of group.own) {
             const found = withinBudget(() => {
                 const proof = new ExpressionProof(validFacts, functions, undefined, constantFunctions);
                 const env = proof.groupBindings(group);
-                const inherited = group.inherited.map((x) => holds(proof.truth(proof.lower(x, env).value, brief(x)), true, `enclosing invariant ${brief(x)}`));
+                const inherited = group.inherited.flatMap((x) => {
+                    const fact = withinBudget(() =>
+                        holds(proof.truth(proof.lower(x, env).value, brief(x), new ProofBudget()), true, `enclosing invariant ${brief(x)}`),
+                    );
+                    return fact ? [fact] : [];
+                });
                 return constantFindings(proof, proof.lower(expr, env), facts, inherited, legacyFirst);
             });
             if (found) findings.push(...found);

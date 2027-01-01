@@ -1102,11 +1102,19 @@ always false where they run (M062), and function parameters the body never reads
 `s >= 80 || s < 80` is always true. In `first { s >= 60 => high, s >= 90 => top, else => low }`,
 the second test runs only with `s < 60`.
 
-The warning explains the result using the constraints, earlier tests or match cases it needs.
-Literal booleans, required match cases, and guards required for type narrowing or division stay in place.
+The warning points to the smallest part that settles the result and names the constraints, earlier
+tests or match cases it needs. In `p && g < g`, it points to `g < g` and says
+`Condition 'g < g' is always false here. Both operands are 'g'.`
+When several operands are needed, as in `s >= 80 || s < 80`, it points to the smallest chain
+containing them and names only the operands needed for the proof. This also applies inside negation
+and in `? :` and `first` tests.
+A Boolean literal gets a warning when it settles a chain, such as `false` in `p && false`.
+Required match cases and guards required for type narrowing or division stay in place.
 A compound condition can retain a required guard and still get a warning on a redundant operand.
 The check reports a function that is constant for all its arguments in the function body. It can also warn
-at a call whose result is settled by its particular arguments or the preceding tests. It follows a bounded
+at a call whose result is settled by its particular arguments or the preceding tests. If `pos(x)` tests
+`x > 0`, the warning for `p || pos(5)` points to `pos(5)` and explains why the call returns true
+for that argument. The check follows a bounded
 number of calls and reports only results its interval and finite-value analysis can prove. A shifted boundary,
 such as `>` in place of `>=`, can still describe a valid condition. Cover that boundary with tests and
 [mutation testing](#mutation-testing-with-dt-mutate).
