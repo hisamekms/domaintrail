@@ -30,7 +30,12 @@ describe('ensures reference corpus', async () => {
             const cases = JSON.parse(await readFile(path.join(ROOT, `${name}.json`), 'utf8')) as Case[];
             expect(cases.length, `${name} has corpus cases`).toBeGreaterThan(0);
             const analysis = await check({ [file]: model });
-            expect(analysis.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+            // The lifecycle corpus exercises the generated check for an intentionally impossible postcondition.
+            const expectedErrors =
+                name === 'lifecycle'
+                    ? [expect.objectContaining({ code: 'M066', elementId: 'Corpus.Item:impossible', message: expect.stringContaining("ensures 'false'") })]
+                    : [];
+            expect(analysis.diagnostics.filter((d) => d.severity === 'error')).toEqual(expectedErrors);
             const dir = await mkdtemp(path.join(tmpdir(), 'domaintrail-ensures-'));
             dirs.push(dir);
             for (const generated of generateFromAnalysis(analysis)) {
