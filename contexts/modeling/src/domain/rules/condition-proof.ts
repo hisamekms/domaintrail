@@ -3,8 +3,22 @@
 export class ProofBudget {
     constructor(private remaining = 4096) {}
 
-    spend(): void {
-        if (--this.remaining < 0) throw new ProofLimit();
+    spend(work = 1): void {
+        if (work > this.remaining) {
+            this.remaining = 0;
+            throw new ProofLimit();
+        }
+        this.remaining -= work;
+    }
+
+    share<T>(count: number, run: (budget: ProofBudget) => T): T {
+        const allotted = Math.floor(this.remaining / count);
+        const portion = new ProofBudget(allotted);
+        try {
+            return run(portion);
+        } finally {
+            this.spend(allotted - portion.remaining);
+        }
     }
 }
 
@@ -28,7 +42,9 @@ export const GREATER = 4;
 export const ORDER = LESS | EQUAL | GREATER;
 
 type Relation = { k: 'relation'; left: Term; right: Term; mask: number; reason: string };
-export type Formula = boolean | Relation | { k: 'and' | 'or'; parts: readonly Formula[] } | { k: 'not'; inner: Formula };
+type Choice = { k: 'choice'; test: Formula; yes: Formula; no: Formula };
+type Junction = { k: 'and' | 'or'; parts: readonly Formula[] };
+export type Formula = boolean | Relation | Junction | Choice | { k: 'not'; inner: Formula };
 
 export interface Condition {
     formula: Formula;
@@ -49,7 +65,18 @@ export function any(...parts: Formula[]): Formula {
     return tests.length > 1 ? { k: 'or', parts: tests } : (tests[0] ?? false);
 }
 export const not = (inner: Formula): Formula => (typeof inner === 'boolean' ? !inner : { k: 'not', inner });
-export const choose = (test: Formula, yes: Formula, no: Formula): Formula => any(all(test, yes), all(not(test), no));
+export function choose(test: Formula, yes: Formula, no: Formula): Formula {
+    if (typeof test === 'boolean') return test ? yes : no;
+    if (yes === no) return yes;
+    if (yes === true) return any(test, no);
+    if (no === true) return any(not(test), yes);
+    if (yes === false) return all(not(test), no);
+    if (no === false) return all(test, yes);
+    return { k: 'choice', test, yes, no };
+}
+
+/** Expand a conditional in the order used by the established invariant diagnostics. */
+export const chooseInSourceOrder = (test: Formula, yes: Formula, no: Formula): Formula => any(all(test, yes), all(not(test), no));
 
 interface Bound {
     point: bigint;
@@ -64,7 +91,10 @@ type Domain = {
     reasons: readonly string[];
 };
 type Pair = { left: Term; right: Term; mask: number; reasons: readonly string[] };
-type State = { domains: Map<number, Domain>; pairs: Map<string, Pair> };
+type State = { domains: Map<number, Domain>; pairs: Map<string, Pair>; refinements: number };
+
+const emptyState = (): State => ({ domains: new Map(), pairs: new Map(), refinements: 0 });
+const forkState = (state: State): State => ({ domains: new Map(state.domains), pairs: new Map(state.pairs), refinements: state.refinements });
 
 const reverse = (mask: number): number => ((mask & LESS) << 2) | (mask & EQUAL) | ((mask & GREATER) >> 2);
 const order = (left: Scalar, right: Scalar): number => (left === right ? EQUAL : left < right ? LESS : GREATER);
@@ -89,25 +119,28 @@ function restrict(state: State, term: Term, point: Scalar, mask: number, reason:
     const previous = state.domains.get(term.id);
     const step = term.step;
     const reasons = [...(previous?.reasons ?? []), reason];
-    let values = previous?.values ?? term.finite;
+    const initialValues = previous?.values ?? term.finite;
+    const initialExcluded = previous?.excluded ?? new Set<Scalar>();
+    let values = initialValues;
     let lower = previous?.lower;
     let upper = previous?.upper;
-    let excluded = previous?.excluded ?? new Set<Scalar>();
+    let excluded = initialExcluded;
 
     if (values) {
-        values = values.filter((v) => mask & order(v, point));
-        if (!values.length) return reasons;
+        const allowed = values.filter((v) => mask & order(v, point));
+        if (!allowed.length) return reasons;
+        if (allowed.length !== values.length) values = allowed;
     } else if (mask === (LESS | GREATER)) {
-        excluded = new Set([...excluded, point]);
+        if (!excluded.has(point)) excluded = new Set([...excluded, point]);
     } else if (typeof point === 'bigint') {
         const open = !(mask & EQUAL);
         if (!(mask & LESS)) {
             const bound = step ? { point: open ? floor(point, step) + step : ceil(point, step), open: false } : { point, open };
-            if (!lower || bound.point > lower.point || (bound.point === lower.point && bound.open)) lower = bound;
+            if (!lower || bound.point > lower.point || (bound.point === lower.point && bound.open && !lower.open)) lower = bound;
         }
         if (!(mask & GREATER)) {
             const bound = step ? { point: open ? ceil(point, step) - step : floor(point, step), open: false } : { point, open };
-            if (!upper || bound.point < upper.point || (bound.point === upper.point && bound.open)) upper = bound;
+            if (!upper || bound.point < upper.point || (bound.point === upper.point && bound.open && !upper.open)) upper = bound;
         }
     } else if (mask === EQUAL) {
         if (excluded.has(point)) return reasons;
@@ -124,6 +157,7 @@ function restrict(state: State, term: Term, point: Scalar, mask: number, reason:
         }
     }
     state.domains.set(term.id, { lower, upper, excluded, values, reasons });
+    if (lower !== previous?.lower || upper !== previous?.upper || excluded !== initialExcluded || values !== initialValues) state.refinements++;
     return undefined;
 }
 
@@ -185,23 +219,216 @@ function assertRelation(
     if (!remaining) return reasons;
     const pair = { left: a, right: b, mask: remaining, reasons };
     state.pairs.set(key, pair);
+    if (remaining !== (previous?.mask ?? ORDER)) state.refinements++;
     return pairConflict(pair, state, budget);
 }
 
-interface Pending {
-    condition: Condition;
-    next: Pending | undefined;
+interface Split extends Condition {
+    formula: Choice | Junction;
 }
 
-function prepend(conditions: readonly Condition[], tail?: Pending): Pending | undefined {
-    let result = tail;
-    for (let i = conditions.length - 1; i >= 0; i--) result = { condition: conditions[i]!, next: result };
-    return result;
+const condition = (formula: Formula, holds: boolean, reason?: string): Condition => ({ formula, holds, reason });
+
+function settle(conditions: readonly Condition[], state: State, splits: Split[], budget: ProofBudget): readonly string[] | undefined {
+    function assert({ formula, holds, reason }: Condition): readonly string[] | undefined {
+        budget.spend();
+        if (typeof formula === 'boolean') return formula === holds ? undefined : reason ? [reason] : [];
+        if (formula.k === 'relation') return assertRelation(state, formula, holds, reason ?? formula.reason, budget);
+        if (formula.k === 'not') return assert(condition(formula.inner, !holds, reason));
+        if (formula.k === 'choice' || (formula.k === 'and') !== holds) {
+            splits.push({ formula, holds, reason });
+            return undefined;
+        }
+        for (const part of formula.parts) {
+            const conflict = assert(condition(part, holds, reason));
+            if (conflict) return conflict;
+        }
+        return undefined;
+    }
+    for (const item of conditions) {
+        const conflict = assert(item);
+        if (conflict) return conflict;
+    }
+    return undefined;
+}
+
+function alternatives({ formula, holds, reason }: Split): Condition[][] {
+    if (formula.k === 'choice') {
+        return [
+            [condition(formula.test, true, reason), condition(formula.yes, holds, reason)],
+            [condition(formula.test, false, reason), condition(formula.no, holds, reason)],
+        ];
+    }
+    return formula.parts.map((part) => [condition(part, holds, reason)]);
+}
+
+/** Find independent conjunctions, including links through asserted pairs and shifted Int terms. */
+function components(splits: readonly Split[], state: State, budget: ProofBudget): Split[][] {
+    if (splits.length <= 1) return [[...splits]];
+    const parent = new Map<number, number>();
+    const size = new Map<number, number>();
+    const root = (id: number): number => {
+        const next = parent.get(id);
+        if (next === undefined) return id;
+        budget.spend();
+        const representative = root(next);
+        parent.set(id, representative);
+        return representative;
+    };
+    const join = (a: number, b: number) => {
+        const left = root(a);
+        const right = root(b);
+        if (left === right) return;
+        const leftSize = size.get(left) ?? 1;
+        const rightSize = size.get(right) ?? 1;
+        const [representative, child] = leftSize >= rightSize ? [left, right] : [right, left];
+        parent.set(child, representative);
+        size.set(representative, leftSize + rightSize);
+    };
+    const term = (owner: number, value: Term) => {
+        if (value.constant !== undefined) return;
+        join(owner, value.id);
+        if (value.shift) join(owner, value.shift.base.id);
+    };
+    const seen = new Map<Formula, number>();
+    function link(owner: number, formula: Formula): void {
+        budget.spend();
+        if (typeof formula === 'boolean') return;
+        const other = seen.get(formula);
+        if (other !== undefined) {
+            join(owner, other);
+            return;
+        }
+        seen.set(formula, owner);
+        if (formula.k === 'relation') {
+            term(owner, formula.left);
+            term(owner, formula.right);
+        } else if (formula.k === 'not') link(owner, formula.inner);
+        else if (formula.k === 'choice') {
+            link(owner, formula.test);
+            link(owner, formula.yes);
+            link(owner, formula.no);
+        } else for (const part of formula.parts) link(owner, part);
+    }
+    for (const { left, right } of state.pairs.values()) {
+        budget.spend();
+        term(left.id, right);
+        if (left.shift) join(left.id, left.shift.base.id);
+    }
+    const groups = new Map<number, Split[]>();
+    splits.forEach(({ formula }, i) => link(-i - 1, formula));
+    splits.forEach((split, i) => {
+        const key = root(-i - 1);
+        const group = groups.get(key);
+        if (group) group.push(split);
+        else groups.set(key, [split]);
+    });
+    return [...groups.values()];
+}
+
+interface Branch {
+    state: State;
+    splits: Split[];
+}
+
+function probe(split: Split, state: State, budget: ProofBudget) {
+    const survivors: Branch[] = [];
+    const reasons = new Set<string>();
+    for (const tests of alternatives(split)) {
+        budget.spend(1 + state.domains.size + state.pairs.size);
+        const fork = forkState(state);
+        const splits: Split[] = [];
+        const conflict = settle(tests, fork, splits, budget);
+        if (conflict) {
+            for (const reason of conflict) reasons.add(reason);
+        } else {
+            // A surviving alternative may leave the abstract state and its pending choices unchanged.
+            if (!splits.length && fork.refinements === state.refinements) return { survivors: [{ state, splits }], reasons: new Set<string>() };
+            survivors.push({ state: fork, splits });
+        }
+    }
+    return { survivors, reasons };
+}
+
+const MAX_SPLIT_DEPTH = 128;
+
+function search(pending: Split[], state: State, budget: ProofBudget, depth = 0): readonly string[] | undefined {
+    if (!pending.length) return undefined;
+    const reasons = new Set<string>();
+    let split: ReturnType<typeof probe> | undefined;
+    let recheck: boolean;
+    do {
+        const remaining: Split[] = [];
+        split = undefined;
+        recheck = false;
+        // Process forced alternatives in the same pass, including any choices they expose.
+        for (const item of pending) {
+            const result = probe(item, state, budget);
+            if (result.survivors.length > 1) {
+                split ??= result;
+                remaining.push(item);
+                continue;
+            }
+            for (const reason of result.reasons) reasons.add(reason);
+            const forced = result.survivors[0];
+            if (!forced) return [...reasons];
+            // Earlier choices only need to be probed again if a later assertion changed their facts.
+            if (split && forced.state.refinements !== state.refinements) recheck = true;
+            state = forced.state;
+            pending.push(...forced.splits);
+        }
+        pending = remaining;
+    } while (recheck);
+    if (!split) return undefined;
+
+    const groups = components(pending, state, budget);
+    if (groups.length > 1) {
+        let exhausted = false;
+        for (const [i, group] of groups.entries()) {
+            try {
+                const conflict = budget.share(groups.length - i, (portion) => search(group, state, portion, depth));
+                if (conflict) return [...new Set([...reasons, ...conflict])];
+            } catch (error) {
+                if (!(error instanceof ProofLimit)) throw error;
+                exhausted = true;
+            }
+        }
+        if (exhausted) throw new ProofLimit();
+        return undefined;
+    }
+
+    if (depth >= MAX_SPLIT_DEPTH) throw new ProofLimit();
+    const rest = pending.slice(1);
+    for (const reason of split.reasons) reasons.add(reason);
+    for (const branch of split.survivors) {
+        const conflict = search([...branch.splits, ...rest], branch.state, budget, depth + 1);
+        if (!conflict) return undefined;
+        for (const reason of conflict) reasons.add(reason);
+    }
+    return [...reasons];
 }
 
 /** Returns the causes of a contradiction, or undefined when a satisfying assignment has not been ruled out. */
 export function contradiction(conditions: readonly Condition[], budget: ProofBudget): readonly string[] | undefined {
-    function search(pending: Pending | undefined, state: State): readonly string[] | undefined {
+    const state = emptyState();
+    const pending: Split[] = [];
+    return settle(conditions, state, pending, budget) ?? search(pending, state, budget);
+}
+
+interface PendingCondition {
+    condition: Condition;
+    next: PendingCondition | undefined;
+}
+
+function prepend(conditions: readonly Condition[], tail?: PendingCondition): PendingCondition | undefined {
+    let pending = tail;
+    for (let i = conditions.length - 1; i >= 0; i--) pending = { condition: conditions[i]!, next: pending };
+    return pending;
+}
+
+/** Reproduce the proof order that determines the established M061 message and site. */
+export function contradictionInSourceOrder(conditions: readonly Condition[], budget: ProofBudget): readonly string[] | undefined {
+    function search(pending: PendingCondition | undefined, state: State): readonly string[] | undefined {
         while (pending) {
             budget.spend();
             const { formula, holds, reason } = pending.condition;
@@ -212,17 +439,19 @@ export function contradiction(conditions: readonly Condition[], budget: ProofBud
                 const conflict = assertRelation(state, formula, holds, reason ?? formula.reason, budget);
                 if (conflict) return conflict;
             } else if (formula.k === 'not') {
-                pending = { condition: { formula: formula.inner, holds: !holds, reason }, next: pending };
+                pending = { condition: condition(formula.inner, !holds, reason), next: pending };
+            } else if (formula.k === 'choice') {
+                const expanded = chooseInSourceOrder(formula.test, formula.yes, formula.no);
+                pending = { condition: condition(expanded, holds, reason), next: pending };
             } else if ((formula.k === 'and') === holds) {
                 pending = prepend(
-                    formula.parts.map((part) => ({ formula: part, holds, reason })),
+                    formula.parts.map((part) => condition(part, holds, reason)),
                     pending,
                 );
             } else {
                 const reasons = new Set<string>();
                 for (const part of formula.parts) {
-                    const fork = { domains: new Map(state.domains), pairs: new Map(state.pairs) };
-                    const conflict = search({ condition: { formula: part, holds, reason }, next: pending }, fork);
+                    const conflict = search({ condition: condition(part, holds, reason), next: pending }, forkState(state));
                     if (!conflict) return undefined;
                     for (const cause of conflict) reasons.add(cause);
                 }
@@ -231,5 +460,5 @@ export function contradiction(conditions: readonly Condition[], budget: ProofBud
         }
         return undefined;
     }
-    return search(prepend(conditions), { domains: new Map(), pairs: new Map() });
+    return search(prepend(conditions), emptyState());
 }

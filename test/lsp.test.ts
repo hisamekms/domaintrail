@@ -250,7 +250,8 @@ describe('dt lsp', () => {
             ['M063', 2],
             ['M062', 2],
         ]);
-        expect(diagnostics[2]?.range).toEqual({ start: at(source, 'x <= 4'), end: at(source, 'x <= 4', 'x <= 4'.length) });
+        const chain = 'x > 4 || x <= 4';
+        expect(diagnostics[2]?.range).toEqual({ start: at(source, chain), end: at(source, chain, chain.length) });
         expect(asCheckLines(diagnostics)).toEqual(await checkOutput(client.root, file));
 
         const warningOnly = source.replace('  primitive Empty: Int { value in 5..2 }\n', '');
