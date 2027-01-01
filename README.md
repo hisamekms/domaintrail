@@ -2,12 +2,11 @@
 
 A type-checkable domain modeling DSL shared by humans and AI.
 
-DomainTrail models are `.dt` files for a domain's **structure, contracts and rules**: bounded contexts, aggregates,
-states, commands, invariants and expressions in domain terms, including decisions as `function`. The model is the single
-source of truth and shared language of people and AI agents: agents mostly write it; people review and decide.
-`dt` generates TypeScript types, contracts and code that follows one to one from model expressions; the application
-writes open command results in `decide`, checks marked `@externalCheck`, factories of verified types, and work outside
-the domain layer, including persistence, SQL, HTTP and user interfaces.
+Write a domain's structure, contracts and rules as `.dt` model expressions. `dt` generates TypeScript types, contracts
+and code from those expressions. The compiler checks implementations against the generated contracts, and generated
+contract tests check behavior stated by the model; neither proves the implementation correct. People can watch the model
+in the browser and give feedback on it instead of reading the code. The application implements what the model leaves
+undecided and work outside the domain layer.
 
 ## Quick start
 
