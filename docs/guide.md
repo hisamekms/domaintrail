@@ -2471,6 +2471,11 @@ what the files show at once, then has the AI coach you, in the modeling as in th
 <!-- topic: generated -->
 ## Generated TypeScript
 
+Run `dt check --for-generation` to check the model before generating TypeScript. It adds the generation gate for
+decisions and the TypeScript target checks, such as G001 for unsupported regex constructs. Model errors have the same
+code, source location and message as in `dt generate ts`, in text and JSON. Output paths and other project requirements,
+such as enabling contract tests for external checks, are checked during `dt generate ts`.
+
 Per context a module (`Sales.ts`, …) with ID brands, enums, value objects, entities, unions, a discriminated union per
 stateful aggregate (`DraftOrder | ConfirmedOrder | …`), event / error types with a `type` tag, a function type per
 command and an `<Aggregate>Commands` interface to implement, a decision type per command and a shape constant per
@@ -5473,7 +5478,7 @@ storming](#diagnostics-of-a-storming).
 | M058 | (error, `--base`) a move points within the same parent. Use `renamed from` |
 | M059 | (warning, `--base`) a carried comparison clause is stale and can be removed |
 | M060 | (warning, `--base`) a persistent event disappeared without a valid declaration claiming it |
-| G001 | (`dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
+| G001 | (`dt check --for-generation`, `dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |
 | L003 | (warning) different things in one scope share a Japanese name |
