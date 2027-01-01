@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { fieldId, functionId, invariantId, outcomeId, parameterId, requirementId, variantId, enumValueId, onCaseId, parseSemanticId } from './ids.js';
+import { emitsId, fieldId, functionId, invariantId, outcomeId, parameterId, requirementId, variantId, enumValueId, onCaseId, parseSemanticId } from './ids.js';
 
 describe('semantic declaration IDs', () => {
     test('uses readable qualified declaration paths', () => {
@@ -44,12 +44,24 @@ describe('semantic declaration IDs', () => {
             ['parameter', parameterId(functionId('Sales', 'discounted'), 'amount')],
             ['element', functionId('Sales', 'discounted')],
             ['requirement', requirementId('Sales.Order:cancel', 'allowed')],
+            ['emission', emitsId('Sales.Order:cancel', 'Sales.Cancelled')],
+            ['emission', emitsId('Sales.Order:cancel->done', 'Sales.Cancelled')],
+            ['emission', emitsId('Sales.Order:cancel', 'Sales.Cancelled', { from: [], to: ['Done'] })],
             ['outcome', outcomeId('Sales.Order:cancel', 'done')],
             ['variant', variantId('Sales.Payment', 'card')],
             ['variantField', fieldId(variantId('Sales.Payment', 'card'), 'last4')],
             ['enumValue', enumValueId('Sales.Status', 'Open')],
         ] as const;
         for (const [category, id] of cases) expect(parseSemanticId(id)).toEqual({ category, id });
+    });
+
+    test('emission IDs distinguish source and target patterns and ignore state order', () => {
+        const owner = 'Sales.Order:cancel';
+        const event = 'Sales.Cancelled';
+        expect(String(emitsId(owner, event, { from: ['Pending', 'Draft'], to: ['Done'] }))).toBe(
+            'Sales.Order:cancel.emits.Sales.Cancelled[Draft|Pending;Done]',
+        );
+        expect(emitsId(owner, event, { from: ['Draft'], to: [] })).not.toBe(emitsId(owner, event, { from: [], to: ['Draft'] }));
     });
 
     test('keeps fields and invariants distinct, including reserved-looking field names', () => {

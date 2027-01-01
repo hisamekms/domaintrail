@@ -15,7 +15,7 @@ import {
     type FieldShape,
     type RulePartComparison,
 } from './declaration-diff.js';
-import { changeId } from './ids.js';
+import { changeId, emitsId } from './ids.js';
 import type { RuleComparison, ruleComparator } from './rules/rule-comparison.js';
 import type { Site } from './source-model.js';
 
@@ -240,14 +240,16 @@ function changedEmissions(before: Declaration, after: Declaration, retained: boo
         return entries;
     };
     const version = (side: Declaration, { event, multiplicity, from, to }: Emit): LocatedRule => {
-        const states = (refs: Set<DeclarationReference> | undefined) =>
-            [...(refs ?? [])]
-                .map(({ id }) => id.split('#').at(-1)!)
-                .sort()
-                .join(' | ');
-        const pattern = [states(from), '->', states(to)].filter(Boolean).join(' ');
+        const states = (refs: Set<DeclarationReference> | undefined) => [...(refs ?? [])].map(({ id }) => id.split('#').at(-1)!).sort();
+        const sources = states(from);
+        const targets = states(to);
+        const pattern = [sources.join(' | '), '->', targets.join(' | ')].filter(Boolean).join(' ');
         const when = from || to ? ` when ${pattern}` : '';
-        return { id: `${side.id}.emits.${event.id}${when}`, at: side.at, text: `emits ${event.id}${multiplicityText(multiplicity)}${when}` };
+        return {
+            id: emitsId(side.id, event.id, from || to ? { from: sources, to: targets } : undefined),
+            at: side.at,
+            text: `emits ${event.id}${multiplicityText(multiplicity)}${when}`,
+        };
     };
     const old = index(before);
     const next = index(after);

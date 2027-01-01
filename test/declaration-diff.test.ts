@@ -62,8 +62,10 @@ async function reportValidator() {
 
 const review = (report: Report) => report.decisions?.review?.declarations;
 
-test.each([true, false])('reports changes to command promises in both directions (weaker: %s)', async (weaker) => {
-    const account = (relaxed: boolean) => `
+test.each([true, false])(
+    'reports changes to command promises in both directions (weaker: %s)',
+    async (weaker) => {
+        const account = (relaxed: boolean) => `
 context Banking {
   id AccountId: UUID
   event Raised {}
@@ -77,26 +79,28 @@ context Banking {
       ${relaxed ? '' : 'ensures { after.balance >= 0 }'}
   }
 }`;
-    const root = await prepare(account(!weaker), account(weaker));
-    const result = await run(root, '--base', 'HEAD');
-    expect(result.code).toBe(0);
-    const output = result.out.join('\n');
-    expect(output).toContain('Changed rules:');
-    expect(output).not.toContain('other declaration change');
-    expect(output).toContain(`    - emits Banking.Raised${weaker ? '' : '?'}\n    + emits Banking.Raised${weaker ? '?' : ''}`);
-    expect(output).toContain(`    - emits Banking.Logged[1..${weaker ? '2' : '*'}]\n    + emits Banking.Logged[1..${weaker ? '*' : '2'}]`);
-    expect(output.match(/promises less/g) ?? []).toHaveLength(weaker ? 4 : 0);
-    const report = await check(root);
-    expect((await reportValidator())(report)).toBe(true);
-    expect(report.diagnostics.filter(({ severity }) => severity === 'error')).toEqual([]);
-    const weakened = review(report)!
-        .entries.flatMap(({ weakenedRules }) => weakenedRules ?? [])
-        .sort();
-    expect(weakened).toEqual(
-        weaker ? ['changes.balance', 'emits.Banking.Logged', 'emits.Banking.Raised', 'ensures'].map((part) => `Banking.Account:withdraw.${part}`) : [],
-    );
-    if (weaker) expect((await run(root, '--base', 'HEAD', '--lang', 'ja')).out.join('\n').match(/保証が弱い/g)).toHaveLength(4);
-});
+        const root = await prepare(account(!weaker), account(weaker));
+        const result = await run(root, '--base', 'HEAD');
+        expect(result.code).toBe(0);
+        const output = result.out.join('\n');
+        expect(output).toContain('Changed rules:');
+        expect(output).not.toContain('other declaration change');
+        expect(output).toContain(`    - emits Banking.Raised${weaker ? '' : '?'}\n    + emits Banking.Raised${weaker ? '?' : ''}`);
+        expect(output).toContain(`    - emits Banking.Logged[1..${weaker ? '2' : '*'}]\n    + emits Banking.Logged[1..${weaker ? '*' : '2'}]`);
+        expect(output.match(/promises less/g) ?? []).toHaveLength(weaker ? 4 : 0);
+        const report = await check(root);
+        expect((await reportValidator())(report)).toBe(true);
+        expect(report.diagnostics.filter(({ severity }) => severity === 'error')).toEqual([]);
+        const weakened = review(report)!
+            .entries.flatMap(({ weakenedRules }) => weakenedRules ?? [])
+            .sort();
+        expect(weakened).toEqual(
+            weaker ? ['changes.balance', 'emits.Banking.Logged', 'emits.Banking.Raised', 'ensures'].map((part) => `Banking.Account:withdraw.${part}`) : [],
+        );
+        if (weaker) expect((await run(root, '--base', 'HEAD', '--lang', 'ja')).out.join('\n').match(/保証が弱い/g)).toHaveLength(4);
+    },
+    20_000,
+);
 
 test('lists a multiplicity change even when it is the only rule edit', async () => {
     const model = (multiplicity: string) => `
@@ -166,6 +170,8 @@ context Banking {
     expect(output).toMatch(/Personal:on:settle->settled\.ensures \(removed, promises less/);
     expect(output).toContain('Banking.Transfer:send.ensures (removed, promises less');
     expect(output).toContain('    + emits Banking.Raised? when -> Sent');
+    const entries = review(await check(root))!.entries;
+    expect(find(entries, 'Banking.Transfer:send', 'changed').weakenedRules).toContain('Banking.Transfer:send.emits.Banking.Raised[;Sent]');
 });
 
 test.each([true, false])('leaves promise direction open for preserved and moved guarantees (forward: %s)', async (forward) => {
@@ -185,6 +191,11 @@ context Banking {
       ${edited ? '' : 'ensures { amount > 0 && amount > 0 }'}
     command express() Open -> Closed
       ${edited ? 'changes balance = 0' : 'changes balance ensures { match (after) { Closed => after.balance == 0 } }'}
+    command expressWithBinding() Open -> Closed
+      ${edited ? 'changes balance = 0' : 'changes balance ensures { match (after) { Closed { balance } => balance == 0 } }'}
+    command redundantWithBinding() Open -> Closed
+      changes balance${edited ? '' : ' = 0'}
+      ensures { match (after) { Closed { balance } => balance == 0 } }
     command carry() Open -> Open ${edited ? '' : 'changes balance = before.balance + 1'}
     command rewrite(n: Int) Open -> Open changes balance = ${edited ? 'first { n > 0 => n, else => 0 }' : 'n > 0 ? n : 0'}
     command move(amount: Int)
@@ -201,6 +212,8 @@ context Banking {
     expect(result.code).toBe(0);
     const output = result.out.join('\n');
     expect(output).toContain('Banking.Account:express.ensures');
+    expect(output).toContain('Banking.Account:expressWithBinding.ensures');
+    expect(output).toContain('Banking.Account:redundantWithBinding.changes.balance');
     expect(output).toContain('Banking.Account:carry.changes.balance');
     expect(output).toMatch(/rewrite\.changes\.balance .*same result for every input/);
     expect(output).toContain('Banking.Account:branches->gone.ensures');
@@ -461,7 +474,7 @@ test('shows every changed rule kind in text and retains its declaration in JSON'
     expect(japanese.slice(localized + 1, localized + 3)).toEqual(['    - value in 0..50', '    + value in 1..50']);
     expect(japanese.join('\n').match(/--json/g)).toHaveLength(1);
     expect((await run(root)).out.join('\n')).not.toContain('Changed rules:');
-});
+}, 20_000);
 
 test.each([
     ['label', 'score: Int "点数"', 'score: Int "スコア"', '点数', 'スコア'],

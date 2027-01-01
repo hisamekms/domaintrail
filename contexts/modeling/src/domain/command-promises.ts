@@ -3,20 +3,41 @@ import { childExprs } from './rules/expressions.js';
 import type { Expr } from './source-model.js';
 
 const isAfter = (expr: Expr) => expr.k === 'name' && expr.name === 'after';
-const afterField = (expr: Expr) => (expr.k === 'member' && isAfter(expr.receiver) ? expr.member : undefined);
+function inAfterFieldScope(expr: Expr, field: string, matches: (node: Expr, isField: (node: Expr) => boolean) => boolean): boolean {
+    const visit = (node: Expr, boundToAfter: boolean): boolean => {
+        const isField = (candidate: Expr) =>
+            (candidate.k === 'member' && isAfter(candidate.receiver) && candidate.member === field) ||
+            (boundToAfter && candidate.k === 'name' && candidate.name === field);
+        if (matches(node, isField)) return true;
+        // Reading the state tag alone does not read a field. Each arm can bind the field independently.
+        if (node.k === 'match') {
+            const matchesAfter = isAfter(node.subject);
+            return (
+                (!matchesAfter && visit(node.subject, boundToAfter)) ||
+                node.cases.some(({ body, bindings }) => visit(body, bindings.includes(field) ? matchesAfter : boundToAfter))
+            );
+        }
+        // A direct lookup reads its member, without reading the entire after frame.
+        if (node.k === 'member' && isAfter(node.receiver)) return false;
+        // A collection parameter is only in scope for the body or keys, after the collection itself.
+        return childExprs(node).some((child, index) => visit(child, boundToAfter && (index === 0 || !('param' in node) || node.param !== field)));
+    };
+    return visit(expr, false);
+}
 
 function readsAfter(expr: Expr, field: string): boolean {
-    if (expr.k === 'match' && isAfter(expr.subject)) return expr.cases.some(({ body }) => readsAfter(body, field));
-    if (expr.k === 'member' && isAfter(expr.receiver)) return expr.member === field;
-    return isAfter(expr) || childExprs(expr).some((child) => readsAfter(child, field));
+    return inAfterFieldScope(expr, field, (node, isField) => isAfter(node) || isField(node));
 }
 
 function repeatsAssignment(expr: Expr, field: string, value: Expr): boolean {
-    if (expr.k === 'binary' && expr.op === '==') {
-        const { left, right } = expr;
-        if ((afterField(left) === field && right.text === value.text) || (afterField(right) === field && left.text === value.text)) return true;
-    }
-    return childExprs(expr).some((child) => repeatsAssignment(child, field, value));
+    return inAfterFieldScope(
+        expr,
+        field,
+        (node, isField) =>
+            node.k === 'binary' &&
+            node.op === '==' &&
+            ((isField(node.left) && node.right.text === value.text) || (isField(node.right) && node.left.text === value.text)),
+    );
 }
 
 function terms(expr: Expr): Expr[] {

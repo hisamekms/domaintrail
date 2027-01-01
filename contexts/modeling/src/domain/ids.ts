@@ -15,6 +15,7 @@
  *   function param Sales.discounted(amount)
  *   requirement    Sales.Order:confirm.requires.authorized
  *   outcome        Sales.Order:confirm->approved
+ *   emission       Sales.Order:confirm.emits.Sales.Confirmed[Draft;Approved]
  *   variant        Sales.Payment|card
  *   variant field  Sales.Payment|card.last4
  *
@@ -51,6 +52,12 @@ export const changeId = (ownerId: string, field: string): DeclarationId => as<De
 /** `ensures { … }` of an outcome (or of a shorthand command). */
 export const ensuresId = (ownerId: string): DeclarationId => as<DeclarationId>(`${ownerId}.ensures`);
 
+/** An `emits` entry, with an optional pair of sorted source and target state sets. */
+export const emitsId = (ownerId: string, eventId: string, when?: { from: readonly string[]; to: readonly string[] }): DeclarationId => {
+    const states = (names: readonly string[]) => [...names].sort().join('|');
+    return as<DeclarationId>(`${ownerId}.emits.${eventId}${when ? `[${states(when.from)};${states(when.to)}]` : ''}`);
+};
+
 /**
  * The frame condition of an outcome for a field it does not list in `changes` (ADR 0043): a carried field stays
  * `before.x`, an optional field the outcome makes exist stays absent. `Sales.Order:confirm->confirmed.unchanged.note`.
@@ -77,6 +84,7 @@ export type SemanticIdCategory =
     | 'onCase'
     | 'parameter'
     | 'requirement'
+    | 'emission'
     | 'outcome'
     | 'variant'
     | 'variantField'
@@ -85,6 +93,7 @@ export type SemanticIdCategory =
 /** Parse the categories emitted by this module; malformed or ambiguous text is not accepted. */
 export function parseSemanticId(id: string): { category: SemanticIdCategory; id: string } | undefined {
     const patterns: [SemanticIdCategory, RegExp][] = [
+        ['emission', /^\S+\.emits\.[^.[\s]+\.[^.[\s]+(?:\[[^;\s]*;[^\]\s]*\])?$/],
         ['invariant', /^.+\.invariant\.[^.]+$/],
         ['requirement', /^.+\.requires\.[^.]+$/],
         ['onCase', /^.+\/[^/:]+:on:[^/:]+$/],
