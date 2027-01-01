@@ -146,7 +146,7 @@ test.each([
     for (const removing of [true, false]) {
         const root = await prepare(removing ? emitting : empty, removing ? empty : emitting);
         const result = await run(root, '--base', 'HEAD');
-        const weakens = removing ? removalWeakens : true;
+        const weakens = removing && removalWeakens;
         const status = [removing ? 'removed' : 'added', ...(weakens ? ['promises less'] : []), ...(removing ? ['base HEAD'] : [])].join(', ');
         const section = result.out.indexOf('Changed rules:');
         expect(result.code).toBe(0);
@@ -186,13 +186,12 @@ context Banking {
     const output = result.out.join('\n');
     expect(result.code).toBe(0);
     expect(output).toContain('Banking.Account:close->closed.emits.Banking.Raised (removed, promises less, base HEAD)\n    - emits Banking.Raised');
-    expect(output).toContain(`Banking.Account:close->closed.emits.Banking.${logged} (added, promises less)\n    + emits Banking.${logged}[0..*]`);
+    expect(output).toContain(`Banking.Account:close->closed.emits.Banking.${logged} (added)\n    + emits Banking.${logged}[0..*]`);
     expect(output).not.toContain('other declaration change');
     const report = await check(root);
     expect((await reportValidator())(report)).toBe(true);
     expect(find(review(report)!.entries, 'Banking.Account:close->closed', 'changed', 'transition').weakenedRules).toEqual([
         'Banking.Account:close->closed.emits.Banking.Raised',
-        `Banking.Account:close->closed.emits.Banking.${logged}`,
     ]);
 });
 
@@ -232,11 +231,11 @@ context Banking {
     const output = result.out.join('\n');
     expect(result.code).toBe(0);
     expect(output).toContain('Banking.Account/Personal:on:settle->settled.emits.Banking.Raised (removed, promises less, base HEAD)');
-    expect(output).toContain('Banking.Account/Personal:on:settle->settled.emits.Banking.Logged (added, promises less)\n    + emits Banking.Logged?');
+    expect(output).toContain('Banking.Account/Personal:on:settle->settled.emits.Banking.Logged (added)\n    + emits Banking.Logged?');
     expect(output).not.toContain('Business:on:settle');
     expect(output).toContain('Banking.Transfer:send.emits.Banking.Raised[Open;Sent] (removed, promises less, base HEAD)');
     expect(output).toContain('    - emits Banking.Raised[1..*] when Open -> Sent');
-    expect(output).toContain('Banking.Transfer:send.emits.Banking.Raised[Sent;Returned] (added, promises less)');
+    expect(output).toContain('Banking.Transfer:send.emits.Banking.Raised[Sent;Returned] (added)');
     expect(output).toContain('    + emits Banking.Raised[1..*] when Sent -> Returned');
     expect(output).not.toContain('other declaration change');
 });

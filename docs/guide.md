@@ -2330,10 +2330,8 @@ constraints), `ensures`, outcome `select` clauses, values assigned by `changes`,
 sizes in characters. A long new function's entry starts with its text size.
 New and removed aggregates and commands get one entry each when there are rules or commands to count.
 
-`promises less` marks a retained contract that loses a value assignment or postcondition, or lowers the minimum or
-raises the maximum count of an event. Changing `emits Raised` to `emits Raised?` lowers the minimum to zero.
-An unlisted event has both bounds at zero. Removing `emits Raised` lowers the minimum, removing `emits Raised?`
-keeps the minimum at zero and lowers the maximum, and adding either entry raises the maximum.
+`promises less` marks a retained contract that loses a value assignment or postcondition, stops guaranteeing
+an event, or lets an event still listed in `emits` occur fewer or more times than previously allowed.
 The review leaves the direction open when it cannot establish a loss, such as when
 another clause may express the same guarantee. In JSON, the declaration entry's optional `weakenedRules` lists
 the IDs marked `promises less`.

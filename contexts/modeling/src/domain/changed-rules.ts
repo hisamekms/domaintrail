@@ -254,8 +254,6 @@ function changedEmissions(before: Declaration, after: Declaration, retained: boo
     const old = index(before);
     const next = index(after);
     const rules: RulePair[] = [];
-    // An unlisted event has an exact count of zero for this pattern.
-    const absent = { lower: 0, upper: 0 };
     let covered = true;
     for (const key of new Set([...old.keys(), ...next.keys()])) {
         const previous = old.get(key) ?? [];
@@ -271,12 +269,12 @@ function changedEmissions(before: Declaration, after: Declaration, retained: boo
             kind: a && b ? 'changed' : a ? 'removed' : 'added',
             compatibility: 'unknown',
         });
-        const oldBounds = a?.multiplicity ?? absent;
-        const newBounds = b?.multiplicity ?? absent;
+        const newBounds = b?.multiplicity;
         if (
             retained &&
-            (a?.event.identity || b?.event.identity) &&
-            (newBounds.lower < oldBounds.lower || (newBounds.upper ?? Infinity) > (oldBounds.upper ?? Infinity))
+            a &&
+            (a.event.identity || b?.event.identity) &&
+            ((newBounds?.lower ?? 0) < a.multiplicity.lower || (newBounds && (newBounds.upper ?? Infinity) > (a.multiplicity.upper ?? Infinity)))
         )
             rule.edit!.promisesLess = true;
         rules.push(rule);
