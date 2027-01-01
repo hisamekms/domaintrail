@@ -55,6 +55,11 @@ async function check(root: string, ...args: string[]) {
     return report;
 }
 
+async function reportValidator() {
+    const ajv = new Ajv({ strict: false }).addSchema(await Bun.file(join(import.meta.dir, '../schema/decisions.schema.json')).json());
+    return ajv.compile(await Bun.file(join(import.meta.dir, '../schema/diagnostics.schema.json')).json());
+}
+
 const review = (report: Report) => report.decisions?.review?.declarations;
 
 function find(entries: Entry[], id: string, kind: Entry['kind'], declarationKind?: Entry['declarationKind']) {
@@ -109,11 +114,10 @@ test('reports each target kind, keeps the other review fields, and validates the
     const root = await prepare(model('Old', 'Earlier'), model('New', 'Later'));
     const report = await check(root);
     const diff = review(report)!;
-    expect(diff.schemaVersion).toBe(3);
+    expect(diff.schemaVersion).toBe(4);
     const open = await check(root, '--only-open');
     expect(review(open)).toEqual(diff);
-    const ajv = new Ajv({ strict: false }).addSchema(await Bun.file(join(import.meta.dir, '../schema/decisions.schema.json')).json());
-    const validate = ajv.compile(await Bun.file(join(import.meta.dir, '../schema/diagnostics.schema.json')).json());
+    const validate = await reportValidator();
     for (const data of [report, open]) {
         const valid = validate(data);
         expect({ valid, errors: validate.errors }).toEqual({ valid: true, errors: null });
@@ -240,10 +244,8 @@ test('shows every changed rule kind in text and retains its declaration in JSON'
         '    one example: score = 80: true → false',
         '  model.dt:8:5 - Loans.retired (removed function, breaking, base HEAD)',
         '    - (): Bool { false }',
-        '    result not compared (an expression is missing in one revision)',
         '  model.dt:9:5 - Loans.introduced (new function)',
         '    + (note: String?, scores: Int[1..*]): Int[1..*] { scores }',
-        '    result not compared (an expression is missing in one revision)',
         '  1 other declaration change. Use --json for the full declaration diff.',
     ]);
     const report = await check(root);
@@ -363,7 +365,7 @@ test('shows changed errors, external checks, and signatures alongside the result
     const details = (id: string) => {
         const heading = out.findIndex((line) => line.includes(` - ${id} (`));
         expect(heading).toBeGreaterThanOrEqual(0);
-        return out.slice(heading + 1, heading + 4);
+        return out.slice(heading + 1, heading + 4).filter((line) => line.startsWith('    '));
     };
     expect(details('Sales.Item:assess.requires.enough')).toEqual([
         '    - amount > 0 else Sales.TooSmall',
@@ -373,12 +375,10 @@ test('shows changed errors, external checks, and signatures alongside the result
     expect(details('Sales.Item:assess.requires.cleared')).toEqual([
         '    - "Confirm approval" @externalCheck("old policy") else Sales.TooSmall',
         '    + "Confirm approval" @externalCheck("new policy") else Sales.TooSmall',
-        '    result not compared (an expression is missing in one revision)',
     ]);
     expect(details('Sales.Item:assess->approved')).toEqual([
         '    - "Approve externally" @externalCheck("old service")',
         '    + "Approve externally" @externalCheck("new service")',
-        '    result not compared (an expression is missing in one revision)',
     ]);
     expect(details('Sales.judge')).toEqual(['    - (flag: Bool): Bool { flag }', '    + (flag: Bool): Bool? { flag }', '    same result for every input']);
     expect(details('Sales.preview')).toEqual([
@@ -460,9 +460,8 @@ test('lists an unchanged caller when a new local function replaces its shared ca
     expect(result.code).toBe(0);
     const added = result.out.indexOf('  model.dt:3:26 - Review.judge (new function)');
     expect(added).toBeGreaterThanOrEqual(0);
-    expect(result.out.slice(added + 1, added + 4)).toEqual([
+    expect(result.out.slice(added + 1, added + 3)).toEqual([
         '    + (score: Int): Bool { score > 80 }',
-        '    result not compared (an expression is missing in one revision)',
         '    Review.Audit.invariant.cutoff — one example: score = 80: accepted → refused',
     ]);
 });
@@ -524,7 +523,7 @@ test('counts rule-free aggregates and commands as other declarations alongside a
 test('ignores a function moved between files and reformatted without a content edit', async () => {
     const root = await prepare('context Loans { function judge(score: Int[1..1]): Bool { score >= 80 } }', 'context Loans {}');
     await writeFile(join(root, 'cutoff.dt'), 'context Loans {\n  function judge( score : Int ): Bool {\n    // comment\n    score>=80\n  }\n}');
-    expect(review(await check(root))).toEqual({ schemaVersion: 3, entries: [] });
+    expect(review(await check(root))).toEqual({ schemaVersion: 4, entries: [] });
     const { code, out } = await run(root, '--base', 'HEAD');
     expect(code).toBe(0);
     expect(out).toContain('Rename tracking: 0 correspondence(s), 0 ambiguous declaration(s).');
@@ -534,7 +533,7 @@ test('ignores a function moved between files and reformatted without a content e
 test('omits the section when the snapshots are identical', async () => {
     const model = 'context Loans { function judge(score: Int): Bool { score >= 80 } }';
     const root = await prepare(model, model);
-    expect(review(await check(root))).toEqual({ schemaVersion: 3, entries: [] });
+    expect(review(await check(root))).toEqual({ schemaVersion: 4, entries: [] });
     const { code, out } = await run(root, '--base', 'HEAD');
     expect(code).toBe(0);
     expect(out).not.toContain('Changed rules:');
@@ -741,7 +740,7 @@ test('reports inferred moves and ignores paired reference spellings and fragment
         'context Sales "Sales" { value Name { name: String } event Sent }',
         'context Sales { event Sent }\ncontext Sales "Sales" {\n// a comment\nvalue Name { name: String }\n}',
     );
-    expect(review(await check(layout))).toEqual({ schemaVersion: 3, entries: [] });
+    expect(review(await check(layout))).toEqual({ schemaVersion: 4, entries: [] });
 });
 
 test('tracks inherited fields and keeps compatible-looking persistent payload edits unknown', async () => {
@@ -1201,17 +1200,19 @@ test('compares over the common valid inputs or reports why the rules could not b
         example: { inputs: [{ name: 'amount', value: 8 }], before: true, after: false },
     });
     expect(find(entries, 'Review.same', 'changed')).toMatchObject({ compatibility: 'unknown', comparison: { kind: 'same', domain: 'common-inputs' } });
-    for (const [name, reason] of [
+    for (const [name, reason, construct] of [
         ['Record.invariant.limit', 'missing-input'],
         ['tag', 'changed-types'],
-        ['pattern', 'unsupported-expression'],
-        ['allHigh', 'unsupported-expression'],
+        ['pattern', 'unsupported-expression', 'regular-expression'],
+        ['allHigh', 'unsupported-expression', 'quantifier'],
         ['large', 'budget'],
     ] as const) {
-        expect(find(entries, `Review.${name}`, 'changed').comparison).toEqual({ kind: 'not-compared', reason });
+        expect(find(entries, `Review.${name}`, 'changed').comparison).toEqual({ kind: 'not-compared', reason, ...(construct && { construct }) });
     }
     const lines = (await run(root, '--base', 'HEAD')).out.join('\n');
     expect(lines).toContain('same result for every input (among inputs valid in both revisions)');
+    expect(lines).toContain('result not compared (uses a quantifier)');
+    expect(lines).toContain('result not compared (uses a regular expression)');
 });
 
 test('puts the size of a long new function on its entry line', async () => {
@@ -1222,44 +1223,275 @@ test('puts the size of a long new function on its entry line', async () => {
     expect(out.every((line) => !/^    \+ \d+ characters$/.test(line))).toBe(true);
 });
 
-test('agrees with a brute-force oracle for random bounded Int and Bool expressions', async () => {
-    type Small = { text: string; evaluate: (x: number, y: boolean) => boolean };
-    const atom: fc.Arbitrary<Small> = fc.oneof(
-        fc.constant({ text: 'flag', evaluate: (_x: number, y: boolean) => y }),
-        fc.integer({ min: -3, max: 3 }).map((limit) => ({ text: `n > ${limit}`, evaluate: (x: number) => x > limit })),
-        fc.integer({ min: -3, max: 3 }).map((limit) => ({ text: `n == ${limit}`, evaluate: (x: number) => x === limit })),
-    );
-    const negated = atom.map(({ text, evaluate }): Small => ({ text: `!(${text})`, evaluate: (x, y) => !evaluate(x, y) }));
+test('compares primitive, constrained, optional, nested, and case fields in value inputs', async () => {
+    const rules = [
+        ['intField', 'v.n > 2 && v.ok', 'v.ok && v.n > 2', 'v.ok && v.n >= 2', ['v.n', 'v.ok']],
+        ['stringField', 'v.text == "yes"', '"yes" == v.text', 'v.text == "no"', ['v.text']],
+        ['decimalField', 'v.price > 2.0', '2.0 < v.price', 'v.price >= 2.0', ['v.price']],
+        ['domainField', 'v.amount > 2', '2 < v.amount', 'v.amount > 3', ['v.amount']],
+        ['optionalField', 'v.extra != null', 'null != v.extra', '(v.extra ?? 0) > 0', ['v.extra']],
+        ['nestedField', 'v.inner.n > 2', '2 < v.inner.n', 'v.inner.n > 3', ['v.inner.n']],
+        ['optionalNested', '(v.maybe?.n ?? 0) > 2', '2 < (v.maybe?.n ?? 0)', '(v.maybe?.n ?? 0) > 3', ['v.maybe.n']],
+        [
+            'enumField',
+            'v.stage == Stage.Done ? Verdict.Allowed : Verdict.Denied',
+            'match (v.stage) { Done => Verdict.Allowed, Draft => Verdict.Denied }',
+            'match (v.stage) { Done => Verdict.Denied, Draft => Verdict.Denied }',
+            ['v.stage'],
+            'Verdict',
+        ],
+        ['caseTag', 'v.hold.kind == Hold.Held', 'match (v.hold) { Held => true, Free => false }', 'v.hold.kind == Hold.Free', ['v.hold.kind']],
+        [
+            'caseField',
+            'match (v.hold) { Held { units } => units > 4, Free => false }',
+            'match (v.hold) { Free => false, Held { units } => 4 < units }',
+            'match (v.hold) { Held { units } => units > 5, Free => false }',
+            ['v.hold.kind', 'v.hold.units'],
+        ],
+        ['optionalCase', 'v.waiting?.kind == Hold.Held', 'Hold.Held == v.waiting?.kind', 'v.waiting?.kind == Hold.Free', ['v.waiting.kind']],
+        ['throughCall', 'allowed(v) && v.ok', 'v.ok && allowed(v)', 'v.ok && exceeds(v.inner)', ['v.inner.n', 'v.ok']],
+        ['throughOptionalCall', 'optional(v.maybe) && v.ok', 'v.ok && optional(v.maybe)', 'v.ok && !optional(v.maybe)', ['v.maybe', 'v.ok']],
+    ] as const;
+    const source = (edited: boolean) => `context Review {
+        primitive Amount: Int { value > 2 }
+        enum Stage { Draft Done }
+        enum Verdict { Allowed Denied }
+        value Inner { n: Int }
+        union Hold {
+            Free
+            Held { units: Amount invariant enough { units > 4 } }
+        }
+        value State {
+            n: Int
+            ok: Bool
+            text: String
+            price: Decimal(2)
+            amount: Amount
+            extra: Int?
+            inner: Inner
+            maybe: Inner?
+            stage: Stage
+            hold: Hold
+            waiting: Hold?
+            ${edited ? 'unread: String' : ''}
+        }
+        function exceeds(v: Inner): Bool { v.n > 3 }
+        function allowed(v: State): Bool { v.inner.n > 2 }
+        function optional(v: Inner?): Bool { v != null }
+        ${rules
+            .flatMap(([name, old, same, different, , result]) => [
+                `function ${name}Same(v: State): ${result ?? 'Bool'} { ${edited ? same : old} }`,
+                `function ${name}Different(v: State): ${result ?? 'Bool'} { ${edited ? different : old} }`,
+            ])
+            .join('\n')}
+        function optionalRoot(v: Inner?): Bool { ${edited ? '2 < (v?.n ?? 0)' : '(v?.n ?? 0) > 2'} }
+        function optionalPresence(v: Inner?): Bool { ${edited ? 'v == null' : 'v != null'} }
+        function presentWitness(v: Inner?): Bool { ${edited ? 'false' : 'v != null'} }
+    }`;
+    const root = await prepare(source(false), source(true));
+    const report = await check(root);
+    const validate = await reportValidator();
+    expect(validate(report)).toBe(true);
+    const entries = review(report)!.entries;
+    for (const [name, , , , inputs] of rules) {
+        const same = find(entries, `Review.${name}Same`, 'changed').comparison;
+        expect({ name, same }).toEqual({ name, same: { kind: 'same' } });
+        const different = find(entries, `Review.${name}Different`, 'changed').comparison;
+        expect({ name, different }).toMatchObject({ name, different: { kind: 'different', example: { inputs: inputs.map((name) => ({ name })) } } });
+    }
+    expect(find(entries, 'Review.optionalRoot', 'changed').comparison).toEqual({ kind: 'same' });
+    expect(find(entries, 'Review.optionalPresence', 'changed').comparison).toMatchObject({
+        kind: 'different',
+        example: { inputs: [{ name: 'v', value: null }] },
+    });
+    expect(find(entries, 'Review.presentWitness', 'changed').comparison).toEqual({
+        kind: 'different',
+        example: { inputs: [{ name: 'v', value: { present: true } }], before: true, after: false },
+    });
+});
+
+test('uses both revisions of nested value and variant invariants to verify candidates', async () => {
+    const source = (edited: boolean) => `context Review {
+        primitive Amount: Int { value > 1 }
+        value Limits { amount: Amount spare: Amount invariant legal { amount > ${edited ? 3 : 2} && spare > amount } }
+        value Box { limits: Limits }
+        union Choice { Skip Take { count: Int invariant legal { count > 2 } } }
+        value Unknown { text: String n: Int invariant valid { text.matches("a") } }
+        function same(box: Box): Bool { box.limits.amount > ${edited ? 2 : 1} }
+        function witness(box: Box): Bool { box.limits.amount > ${edited ? 4 : 3} }
+        function guarded(choice: Choice): Bool { match (choice) { Skip => false, Take { count } => count > ${edited ? 2 : 1} } }
+        function unverified(box: Unknown): Bool { box.n > ${edited ? 2 : 1} }
+        function absent(box: Unknown?): Bool { (box?.n ?? 0) > ${edited ? -1 : 0} }
+    }`;
+    const root = await prepare(source(false), source(true));
+    const entries = review(await check(root))!.entries;
+    expect(find(entries, 'Review.same', 'changed').comparison).toEqual({ kind: 'same', domain: 'common-inputs' });
+    expect(find(entries, 'Review.witness', 'changed').comparison).toEqual({
+        kind: 'different',
+        domain: 'common-inputs',
+        example: { inputs: [{ name: 'box.limits.amount', value: 4 }], before: true, after: false },
+    });
+    expect(find(entries, 'Review.guarded', 'changed').comparison).toEqual({ kind: 'same' });
+    expect(find(entries, 'Review.unverified', 'changed').comparison).toMatchObject({
+        kind: 'not-compared',
+        reason: 'unsupported-expression',
+        construct: 'input-constraint',
+    });
+    expect(find(entries, 'Review.absent', 'changed').comparison).toEqual({
+        kind: 'different',
+        example: { inputs: [{ name: 'box', value: null }], before: false, after: true },
+    });
+});
+
+test('distinguishes changes to a value field or tag from changes to opaque operations', async () => {
+    const source = (edited: boolean) => `context Review {
+        union Decision { Allowed Denied ${edited ? 'Pending' : ''} }
+        value Input { n: ${edited ? 'Decimal' : 'Int'} text: String items: Int[0..*] }
+        function typed(v: Input): Bool { v.n > ${edited ? '2.0' : '1'} }
+        function tagged(v: Decision): Bool { v.kind ${edited ? '==' : '!='} Decision.Allowed }
+        function nonempty(items: Int[0..*]): Bool { items.length > 0 }
+        function allPositive(items: Int[0..*]): Bool { items.every(i => i > 0) }
+        function quantifierCall(v: Input): Bool { ${edited ? '!(!allPositive(v.items))' : 'allPositive(v.items)'} }
+        function lengthSame(v: Input): Bool { ${edited ? '1 < v.text.length' : 'v.text.length > 1'} }
+        function listSame(v: Input): Bool { ${edited ? '!(!nonempty(v.items))' : 'nonempty(v.items)'} }
+        function methodSame(v: Input): Bool { ${edited ? '3 < v.items.map(i => i + 1).sum()' : 'v.items.map(i => i + 1).sum() > 3'} }
+        function opaque(v: Input): Bool { v.text.length > ${edited ? 2 : 1} }
+        function decisive(v: Input): Bool { ${edited ? 'true' : 'v.text.length > 1 && false'} }
+    }`;
+    const root = await prepare(source(false), source(true));
+    const report = await check(root);
+    const validate = await reportValidator();
+    expect(validate(report)).toBe(true);
+    const entries = review(report)!.entries;
+    for (const name of ['typed', 'tagged']) {
+        expect(find(entries, `Review.${name}`, 'changed').comparison).toEqual({ kind: 'not-compared', reason: 'changed-types' });
+    }
+    for (const name of ['lengthSame', 'listSame', 'methodSame', 'quantifierCall']) {
+        expect(find(entries, `Review.${name}`, 'changed').comparison).toEqual({ kind: 'same' });
+    }
+    expect(find(entries, 'Review.opaque', 'changed').comparison).toMatchObject({
+        kind: 'not-compared',
+        reason: 'unsupported-expression',
+        construct: 'opaque-operation',
+    });
+    expect(find(entries, 'Review.decisive', 'changed').comparison).toEqual({
+        kind: 'different',
+        example: { inputs: [], before: false, after: true },
+    });
+});
+
+test('shows comparisons only for edited expressions in the English and Japanese reports', async () => {
+    const source = (edited: boolean) => `context Review {
+        id BoxId: Int
+        error Rejected
+        enum Stage { Draft Done }
+        enum Verdict { Allowed InvalidTransition }
+        union Hold { Free Held { note: String } }
+        value State { stage: Stage hold: Hold }
+        aggregate Box {
+            id: BoxId
+            command assess(s: State) {
+                requires ${edited ? 'added' : 'removed'} { s.stage == Stage.Draft } else Rejected
+            }
+            flag: Bool
+            ${edited ? 'command added(s: State) requires eligible { s.stage == Stage.Draft } else Rejected' : 'command removed() changes flag = false'}
+        }
+        ${edited ? 'function introduced(note: String): String { note }' : 'function retired(): Bool { true }'}
+        function chooseVerdict(state: State): Verdict {
+            state.stage == Stage.Done && state.hold.kind == Hold.Held ? Verdict.${edited ? 'InvalidTransition' : 'Allowed'} : Verdict.InvalidTransition
+        }
+        function rewrite(state: State): Bool { state.stage ${edited ? '!= Stage.Draft' : '== Stage.Done'} }
+    }`;
+    const root = await prepare(source(false), source(true));
+    const { out: en } = await run(root, '--base', 'HEAD');
+    const { out: ja } = await run(root, '--base', 'HEAD', '--lang', 'ja');
+    const summaries = [
+        [en, 'removed function', 'new function', '(removed,', '(added', 'removed command', 'new command'],
+        [ja, '関数の削除', '関数の追加', '(削除', '(追加', 'コマンドの削除', 'コマンドの追加'],
+    ] as const;
+    for (const [out, removedFunction, newFunction, removedRule, newRule, removedCommand, newCommand] of summaries) {
+        const line = (id: string) => out.find((text) => text.includes(` - Review.${id} `));
+        expect(line('retired')).toContain(removedFunction);
+        expect(line('introduced')).toContain(newFunction);
+        expect(line('Box:assess.requires.removed')).toContain(removedRule);
+        expect(line('Box:assess.requires.added')).toContain(newRule);
+        expect(line('Box:removed')).toContain(removedCommand);
+        expect(line('Box:added')).toContain(newCommand);
+        expect(out.join('\n')).not.toMatch(/result not compared|結果は未比較/);
+    }
+    expect(en).toContain('    one example: state.hold.kind = Held, state.stage = Done: Allowed → InvalidTransition');
+    expect(ja).toContain('    入力例：state.hold.kind = Held、state.stage = Done で Allowed → InvalidTransition');
+    expect(en.find((line) => line.includes('Review.rewrite'))).toContain('same result for every input');
+    expect(ja.find((line) => line.includes('Review.rewrite'))).toContain('すべての入力で同じ結果');
+});
+
+test.each(['scalars', 'value'] as const)('agrees with a brute-force oracle for random bounded rules over %s', async (input) => {
+    type Values = { n: number; flag: boolean; stage: 'Draft' | 'Done'; extra: number | null };
+    type Small = { text: string; evaluate: (value: Values) => boolean };
+    const name = (field: keyof Values) => (input === 'value' ? `v.${field}` : field);
+    const atoms: fc.Arbitrary<Small>[] = [
+        fc.constant({ text: name('flag'), evaluate: ({ flag }) => flag }),
+        fc.integer({ min: -3, max: 3 }).map((limit) => ({ text: `${name('n')} > ${limit}`, evaluate: ({ n }) => n > limit })),
+        fc.integer({ min: -3, max: 3 }).map((limit) => ({ text: `${name('n')} == ${limit}`, evaluate: ({ n }) => n === limit })),
+    ];
+    if (input === 'value') {
+        atoms.push(
+            fc.constant({ text: 'v.stage == Stage.Done', evaluate: ({ stage }) => stage === 'Done' }),
+            fc.constant({ text: 'v.extra != null', evaluate: ({ extra }) => extra !== null }),
+            fc.constant({ text: 'v.extra == null ? false : v.extra > 0', evaluate: ({ extra }) => (extra ?? 0) > 0 }),
+        );
+    }
+    const atom = fc.oneof(...atoms);
+    const negated = atom.map(({ text, evaluate }): Small => ({ text: `!(${text})`, evaluate: (v) => !evaluate(v) }));
     const small = fc.oneof(
         atom,
         negated,
         fc.tuple(atom, negated, fc.boolean()).map(([a, b, and]): Small => ({
             text: `(${a.text}) ${and ? '&&' : '||'} (${b.text})`,
-            evaluate: (x, y) => (and ? a.evaluate(x, y) && b.evaluate(x, y) : a.evaluate(x, y) || b.evaluate(x, y)),
+            evaluate: (v) => (and ? a.evaluate(v) && b.evaluate(v) : a.evaluate(v) || b.evaluate(v)),
         })),
     );
     const samples = fc.sample(fc.tuple(small, small, fc.boolean()), { seed: 26107, numRuns: 100 });
     const rules = samples
         .map(([left, right, rewrite]) => [left, rewrite ? { text: `!(!(${left.text}))`, evaluate: left.evaluate } : right] as const)
         .filter(([left, right]) => left.text !== right.text);
-    const source = (side: 0 | 1) =>
-        `context Compare { ${rules.map((pair, i) => `function check${i}(n: Int, flag: Bool): Bool { ${pair[side].text} }`).join('\n')} }`;
+    const parameters = input === 'value' ? 'v: Inputs' : 'n: Int, flag: Bool';
+    const source = (side: 0 | 1) => `context Compare {
+        enum Stage { Draft Done }
+        value Inputs { n: Int flag: Bool stage: Stage extra: Int? }
+        ${rules.map((pair, i) => `function check${i}(${parameters}): Bool { ${pair[side].text} }`).join('\n')}
+    }`;
     const root = await prepare(source(0), source(1));
     const entries = review(await check(root))!.entries;
+    const values: Values[] = [];
+    for (const n of [-4, -3, -2, -1, 0, 1, 2, 3, 4]) {
+        for (const flag of [false, true]) {
+            for (const stage of ['Draft', 'Done'] as const) {
+                for (const extra of [null, -1, 0, 1]) values.push({ n, flag, stage, extra });
+            }
+        }
+    }
     for (const [[left, right], i] of rules.map((pair, index) => [pair, index] as const)) {
         const comparison = find(entries, `Compare.check${i}`, 'changed').comparison;
-        const bruteForce = [-4, -3, -2, -1, 0, 1, 2, 3, 4].every((n) => [false, true].every((flag) => left.evaluate(n, flag) === right.evaluate(n, flag)));
+        const bruteForce = values.every((v) => left.evaluate(v) === right.evaluate(v));
         expect(comparison?.kind === 'same').toBe(bruteForce);
         if (comparison?.kind !== 'different') {
-            expect(comparison?.kind).toBe('same');
+            expect({ left: left.text, right: right.text, comparison }).toMatchObject({ comparison: { kind: 'same' } });
             continue;
         }
         const { example } = comparison;
-        const n = example.inputs.find(({ name }) => name === 'n')?.value ?? 0;
-        const flag = example.inputs.find(({ name }) => name === 'flag')?.value ?? false;
-        if (typeof n !== 'number' || typeof flag !== 'boolean') throw new Error('Expected Int and Bool input values');
-        expect(example.before).toBe(left.evaluate(n, flag));
-        expect(example.after).toBe(right.evaluate(n, flag));
+        const read = new Map(example.inputs.map(({ name, value }) => [name, value]));
+        const n = read.get(name('n')) ?? 0;
+        const flag = read.get(name('flag')) ?? false;
+        const tag = read.get(name('stage'));
+        const stage = tag && typeof tag === 'object' && 'enum' in tag ? tag.enum : 'Draft';
+        const extra = read.get(name('extra')) ?? null;
+        if (typeof n !== 'number' || typeof flag !== 'boolean' || (stage !== 'Draft' && stage !== 'Done') || (extra !== null && typeof extra !== 'number')) {
+            throw new Error('Expected values for the four generated input fields');
+        }
+        const sample = { n, flag, stage, extra } satisfies Values;
+        expect(example.before).toBe(left.evaluate(sample));
+        expect(example.after).toBe(right.evaluate(sample));
         expect(example.before).not.toBe(example.after);
     }
 });
