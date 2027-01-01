@@ -71,8 +71,8 @@ function inlineSep(a: Token, b: Token): 'none' | 'space' {
     }
     if (b.text === ';' && ast.isRuleDecl(b.leaf.astNode)) return 'none';
     if (b.text === '[' && ast.isListLiteral(b.leaf.astNode) && !['(', '['].includes(a.text)) return 'space'; // `= [a]`, `&& [x]`
-    if ([')', ',', ']', '?', '.', '..', ':', '::', '['].includes(b.text)) return 'none';
-    if (['(', '[', '.', '..', '::'].includes(a.text)) return 'none';
+    if ([')', ',', ']', '?', '.', '?.', '..', ':', '::', '['].includes(b.text)) return 'none';
+    if (['(', '[', '.', '?.', '..', '::'].includes(a.text)) return 'none';
     if (a.text === '!' && ast.isNotExpr(a.leaf.astNode)) return 'none'; // `!x`, `!(p)`: the prefix sticks
     if (
         b.text === '(' &&

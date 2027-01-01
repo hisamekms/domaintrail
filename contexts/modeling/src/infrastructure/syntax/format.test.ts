@@ -66,6 +66,32 @@ function scramble(text: string): string {
 }
 
 describe('formatDomain', () => {
+    test.each([
+        ['address ?. city??""', 'address?.city ?? ""'],
+        ['a\n ?.\n b ?. c', 'a?.b?.c'],
+        ['a ?. contains (b ?. c)', 'a?.contains(b?.c)'],
+        ['a ?. b?c.d:e ?. f', 'a?.b ? c.d : e?.f'],
+        ['test?1.5:a.b', 'test ? 1.5 : a.b'],
+        ['(test?a:b) ?. c', '(test ? a : b)?.c'],
+    ])('formats %j as %j', (input, expected) => {
+        const formatted = formatDomain(`context A { function test(): Bool { ${input} } }`);
+        expect(formatted).toBe(`context A {\n  function test(): Bool { ${expected} }\n}\n`);
+        expect(formatDomain(formatted)).toBe(formatted);
+    });
+
+    test('keeps comments on either side of optional access', () => {
+        const input = `context A {
+  function test(): Bool {
+    a /* receiver */ ?. /* member */ b ?. // continuation
+      c
+  }
+}
+`;
+        const formatted = formatDomain(input);
+        expect(formatted).toContain('a /* receiver */?. /* member */b?. // continuation\n        c');
+        expect(formatDomain(formatted)).toBe(formatted);
+    });
+
     test('lays out mutation claims on their own line and keeps nested matches indented', () => {
         const input = `context Murmur { enum Pitch { Low High } function carries(p: Pitch): Bool {
           match(p) { @equivalentMutation ("Outer gate") Low => match(p) { @equivalentMutation("Inner gate") Low => true, High => false }, High => true }

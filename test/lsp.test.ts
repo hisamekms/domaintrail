@@ -189,7 +189,14 @@ describe('dt lsp', () => {
     });
 
     test('formats a document as dt fmt does, and leaves one with syntax errors alone', async () => {
-        const client = await start({ 'common.dt': COMMON, 'broken.dt': 'context Broken { id X UUID }\n' });
+        const optionalAccess = `context Shipping {
+  value Address {
+    city: String
+  }
+  function cityOrBlank(address: Address?): String { address ?. city ?? "" }
+}
+`;
+        const client = await start({ 'common.dt': COMMON, 'shipping.dt': optionalAccess, 'broken.dt': 'context Broken { id X UUID }\n' });
         await client.until('broken.dt', () => true);
         const format = (file: string) =>
             client.connection.sendRequest<{ newText: string }[]>('textDocument/formatting', {
@@ -198,6 +205,7 @@ describe('dt lsp', () => {
             });
         expect((await format('common.dt')).map((e) => e.newText)).toEqual([formatDomain(COMMON)]);
         expect(formatDomain(COMMON)).not.toBe(COMMON);
+        expect((await format('shipping.dt')).map((e) => e.newText)).toEqual([optionalAccess.replace('address ?. city', 'address?.city')]);
         expect(await format('broken.dt')).toEqual([]);
     });
 

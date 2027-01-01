@@ -1141,8 +1141,8 @@ context Inventory {
   value Address {
     city: String
   }
-  function cityOrBlank(address: Address?): String { address ?. city ?? "" }
-  function hasCity(address: Address?): Bool { address ?. city != null && address.city != "" }
+  function cityOrBlank(address: Address?): String { address?.city ?? "" }
+  function hasCity(address: Address?): Bool { address?.city != null && address.city != "" }
 }
 ```
 
@@ -5650,6 +5650,7 @@ The layout:
 - An expression body stays inline (`invariant positive { amount > 0 }`), unless it has comments, contains a `first`,
   or its line would be longer than 120 columns. Then the expression starts on its own line between `{` and `}`. Expressions that still
   overflow break from the outside in. Each part that fits stays together.
+  - Member access uses no spaces around `.` or `?.`, as in `address.city` and `address?.city`.
   - A chain of `&&` or `||` has one operand per line, with the operator at the start of each indented continuation
     line.
   - A conditional starts with the condition, then puts `?` and `:` on separate lines one level deeper.
