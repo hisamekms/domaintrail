@@ -646,13 +646,12 @@ export function checkCommandConditions(
     functions: ReadonlyMap<Declared, FunctionDecl>,
     rules: RuleSink,
     earlier: EarlierFindings,
-    warnOnStuckValues: boolean,
 ): void {
     for (const agg of model.elements) {
         if (agg.kind !== 'aggregate') continue;
         const common = [...includedFields(agg).map(({ field }) => field), ...commonFields(agg)];
         // An invalid command can be missing from the resolved sources. The warning needs the complete set.
-        const checkValues = warnOnStuckValues && statesOf(agg).length > 0 && !earlier.invalidSite(agg.at);
+        const checkValues = statesOf(agg).length > 0 && !earlier.invalidSite(agg.at);
         const allSources: CommandSource[] = [];
         for (const command of commandsOf(agg)) {
             if (earlier.invalidSite(command.at)) continue;

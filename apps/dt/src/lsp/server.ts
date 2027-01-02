@@ -317,7 +317,7 @@ async function analyzeWorkspace(shared: LangiumSharedServices, workspace: Domain
     }
     // in the order `dt check` reads them (by code point), so that rules that keep the first of several agree (M025)
     sources.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-    const analysis = await analyze(sources, undefined, { warnOnStuckValues: workspace.config.rules.M070 !== 'off' });
+    const analysis = await analyze(sources);
     return { uriOf, analysis };
 }
 

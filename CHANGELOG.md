@@ -17,6 +17,11 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
   state refuses for all arguments. The warning names the value, its producing command and the
   refusing requirements. See `dt guide M070`.
 
+### Changed
+
+- The modeling guide explains how to find invariants, place rules where they must hold, and model stateless decisions
+  as functions.
+
 ## [0.24.0] - 2027-01-02
 
 ### Upgrading
@@ -1771,7 +1776,7 @@ The first published version.
 - The Live View (`dt view`): the context map, the structure diagram (three levels), the catalog, the state diagram,
   the inspector with the source, problems and changes, updated on every save; in Japanese or English, light or dark.
 
-[Unreleased]: https://github.com/hisamekms/domaintrail/compare/v0.24.0...main
+[Unreleased]: https://github.com/hisamekms/domaintrail/compare/v0.24.0...HEAD
 [0.24.0]: https://github.com/hisamekms/domaintrail/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/hisamekms/domaintrail/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/hisamekms/domaintrail/compare/v0.21.0...v0.22.0
