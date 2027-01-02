@@ -131,10 +131,9 @@ export function necessaryChange(source: SourceModel, node: Instance, attempt: Su
         const decl = lookup(source, aggregate);
         const invariants = decl?.kind === 'aggregate' ? (statesOf(decl).find(({ name }) => name === attempt.before?.state)?.members ?? []) : [];
         const stateFacts = invariants.flatMap((item) => (item.kind === 'invariant' && item.expr ? terms(item.expr) : []));
-        const known =
-            attempt.before.facts.get(field) ??
-            requirements.map((expr) => fixedField(expr, field, context, source, fieldIsUnshadowed)).find((v) => v !== undefined) ??
-            stateFacts.map((expr) => fixedField(expr, field, context, source, true)).find((v) => v !== undefined);
+        let known = attempt.before.facts.get(field);
+        if (known === undefined) known = requirements.map((expr) => fixedField(expr, field, context, source, fieldIsUnshadowed)).find((v) => v !== undefined);
+        if (known === undefined) known = stateFacts.map((expr) => fixedField(expr, field, context, source, true)).find((v) => v !== undefined);
         return known === undefined ? undefined : !equalLiteral(assigned, known);
     }
     if (value.k === 'list' && value.items.length === 2 && value.items[0].spread && fieldOf(value.items[0].value, 'before') === field && !value.items[1].spread)

@@ -1358,7 +1358,7 @@ export class CheckWriter {
             const scope: Scope = new Map(command.params.map(({ name }) => [name, { js: `($input as ${paramsTypeName(agg, command)}).${name}` }]));
             const tags = { ...(from && { from }), ...(to && { to }), ...(kind && { kind }) };
             if (!command.factory) scope.set('before', aggregateBinding(`($pre as ${beforeType})`, agg, [tags]));
-            const value = this.compiler.compileIn(assignment.expr, scope, ['$pre', '$input']).js;
+            const value = assignment.expr.k === 'null' ? 'undefined' : this.compiler.compileIn(assignment.expr, scope, ['$pre', '$input']).js;
             return `    if ($outcome === ${quote(key)} && $field === ${quote(assignment.field)} && $state === ${from ? quote(from) : 'undefined'} && $kind === ${kind ? quote(kind) : 'undefined'}) return ${value};`;
         });
         const text = body.join('\n');
@@ -1549,15 +1549,21 @@ export class CheckWriter {
                 // a shorthand command's `changes x = e` applies to the targets that have `x`
                 const f = [...set, ...carried].find((x) => x.name === a.field);
                 if (!f) continue;
+                const x = `${after}.${f.name}`;
+                const failure = violation(changeId(b.contractId, f.name), 'changes', `${f.name} = ${a.source}`, f.name);
+                if (a.expr.k === 'null') {
+                    // Keep TypeScript from narrowing the field to undefined in later guards and postconditions.
+                    entries.push(`if ((${x} as unknown) != null) ${failure}`);
+                    continue;
+                }
                 const e = compiler.compileIn(a.expr, scope, names);
                 const t = fieldTy(model, f);
-                const x = `${after}.${f.name}`;
                 const differs = compiler.differs(t, x, e.js, e.ty);
                 if (scalarEquality(t, e.ty)) {
                     const declared = this.env.fieldType(f);
                     narrowed.set(x, declared);
                 }
-                entries.push(`if (${differs}) ${violation(changeId(b.contractId, f.name), 'changes', `${f.name} = ${a.source}`, f.name)}`);
+                entries.push(`if (${differs}) ${failure}`);
             }
             // (2) the frame: what `changes` does not list stays as it was
             const listed = new Set(o.changes);

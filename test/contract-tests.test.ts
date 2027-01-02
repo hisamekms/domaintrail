@@ -386,6 +386,50 @@ describe('generated contract tests', () => {
         expect(result[name]).toContain('unchanged lines');
     });
 
+    test('T7 accepts a cleared optional field and rejects a retained value on create and transition', async () => {
+        const source = `context Tasks {
+  id WorkId: UUID
+  aggregate Work {
+    id: WorkId
+    note: String?
+    initial Open
+    state Open
+    create command start(id: WorkId) -> Open changes id = id, note = null
+    command clear() { outcome cleared: Open -> Open changes note = null }
+  }
+}`;
+        const analysis = await check({ 'work.dt': source });
+        expect(analysis.diagnostics).toEqual([]);
+        const workspace = await tempDir();
+        for (const file of generateFromAnalysis(analysis, {}, { dir: 'tests', runner: 'bun', ruleContexts: ['Tasks'] })) {
+            const target = path.join(workspace, file.path);
+            await mkdir(path.dirname(target), { recursive: true });
+            await writeFile(target, file.content);
+        }
+        const { Tasks } = await import(path.join(workspace, 'tests', 'index.ts'));
+        const { $proposedClearWorkField } = await import(path.join(workspace, 'Tasks.ts'));
+        const create = 'Tasks > Work > Work.start satisfies its postconditions';
+        const clear = 'Tasks > Work > Work.clear satisfies its postconditions';
+        const before = { id: '00000000-0000-0000-0000-000000000000', state: 'Open', note: 'keep me' };
+        const examples = { Work: { commands: { clear: [[before]] } } };
+        const implementation = (keep: boolean) => ({
+            Work: {
+                start: ({ id }: { id: string }) => ok({ Open: { aggregate: { ...before, id, note: keep ? before.note : undefined }, events: {} } }),
+                clear: (aggregate: typeof before) => ok({ cleared: { aggregate: { ...aggregate, note: keep ? aggregate.note : undefined }, events: {} } }),
+            },
+        });
+        const good = await run(Tasks.contract(implementation(false), { examples }));
+        expect($proposedClearWorkField('cleared', 'note', 'Open', undefined, before, undefined)).toBeUndefined();
+        expect(Object.keys(good)).toEqual(expect.arrayContaining([create, clear]));
+        expect(good[create]).toBeUndefined();
+        expect(good[clear]).toBeUndefined();
+        const result = await run(Tasks.contract(implementation(true), { examples }));
+        for (const name of [create, clear]) {
+            expect(result[name]).toContain('violates postcondition (changes note)');
+            expect(result[name]).toContain('note = null');
+        }
+    });
+
     test('T7 catches a violated ensures conjunct', async () => {
         const wrong = cart({
             close: decide(Shop.CartShape, {

@@ -779,7 +779,8 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
                 const steps = transitions.flatMap(([source, target]) => (target ? [`${source?.name ?? ''} -> ${target.name}`.trim()] : []));
                 valueScope.changes.stateAssignment = { states, transition: steps.length ? ` (${[...new Set(steps)].join(', ')})` : '' };
             }
-            const t = new ExprChecker(model, rules, sink).check(c.value, valueScope);
+            // A whole null assignment takes its type from each target field.
+            const t = c.value.k === 'null' ? undefined : new ExprChecker(model, rules, sink).check(c.value, valueScope);
             // the field in each target that has it (the shorthand form may have several targets): each takes the value
             const common = base.get(c.name);
             const fields = common ? [common] : to.flatMap((s) => (stateFields(s).has(c.name) ? [stateFields(s).get(c.name)!] : []));
@@ -793,7 +794,20 @@ function checkAggregate(agg: AggregateDecl, ctx: string, model: SourceModel, rul
                     );
                 continue;
             }
-            if (t.k === 'error') continue;
+            if (t?.k === 'error') continue;
+            if (!t) {
+                const types = fields.map((f) => memberType(f).k);
+                if (types.every((type) => type === 'opt')) continue;
+                let hint = `give '${c.name}' a value of its declared type, or declare it with '?' if it can be absent`;
+                if (types.includes('list')) {
+                    const canEmpty = types.every((type) => type === 'list') && fields.every((f) => f.multiplicity?.lower === 0);
+                    hint = canEmpty
+                        ? `write 'changes ${c.name} = []' to empty the list`
+                        : `give '${c.name}' a value that satisfies its declared type and multiplicity in each target`;
+                }
+                rules.error('M021', `Cannot assign 'null' to '${c.name}' in 'changes': the field is not optional.`, c.value.at, hint);
+                continue;
+            }
             const reported = new Set<string>();
             for (const f of fields) {
                 if (assignable(memberType(f), t)) continue;

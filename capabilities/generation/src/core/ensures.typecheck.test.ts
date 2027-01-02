@@ -54,6 +54,9 @@ const MODEL = `context Shop {
         changes discount = d, heldBy = "discount", note
     }
     command hold(by: String) Open -> Held changes heldBy = by
+    command clearNote() Open -> Open
+      changes note = null
+      ensures { after.note == null || after.note.length > 0 }
     command close(at: Timestamp, why: String?) Open | Held -> Closed | Open
       changes closedAt = at, reason = why, revision = before.revision + 1
     command touch() Open -> Open
@@ -154,6 +157,7 @@ export const cart: Shop.CartCommands = {
         { ensures: Shop.checkApplyDiscountCartEnsures },
     ),
     hold: decide<Shop.HoldCartDecision>(Shop.CartShape, { Open: (_cart, { by }) => ok({ Held: { set: { heldBy: by }, events: {} } }) }, {}, { ensures: Shop.checkHoldCartEnsures }),
+    clearNote: Shop.decideClearNoteCart({ Open: () => ok({ Open: { set: { note: undefined }, events: {} } }) }),
     close: decide<Shop.CloseCartDecision>(
         Shop.CartShape,
         {
@@ -265,6 +269,7 @@ describe('postcondition checks in the generated TypeScript', () => {
         expect(addLineChecked(open, LINE)).toBeUndefined();
         expect(cart.applyDiscount(open, { d: { kind: 'Percent', rate: 5 } }).value.discountedHeld.aggregate.discount).toEqual({ kind: 'Percent', rate: 5 });
         expect(cart.hold(open, { by: 'x' }).ok).toBe(true);
+        expect(cart.clearNote({ ...open, note: 'old' }).value.Open.aggregate.note).toBeUndefined();
         expect(cart.close(open, { at: AT }).value.Closed.aggregate).toMatchObject({ closedAt: AT, revision: 1 });
         expect(cart.touch(open).ok).toBe(true);
         const store = site.openStore({ id: SITE, name: 'a', hours: 9 }).value.opened.aggregate;
@@ -307,6 +312,8 @@ describe('postcondition checks in the generated TypeScript', () => {
                 { ensures: Shop.checkHoldCartEnsures },
             )(open, { by: 'x' });
         expect(touch({ revision: 1 }).ok).toBe(true);
+        const keepNote = Shop.decideClearNoteCart({ Open: (cart: { note?: string }) => ok({ Open: { set: { note: cart.note }, events: {} } }) });
+        violated(() => keepNote({ ...open, note: '' }), 'Shop.Cart:clearNote.changes.note: note = null', { kind: 'changes', field: 'note' });
         const wrongEvent = Shop.decideTouchCart({
             Open: (cart: { revision: number }) =>
                 ok({ Open: { set: { revision: cart.revision + 1 }, events: { 'Shop.CartTouched': { type: 'Shop.CartTouched', revision: cart.revision } } } }),

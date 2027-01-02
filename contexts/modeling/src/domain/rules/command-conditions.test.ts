@@ -184,6 +184,22 @@ test.each([
     expect(diagnostics[0]?.message).not.toMatch(/Issued|Paid/);
 });
 
+test('reports a postcondition that requires a field the command clears', async () => {
+    const body = `
+        note: String?
+        command clear() changes note = null
+            ensures { after.note != null }
+    `;
+    expect(await findings(body)).toEqual([
+        expect.objectContaining({
+            code: 'M066',
+            severity: 'error',
+            message: expect.stringContaining("conflicts with changes 'note = null'"),
+        }),
+    ]);
+    expect(await findings(body.replace('note = null', 'note'))).toEqual([]);
+});
+
 test('reports an aggregate invariant once for a create with several shorthand targets', async () => {
     const diagnostics = await findings(`
         state A

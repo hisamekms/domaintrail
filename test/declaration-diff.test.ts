@@ -102,6 +102,27 @@ context Banking {
     20_000,
 );
 
+test.each([
+    [' = "old"', 'changed'],
+    ['', 'added'],
+])('reports adding a null assignment after %j as %s without weakening the contract', async (previous, kind) => {
+    const model = (value: string) => `context Tasks {
+  id WorkId: UUID
+  aggregate Work {
+    id: WorkId
+    note: String?
+    command clear() changes note${value}
+  }
+}`;
+    const root = await prepare(model(previous), model(' = null'));
+    const result = await run(root, '--base', 'HEAD');
+    expect(result.code).toBe(0);
+    const output = result.out.join('\n');
+    expect(output).toContain(`Tasks.Work:clear.changes.note (${kind}`);
+    expect(output).toContain('    + null');
+    expect(output).not.toContain('promises less');
+});
+
 test('lists a multiplicity change even when it is the only rule edit', async () => {
     const model = (multiplicity: string) => `
 context Banking {

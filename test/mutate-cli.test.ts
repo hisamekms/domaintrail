@@ -1063,9 +1063,10 @@ test('updates a rule command catalog when a mutation removes a transitive partic
   aggregate Task {
     id: TaskId
     open: Bool
+    note: String?
     state Draft
     state Done
-    command toggle() Draft -> Draft changes open
+    command toggle() Draft -> Draft changes open, note = null
     command finish() Draft -> Done
   }
   id AttemptId: UUID

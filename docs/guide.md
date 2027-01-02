@@ -1173,6 +1173,9 @@ is optional. `x != 3` is true for an absent `x`.
 **Can a result be absent?** Give `null` as a whole `? :`, `first` or `match` branch result. At least one branch
 must give a value that determines the type (M009). Declare the function's result as `T?`.
 
+**How do I clear an optional field?** Write `changes note = null`. The generated contract checks that `note` is
+absent after the command succeeds. The field's type must end in `?`.
+
 **How do I read a present value?** Guard field access, ordering comparisons and optional `match` subjects (M009).
 Direct reads always require a presence check in the DSL, even when callers guarantee the value.
 On the right of `&&`, `x != null` narrows `x` to its present type. `x == null` does the same on the right of `||`.
@@ -1552,6 +1555,9 @@ context Tickets {
     command assign(assignee: PersonId?)
       Open -> Open
       changes assignee // carried over from Open to Open, so listed to be changed
+    command unassign()
+      Open -> Open
+      changes assignee = null
     command start(assignee: PersonId, at: Timestamp)
       Open -> InProgress
       changes assignee = assignee, startedAt = at // new in InProgress, so listed; the rest is kept
@@ -1572,8 +1578,9 @@ context Tickets {
 4. A `create command` lists every non-optional field of the new aggregate in `changes`, `id` included: the common
    fields, those of its kind and those of its target state. `dt migrate domain` adds the missing ones.
 5. Without states, a command changes only the fields in `changes`.
-6. A field in `changes` is **given every time**: there is no "absent = keep". An optional field is cleared by giving
-   `undefined`. A command that changes a field only in some cases gives the old value in the others.
+6. A field in `changes` is **given every time**. Write `changes assignee = null` when the outcome always clears
+   an optional field. The TypeScript decision gives `undefined` in `set`, and the generated contract checks that
+   the resulting field is absent. A command that changes a field only in some cases gives the old value in the others.
 7. The unit is a top-level field: `changes items` for adding, removing or editing elements of `items`. A path into a
    field (`changes schedule.plannedDate`) is an error: a value is replaced whole, so `changes schedule` gives the
    whole new `Schedule`. When parts of a value change under different commands (`carryOver` moves only the planned
@@ -5571,7 +5578,7 @@ storming](#diagnostics-of-a-storming).
 | M018 | an invariant or requirement without an expression has a label or a `///` description |
 | M019 | a parameter of a command with `requires` is not named like a field its requirements see; a binding of a case of `match` over the aggregate is not named like a parameter |
 | M020 | (warning) a `create command` has a parameter of the aggregate's ID type (commands are pure: the ID is passed in) |
-| M021 | outcome contracts: an outcome lists in `changes` every non-optional field it makes exist (a create every field, `id` included; a transition the fields new in its target, a field of another type there counting as new); `changes x = e` gives a value of `x`'s type in every target that has `x`, and some target has it; `ensures` is a Bool, an equality that determines a field alone is written `changes x = e`, and `before` / `after` / `emitted` name no lambda parameter or binding, and `this` none anywhere |
+| M021 | outcome contracts: an outcome lists in `changes` every non-optional field it makes exist (a create every field, `id` included; a transition the fields new in its target, a field of another type there counting as new); `changes x = e` gives a value of `x`'s type in every target that has `x`, and some target has it; `changes x = null` clears an optional field; `ensures` is a Bool, an equality that determines a field alone is written `changes x = e`, and `before` / `after` / `emitted` name no lambda parameter or binding, and `this` none anywhere |
 | M022 | (warning) a field of an event or error a command emits or returns, with no source of the same name and type (parameters, their fields, the aggregate's fields), while some source has its type; ID-typed, Int, Decimal and Bool fields are exempt |
 | M023 | policies: the event exists, the aggregate is one of the policy's own context, the command is one of the aggregate, the event is not of a shared context; (warning) two policies of a context state the same reaction |
 | M024 | verified types: the base and the context of `for` are value types (`for` not a verified type), no cycle; a verified type types command parameters and other verified types only, no field |
