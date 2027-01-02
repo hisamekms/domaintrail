@@ -1,11 +1,12 @@
 // Renders each arm's `dt guide` from docs/guide.md, omitting the post-trial match topic, and the parameters in
 // docs/plans/formal-verification/trial/guide-arms.json. Each parameter applies exactly
 // once and keeps its line count, an arm differs from A0 only on the lines of its parameters, and the guide's `dt`
-// examples check clean under that arm. The guides are frozen per run: they go to the run's directory with a manifest of
+// examples produce the expected diagnostic under that arm. The guides are frozen per run: they go to the run's directory with a manifest of
 // hashes, not into the repository. Run: `bun scripts/trial-guides.ts <out-dir>`.
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
+import type { Diagnostic } from '@domaintrail/kernel';
 
 const ROOT = path.join(import.meta.dir, '..');
 const TRIAL = path.join(ROOT, 'docs', 'plans', 'formal-verification', 'trial');
@@ -23,6 +24,18 @@ interface Arms {
 
 export type Arm = keyof Arms['arms'];
 const ARMS: readonly Arm[] = ['A0', 'M2', 'M3', 'Q2'];
+
+/** The guide's pickup site example leaves a center with 100 docks without a command that accepts it. */
+export function isPickupSiteWarning(d: Diagnostic): boolean {
+    return (
+        d.code === 'M070' &&
+        d.severity === 'warning' &&
+        d.file === 'logistics/pickup-site.dt' &&
+        d.elementId === 'Logistics.PickupSite#Active' &&
+        d.message.includes("(kind 'DistributionCenter'), command 'registerCenter' can produce dockCount = 100") &&
+        d.message.endsWith('(suspend.noOpenDocks).')
+    );
+}
 
 const isParameter = (p: unknown): p is Parameter =>
     typeof p === 'object' && p !== null && 'section' in p && 'from' in p && 'to' in p && [p.section, p.from, p.to].every((x) => typeof x === 'string');
@@ -98,9 +111,9 @@ export async function renderArmGuides(): Promise<{ guides: ArmGuide[]; manifest:
             process.env['DOMAINTRAIL_TRIAL_ARM'] = arm;
             const a = await analyzeDomain(workspace(text));
             const problems = a.diagnostics.filter((d) => d.severity !== 'info');
-            if (problems.length)
+            if (problems.length !== 1 || !problems.some(isPickupSiteWarning))
                 throw new Error(
-                    `the ${arm} guide's examples do not check:\n${problems.map((d) => `${d.file}:${d.start.line} ${d.code} ${d.message}`).join('\n')}`,
+                    `the ${arm} guide's examples should report only the pickup site warning:\n${problems.map((d) => `${d.file}:${d.start.line} ${d.code} ${d.message}`).join('\n')}`,
                 );
             guides.push({ arm, text, sha256: sha256(text), changedLines: lines, sections: params.map((p) => p.section) });
         }

@@ -121,7 +121,15 @@ dirs.push(dir);
 await linkNodeModules(dir);
 {
     const a = await check(MODEL);
-    expect(a.diagnostics.filter((d) => d.severity !== 'info')).toEqual([]);
+    expect(a.diagnostics.filter((d) => d.severity !== 'info')).toEqual([
+        expect.objectContaining({
+            code: 'M070',
+            severity: 'warning',
+            file: 'logistics.dt',
+            elementId: 'Logistics.PickupSite#Active',
+            message: expect.stringMatching(/kind 'Center'.*registerCenter.*dockCount = 50.*suspend\.fewDocks/),
+        }),
+    ]);
     const generatedTests = generateFromAnalysis(a, {}, { dir: 'tests', runner: 'bun' });
     expect(generatedTests.find((f) => f.path === 'tests/Logistics.ts')?.content).toContain('ensures: Logistics.checkSuspendPickupSiteEnsures');
     for (const f of generatedTests) {

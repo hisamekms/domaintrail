@@ -1,4 +1,4 @@
-import { EQUAL, GREATER, LESS, ProofBudget, UNIT, type Condition, type Formula, type Scalar, type Term } from './condition-proof.js';
+import { contradiction, EQUAL, GREATER, LESS, ProofBudget, UNIT, type Condition, type Formula, type Scalar, type Term } from './condition-proof.js';
 import type { InputValue } from './expression-proof.js';
 import { basePrimitive, scaleOf, type Ty } from '../types.js';
 
@@ -161,9 +161,15 @@ interface Step {
     end: number;
 }
 
+interface WitnessSearch {
+    /** Comparisons that suggest candidates but need not hold for the witness. */
+    boundaries: readonly Condition[];
+    accept: (refute: (conditions: readonly Condition[]) => readonly string[] | undefined) => boolean;
+}
+
 /** Try concrete inputs around the written boundaries, then evaluate every requested condition with those values. */
-export function commandWitness(fields: readonly WitnessInput[], conditions: readonly Condition[], budget = new ProofBudget()) {
-    const { hints, shared, constants, fractionalDigits } = termsIn(conditions, budget);
+export function commandWitness(fields: readonly WitnessInput[], conditions: readonly Condition[], budget = new ProofBudget(), searchOptions?: WitnessSearch) {
+    const { hints, shared, constants, fractionalDigits } = termsIn([...conditions, ...(searchOptions?.boundaries ?? [])], budget);
     const bindings = new Map<number, Candidate>();
     const inputs: Step[] = [];
     function plan({ value, type, fields, allowsEmptyList }: InputValue): Step | undefined {
@@ -198,6 +204,27 @@ export function commandWitness(fields: readonly WitnessInput[], conditions: read
         roots.push([field.label, root]);
     }
 
+    function refute(tests: readonly Condition[]): readonly string[] | undefined {
+        let undecided = false;
+        for (const { formula, holds, reason } of tests) {
+            const result = evaluate(formula, bindings, budget);
+            if (result !== undefined && result !== holds) return reason === undefined ? [] : [reason];
+            undecided ||= result === undefined;
+        }
+        if (!undecided) return undefined;
+
+        // Only witness inputs are fixed. Terms of the command whose acceptance is in question stay free.
+        const fixed = new Map<number, Condition>();
+        visitTerms(tests, budget, (term) => {
+            if (term.constant !== undefined || fixed.has(term.id)) return;
+            const value = read(term, bindings);
+            if (value === undefined || value === EMPTY_LIST) return;
+            const formula = { k: 'relation' as const, left: term, right: { id: -term.id, constant: value }, mask: EQUAL, reason: 'the witnessed value' };
+            fixed.set(term.id, { formula, holds: true });
+        });
+        return contradiction([...fixed.values(), ...tests], budget);
+    }
+
     function search(index: number): boolean {
         budget.spend();
         let complete = true;
@@ -207,7 +234,7 @@ export function commandWitness(fields: readonly WitnessInput[], conditions: read
             complete &&= result !== undefined;
         }
         const input = inputs[index];
-        if (!input) return complete;
+        if (!input) return complete && (!searchOptions || searchOptions.accept(refute));
         const { term, optional, fields, options, end } = input;
         if (optional) {
             bindings.set(optional.id, false);

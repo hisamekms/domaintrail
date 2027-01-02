@@ -53,9 +53,16 @@ const SITE = `
 const messages = (a: Awaited<ReturnType<typeof checkSales>>, code: string) => a.diagnostics.filter((d) => d.code === code).map((d) => d.message);
 
 describe('aggregate kinds (ADR 0037)', () => {
-    test('a valid model: kinds with fields, invariants, their own commands and on cases', async () => {
+    test('models kinds with fields, invariants, their own commands and on cases', async () => {
         const a = await checkSales(SITE);
-        expect(a.diagnostics).toEqual([]);
+        expect(a.diagnostics).toEqual([
+            expect.objectContaining({
+                code: 'M070',
+                severity: 'warning',
+                elementId: 'Sales.Site#Active',
+                message: expect.stringMatching(/kind 'Center'.*registerCenter.*dockCount = 50.*suspend\.fewDocks/),
+            }),
+        ]);
         const agg = a.model!.elements.find((e) => e.kind === 'aggregate' && e.name === 'Site')!;
         if (agg.kind !== 'aggregate') throw new Error('aggregate missing');
         expect(agg.kinds.map((k) => [k.name, k.fields.map((f) => f.name)])).toEqual([

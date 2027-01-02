@@ -854,6 +854,9 @@ context Logistics {
 }
 ```
 
+`dt check` reports M070 for an active distribution center with `dockCount = 100`. `registerCenter`
+can create that value, and `suspend.noOpenDocks` refuses it. The example leaves the next step open.
+
 Choose by one question: **does it change during the aggregate's life?**
 
 - It changes: a `state` (with the fields of that state).
@@ -1733,7 +1736,8 @@ has no unreachable-source errors. To fix one, add the missing path or correct th
 M052 and M053 look for paths from creation separately for each kind. The search starts at the targets of create
 commands, or at the declared `initial` states when creation is outside the model. A state with no outgoing
 transition or outcome to a different state is terminal. M052 warns at each reachable state from which
-the graph offers no path to a terminal state.
+the graph offers no path to a terminal state. M052 ignores `requires` and outcome selection conditions.
+See M070 for modeled results that every command refuses.
 
 Declare an aggregate-level `rule` to require commands on every path to a state. The list names one or
 more commands, all of which must occur by the time the path enters that state.
@@ -1764,6 +1768,19 @@ sequence, including `open`. The check ignores `requires` guards and outcome sele
 graph has no bypass, every modeled path to the target includes the required command. A reported bypass
 may be blocked by a guard. A graph path to a terminal state may also be blocked, so a clean M052 check
 only establishes that the graph offers an exit.
+
+M070 warns when an accepted command or create command can produce a concrete state value that every
+command in that state refuses for all arguments. It checks types, applicable invariants, requirements,
+outcome selection and declared changes for that step. It checks each kind separately and reports at
+most one value per state and kind. The warning establishes the producing step from a valid input.
+Earlier steps in the history can still be infeasible.
+
+For example, if `recordCleanup` can enter `Cleaned` with `removed = false` and the only command there
+is `finish` with `requires cleanedUp { removed }`, M070 names that value, `recordCleanup` and
+`finish.cleanedUp`. Add a command that accepts the value or model the end as a separate state.
+The check skips states with no commands. A command that stays in the state counts, and one with no
+requirements accepts the value. An open assignment or an analysis that exceeds the proof
+budget may leave the question undecided.
 
 <!-- topic: pure -->
 ### Pure commands
@@ -5660,7 +5677,7 @@ storming](#diagnostics-of-a-storming).
 | M049 | `never` rules make a policy reaction undeliverable (error), or delivery could not be established (warning) |
 | M050 | Invalid `undecided` command, aspect, selector, requester quote or date (error) |
 | M051 | (warning) a `matches` pattern has an escaped backslash before an escape letter (`\\s`, `\\d`, `\\w`, …), usually a doubled `\s`, `\d`, `\w` |
-| M052 | (warning) a creation-reachable state has no graph path to a terminal state in its lifecycle |
+| M052 | (warning) a creation-reachable state has no graph path to a terminal state, with requirements and outcome selection ignored. See M070 for refused state values |
 | M053 | (error) a graph path reaches the declared state while skipping a required command. The message gives the command sequence with guards ignored |
 | M054 | (error, `--base`) the claimed source is missing from the base and the clause is new |
 | M055 | (error, `--base`) the claimed source still resolves in the candidate |
@@ -5678,6 +5695,7 @@ storming](#diagnostics-of-a-storming).
 | M067 | (warning) a requirement never refuses or an outcome can never be selected in any applicable kind and source state |
 | M068 | (warning) a verified input selects more than one applicable outcome |
 | M069 | (warning) a verified input passes the requirements and selects no outcome |
+| M070 | (warning) a command can produce a concrete state value that every command in the state refuses for all arguments |
 | G001 | (`dt check --for-generation`, `dt generate ts`) an expression uses a regex construct outside DomainTrail's portable subset or one the TypeScript target cannot reproduce; generation stops before writing files |
 | L001 | (warning) an inline field label disagrees with the term, or context fragments disagree on the context name |
 | L002 | (warning) a term is not used by any field or parameter |
