@@ -1823,8 +1823,8 @@ generated ESLint configuration is deferred.
 
 Commands are pure, so they cannot check what lies outside their aggregate: an email address no other customer uses, an
 address an outside service confirmed, a budget approved, stock reserved. A verified type is the **evidence that such a
-check was made**: a value of a base type that only its factory makes. A command that takes it as a parameter cannot be
-called without the check; skipping it is a compile error.
+check was made**: a value of a base type that only its factory makes. TypeScript rejects an unchecked base value
+passed to a command parameter that expects the verification mark.
 
 ```dt
 // purchasing/purchase-order.dt
@@ -1874,13 +1874,16 @@ context Purchasing {
 - In invariants and requirements a verified value is a value of its base type (`requires` can compare
   `spend.amount`), and an event or error field of the base type takes its value from a verified parameter of the same
   name (M022).
-- **Use it only for facts that need the outside world**: other aggregates, outside services, the state of the world
-  at that moment. A rule over the command's parameters and the aggregate is an invariant or a `requires` (see
-  [Command requirements](#command-requirements)); a rule over a policy, see [Rules that depend on a
-  policy](#rules-that-depend-on-a-policy).
+- **Use it for a check you cannot compute again from the values at hand**, such as a check against another aggregate
+  or an outside service. If you can compute the decision again, call a `function` in the command's
+  [`requires`](#command-requirements).
+- The command compares the evidence's subject with the aggregate's current data. For an approved target, write
+  `requires sameTarget { approved == target } else TargetChanged`. The type carries the approved value and its mark.
+  The value passed as `for` is available to the factory only.
 - **Evidence of the moment, not a guarantee when the aggregate is saved.** Two customers registering the same address
   at once may both pass the check. Keep enforcing the rule where the data is stored (a unique index), and document it
-  on the aggregate as an invariant without an expression (`uniqueEmail` above, in `dt guide aggregates`).
+  on the aggregate as an invariant without an expression (`uniqueEmail` above, in `dt guide aggregates`). For a
+  contested resource such as a budget, a command that reserves the amount offers a stronger guarantee.
 - `verified`, `of` and `for` are also usable as field and parameter names.
 
 The generated code (`examples/shop`):
@@ -1914,9 +1917,9 @@ export type MakeAvailableEmail = (value: Common.EmailAddress, context: CustomerI
   with it (fail the request, retry) belongs to the application's edge, the HTTP handler or the job runner (below). Do
   not turn it into a domain error inside the factory or the use case. The same holds for policy handlers (see
   [Reactions to events](#reactions-to-events-policies)).
-- **You write the factory**, with your repositories and services. It is the only code that may assert the type
-  (`email as Sales.AvailableEmail`); a cast anywhere else defeats the purpose — the same weakness as the constructors
-  of domain primitives.
+- **You write and test the factory**, including whether it performs the check. TypeScript checks for the mark alone.
+  A cast can forge it, and copying an object with a changed field (`{ ...evidence, head: other }`) keeps the mark.
+  Keep verified values unchanged after the check.
 
 ```ts
 // examples/shop/src/app/verifications.ts
@@ -2597,14 +2600,21 @@ An aggregate without an `invariant` can be right. Its states and field types may
 questions turn up no invariant, do not invent one to fill the gap.
 
 When the result is never stored, the decision has no life over time, and nothing refers to it later by ID, write a
-`function`. Return an `enum` if the reason matters. Keep an aggregate with an ID, even if it has few states, when the
-business needs to ensure something happens only once or to keep its history.
+`function`. Return an `enum` if the reason matters. Call the function in the `requires` of every command that depends
+on the decision. `dt show <function>` lists those commands. If none needs it, ask whether the model is missing an
+operation. Keep an aggregate with an ID when the business needs to enforce that something happens only once or to
+keep its history.
 
 ```dt
 // dispatch/shipment.dt
 context Dispatch {
   id ShipmentId: UUID
   error MissingParcels
+
+  enum LoadingResult { Incomplete Accepted }
+  function checkLoading(loaded: Int, expected: Int): LoadingResult {
+    loaded == expected ? LoadingResult.Accepted : LoadingResult.Incomplete
+  }
 
   aggregate Shipment {
     id: ShipmentId
@@ -2620,17 +2630,8 @@ context Dispatch {
       changes id = id, expected = expected
     command dispatch(loaded: Int)
       Preparing -> Dispatched
-      requires allParcelsPresent { loaded == expected } else MissingParcels
+      requires allParcelsPresent { checkLoading(loaded, expected) == LoadingResult.Accepted } else MissingParcels
       changes loaded = loaded
-  }
-
-  enum DropOffResult { Closed Full Accepted }
-  function checkDropOff(open: Bool, hasSpace: Bool): DropOffResult {
-    first {
-      !open => DropOffResult.Closed,
-      !hasSpace => DropOffResult.Full,
-      else => DropOffResult.Accepted
-    }
   }
 }
 ```
@@ -5676,7 +5677,7 @@ storming](#diagnostics-of-a-storming).
 | M049 | `never` rules make a policy reaction undeliverable (error), or delivery could not be established (warning) |
 | M050 | Invalid `undecided` command, aspect, selector, requester quote or date (error) |
 | M051 | (warning) a `matches` pattern has an escaped backslash before an escape letter (`\\s`, `\\d`, `\\w`, …), usually a doubled `\s`, `\d`, `\w` |
-| M052 | (warning) a creation-reachable state has no graph path to a terminal state, with requirements and outcome selection ignored. See M070 for refused state values |
+| M052 | (warning) a creation-reachable state has no graph path to a terminal state in its lifecycle |
 | M053 | (error) a graph path reaches the declared state while skipping a required command. The message gives the command sequence with guards ignored |
 | M054 | (error, `--base`) the claimed source is missing from the base and the clause is new |
 | M055 | (error, `--base`) the claimed source still resolves in the candidate |
@@ -5782,7 +5783,7 @@ dt show Sales.Order             # an element (Order alone is enough when no othe
 dt show Sales.Order.confirm     # a command: requirements, outcomes, events, error names and exports
 dt show Sales.Order.confirm --full # includes carried and dropped fields, payloads and declarations
 dt show Sales.Order.Confirmed   # a state: its fields, invariants, the commands that enter and leave it
-dt show Sales.isBulk            # a function: its signature and location (isBulk also works when unique)
+dt show Sales.isBulk            # a function: its signature, location and uses
 dt show --all --format json     # one document with the whole resolved model
 dt show --all --rev main --format json
 dt show Sales.Order --rev main --format json
@@ -5792,6 +5793,10 @@ A name may leave out leading parts (`Order`, `Order.confirm`, `isBulk`) when it 
 are listed (exit 1); an unknown name gets `did you mean …?` (exit 1). It works on a model with semantic errors as far
 as it resolves (unresolved types are marked `(unresolved)`, and a note on stderr gives the number of errors): the exit
 code is 0 whenever the name was found, whatever the diagnostics. A model with syntax errors cannot be shown (exit 1).
+
+A function's `used by` section groups calls by `requires`, `select`, `changes`, `ensures`, invariants, functions
+and rule clauses. Direct uses come first. For an indirect use, `via` lists the intervening functions. Use `--full`
+to list every use.
 
 For a decision topic ID containing `~`, `dt show <topic>` prints admission and outcome by order, the remaining
 requester questions and obligations. Use `--full` for findings, paths and rule evidence, `--base <ref>` to include
@@ -5825,9 +5830,15 @@ prints `ts: not shown while the model has errors (dt check)`.
   command has `triggeredBy`: the policies that run it.
 - `{"show": "command", "aggregate", "command"}` (with `outcomes` and `triggeredBy`) and
   `{"show": "state", "aggregate", "state", "enteredBy", "leftBy"}`.
-- `{"show": "function", "context", "function"}` includes the context name and the function's parameters, return
-  type and cardinality, source expression and location. `{"show": "context", "context"}` and
-  `{"show": "overview", "contexts"}` include context names, labels, docs, shared status, terms, functions and elements.
+- `{"show": "function", "context", "function", "usedBy"}` includes the signature, source expression and location.
+  Each entry in the complete `usedBy` array has `kind` (`requires`, `select`, `changes`, `ensures`, `invariant`,
+  `function` or `rule`), the qualified `owner`, the clause or function `name`, the call's `location` and a `path`.
+  A direct use has an empty path. An indirect use lists the intervening functions starting with the one that calls
+  the queried function. An outcome's change is named `outcome.field`. A kind-specific clause or invariant prefixes
+  its name with the kind, as in `COLLECT.windowOpen`. Its owner is the command or aggregate name that `dt show`
+  accepts. See `schema/show-function.schema.json`.
+- `{"show": "context", "context"}` and `{"show": "overview", "contexts"}` include context names, labels, docs,
+  shared status, terms, functions and elements.
 - `ts` for a named lookup includes `upToDate` (boolean), `modules` (entries with `kind`, `path`, `exportCount`
   and, for a context lookup, `otherExportCount`), and `exports` (entries with `kind`, `name`, `path`, `line`
   and the dotted owner name in `element`). Aggregate JSON includes its per-command helper types. For a command with
