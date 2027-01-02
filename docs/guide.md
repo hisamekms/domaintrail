@@ -3436,6 +3436,12 @@ Options, all optional:
 A failing case says what was expected, e.g. `Order.cancel(…) made an aggregate that violates 'otherNeedsNote'`. Change
 the implementation — or, if the implementation is right, the DSL (here a missing `requires` on `cancel`).
 
+If a command passes its registered cases without accepting any input, the runner prints one notice with the number of
+inputs tried, including examples. Cases draw the same inputs, so the notice counts those draws once. It ranks the
+first failing requirements by frequency and identifies errors whose cause the tests cannot confirm. Checks on a
+successful result checked nothing, so add a valid, accepted input at the `examples` key shown in the notice or adjust
+the command's input arbitraries. The notice does not affect the test result.
+
 **Recursive value types** (a tree, an expression) are drawn like the others, built with `fc.letrec`: the types on one
 cycle (`Expr` and `Call`, each holding the other, even in different contexts) are defined together. Values are biased
 towards shallow ones, which keeps runs fast and counterexamples small, and go at most `maxRecursionDepth` deep: how

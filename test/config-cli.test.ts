@@ -347,7 +347,7 @@ describe('output directories per context', () => {
         await writeFile(path.join(dir, 'domaintrail.json'), config({ out: 'gen', tests: { out: 'spec/contract', runner: 'vitest' } }));
         expect((await run('-r', dir, 'generate', 'ts')).code).toBe(0);
         expect(await ls(path.join(dir, 'spec', 'contract'))).toEqual(['C.ts', 'S.ts', '_inputs.ts', '_register.ts', 'index.ts']);
-        expect(await Bun.file(path.join(dir, 'spec', 'contract', '_register.ts')).text()).toContain(`import { describe, test } from 'vitest';`);
+        expect(await Bun.file(path.join(dir, 'spec', 'contract', '_register.ts')).text()).toContain(`import { afterAll, describe, test } from 'vitest';`);
         expect(await Bun.file(path.join(dir, 'spec', 'contract', '_inputs.ts')).text()).toContain(`from '../../gen/S.js';`);
     });
 
