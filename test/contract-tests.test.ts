@@ -32,9 +32,9 @@ const TSC_FLAGS = [
 ];
 
 /** Type-checks files strictly; `exact` adds `exactOptionalPropertyTypes` (which the generated tests are written for). */
-function tsc(dir: string, files: string[], exact = true): string {
+function tsc(dir: string, files: string[], exact = true, additionalFlags: readonly string[] = []): string {
     const flags = exact ? [...TSC_FLAGS, '--exactOptionalPropertyTypes'] : TSC_FLAGS;
-    const r = Bun.spawnSync([process.execPath, path.join(ROOT, 'node_modules', '.bin', 'tsc'), ...flags, ...files], { cwd: dir });
+    const r = Bun.spawnSync([process.execPath, path.join(ROOT, 'node_modules', '.bin', 'tsc'), ...flags, ...additionalFlags, ...files], { cwd: dir });
     return r.stdout.toString() + r.stderr.toString();
 }
 
@@ -536,6 +536,171 @@ describe('generated contract tests', () => {
     });
 });
 
+test('contract inputs exercise comparisons without command examples', async () => {
+    const analysis = await check({
+        'audit.dt': `context Audit { primitive Record: String { invariant reviewed "Reviewed by the host" } }`,
+        'gate.dt': `context Access {
+  id GateId: UUID
+  id EntryId: UUID
+  primitive Code: String { value.length > 0 }
+  primitive Pin: String { value.length > 0 }
+  primitive Level: Int { value in 1..1000 }
+  value Address { line: String }
+  value Entry {
+    id: EntryId
+    status: String
+    invariant usableStatus { status != "reserved" }
+    invariant audited "Audited by the host"
+  }
+  error Refused
+  function recognized(code: Code): Bool { code == "north-gate" || code == "south-gate" }
+  function canEnter(code: Code): Bool { recognized(code) }
+  aggregate Gate {
+    id: GateId
+    hold: String
+    pin: Pin
+    shipping: Address
+    attempts: Int
+    entries: Entry[1..3]
+    invariant attemptsBelowMaximum { attempts <= 1000 }
+    state Open
+    initial Open
+    command release() Open -> Open
+      requires exact { hold == "base-unavailable" } else Refused
+    command recognize(code: Code) Open -> Open
+      requires exact { canEnter(code) } else Refused
+    command unlock(code: Pin) Open -> Open
+      requires exact { code == pin } else Refused
+    command find(entry: EntryId) Open -> Open
+      requires known { entries.map(e => e.id).includes(entry) } else Refused
+    command reach(level: Level) Open -> Open
+      requires minimum { level >= 1000 } else Refused
+    command exhaust() Open -> Open
+      requires limit { attempts >= 1000 } else Refused
+    command proceed() Open -> Open
+      requires ready { entries.some(e => e.status == "passed" || e.status == "reserved") } else Refused
+    command deliver(address: Address) Open -> Open
+      requires sameAddress { address == shipping } else Refused
+    command choose(code: Code) {
+      outcome North: Open -> Open select { code == "north-gate" }
+      outcome Other: Open -> Open select { code != "north-gate" }
+    }
+  }
+}`,
+    });
+    expect(analysis.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const workspace = await tempDir();
+    for (const file of generateFromAnalysis(analysis, {}, { dir: 'tests' })) {
+        const target = path.join(workspace, file.path);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, file.content);
+    }
+    // The named command's generated availability callback has an unused params argument.
+    expect(tsc(workspace, ['tests/index.ts'], true, ['--noUnusedParameters', 'false'])).toBe('');
+    const file = path.join(workspace, 'comparisons.test.ts');
+    await writeFile(
+        file,
+        `import { expect, test } from 'bun:test';
+import * as fc from 'fast-check';
+import { cases } from 'domaintrail/testing';
+import { Access } from './tests/index.js';
+
+const success = (aggregate, outcome = 'Open') => ({ ok: true, value: { [outcome]: { aggregate, events: {} } } });
+const foreignEntry = { id: '00000000-0000-4000-8000-000000000000', status: 'passed' };
+const run = ({ broken, declared, overrideEntry = false } = {}) => {
+    const seen = {};
+    const pins = new Set();
+    const ids = new Set();
+    const pin = fc.uuid().map((value) => {
+        const result = 'pin-' + value;
+        pins.add(result);
+        return result;
+    });
+    const entryId = fc.uuid().map((value) => {
+        const result = 'abcd1234' + value.slice(8);
+        ids.add(result);
+        return result;
+    });
+    const checked = (name, predicate) => (gate, params) => {
+        expect(gate.attempts).toBeLessThanOrEqual(1000);
+        expect(gate.entries.every((e) => e.status !== 'reserved')).toBe(true);
+        const accepted = predicate(gate, params);
+        (seen[name] ??= []).push({ gate, params, accepted });
+        if (!accepted || (broken === 'release' && name === 'release')) return { ok: false, error: { type: 'Access.Refused' } };
+        return success(gate);
+    };
+    const suite = Access.contract({ Gate: {
+        release: checked('release', (gate) => gate.hold === 'base-unavailable'),
+        recognize: checked('recognize', (_, { code }) => code === 'north-gate' || code === 'south-gate'),
+        unlock: checked('unlock', (gate, { code }) => {
+            expect(pins.has(gate.pin) && pins.has(code)).toBe(true);
+            return gate.pin === code;
+        }),
+        find: checked('find', (gate, { entry }) => {
+            expect(ids.has(entry)).toBe(true);
+            if (!overrideEntry) expect(gate.entries.every((e) => ids.has(e.id))).toBe(true);
+            return gate.entries.some((e) => e.id === entry);
+        }),
+        reach: checked('reach', (_, { level }) => {
+            expect(level).toBeGreaterThanOrEqual(1);
+            expect(level).toBeLessThanOrEqual(1000);
+            return level === 1000;
+        }),
+        exhaust: checked('exhaust', (gate) => gate.attempts === 1000),
+        proceed: checked('proceed', (gate) => gate.entries.some((e) => e.status === 'passed')),
+        deliver: checked('deliver', (gate, { address }) =>
+            broken === 'deliver' ? gate.shipping === address : gate.shipping.line === address.line),
+        choose: (gate, { code }) => {
+            (seen.choose ??= []).push(code);
+            return success(gate, code === 'north-gate' ? 'North' : 'Other');
+        },
+    } }, {
+        declared,
+        arbitraries: { Access: {
+            Code: fc.constant('blocked'), Pin: pin, EntryId: entryId,
+            Address: fc.uuid().map((line) => ({ line })),
+            ...(overrideEntry && { Entry: fc.constant(foreignEntry) }),
+        } },
+    });
+    for (const item of cases(suite)) {
+        if (item.name.includes('first requirement') || item.name.includes('selects one applicable named outcome')) item.run();
+    }
+    return seen;
+};
+
+test('the same seed reaches the comparisons and still produces refusals', () => {
+    const seen = run();
+    for (const [name, draws] of Object.entries(seen)) {
+        if (name === 'choose') {
+            expect(new Set(draws)).toEqual(new Set(['blocked', 'north-gate']));
+        } else {
+            expect(new Set(draws.map((draw) => draw.accepted))).toEqual(new Set([true, false]));
+        }
+    }
+    expect(new Set(seen.recognize.map((draw) => draw.params.code))).toEqual(new Set(['blocked', 'north-gate', 'south-gate']));
+    expect(seen.exhaust.some((draw) => draw.gate.attempts === 999)).toBe(true);
+    expect(run()).toEqual(seen);
+    expect(run({ declared: { Audit: { Record: { reviewed: () => true } } } })).toEqual(seen);
+});
+
+test('fast-check reports the failing comparison value after shrinking', () => {
+    expect(() => run({ broken: 'release' })).toThrow(/Counterexample: .*base-unavailable/);
+});
+
+test('an enclosing override cannot supply an ID to an independently overridden parameter', () => {
+    const { find } = run({ overrideEntry: true });
+    expect(find.every(({ accepted }) => !accepted)).toBe(true);
+});
+
+test('reference equality refuses a valid input with structurally equal addresses', () => {
+    expect(() => run({ broken: 'deliver' })).toThrow(/Gate\\.deliver.*although every requirement holds/);
+});
+`,
+    );
+    const result = Bun.spawnSync([process.execPath, 'test', file], { cwd: workspace, env: process.env });
+    expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
+});
+
 test.each(['bun', 'node'] as const)('%s contracts report only commands that ran without accepting an input', async (runner) => {
     const source = `context Access {
   id GateId: UUID
@@ -549,7 +714,7 @@ test.each(['bun', 'node'] as const)('%s contracts report only commands that ran 
     state Open
     create command open(id: GateId, code: Code, isUnlocked: Bool)
       -> Open
-      requires exact { code == "admit" } else WrongCode
+      requires exact { code.matches("^admit$") } else WrongCode
       requires unlocked { isUnlocked } else Locked
       changes id = id, visits = 0
     command enter(code: Code)

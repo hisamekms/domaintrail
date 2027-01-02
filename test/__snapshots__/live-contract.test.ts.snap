@@ -13,7 +13,7 @@ exports[`dt generate ts writes the same files with the same contents for the exa
   "index.ts": "33a0464ca5422390b4c389d0ceb69a7fcb199cf7bcb1f6221dfbbd42d4eaecf4",
   "tests/Billing.ts": "b9da4480e4770943fc03186b649506be5b94d0068118c1932dfd5044f454db6c",
   "tests/Common.ts": "b84bc0b54f13d28db8de26ca1c04ded0a133b24a63e843dea2b56e6474567016",
-  "tests/Sales.ts": "578824d018c1ac293da9b53c5efc2fa13805b9c43621662c5c09941387cec8fd",
+  "tests/Sales.ts": "8fe66e610dfcea36dbbb88ff1bc9c74023275288fb40ac6a148f7ad521f6fbb6",
   "tests/_inputs.ts": "2ccac4a3140a355998cc3dbfc4f9fb2228d4ea819ba062067b501ca2534321d9",
   "tests/_register.ts": "2f2e92edc8aa3d285a8020df16b78db3d979b7b891d622b8d524be9273d30a71",
   "tests/index.ts": "1613702e388ac1b39f57bc7fa3163ac494d673b2ae4418274d1a1ca25303e005",

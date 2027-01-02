@@ -1815,6 +1815,7 @@ export interface CommandSpec {
     readonly ensures?: (...args: never[]) => Postcondition | undefined;
     /** The arguments: the aggregate (except for a factory) and the parameters as one object (none without parameters); made when a case runs. */
     readonly input: () => fc.Arbitrary<readonly unknown[]>;
+    readonly comparisons?: readonly CommandInputComparison[];
     readonly examples: readonly (readonly unknown[])[];
     readonly factory: boolean;
     /** The requirements in declaration order, the type of the error of each, and those without an expression. */
@@ -1874,6 +1875,82 @@ function theOutcome(
     return entries[0]!; // the length check above establishes this entry
 }
 
+interface ComparisonRoute {
+    readonly path: readonly (number | string | null)[];
+    readonly tags?: readonly (readonly [depth: number, key: string, value: string])[];
+}
+
+type CommandInputComparison = ComparisonRoute & {
+    readonly blocked?: boolean;
+    readonly checks?: readonly (readonly [depth: number, valid: (value: unknown) => boolean])[];
+} & ({ readonly from: ComparisonRoute } | { readonly values: readonly unknown[]; readonly valid: (value: unknown) => boolean });
+
+/** Resolve a list step to one existing element, using the draw to vary the starting index. */
+function comparisonPath(input: readonly unknown[], route: ComparisonRoute, pick: number): (string | number)[] | undefined {
+    function resolve(value: unknown, depth: number): (string | number)[] | undefined {
+        if (route.tags?.some(([at, key, tag]) => at === depth && (!isObject(value) || value[key] !== tag))) return;
+        const key = route.path[depth];
+        if (key === undefined) return [];
+        if (key === null) {
+            if (!Array.isArray(value)) return;
+            const items: readonly unknown[] = value;
+            for (let i = 0; i < items.length; i++) {
+                const index = (pick + i) % items.length;
+                const rest = resolve(items[index], depth + 1);
+                if (rest) return [index, ...rest];
+            }
+            return;
+        }
+        if (typeof key === 'number' ? !Array.isArray(value) : !isObject(value)) return;
+        const rest = resolve((value as Record<string | number, unknown>)[key], depth + 1);
+        if (rest) return [key, ...rest];
+    }
+    return resolve(input, 0);
+}
+
+function comparisonInput(
+    input: readonly unknown[],
+    edit: CommandInputComparison,
+    pick: number,
+    validAggregate: (aggregate: unknown) => boolean,
+): readonly unknown[] {
+    const path = comparisonPath(input, edit, pick);
+    if (!path) return input;
+    try {
+        let value: unknown;
+        if ('from' in edit) {
+            const source = comparisonPath(input, edit.from, Math.floor(pick / 17));
+            if (!source) return input;
+            value = source.reduce<unknown>((parent, key) => (parent as Record<string | number, unknown>)[key], input);
+            if (value === undefined) return input;
+            if (typeof value === 'object' && value !== null) value = structuredClone(value);
+        } else {
+            value = edit.values[pick % edit.values.length];
+            if (!edit.valid(value)) return input;
+            // DSL null compares with an absent optional field, which the TypeScript record omits.
+            if (value === null) value = undefined;
+        }
+        function replace(parent: unknown, depth: number): unknown {
+            const key = path?.[depth];
+            if (key === undefined) return value;
+            const present = parent as Record<string | number, unknown>;
+            const changed = replace(present[key], depth + 1);
+            if (changed === present[key]) return parent;
+            const copy = Array.isArray(parent) ? Object.assign([...parent], { [key]: changed }) : { ...present, [key]: changed };
+            if (changed === undefined) delete (copy as Record<string | number, unknown>)[key];
+            for (const [at, valid] of edit.checks ?? []) {
+                if (at === depth && !valid(copy)) return parent;
+            }
+            return copy;
+        }
+        const changed = replace(input, 0) as readonly unknown[];
+        return changed[0] === input[0] || validAggregate(changed[0]) ? changed : input;
+    } catch (error) {
+        if (!isUnexpectedMatch(error)) throw error;
+        return input;
+    }
+}
+
 export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
     // every call gets its own copy of the input, so that an implementation that changes it cannot change generated
     // values that fast-check reuses
@@ -1906,6 +1983,7 @@ export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
         return { first, reached };
     };
 
+    const comparisons = s.comparisons?.filter((edit) => !edit.blocked) ?? [];
     let tried = 0;
     let accepted = false;
     let failed = false;
@@ -1963,10 +2041,22 @@ export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
             };
             try {
                 validate();
-                property(s.input(), s.examples, options, (args) => {
+                const arb = s.input();
+                const testInput = (args: readonly unknown[]): void => {
                     const result = predicate(args, record);
                     if (result) record(args, result);
-                });
+                };
+                property(arb, s.examples, options, testInput);
+                if (comparisons.length) {
+                    const fc = fastCheck();
+                    const focused = fc
+                        .tuple(fc.constantFrom(...comparisons), arb, fc.nat())
+                        .map(([edit, args, pick]) =>
+                            comparisonInput(args, edit, pick, (aggregate) => s.factory || !s.invariants || invariantProblem(aggregate) === undefined),
+                        );
+                    // Keep the original draws and spend a quarter of that budget on comparisons.
+                    property(focused, [], { ...options, runs: Math.ceil((options.runs ?? DEFAULT_RUNS) / 4) }, testInput);
+                }
             } catch (error) {
                 failed = true;
                 throw error;
@@ -2145,7 +2235,7 @@ export function isBase(v: unknown, b: Base): boolean {
     }
 }
 
-export const isObject = (v: unknown): boolean => typeof v === 'object' && v !== null && !Array.isArray(v);
+export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** A property of the input of a policy's command: the target aggregate's ID or a parameter. */
 export interface InputFieldSpec {
