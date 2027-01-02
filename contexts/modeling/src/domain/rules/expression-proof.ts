@@ -72,6 +72,8 @@ interface Edge {
 interface ProofOptions {
     selfFields?: ReadonlySet<object>;
     command?: boolean;
+    /** Share the lowering limit across all commands considered for one state value. */
+    budget?: ProofBudget;
     constantFunctions?: ReadonlyMap<FunctionDecl, boolean>;
     /** Keep the lowering and search order that produced existing M061 diagnostics. */
     sourceOrder?: boolean;
@@ -137,7 +139,7 @@ export class ExpressionProof {
     }
 
     private get budget(): ProofBudget {
-        return this.options.comparison?.budget ?? this.expansion?.budget ?? this.loweringBudget;
+        return this.options.comparison?.budget ?? this.options.budget ?? this.expansion?.budget ?? this.loweringBudget;
     }
 
     /** Expansion can revisit other declarations. Bound the entire expansion, including nested ones. */
@@ -170,8 +172,8 @@ export class ExpressionProof {
         return search(this.withAssumptions(conditions), budget);
     }
 
-    withAssumptions(conditions: readonly Condition[]): Condition[] {
-        return [...this.assumptions, ...conditions];
+    withAssumptions(conditions: readonly Condition[], since?: number): Condition[] {
+        return [...(since === undefined ? this.assumptions : this.assumptions.slice(since)), ...conditions];
     }
 
     comparisonInput(name: string, type: Ty): Value {
@@ -416,9 +418,9 @@ export class ExpressionProof {
     }
 
     /** Bind each input and its declared constraints to the same terms that command rules read. */
-    commandInput(declaration: Field): InputValue {
+    commandInput(declaration: Field, scope?: object): InputValue {
         const type = memberType(declaration);
-        const value = this.typedValue(['name', this.objectId(declaration)], type, 0, false);
+        const value = this.typedValue(['name', this.objectId(declaration), ...(scope ? [this.objectId(scope)] : [])], type, 0, false);
         const input = { type, value, allowsEmptyList: declaration.multiplicity?.lower === 0 };
         const base = type.k === 'opt' ? type.inner : type;
         if (base.k !== 'struct' && base.k !== 'id' && base.k !== 'dp' && base.k !== 'list') return input;
@@ -464,6 +466,23 @@ export class ExpressionProof {
         const id = this.next++;
         this.frames.set(id, { fields, state: state?.name, kind: kind?.name });
         return { k: 'term', id, term: { id } };
+    }
+
+    /** Match a witnessed field, including the members of a record, to its declared transfer. */
+    commandTransfer(input: InputValue, value: Value | undefined, reason: string): Formula {
+        if (!value) return not(this.present(input.value));
+        const type = input.type.k === 'opt' ? input.type.inner : input.type;
+        if (type.k !== 'struct' || !input.fields) return this.compare(input.value, value, EQUAL, reason);
+
+        const present = this.present(input.value);
+        const otherPresent = this.present(value);
+        const parts = [this.select(present, otherPresent, not(otherPresent))];
+        for (const field of [...includedFields(type.decl).map(({ field }) => field), ...fieldsOf(type.decl.members)]) {
+            const member = input.fields.get(field.name)!;
+            const actual = this.field(value, field.name, member.type, 0, field, { constrain: false });
+            parts.push(any(not(present), this.commandTransfer(member, actual, reason)));
+        }
+        return all(...parts);
     }
 
     bindMember(env: Map<string, Value>, declaration: Field, value: Value): void {
@@ -765,11 +784,11 @@ export class ExpressionProof {
 
     lower(expr: Expr, env: Bindings = new Map(), depth = 0): Visit {
         if (this.nesting >= (this.options.comparison?.maxDepth ?? MAX_EXPRESSION_DEPTH)) {
-            if (this.expansion || this.options.sourceOrder || this.options.comparison) throw new ProofLimit();
+            if (this.expansion || this.options.sourceOrder || this.options.comparison || this.options.budget) throw new ProofLimit();
             return { expr, value: this.unknown(this.typeOf(expr)?.k === 'opt'), children: [], incomplete: true };
         }
         const parent = this.loweringBudget;
-        if (!this.expansion && !this.options.sourceOrder && !this.options.comparison) this.loweringBudget = new ProofBudget();
+        if (!this.expansion && !this.options.sourceOrder && !this.options.comparison && !this.options.budget) this.loweringBudget = new ProofBudget();
         this.nesting++;
         try {
             this.budget.spend();
@@ -906,7 +925,7 @@ export class ExpressionProof {
         try {
             return { expr, value: evaluate(), children };
         } catch (error) {
-            if (!(error instanceof ProofLimit) || this.expansion || this.options.sourceOrder || this.options.comparison) throw error;
+            if (!(error instanceof ProofLimit) || this.expansion || this.options.sourceOrder || this.options.comparison || this.options.budget) throw error;
             // Preserve lowered children and visit any remaining written operands with weaker facts.
             const visited = new Set(children.map(({ visit }) => visit.expr));
             for (const pending of childExprs(expr)) if (!visited.has(pending)) child(pending);

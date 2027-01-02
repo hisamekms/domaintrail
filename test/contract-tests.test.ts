@@ -536,6 +536,119 @@ describe('generated contract tests', () => {
     });
 });
 
+test.each(['bun', 'node'] as const)('%s contracts report only commands that ran without accepting an input', async (runner) => {
+    const source = `context Access {
+  id GateId: UUID
+  primitive Code: String { invariant nonempty { value.length > 0 } }
+  error WrongCode
+  error Locked
+  error OutsideHours
+  aggregate Gate {
+    id: GateId
+    visits: Int
+    state Open
+    create command open(id: GateId, code: Code, isUnlocked: Bool)
+      -> Open
+      requires exact { code == "admit" } else WrongCode
+      requires unlocked { isUnlocked } else Locked
+      changes id = id, visits = 0
+    command enter(code: Code)
+      Open -> Open
+      requires exact { code == "admit" } else WrongCode
+    command visit()
+      Open -> Open
+      requires available "checked by the host" else OutsideHours
+    command wait() Open -> Open errors OutsideHours
+    command stay() Open -> Open
+    command broken(code: Code) Open -> Open
+      changes visits = 0
+      errors OutsideHours
+  }
+}`;
+    const analysis = await check({ 'gate.dt': source });
+    expect(analysis.diagnostics).toEqual([]);
+    const workspace = await tempDir();
+    for (const file of generateFromAnalysis(analysis, {}, { dir: 'tests', runner })) {
+        const target = path.join(workspace, file.path);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, file.content);
+    }
+    const testFile = path.join(workspace, 'gate.test.ts');
+    await writeFile(
+        testFile,
+        `import * as fc from 'fast-check';
+import { Access, register } from './tests/index.js';
+const gate = { state: 'Open', id: '00000000-0000-4000-8000-000000000000', visits: 0 };
+const accepted = (aggregate) => ({ ok: true, value: { Open: { aggregate, events: {} } } });
+const refused = (error) => ({ ok: false, error: { type: 'Access.' + error } });
+register(Access.contract({ Gate: {
+    open: ({ code }) => refused(code === 'admit' ? 'Locked' : 'WrongCode'),
+    enter: (before, { code }) => code === 'admit' ? accepted(before) : refused('WrongCode'),
+    visit: () => refused('OutsideHours'),
+    wait: () => refused('OutsideHours'),
+    stay: accepted,
+    broken: (_, params) => {
+        if (process.env.BREAK_COMMAND) params.code = 'changed';
+        return refused('OutsideHours');
+    },
+} }, {
+    runs: 4,
+    arbitraries: { Access: { Code: fc.constant('blocked') } },
+    examples: { Gate: { commands: {
+        open: [[{ id: gate.id, code: 'admit', isUnlocked: false }]],
+        enter: [[gate, { code: 'admit' }]],
+    } } },
+}));
+`,
+    );
+    const compiledFile = path.join(workspace, 'gate.test.mjs');
+    if (runner === 'node') {
+        const compiled = await Bun.build({ entrypoints: [testFile], target: 'node', external: ['fast-check'] });
+        await Bun.write(compiledFile, compiled.outputs[0]!);
+    }
+    const run = (filter: string, extraEnv: Record<string, string> = {}) => {
+        const command =
+            runner === 'bun'
+                ? [process.execPath, 'test', testFile, '-t', filter]
+                : ['node', '--test', '--test-reporter=spec', '--test-name-pattern', filter, compiledFile];
+        const result = Bun.spawnSync(command, {
+            cwd: workspace,
+            env: { ...process.env, ...extraEnv },
+        });
+        const output = result.stderr.toString() + result.stdout.toString();
+        return { ...result, output, reports: output.split('\n').filter((line) => line.startsWith('[contract]')) };
+    };
+    const all = run('Gate[.](open|enter|visit|wait|stay)');
+    expect(all.exitCode, all.output).toBe(0);
+    expect(all.reports, all.output).toHaveLength(3);
+    const openReports = all.reports.filter((line) => line.includes('Gate.open:'));
+    expect(openReports).toHaveLength(1);
+    expect(openReports[0]).toContain(
+        "no input was accepted out of 4 inputs. Checks on a successful result checked nothing. Refusals: requirement 'exact': 3; requirement 'unlocked': 1.",
+    );
+    expect(openReports[0]).toContain('examples: { Gate: { commands: { open: … } } }');
+    expect(all.reports.find((line) => line.includes('Gate.visit:'))).toContain(
+        "error 'Access.OutsideHours' could come from 'available' (no DSL expression or supplied check)",
+    );
+    expect(all.reports.find((line) => line.includes('Gate.wait:'))).toContain("error 'Access.OutsideHours' is not declared by any requirement");
+    expect(run('Gate[.](open|enter|visit|wait|stay)').reports).toEqual(all.reports);
+
+    for (const filter of ['Gate.open satisfies its postconditions', 'Gate.open returns the error of the first requirement']) {
+        const filtered = run(filter);
+        expect(filtered.exitCode, filtered.output).toBe(0);
+        expect(filtered.reports).toEqual(openReports);
+    }
+
+    const failed = run('Gate.broken', { BREAK_COMMAND: '1' });
+    expect(failed.exitCode, failed.output).toBe(1);
+    expect(failed.output).toContain('changed its input');
+    expect(failed.reports).toEqual([]);
+
+    const mutation = run('Gate.open', { DT_MUTATION_OVERLAY: 'mutation manifest' });
+    expect(mutation.exitCode, mutation.output).toBe(0);
+    expect(mutation.reports).toEqual([]);
+});
+
 test('generated contracts report malformed match fields from policies and command results', async () => {
     const model = await check({
         'review.dt': `context Review {
