@@ -21,6 +21,7 @@ import {
     hasExternalObligations,
     migrateDomain,
     migrateEntityComparisons,
+    functionUses,
 } from '@domaintrail/modeling';
 import { declarations, formatStorming, isStormingFile, migrateStorming, openGaps } from '@domaintrail/storming';
 import {
@@ -1818,6 +1819,7 @@ Examples:
             `
 A command lookup summarizes requirements, outcomes, emitted events, errors and TypeScript exports.
 Use --full for payloads, carried and dropped fields, and generated declarations.
+Function lookups show direct and indirect model uses. Use --full to list every use.
 Other model element lookups show resolved fields, labels, states, contracts, \`file:line\` locations and usages.
 A name may leave out leading parts (\`Order\`, \`Order.confirm\`) when it names one thing only. Ambiguous names list candidates. With --format json, prints one JSON document ({"show": "element", ...}, or
 {"error": "...", "candidates": [...]}). Works on models with semantic errors as far as they resolve (a note on stderr
@@ -1950,6 +1952,8 @@ Examples:
                 target?.kind === 'element' && target.el.kind === 'policy'
                     ? a.policyBindingHints.find((hint) => hint.elementId === target.el.id)?.hint
                     : undefined;
+            const uses =
+                target?.kind === 'function' && a.sourceModel ? functionUses(a.sourceModel, a.expressionFacts, `${target.context}.${target.fn.name}`) : [];
             let ts;
             let tsOmittedReason: string | undefined;
             if (target) {
@@ -1970,7 +1974,7 @@ Examples:
                 io.out(
                     JSON.stringify(
                         {
-                            ...showJson(removed && baseline ? baseline.model : model, target ?? removed),
+                            ...showJson(removed && baseline ? baseline.model : model, target ?? removed, uses),
                             ...(removed && { removed: true }),
                             ...(dependencies && {
                                 dependencies: dependencies.entries.map(({ entry }) => entry),
@@ -1989,7 +1993,7 @@ Examples:
                 return;
             }
             if (removed) io.out(`${removed.agg.id}.${removed.command.name} · removed since ${opts.base}`);
-            else for (const line of showText(model, target, bindingHint, opts.full)) io.out(line);
+            else for (const line of showText(model, target, bindingHint, opts.full, uses)) io.out(line);
             if (dependencies) for (const line of dependenciesText(dependencies.command, dependencies.entries, lang, opts.full)) io.out(line);
             if (dependencyChanges) {
                 io.out(`Dependency changes against ${opts.base}`);

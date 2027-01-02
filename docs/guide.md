@@ -5677,7 +5677,7 @@ storming](#diagnostics-of-a-storming).
 | M049 | `never` rules make a policy reaction undeliverable (error), or delivery could not be established (warning) |
 | M050 | Invalid `undecided` command, aspect, selector, requester quote or date (error) |
 | M051 | (warning) a `matches` pattern has an escaped backslash before an escape letter (`\\s`, `\\d`, `\\w`, …), usually a doubled `\s`, `\d`, `\w` |
-| M052 | (warning) a creation-reachable state has no graph path to a terminal state in its lifecycle |
+| M052 | (warning) a creation-reachable state has no graph path to a terminal state, with requirements and outcome selection ignored. See M070 for refused state values |
 | M053 | (error) a graph path reaches the declared state while skipping a required command. The message gives the command sequence with guards ignored |
 | M054 | (error, `--base`) the claimed source is missing from the base and the clause is new |
 | M055 | (error, `--base`) the claimed source still resolves in the candidate |

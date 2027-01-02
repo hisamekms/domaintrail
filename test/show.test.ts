@@ -481,6 +481,153 @@ describe('dt show --format json', () => {
     });
 });
 
+describe('dt show function uses', () => {
+    test('finds resolved calls by clause, including shared functions and one shortest path per use', async () => {
+        const dir = await workspace({
+            'common.dt': `shared context Common {
+  function eligible(score: Int): Bool { score > 0 }
+}`,
+            'review.dt': `context Review {
+  id RequestId: UUID
+  primitive PositiveScore: Int { eligible(value) }
+  value Assessment {
+    score: Int
+    invariant meaningful { eligible(score) }
+  }
+  union Submission {
+    Scored {
+      score: Int
+      invariant reportable { eligible(score) }
+    }
+  }
+  function meetsThreshold(score: Int): Bool { eligible(score) }
+  function isAcceptable(score: Int): Bool { meetsThreshold(score) }
+  function unused(score: Int): Bool { score > 10 }
+  error TooLow
+  aggregate Request {
+    id: RequestId
+    score: Int
+    invariant validScore { eligible(score) }
+    state Draft {
+      invariant checkDraft { eligible(100 - score) }
+    }
+    state Accepted
+    state Declined
+    initial Draft
+    create command open(id: RequestId, score: Int)
+      -> Draft
+      changes id = id, score = score
+    command edit(newScore: Int)
+      Draft -> Draft
+      requires positive { eligible(newScore) && eligible(100 - newScore) } else TooLow
+      changes score = eligible(newScore) ? newScore : 1
+      ensures { eligible(after.score) }
+    command decide(proposed: Int) {
+      requires canDecide { isAcceptable(100 - proposed) && meetsThreshold(score) } else TooLow
+      requires withinWindow { isAcceptable(200 - score) } else TooLow
+      outcome accept: Draft -> Accepted
+        select { eligible(proposed) }
+        changes score = eligible(proposed) ? proposed : 1
+        ensures { eligible(after.score) }
+      outcome decline: Draft -> Declined
+        select { !eligible(proposed) }
+    }
+    command read(eligible: Bool, unused: Bool)
+      Draft -> Draft
+      requires allowed { eligible && unused } else TooLow
+  }
+  id RecordId: UUID
+  aggregate Record {
+    id: RecordId
+    references request: RequestId -> Request
+    score: Int
+    create command open(id: RecordId, request: RequestId, score: Int)
+      changes id = id, request = request, score = score
+  }
+  rule NoInvalidApproval "Approved requests have a score" {
+    for request: Request, record: Record by request
+    never (request is Accepted && !eligible(record.score))
+  }
+}`,
+        });
+        const check = await run('-r', dir, 'check');
+        expect(check.err).toEqual([]);
+        expect(check.code).toBe(0);
+        const text = await run('-r', dir, 'show', 'Common.eligible');
+        expect(text.code).toBe(0);
+        expect(text.out.join('\n')).toContain('    Review.Request.edit (positive)  // review.dt:33');
+        expect(text.out.join('\n')).toContain('Review.Request.decide (canDecide) via Review.meetsThreshold');
+        const result = await run('-r', dir, 'show', 'Common.eligible', '--json');
+        expect(result.code).toBe(0);
+        const doc = JSON.parse(result.out.join('\n'));
+        expect(doc.usedBy).toEqual([
+            { kind: 'invariant', owner: 'Review.PositiveScore', name: 'valid', location: { file: 'review.dt', line: 3, endLine: 3 }, path: [] },
+            ...[
+                ['invariant', 'Review.Assessment', 'meaningful'],
+                ['invariant', 'Review.Submission.Scored', 'reportable'],
+                ['invariant', 'Review.Request', 'validScore'],
+                ['invariant', 'Review.Request.Draft', 'checkDraft'],
+                ['requires', 'Review.Request.edit', 'positive'],
+                ['changes', 'Review.Request.edit', 'score'],
+                ['ensures', 'Review.Request.edit', 'ensures'],
+                ['select', 'Review.Request.decide', 'accept'],
+                ['changes', 'Review.Request.decide', 'accept.score'],
+                ['ensures', 'Review.Request.decide', 'accept'],
+                ['select', 'Review.Request.decide', 'decline'],
+                ['rule', 'Review.NoInvalidApproval', 'never'],
+                ['function', 'Review.meetsThreshold', 'meetsThreshold'],
+            ].map(([kind, owner, name]) => ({ kind, owner, name, location: expect.objectContaining({ file: 'review.dt' }), path: [] })),
+            ...[
+                ['requires', 'Review.Request.decide', 'canDecide'],
+                ['function', 'Review.isAcceptable', 'isAcceptable'],
+            ].map(([kind, owner, name]) => ({
+                kind,
+                owner,
+                name,
+                location: expect.objectContaining({ file: 'review.dt' }),
+                path: ['Review.meetsThreshold'],
+            })),
+            {
+                kind: 'requires',
+                owner: 'Review.Request.decide',
+                name: 'withinWindow',
+                location: expect.objectContaining({ file: 'review.dt' }),
+                path: ['Review.meetsThreshold', 'Review.isAcceptable'],
+            },
+        ]);
+        const unused = await run('-r', dir, 'show', 'Review.unused');
+        expect(unused.out).toContain('used by: nothing in the model');
+        const unusedJson = await run('-r', dir, 'show', 'Review.unused', '--json');
+        expect(JSON.parse(unusedJson.out.join('\n'))).toMatchObject({ usedBy: [] });
+    });
+
+    test('summarizes long lists and follows a cycle only once', async () => {
+        const dir = await workspace({
+            'review.dt': `context Review {
+  function firstCheck(score: Int): Bool { secondCheck(score) }
+  function secondCheck(score: Int): Bool { firstCheck(score) }
+  id RequestId: UUID
+  aggregate Request {
+    id: RequestId
+    score: Int
+    create command open(id: RequestId, score: Int) changes id = id, score = score
+${Array.from({ length: 6 }, (_, i) => `    invariant check${i + 1} { secondCheck(score) }`).join('\n')}
+  }
+}`,
+        });
+        const compact = await run('-r', dir, 'show', 'firstCheck');
+        expect(compact.code).toBe(0);
+        expect(compact.err.join('\n')).toContain('the model has');
+        expect(compact.out).toContain('      +1 more (use --full)');
+        expect(compact.out.join('\n')).not.toContain('(check6)');
+        const full = await run('-r', dir, 'show', 'firstCheck', '--full');
+        expect(full.code).toBe(0);
+        expect(full.out.join('\n')).toContain('(check6) via Review.secondCheck');
+        const r = await run('-r', dir, 'show', 'firstCheck', '--json');
+        expect(JSON.parse(r.out.join('\n')).usedBy).toHaveLength(7);
+    });
+});
+
 describe('dt show generated TypeScript', () => {
     const tsText = (out: string[]): string => out.slice(tsIndex(out)).join('\n');
     const json = async (dir: string, name: string) => {
@@ -677,6 +824,8 @@ describe('dt show generated TypeScript', () => {
         expect(qualified.out.slice(0, tsIndex(qualified.out) - 1)).toEqual([
             '/// More than fifty items when the order is ready.',
             'function Sales.isBulk(ready: Bool, items: OrderItem[0..*]): Bool?  // sales.dt:4',
+            '',
+            'used by: nothing in the model',
         ]);
         expect(tsText(qualified.out)).toMatch(/function isBulk :\d+/);
         expect(await run('-r', dir, 'show', 'isBulk')).toEqual(qualified);
@@ -688,6 +837,7 @@ describe('dt show generated TypeScript', () => {
             show: 'function',
             context: 'Sales',
             function: { name: 'isBulk', source: 'ready ? items.length > 50 : null', location: { file: 'sales.dt', line: 4 } },
+            usedBy: [],
             ts: { exports: [{ kind: 'function', name: 'isBulk', element: 'Sales.isBulk' }] },
         });
         expect(doc.function).not.toHaveProperty('expr');
