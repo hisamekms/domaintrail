@@ -12,11 +12,33 @@
       "required": ["name", "params", "returns", "cardinality", "source", "location"],
       "properties": {
         "name": { "type": "string" },
+        "label": { "type": "string" },
         "params": { "type": "array", "items": { "type": "object" } },
         "returns": { "type": "object" },
         "cardinality": { "type": "string" },
         "source": { "type": "string" },
+        "value": {
+          "description": "The literal, enum value, or list of such values without spreads returned by a function with no parameters.",
+          "type": "object",
+          "required": ["source"],
+          "properties": {
+            "source": { "type": "string" },
+            "label": { "type": "string" }
+          }
+        },
         "location": { "$ref": "#/definitions/location" }
+      }
+    },
+    "resultChoices": {
+      "description": "All values of the result enum or variants of the result union.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "label": { "type": "string" }
+        }
       }
     },
     "undecidedRules": { "type": "array", "items": { "$ref": "decisions.schema.json#/definitions/openRuleQuestion" } },
@@ -29,6 +51,7 @@
         "properties": {
           "kind": { "enum": ["requires", "select", "changes", "ensures", "invariant", "function", "rule"] },
           "owner": { "type": "string", "description": "Qualified name of the command, invariant owner, function or rule." },
+          "ownerLabel": { "type": "string", "description": "Label of the using command or function, when present." },
           "name": {
             "type": "string",
             "description": "Name of the clause or function. An outcome's change is named outcome.field. A kind-specific clause or invariant prefixes its name with the kind."

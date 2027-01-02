@@ -1824,7 +1824,7 @@ Examples:
         .addOption(baseOption())
         .addOption(langOption())
         .option('--json', 'alias for --format json')
-        .option('--full', 'show the full command contract or decision topic evidence in text')
+        .option('--full', 'show the full command contract, function details or decision topic evidence in text')
         .option('--all', 'show the whole resolved model (beta, requires JSON)')
         .option('--rev <ref>', 'read model sources at a Git revision without creating a worktree')
         .addOption(formatOption())

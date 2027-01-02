@@ -6,6 +6,7 @@ import {
     commandsWithOutcome,
     contextNames,
     contextOf,
+    displayWidth,
     type UndecidedRuleModel,
     type DomainModel,
     type ElementKind,
@@ -14,6 +15,9 @@ import {
     elementsIn,
     emitApplies,
     type EmitModel,
+    type EnumModel,
+    type EnumValueModel,
+    type ExprModel,
     type FieldModel,
     fieldSetsOf,
     fieldsOf,
@@ -248,13 +252,18 @@ const dotted = (id: string): string => id.replace(/[#:]/g, '.');
 // ---------------------------------------------------------------------------------------------------------------------
 // JSON
 
+type FunctionSummary = Omit<FunctionModel, 'expr'> & { value?: FunctionValue };
+type NamedResult = { name: string; label?: string };
+type FunctionValue = { source: string; label?: string };
+type LabeledFunctionUse = FunctionUse & { ownerLabel?: string };
+
 export interface ContextSummary {
     name: string;
     label?: string;
     doc?: string;
     shared: boolean;
     terms: readonly TermModel[];
-    functions: readonly Omit<FunctionModel, 'expr'>[];
+    functions: readonly FunctionSummary[];
     elements: { id: string; kind: ElementKind; name: string; label?: string; location: Location }[];
 }
 
@@ -262,7 +271,14 @@ export interface ContextSummary {
 export type ShowJson =
     | { show: 'overview'; contexts: ContextSummary[] }
     | { show: 'context'; context: ContextSummary }
-    | { show: 'function'; context: string; function: Omit<FunctionModel, 'expr'>; usedBy: readonly FunctionUse[]; undecidedRules?: OpenRuleQuestion[] }
+    | {
+          show: 'function';
+          context: string;
+          function: FunctionSummary;
+          resultChoices?: NamedResult[];
+          usedBy: readonly LabeledFunctionUse[];
+          undecidedRules?: OpenRuleQuestion[];
+      }
     | { show: 'element'; element: ElementJson; usedBy: UsedBy; undecidedRules?: OpenRuleQuestion[] }
     | { show: 'state'; aggregate: string; state: StateModel; enteredBy: Move[]; leftBy: Move[]; undecidedRules?: OpenRuleQuestion[] }
     | { show: 'command'; aggregate: string; command: CommandJson; undecidedRules?: OpenRuleQuestion[] };
@@ -274,6 +290,7 @@ export type ElementJson = Exclude<ElementModel, AggregateModel> | (Omit<Aggregat
 
 type ElementDetail = Extract<ShowJson, { show: 'element' }>;
 type StateDetail = Extract<ShowJson, { show: 'state' }>;
+type ContextDetails = Omit<ContextSummary, 'elements' | 'functions'> & { functions: readonly FunctionModel[] };
 
 export const WHOLE_MODEL_SCHEMA_VERSION = 2;
 
@@ -281,7 +298,7 @@ interface WholeModelDocument {
     show: 'all';
     schemaVersion: typeof WHOLE_MODEL_SCHEMA_VERSION;
     domaintrailVersion: string;
-    contexts: (Omit<ContextSummary, 'elements'> & { elements: (ElementDetail & { states?: StateDetail[] })[] })[];
+    contexts: (ContextDetails & { elements: (ElementDetail & { states?: StateDetail[] })[] })[];
     modelErrors?: number;
 }
 
@@ -303,7 +320,7 @@ export interface Move {
     to?: string;
 }
 
-function contextDetails(model: DomainModel, name: string): Omit<ContextSummary, 'elements'> {
+function contextDetails(model: DomainModel, name: string): ContextDetails {
     const context = contextOf(model, name);
     return {
         name,
@@ -316,8 +333,10 @@ function contextDetails(model: DomainModel, name: string): Omit<ContextSummary, 
 }
 
 function contextSummary(model: DomainModel, name: string): ContextSummary {
+    const details = contextDetails(model, name);
     return {
-        ...contextDetails(model, name),
+        ...details,
+        functions: details.functions.map((fn) => functionSummary(model, fn)),
         elements: elementsIn(model, name).map((e) => ({ id: e.id, kind: e.kind, name: e.name, ...(e.label && { label: e.label }), location: e.location })),
     };
 }
@@ -388,14 +407,17 @@ function showJsonOf(model: DomainModel, target: ShowTarget | undefined, uses: re
     switch (target.kind) {
         case 'context':
             return { show: 'context', context: contextSummary(model, target.name) };
-        case 'function':
+        case 'function': {
+            const resultChoices = functionResultChoices(model, target.fn);
             return {
                 show: 'function',
                 context: target.context,
-                function: target.fn,
-                usedBy: uses,
+                function: functionSummary(model, target.fn),
+                ...(resultChoices && { resultChoices }),
+                usedBy: labelFunctionUses(model, uses),
                 ...withRuleQuestions(ruleQuestionsFor(model, `${target.context}.${target.fn.name}`)),
             };
+        }
         case 'element':
             return elementDetail(model, target.el);
         case 'state':
@@ -408,6 +430,78 @@ function showJsonOf(model: DomainModel, target: ShowTarget | undefined, uses: re
                 ...withRuleQuestions(ruleQuestionsFor(model, target.command.id)),
             };
     }
+}
+
+function functionResultChoices(model: DomainModel, fn: FunctionModel): NamedResult[] | undefined {
+    const el = fn.returns.kind === 'ref' && fn.returns.target ? elementOf(model, fn.returns.ref) : undefined;
+    const choices = el?.kind === 'enum' ? valuesOf(el) : el?.kind === 'union' ? variantsOf(el) : undefined;
+    return choices?.map(({ name, label }) => ({ name, ...(label && { label }) }));
+}
+
+function enumValueOf(expr: Extract<ExprModel, { k: 'member' }>, resultEnum: EnumModel | undefined): EnumValueModel | undefined {
+    if (!resultEnum || expr.optional) return undefined;
+    const { receiver } = expr;
+    const enumName =
+        receiver.k === 'name'
+            ? receiver.name
+            : receiver.k === 'member' && !receiver.optional && receiver.receiver.k === 'name'
+              ? `${receiver.receiver.name}.${receiver.member}`
+              : undefined;
+    if (enumName !== resultEnum.name && enumName !== resultEnum.id) return undefined;
+    return resultEnum.values.find((v) => v.name === expr.member);
+}
+
+function isFixedExpression(expr: ExprModel, resultEnum: EnumModel | undefined): boolean {
+    switch (expr.k) {
+        case 'bool':
+        case 'int':
+        case 'decimal':
+        case 'string':
+        case 'null':
+            return true;
+        case 'list':
+            return expr.items.every((item) => !item.spread && isFixedExpression(item.value, resultEnum));
+        case 'member':
+            return enumValueOf(expr, resultEnum) !== undefined;
+        default:
+            return false;
+    }
+}
+
+function functionValue(model: DomainModel, fn: FunctionModel): FunctionValue | undefined {
+    if (fn.params.length || !fn.source) return undefined;
+    const { expr, source, returns } = fn;
+    const el = returns.kind === 'ref' && returns.target === 'enum' ? elementOf(model, returns.ref) : undefined;
+    const resultEnum = el?.kind === 'enum' ? el : undefined;
+    if (expr.k === 'member') {
+        const value = enumValueOf(expr, resultEnum);
+        return value && { source, ...(value.label && { label: value.label }) };
+    }
+    return isFixedExpression(expr, resultEnum) ? { source } : undefined;
+}
+
+function functionSummary(model: DomainModel, fn: FunctionModel): FunctionSummary {
+    const value = functionValue(model, fn);
+    return value ? { ...fn, value } : fn;
+}
+
+function labelFunctionUses(model: DomainModel, uses: readonly FunctionUse[]): LabeledFunctionUse[] {
+    return uses.map((use) => {
+        if (use.kind === 'invariant' || use.kind === 'rule') return use;
+        const split = use.owner.lastIndexOf('.');
+        const parent = use.owner.slice(0, split);
+        const name = use.owner.slice(split + 1);
+        if (use.kind === 'function') {
+            const ownerLabel = contextOf(model, parent)?.functions.find((fn) => fn.name === name)?.label;
+            return ownerLabel ? { ...use, ownerLabel } : use;
+        }
+        const aggregate = elementOf(model, parent);
+        if (aggregate?.kind !== 'aggregate') return use;
+        const commands = commandsOf(aggregate);
+        const command =
+            commands.find((c) => c.name === name && c.kind && use.name.startsWith(`${c.kind}.`)) ?? commands.find((c) => c.name === name && !c.kind);
+        return command?.label ? { ...use, ownerLabel: command.label } : use;
+    });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -461,7 +555,7 @@ function typeText(f: FieldModel, ctx: string): string {
 }
 
 function typeExprText(t: TypeExpr, ctx: string): string {
-    if (t.kind === 'primitive') return t.name;
+    if (t.kind === 'primitive') return t.scale === undefined ? t.name : `${t.name}(${t.scale})`;
     return t.target ? nameFrom(ctx, t.ref) : `${t.text} (unresolved)`;
 }
 
@@ -524,7 +618,11 @@ function overviewText(model: DomainModel): string[] {
     return contextNames(model).flatMap((ctx) => {
         const els = elementsIn(model, ctx);
         const groups = KIND_ORDER.map((k) => [k, els.filter((e) => e.kind === k)] as const).filter(([, es]) => es.length);
-        return [contextHeader(model, ctx), ...groups.map(([k, es]) => `  ${KEYWORDS[k]} ${es.map((e) => e.name).join(', ')}`)];
+        const fixedValues = (contextOf(model, ctx)?.functions ?? []).flatMap((fn) => {
+            const value = functionValue(model, fn);
+            return value ? [`  function ${functionName(fn)} = ${valueText(value)}`] : [];
+        });
+        return [contextHeader(model, ctx), ...fixedValues, ...groups.map(([k, es]) => `  ${KEYWORDS[k]} ${es.map((e) => e.name).join(', ')}`)];
     });
 }
 
@@ -535,7 +633,7 @@ function contextText(model: DomainModel, ctx: string): string[] {
         contextHeader(model, ctx),
         ...docLines(context?.doc, '  '),
         ...(terms.length ? [`  terms ${terms.map((t) => `${t.name}${quoted(t.label)}`).join(', ')}`] : []),
-        ...(context?.functions ?? []).map((fn) => `  ${functionLine(fn, ctx, fn.name)}`),
+        ...(context?.functions ?? []).map((fn) => `  ${functionLine(model, fn, ctx)}`),
         ...elementsIn(model, ctx).map((e) => elementLine(e, '  ')),
     ];
 }
@@ -554,8 +652,37 @@ const parameters = (params: readonly FieldModel[], ctx: string): string => `(${p
 
 const RETURN_SUFFIX = { one: '', optional: '?', many: '[0..*]', nonEmpty: '[1..*]' };
 
-function functionLine(fn: FunctionModel, ctx: string, name: string): string {
-    return `function ${name}${quoted(fn.label)}${parameters(fn.params, ctx)}: ${typeExprText(fn.returns, ctx)}${RETURN_SUFFIX[fn.cardinality]}${at(fn.location)}`;
+const returnText = (fn: FunctionModel, ctx: string): string => `${typeExprText(fn.returns, ctx)}${RETURN_SUFFIX[fn.cardinality]}`;
+const valueText = (value: FunctionValue): string => `${value.source}${quoted(value.label)}`;
+const functionName = (fn: FunctionModel): string => `${fn.name}${quoted(fn.label)}`;
+function functionLine(model: DomainModel, fn: FunctionModel, ctx: string): string {
+    const value = functionValue(model, fn);
+    const detail = value ? ` = ${valueText(value)}` : `${parameters(fn.params, ctx)}: ${returnText(fn, ctx)}`;
+    return `function ${functionName(fn)}${detail}${at(fn.location)}`;
+}
+
+const compactListLimit = 5;
+const compactUseWidth = 100;
+const moreLine = (indent: string, remaining: number): string => `${indent}+${remaining} more (use --full)`;
+
+function functionText(model: DomainModel, fn: FunctionModel, ctx: string, full: boolean): string[] {
+    const id = `${ctx}.${fn.name}`;
+    const head = fn.label ? `"${fn.label}" · ${id}` : `function ${id}`;
+    const lines = [`${head}${at(fn.location)}`, ...docLines(fn.doc, '  ')];
+    if (fn.params.length) lines.push('  inputs', ...fieldLines(fn.params, ctx, '    '));
+    else lines.push('  inputs: none');
+
+    const value = functionValue(model, fn);
+    if (value) lines.push(`  value: ${valueText(value)}`);
+    else {
+        lines.push(`  results: ${returnText(fn, ctx)}`);
+        const choices = functionResultChoices(model, fn) ?? [];
+        const shown = full ? choices : choices.slice(0, compactListLimit);
+        for (const { name, label } of shown) lines.push(`    ${name}${quoted(label)}`);
+        if (shown.length < choices.length) lines.push(moreLine('    ', choices.length - shown.length));
+        if (full) lines.push(`  body: ${fn.source}`);
+    }
+    return lines;
 }
 
 const outcomeName = (o: { name?: string; outcome?: string; from?: string; to?: string }): string =>
@@ -791,7 +918,7 @@ function stateText(agg: AggregateModel, s: StateModel): string[] {
     ];
 }
 
-function functionUseLines(uses: readonly FunctionUse[], full: boolean): string[] {
+function functionUseLines(uses: readonly LabeledFunctionUse[], full: boolean): string[] {
     if (!uses.length) return ['used by: nothing in the model'];
     const kinds: FunctionUse['kind'][] = ['requires', 'select', 'changes', 'ensures', 'invariant', 'function', 'rule'];
     const lines = ['used by'];
@@ -804,13 +931,16 @@ function functionUseLines(uses: readonly FunctionUse[], full: boolean): string[]
             const entries = group.filter((use) => use.kind === kind);
             if (!entries.length) continue;
             lines.push(`${indent}${kind}`);
-            const shown = full ? entries : entries.slice(0, 5);
-            for (const { owner, name, location, path } of shown) {
+            const shown = full ? entries : entries.slice(0, compactListLimit);
+            for (const { owner, ownerLabel, name, location, path } of shown) {
                 const detail = kind === 'function' || (kind === 'ensures' && name === 'ensures') ? '' : ` (${name})`;
                 const via = path.length ? ` via ${path.join(' -> ')}` : '';
-                lines.push(`${indent}  ${owner}${detail}${via}${at(location)}`);
+                const prefix = `${indent}  ${owner}`;
+                const suffix = `${detail}${via}${at(location)}`;
+                const labeled = `${prefix}${quoted(ownerLabel)}${suffix}`;
+                lines.push(full || displayWidth(labeled) <= compactUseWidth ? labeled : prefix + suffix);
             }
-            if (shown.length < entries.length) lines.push(`${indent}  +${entries.length - shown.length} more (use --full)`);
+            if (shown.length < entries.length) lines.push(moreLine(`${indent}  `, entries.length - shown.length));
         }
     }
     return lines;
@@ -823,7 +953,7 @@ export function showText(model: DomainModel, target: ShowTarget | undefined, bin
         const id = target.kind === 'command' ? target.command.id : target.kind === 'state' ? target.state.id : `${target.context}.${target.fn.name}`;
         lines.push(...ruleQuestionLines(ruleQuestionsFor(model, id), '  '));
     }
-    if (target?.kind === 'function') lines.push('', ...functionUseLines(uses, full));
+    if (target?.kind === 'function') lines.push('', ...functionUseLines(labelFunctionUses(model, uses), full));
     return lines;
 }
 
@@ -840,7 +970,7 @@ function currentModelText(model: DomainModel, target: ShowTarget | undefined, bi
         case 'context':
             return contextText(model, target.name);
         case 'function':
-            return [...docLines(target.fn.doc, ''), functionLine(target.fn, target.context, `${target.context}.${target.fn.name}`)];
+            return functionText(model, target.fn, target.context, full);
         case 'element':
             return elementText(model, target.el, bindingHint);
         case 'state':
