@@ -1,12 +1,11 @@
 import { expect, test } from 'bun:test';
-import { analyzeDomain, questionIdentity } from '@domaintrail/modeling';
+import { analyzeDomain, formatDomain, questionIdentity } from '@domaintrail/modeling';
 import { deferralKey, deferralMatches, undecidedDeclarations } from './question-deferrals.js';
 
 test('undecided uses ordered aspects and narrows by policy, event and written field', async () => {
-    const { model } = await analyzeDomain([
-        {
-            path: 'model.dt',
-            text: `context Example {
+    const source = {
+        path: 'model.dt',
+        text: `context Example {
             id ItemId: UUID
             aggregate Item {
                 id: ItemId
@@ -25,17 +24,19 @@ test('undecided uses ordered aspects and narrows by policy, event and written fi
                 about admission, outcome, followUpFailure step Follow, repeatedEffect target Item.amount, equalValue
                 said "No decision." on 2026-12-03
             }
-            undecided EventOnly {
+            undecided about {
                 between Item.first -> Item.second
                 about followUpFailure step Happened
                 said "Still undecided." on 2026-12-03
             }
         }`,
-        },
-    ]);
+    };
+    const { model, diagnostics } = await analyzeDomain([source]);
+    expect(diagnostics.filter(({ code }) => code === 'M050')).toEqual([]);
+    expect(formatDomain(source.text)).toContain('  undecided about {\n    between Item.first -> Item.second\n    about followUpFailure step Happened');
     const [declaration, event] = undecidedDeclarations(model);
     expect(declaration?.name).toBe('AllAspects');
-    expect(event?.name).toBe('EventOnly');
+    expect(event?.name).toBe('about');
     const context = { first: 'Example.Item:first', second: 'Example.Item:second', topic: 'Example.Item.first~Example.Item.second' };
     const delivery = ['Example.Follow', 'Example.Happened', context.second, null, null, []];
     const other = ['Example.Other', 'Example.Happened', context.second, null, null, []];

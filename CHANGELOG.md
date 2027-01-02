@@ -11,8 +11,16 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ## [Unreleased]
 
+### Upgrading
+
+- Update `dt check --base --json` consumers for `decisions.review.declarations` at `schemaVersion: 5`. The diff
+  includes the `undecided` declaration kind for questions about individual rules and an optional `undecidedRules` array.
+  A gate on `unknown` compatibility can flag additions and removals of these declarations.
+
 ### Added
 
+- Record a requester's open question about a command, function, or state with `undecided`. `dt show` presents it with
+  the current rule, `dt ask` asks for confirmation, and `dt check --base` flags changes to the target.
 - `dt show <function>` lists direct and indirect model uses in text and JSON, including the commands whose
   requirements call it.
 - Generated contract tests report when a command accepted none of the inputs tried, with refusal counts and the

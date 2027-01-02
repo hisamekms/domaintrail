@@ -35,6 +35,7 @@ import {
     isOwnsField,
     isPolicyBinding,
     isUndecidedCommand,
+    isUndecidedRuleTarget,
     isRuleDecl,
     isRuleParticipant,
     isRuleStateAtom,
@@ -45,7 +46,7 @@ import {
     type Model,
 } from './generated/ast.js';
 import { DomainGeneratedModule, DomainGeneratedSharedModule } from './generated/module.js';
-import { commandsOf, commonFields } from './model-index.js';
+import { commandsOf, commonFields, statesOf } from './model-index.js';
 import { DomainParserErrorMessageProvider, nameKeywords } from './parser-messages.js';
 
 /** Export prefix for elements of shared contexts, which are visible by simple name everywhere. */
@@ -63,7 +64,7 @@ export class DomainScopeComputation extends DefaultScopeComputation {
         const exports: AstNodeDescription[] = [];
         for (const ctx of model.contexts ?? []) {
             if (!ctx.name) continue;
-            for (const el of ctx.elements) {
+            for (const el of [...ctx.elements, ...ctx.functions]) {
                 if (el.name) {
                     exports.push(this.descriptions.createDescription(el, `${ctx.name}.${el.name}`, document));
                     if (ctx.shared) exports.push(this.descriptions.createDescription(el, `${SHARED_PREFIX}${el.name}`, document));
@@ -91,20 +92,27 @@ export class DomainScopeProvider extends DefaultScopeProvider {
 
     override getScope(context: ReferenceInfo): Scope {
         const node = context.container;
-        if (isUndecidedCommand(node)) {
-            const parts = node.command.$refText.split('.');
-            const name = parts.pop();
-            const aggregateName = parts.length === 1 ? `${node.$container.$container.name}.${parts[0]}` : parts.join('.');
-            const description = this.indexManager.allElements(Aggregate.$type).find((entry) => entry.name === aggregateName);
-            const root = description && this.documents.getDocument(description.documentUri)?.parseResult.value;
-            const aggregate = root && description && this.locator.getAstNode(root, description.path);
-            return this.createScope(
-                isAggregate(aggregate)
-                    ? commandsOf(aggregate)
-                          .filter((command) => command.name === name)
-                          .map((command) => this.descriptions.createDescription(command, node.command.$refText))
-                    : [],
-            );
+        const order = isUndecidedCommand(node);
+        if (order || (isUndecidedRuleTarget(node) && context.property !== 'function')) {
+            const owner = AstUtils.getContainerOfType(node, isContext);
+            const state = context.property === 'state';
+            const local: AstNodeDescription[] = [];
+            const qualified: AstNodeDescription[] = [];
+            for (const description of this.indexManager.allElements(Aggregate.$type)) {
+                if (description.name.startsWith(SHARED_PREFIX)) continue;
+                const root = this.documents.getDocument(description.documentUri)?.parseResult.value;
+                const aggregate = root && this.locator.getAstNode(root, description.path);
+                if (!isAggregate(aggregate)) continue;
+                for (const member of state ? statesOf(aggregate) : commandsOf(aggregate)) {
+                    const names = [member.name];
+                    if (!order && isKind(member.$container)) names.push(`${member.$container.name}.${member.name}`);
+                    for (const name of names) {
+                        qualified.push(this.descriptions.createDescription(member, `${description.name}.${name}`));
+                        if (aggregate.$container.name === owner?.name) local.push(this.descriptions.createDescription(member, `${aggregate.name}.${name}`));
+                    }
+                }
+            }
+            return this.createScope(local, this.createScope(qualified));
         }
         if (isRuleParticipant(node) && context.property === 'join') {
             const aggregate = node.aggregate?.ref;

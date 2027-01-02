@@ -534,7 +534,12 @@ class Layout {
         else if (ast.isLifecycleRule(node)) this.block(node, [node.requirement], indent);
         else if (ast.isUndecidedDecl(node)) {
             this.block(node, [], indent);
-            for (const keyword of ['between', 'about', 'said']) this.set(this.keywords(node, keyword)[0], 'line', inner);
+            if (node.order) this.set(this.first(node.order), 'line', inner);
+            const open = this.keywords(node, '{')[0];
+            for (const keyword of ['about', 'said']) {
+                const token = this.keywords(node, keyword).find((index) => index > open);
+                if (token !== undefined) this.set(token, 'line', inner);
+            }
             this.set(this.keywords(node, '}').at(-1)!, 'line', indent);
         } else if (ast.isRuleDecl(node)) {
             this.block(node, [], indent);

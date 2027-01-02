@@ -34,6 +34,7 @@ export type {
     PolicyModel,
     RuleModel,
     UndecidedModel,
+    UndecidedRuleModel,
     UndecidedAbout,
     RuleClauseModel,
     RuleParticipantModel,

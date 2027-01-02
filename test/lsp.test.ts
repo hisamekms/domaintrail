@@ -1148,3 +1148,44 @@ test('navigates to enum values and renames alternatives in grouped matches', asy
         { range: { start: decl, end: { ...decl, character: decl.character + 'Revise'.length } }, newText: 'Rework' },
     ]);
 });
+
+test('completes, finds references and renames targets of open rule questions', async () => {
+    const sales = SALES.replace('  id OrderId', '  function permitted(worker: Bool): Bool { worker }\n  id OrderId');
+    const tasks = 'context Work { aggregate Task { kind Assigned { command reopen() } } }';
+    const questions = `context Review {
+  undecided Placement "Who may place the order" { about command Sales.Order.place said "Still open." on 2027-01-02 }
+  undecided Permission "Who counts as permitted" { about function Sales.permitted said "Still open." on 2027-01-02 }
+  undecided DraftFields "What is needed on a draft" { about state Sales.Order.Draft said "Still open." on 2027-01-02 }
+  undecided Reopening "Who may reopen a task" { about command Work.Task.Assigned.reopen said "Still open." on 2027-01-02 }
+}`;
+    const sources = { 'common.dt': COMMON, 'sales.dt': sales, 'tasks.dt': tasks, 'questions.dt': questions };
+    const client = await start(sources);
+    await client.until('questions.dt', (diagnostics) => !diagnostics.length);
+    type Location = { uri: string; range: Range };
+    type Edit = { changes: Record<string, { range: Range; newText: string }[]> };
+    for (const [file, name, declaration, newName] of [
+        ['sales.dt', 'Sales.Order.place', 'command place', 'submit'],
+        ['sales.dt', 'Sales.permitted', 'function permitted', 'allowed'],
+        ['sales.dt', 'Sales.Order.Draft', 'state Draft', 'Pending'],
+        ['tasks.dt', 'Work.Task.Assigned.reopen', 'command reopen', 'resume'],
+    ] as const) {
+        const leaf = name.split('.').at(-1)!;
+        const atDeclaration = at(sources[file], declaration, declaration.length - leaf.length);
+        const startOfPath = at(questions, name);
+        const startOfLeaf = at(questions, name, name.length - leaf.length);
+        const references = await client.request<Location[]>('textDocument/references', file, atDeclaration, {
+            context: { includeDeclaration: false },
+        });
+        expect(references.some(({ uri, range }) => uri === client.uri('questions.dt') && range.start.line === startOfPath.line)).toBe(true);
+        const completion = await client.request<{ items: { label: string }[] }>('textDocument/completion', 'questions.dt', {
+            ...startOfPath,
+            character: startOfLeaf.character,
+        });
+        expect(completion.items.map(({ label }) => label)).toContain(name);
+        const edit = await client.request<Edit>('textDocument/rename', 'questions.dt', startOfLeaf, { newName });
+        expect(edit.changes[client.uri('questions.dt')]).toEqual([
+            { range: { start: startOfLeaf, end: { ...startOfLeaf, character: startOfLeaf.character + leaf.length } }, newText: newName },
+        ]);
+        expect(edit.changes[client.uri(file)]).toContainEqual(expect.objectContaining({ newText: `${newName} renamed from ${leaf}` }));
+    }
+});

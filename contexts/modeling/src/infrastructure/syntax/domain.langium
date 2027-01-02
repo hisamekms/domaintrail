@@ -227,18 +227,38 @@ RuleDecl:
 
 UndecidedDecl:
     'undecided' name=Identifier rename=ElementRename? label=STRING? '{'
-    'between' first=UndecidedCommand '->' second=UndecidedCommand
-    'about' about+=UndecidedAbout (',' about+=UndecidedAbout)*
-    ('said' said=STRING ('on' on=UndecidedDate)?)? '}';
+    order=UndecidedBetween?
+    'about' (rules+=UndecidedRuleTarget | about+=UndecidedAbout)
+    ((',' | repeatedAbout+='about') (rules+=UndecidedRuleTarget | about+=UndecidedAbout))*
+    lateOrder=UndecidedBetween?
+    ('said' said=STRING?)? ('on' on=UndecidedDate?)? '}';
+
+UndecidedBetween:
+    'between' first=UndecidedCommand '->' second=UndecidedCommand;
 
 UndecidedCommand:
     command=[Command:UndecidedPath];
+
+UndecidedRuleTarget:
+    ('command' command=[Command:UndecidedCommandPath] | 'state' state=[State:UndecidedStatePath] | 'function' function=[FunctionDecl:UndecidedFunctionPath]);
+
+UndecidedCommandPath returns string:
+    Identifier '.' FeatureName ('.' FeatureName ('.' FeatureName)?)?;
+
+UndecidedStatePath returns string:
+    Identifier '.' Identifier ('.' Identifier)?;
+
+UndecidedFunctionPath returns string:
+    Identifier ('.' Identifier)?;
 
 UndecidedPath returns string:
     Identifier '.' FeatureName ('.' FeatureName)?;
 
 UndecidedAbout:
-    aspect=FeatureName ('step' step=[UndecidedStep:QualifiedName] | 'target' target=UndecidedPath)?;
+    aspect=UndecidedAspectName ('step' step=[UndecidedStep:QualifiedName] | 'target' target=UndecidedPath)?;
+
+UndecidedAspectName returns string:
+    Identifier | 'outcome';
 
 type UndecidedStep = Policy | EventDecl;
 

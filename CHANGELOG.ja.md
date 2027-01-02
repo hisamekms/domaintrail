@@ -12,8 +12,16 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 
 ## [Unreleased]
 
+### アップグレード手順
+
+- `dt check --base --json` の利用側を、`decisions.review.declarations` の `schemaVersion: 5` に対応させてください。
+  個別のルールへの問いを表す宣言の種類 `undecided` と、任意の `undecidedRules` 配列が加わります。
+  `unknown` を検出するゲートでは、これらの宣言の追加や削除も検出対象になります。
+
 ### 追加
 
+- コマンド・関数・状態について依頼者が保留した問いを `undecided` で記録できます。`dt show` は現在のルールと問いを並べて表示し、
+  `dt ask` は現状を決定としてよいか確認します。`dt check --base` は対象の意味が変わったときに報告します。
 - `dt show <function>` が、関数を `requires` から呼ぶコマンドなど、モデル内での直接・間接の利用箇所をテキストと JSON で表示します。
 - 生成された契約テストは、コマンドが試した入力を一件も受理しなかった場合に、拒否理由ごとの件数と
   そのコマンドの `examples` キーを表示します。

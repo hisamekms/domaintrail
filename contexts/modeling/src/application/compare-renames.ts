@@ -1,5 +1,5 @@
 import { compareRenameDeclarations, type ComparisonDeclaration, type RenameComparison } from '../domain/rename-tracking.js';
-import { compareDeclarations, declarationDiff, type DeclarationDiff } from '../domain/declaration-diff.js';
+import { compareDeclarations, declarationDiff, undecidedRuleChanges, type DeclarationDiff, type UndecidedRuleChange } from '../domain/declaration-diff.js';
 import { changedRules, type ChangedRules } from '../domain/changed-rules.js';
 import { ruleComparator } from '../domain/rules/rule-comparison.js';
 import { declarationContent, type Anchor } from '../infrastructure/syntax/declaration-content.js';
@@ -13,13 +13,14 @@ export function compareRenames(
     base: Snapshot,
     current: Snapshot,
     ref: string,
-    detail?: 'declarations' | 'rules',
-): (RenameComparison & { declarations?: DeclarationDiff; changedRules?: ChangedRules }) | undefined {
+    detail?: 'declarations' | 'rules' | 'open',
+): (RenameComparison & { declarations?: DeclarationDiff; changedRules?: ChangedRules; undecidedRules?: UndecidedRuleChange[] }) | undefined {
     if (!base.syntaxOk || !current.syntaxOk) return undefined;
     const before = comparisonDeclarations(base.index, base.resolveFile, base.expressionFacts.values());
     const after = comparisonDeclarations(current.index, current.resolveFile, current.expressionFacts.values());
     const { comparison, pairs } = compareRenameDeclarations([...new Set(before.values())], [...new Set(after.values())], ref);
     if (detail === undefined) return comparison;
+    if (detail === 'open' && ![...before.keys(), ...after.keys()].some((node) => node.$type === 'UndecidedDecl')) return comparison;
     const oldAnchors = new Map<ComparisonDeclaration, Anchor>();
     const newAnchors = new Map<ComparisonDeclaration, Anchor>();
     for (const { from, to, renamed } of pairs) {
@@ -34,6 +35,10 @@ export function compareRenames(
     const declarations = compareDeclarations(oldContent.declarations, newContent.declarations, reliable);
     const facts = new Map([...base.expressionFacts, ...current.expressionFacts]);
     const compare = ruleComparator(facts, [base.sourceModel, current.sourceModel], reliable);
-    const rules = changedRules(declarations, oldContent.ruleClauses, newContent.ruleClauses, reliable, compare);
-    return detail === 'rules' ? { ...comparison, changedRules: rules } : { ...comparison, declarations: declarationDiff(declarations) };
+    const { report: rules, affectedCallers } = changedRules(declarations, oldContent.ruleClauses, newContent.ruleClauses, reliable, compare);
+    const undecidedRules = undecidedRuleChanges(declarations, affectedCallers);
+    if (detail === 'open') return { ...comparison, undecidedRules };
+    return detail === 'rules'
+        ? { ...comparison, changedRules: rules, undecidedRules }
+        : { ...comparison, declarations: declarationDiff(declarations, undecidedRules) };
 }

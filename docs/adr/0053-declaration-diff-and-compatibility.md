@@ -218,3 +218,24 @@ from the input, such as `state.hold.kind`. A presence test on an optional value 
 Uncompared results with reason `unsupported-expression` can carry a `construct` code for the text
 explanation. Text omits the comparison line for additions, removals, and edits without a pair of
 expressions. JSON retains their comparison reason.
+
+### Amendment 2027-01-02: Open questions about individual rules
+
+Advance the beta declaration diff to `schemaVersion: 5`. A declaration that uses `undecided` to ask about
+a single command, function, or state has `declarationKind: "undecided"`. Its content includes the stable
+target ID (`target`), the requester's quoted words (`said`), and their date (`on`, in YYYY-MM-DD format),
+along with the usual label and description. Apply ADR 0050 pairing to the declaration and its target.
+Questions written with `between` keep their existing order-review behavior.
+
+For questions added, removed, or affected by target changes, `decisions.review.declarations.undecidedRules`
+lists entries `{ id, target, kind }` sorted by question ID. `added` and `removed` use the stable IDs of the declaration and
+its target from the candidate and base snapshots, respectively. `targetChanged` uses the candidate IDs
+for a retained question whose target now resolves differently or whose target's contract changed.
+The comparison includes changes through direct and indirect function calls and skips callers with a
+proved same result across the full input domain. A rename or move that preserves the target and its
+meaning leaves the question outside the change. The array is present when it has at least one entry.
+
+An `undecided` declaration entry uses `unknown` with basis `no-decisive-rule` for a reliable comparison.
+The invalid-snapshot rule still takes precedence. A consumer gate that treats `unknown` as possibly
+relaxed can therefore flag the addition or removal of a question even when the target's contract stays
+the same. The `undecidedRules` summaries carry no compatibility class.

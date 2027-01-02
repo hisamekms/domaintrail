@@ -96,7 +96,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   or `by application` to leave target selection to the handler.
   Use `dt check` to find open decisions and `dt ask` to review them with the requester (`dt guide decisions`).
 
-- `undecided U { between A.c -> B.d about admission said "No decision." on 2026-12-03 }` — record a requester deferral (`dt guide undecided`).
+- `undecided U "Question" { about command A.c said "No decision." on 2027-01-02 }` — record a requester deferral (`dt guide undecided`).
 
 **The commands:**
 
@@ -2400,6 +2400,9 @@ and out-of-scope items in `persistent`.
 A visible open item fails `dt check` when a target or emitter context has `open: "fail"`. With `--base`, only open
 items introduced or affected by the change count toward failure. The summary marks failing rows with `[fail]`
 and lists unmatched rules with a `dt show <Rule>` command.
+For an `undecided` question about one rule, the target's context sets the policy. With `--base`, a new question or
+a change to its target counts toward failure. Other questions stay open and appear outside the change, with
+`outsideChange: true` on their entries in the JSON `undecidedRules` array.
 
 ```text
 decisions: 20 open (14 fail this check), 7 reported, 10 answered (0 stated).
@@ -2529,8 +2532,25 @@ event whose prior address has no valid declared successor.
 <!-- topic: undecided -->
 ### Requester deferrals
 
-Use `undecided` only when the requester explicitly leaves a question undecided. Quote the answer and record its date.
-Keep the question open, and report new or changed deferrals in the PR.
+Write `undecided` only when a person says the matter is undecided. Quote their words and record the date. Never use
+it for your own doubt as an agent. Remove it when the decision is made and written as a rule. Report new or changed
+deferrals in the PR.
+
+For a question about one rule, use `about command Aggregate.command`, `about function functionName`, or
+`about state Aggregate.State`. A command in a kind also accepts `Aggregate.Kind.command`. Qualify the target with its
+context when needed. Use the label to state the question, and include `said "…"` and `on YYYY-MM-DD`.
+
+```text
+undecided WhoMayReopen "Who may reopen a cancelled task" {
+  about command Task.reopen
+  said "We have not decided whether workers may." on 2027-01-02
+}
+```
+
+`dt show` displays the question beside the current rule. `dt ask` asks whether the current behavior is the decision.
+`dt check` counts it as open and `--base` reports changes to the target while the question remains open.
+
+For a question about the order of two commands, use `between` with order aspects.
 
 ```dt
 // rental/decisions.dt
@@ -5681,7 +5701,7 @@ storming](#diagnostics-of-a-storming).
 | M047 | (warning) a possible `allow` and `never` overlap, a grid too large to check, or a paired `settled` condition with no reachable satisfying state after an allowed success |
 | M048 | reaction command without a targeting policy |
 | M049 | `never` rules make a policy reaction undeliverable (error), or delivery could not be established (warning) |
-| M050 | Invalid `undecided` command, aspect, selector, requester quote or date (error) |
+| M050 | Invalid `undecided` form, target, aspect, label, requester quote or date (error) |
 | M051 | (warning) a `matches` pattern has an escaped backslash before an escape letter (`\\s`, `\\d`, `\\w`, …), usually a doubled `\s`, `\d`, `\w` |
 | M052 | (warning) a creation-reachable state has no graph path to a terminal state, with requirements and outcome selection ignored. See M070 for refused state values |
 | M053 | (error) a graph path reaches the declared state while skipping a required command. The message gives the command sequence with guards ignored |
@@ -5843,6 +5863,9 @@ prints `ts: not shown while the model has errors (dt check)`.
   the queried function. An outcome's change is named `outcome.field`. A kind-specific clause or invariant prefixes
   its name with the kind, as in `COLLECT.windowOpen`. Its owner is the command or aggregate name that `dt show`
   accepts. See `schema/show-function.schema.json`.
+- A command, function, or state with an open question includes `undecidedRules`. An aggregate includes the open
+  questions about its commands and states. Each entry provides the declaration ID (`id`), question `label`,
+  `targetKind`, stable `target` ID, the requester's words (`said`), and the date (`on`).
 - `{"show": "context", "context"}` and `{"show": "overview", "contexts"}` include context names, labels, docs,
   shared status, terms, functions and elements.
 - `ts` for a named lookup includes `upToDate` (boolean), `modules` (entries with `kind`, `path`, `exportCount`
@@ -6033,14 +6056,20 @@ generation refused) is an `error` message in the document, e.g. `{ "error": "Roo
 `diagnostics` and `summary` are there whenever the check ran.
 
 A completed `dt check --base <ref> --json` comparison includes `renameTracking` alongside these fields.
-It also includes `decisions.review.declarations`, a beta declaration diff with `schemaVersion: 4` and an `entries`
+It also includes `decisions.review.declarations`, a beta declaration diff with `schemaVersion: 5` and an `entries`
 array. Each entry gives its stable declaration IDs, the kind of edit (`added`, `removed`, `changed`, or `renamed`),
 and the changed items with before and after values. An accepted rename or move can carry content edits in the same
 entry. For rules, `comparison` records a proof of the same result, an example with input values and both results,
 or a reason the result was not compared. `compatibility` is `equivalent`, `strengthened`, `relaxed`, `breaking`, or
 `unknown`, and `basis` gives the rule or the reason the class is unknown. Treat `unknown` as possibly relaxed when
-gating changes. This field is also present with
-`--only-open`. See [ADR 0053](adr/0053-declaration-diff-and-compatibility.md) for the schema and rules.
+gating changes. The declaration diff is also present with `--only-open`.
+
+An open question about a single command, function, or state is a declaration of kind `undecided` with
+`target`, `said`, and `on` content. Adding or removing one has `unknown` compatibility in a reliable
+comparison, so it can trigger a gate for possibly relaxed changes. Within the declaration diff,
+`undecidedRules` reports affected questions as `{ id, target, kind }`. The kind is `added`, `removed`,
+or `targetChanged` when a retained question's target or its meaning changed. Removed questions use base IDs.
+The other kinds use candidate IDs. See [ADR 0053](adr/0053-declaration-diff-and-compatibility.md) for the schema and rules.
 
 The following fragment shows a declared move and an unresolved rename candidate.
 

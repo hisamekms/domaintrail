@@ -11,6 +11,7 @@ import {
     compareRenames,
     type ChangedRules,
     type DeclarationDiff,
+    type UndecidedRuleChange,
     type RenameTracking,
     DOMAIN_LANGUAGE,
     type DomainModel,
@@ -219,13 +220,14 @@ async function runCheck(
         noKnowledge?: boolean;
         explain?: boolean;
         sources?: SourceFile[];
-        comparison?: { baseline: Awaited<ReturnType<typeof questionBaseline>>; ref: string; detail?: 'declarations' | 'rules' };
+        comparison?: { baseline: Awaited<ReturnType<typeof questionBaseline>>; ref: string; detail?: 'declarations' | 'rules' | 'open' };
     } = {},
-): Promise<Analysis & { declarationDiff?: DeclarationDiff; changedRules?: ChangedRules }> {
+): Promise<Analysis & { declarationDiff?: DeclarationDiff; changedRules?: ChangedRules; undecidedRuleChanges?: UndecidedRuleChange[] }> {
     const root = config.root;
     const sources = options.sources ?? (await loadCheckSources(config, deps));
     const model = await analyze(sources, config);
     const comparison = options.comparison && compareRenames(options.comparison.baseline, model, options.comparison.ref, options.comparison.detail);
+    const undecidedRuleChanges = comparison?.undecidedRules ?? comparison?.declarations?.undecidedRules;
     const analyzed = comparison
         ? {
               ...model,
@@ -282,7 +284,7 @@ async function runCheck(
         report.summary = { files: analysis.files.length, errors, warnings, ...(infos > 0 && { infos }) };
         if (analysis.files.length === 0) report.error = noFiles;
         else if (incomplete) report.error = incomplete;
-        return { ...analysis, declarationDiff: comparison?.declarations };
+        return { ...analysis, declarationDiff: comparison?.declarations, undecidedRuleChanges };
     }
     for (const d of analysis.diagnostics) {
         for (const line of formatDiagnostic(d).split('\n')) (d.severity === 'error' ? io.err : io.out)(line);
@@ -320,7 +322,7 @@ async function runCheck(
             io.out(`  ${address}: ${names.join(', ')}`);
         }
     }
-    return { ...analysis, changedRules: comparison?.changedRules };
+    return { ...analysis, changedRules: comparison?.changedRules, undecidedRuleChanges };
 }
 
 /** Runs the CLI and returns the process exit code; `deps` are wired by `main.ts` (`cliDeps`). */
@@ -515,7 +517,7 @@ Examples:
                         : await Promise.allSettled([
                               resolveModelRevision(cfg, opts.base).then((ref) => questionBaseline(cfg, ref, program.opts().root, program.opts().config)),
                           ]);
-                const detail: Parameters<typeof compareRenames>[3] = report ? 'declarations' : opts.onlyOpen ? undefined : 'rules';
+                const detail: Parameters<typeof compareRenames>[3] = report ? 'declarations' : opts.onlyOpen ? 'open' : 'rules';
                 const comparison = opts.base !== undefined && base?.status === 'fulfilled' ? { baseline: base.value, ref: opts.base, detail } : undefined;
                 const a = await runCheck(cfg, io, deps, report, {
                     sources,
@@ -541,6 +543,18 @@ Examples:
                 const printRuleChanges = (showJsonHint = true) => {
                     if (showRules && comparison) {
                         for (const line of changedRulesText(a.changedRules, comparison.ref, opts.lang, showJsonHint)) io.out(line);
+                    }
+                    for (const { id, target, kind } of a.undecidedRuleChanges ?? []) {
+                        const name = target.replace(/[:#]/g, '.');
+                        if (opts.lang === 'ja') {
+                            io.out(
+                                kind === 'targetChanged'
+                                    ? `保留宣言 ${id} · 対象 ${name} の意味が変わりました。`
+                                    : `保留宣言 ${id} · ${name} · ${kind === 'added' ? '追加' : '削除'}`,
+                            );
+                        } else {
+                            io.out(kind === 'targetChanged' ? `Undecided ${id}: the meaning of ${name} changed.` : `Undecided ${id} ${kind} for ${name}.`);
+                        }
                     }
                 };
                 if (a.files.length === 0) {
@@ -2182,7 +2196,7 @@ Examples:
 
     const decisionReport = async (
         cfg: ResolvedConfig,
-        analysis: Analysis,
+        analysis: Analysis & { undecidedRuleChanges?: readonly UndecidedRuleChange[] },
         model: DomainModel,
         opts: DecisionOptions,
         baseline: Awaited<ReturnType<typeof questionBaseline>> | undefined,

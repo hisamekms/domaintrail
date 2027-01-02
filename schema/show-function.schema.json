@@ -19,6 +19,7 @@
         "location": { "$ref": "#/definitions/location" }
       }
     },
+    "undecidedRules": { "type": "array", "items": { "$ref": "decisions.schema.json#/definitions/openRuleQuestion" } },
     "usedBy": {
       "description": "Resolved uses in the model, in order from direct to indirect.",
       "type": "array",

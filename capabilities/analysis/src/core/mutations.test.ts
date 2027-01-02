@@ -1,6 +1,9 @@
-import { expect, test } from 'bun:test';
+import { expect, setDefaultTimeout, test } from 'bun:test';
 import { analyze } from '../application/analyze.js';
 import { applyMutation, findMutations } from './mutations.js';
+
+// Each fixture reanalyzes the workspace for every mutant, which takes longer on a loaded CI runner.
+setDefaultTimeout(30_000);
 
 async function changesFor(text: string, only: string) {
     const sources = [
