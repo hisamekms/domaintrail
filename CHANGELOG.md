@@ -32,6 +32,9 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ### Changed
 
+- Generated decisions, including create commands, now throw if a successful result violates an executable aggregate
+  invariant. Run `dt generate ts`. If you added invariants after storing records, review those records and repair
+  them with a command that returns a valid aggregate or migrate them before deploying the new checks.
 - The modeling guide explains how to find invariants, place rules where they must hold, and model stateless decisions
   as functions. It shows how to call a decision from `requires` and explains how to use verified evidence.
 

@@ -1368,6 +1368,41 @@ test('requires a passing baseline that loaded the target', async () => {
     expect(missingCommand.stderr).toContain('could not start missing-domaintrail-test-command');
 });
 
+test('classifies a thrown decision invariant violation in a mutant and in the baseline', async () => {
+    const { workspace } = await project(`context Noctil {
+        function withinLimit(value: Int): Bool { value <= 10 }
+        id MeterId: UUID
+        aggregate Meter {
+            id: MeterId
+            value: Int
+            invariant cap { withinLimit(value) }
+            create command start(id: MeterId, value: Int) changes id, value
+        }
+    }`);
+    const file = path.join(workspace, 'light.test.mjs');
+    await configureSelection(workspace, 'node', ['light.test.mjs']);
+    const writeTest = (value: number) =>
+        writeFile(
+            file,
+            `import { test } from 'node:test';
+import { Noctil, ok } from './generated/index.js';
+const start = Noctil.decideStartMeter(({ id, value }) => ok({ Meter: { set: { id, value }, events: {} } }));
+test('start a meter', () => { start({ id: 'meter', value: ${value} }); });`,
+        );
+    const args = ['mutate', '--only', 'Noctil.withinLimit'];
+    await writeTest(10);
+    const mutant = await finished(spawn(workspace, args));
+    expect(verdicts(mutant.stdout)).toContainEqual(expect.stringMatching(/comparison boundary: .*: killed \(light.test.mjs\)$/));
+    expect(mutant.stdout).toContain('0 error.');
+
+    await writeTest(11);
+    const baseline = await finished(spawn(workspace, args));
+    expect(baseline.code).toBe(3);
+    expect(baseline.stderr).toContain('Mutation baseline failed for light.test.mjs');
+    expect(baseline.stderr).toContain("DomainTrail invariant violated: Noctil.Meter.start outcome 'Meter' violates cap.");
+    expect(verdicts(baseline.stdout)).toEqual([]);
+});
+
 test('lists every mismatched generated file before running the baseline', async () => {
     const { workspace } = await project();
     const missing = path.join(workspace, 'generated', 'index.ts');

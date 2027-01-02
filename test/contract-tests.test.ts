@@ -307,6 +307,16 @@ describe('generated contract tests', () => {
         expect(Object.values(r).join()).toContain("made an aggregate that violates 'positive'");
     });
 
+    test('T3 reports the command and invariant when a bound decision throws', async () => {
+        const close = Shop.decideCloseCart({
+            Open: (c: any) => ok({ Closed: { set: { total: c.lines.reduce((n: number, l: any) => n + l.qty, 0) + 1 }, events: {} } }),
+        });
+        const result = await run(contract({ Cart: cart({ close }) }));
+        expect(result['Shop > Cart > Cart.close makes an aggregate that holds the invariants of its state']).toContain(
+            "DomainTrail invariant violated: Shop.Cart.close outcome 'Closed' violates totalOfLines.",
+        );
+    });
+
     test('T4 catches an event count outside bounds the types cannot express', async () => {
         const once = cart({
             add: decide(Shop.CartShape, {

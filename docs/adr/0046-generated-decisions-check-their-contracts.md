@@ -4,6 +4,7 @@
 - Date: 2026-11-29
 - Amends: [ADR 0019](0019-command-changes-and-decisions.md) (decision constructors), [ADR 0043](0043-typescript-ensures-runtime.md)
   (postcondition wiring)
+- Amended by [ADR 0057](0057-check-result-invariants-in-decisions.md), which adds result invariant checks after postconditions.
 
 ## Context
 

@@ -117,12 +117,120 @@ describe('bound command constructors', () => {
 
     test('generated index exports public runtime helpers but keeps generic decisions internal', () => {
         expect(index).toContain('export * as Shop from');
-        expect(index).not.toMatch(/\b(decideNamed|decideByKind|ChoiceVerifier|Verify|DecideByKind|CommandOf)\b/);
+        expect(index).not.toMatch(/\b(decideNamed|decideByKind|ChoiceVerifier|Verify|DecideByKind|CommandOf|withDecisionInvariants)\b/);
         expect(index).not.toMatch(/export \{[^}]*\bdecide\b/);
     });
 
     afterAll(async () => {
         await rm(dir, { recursive: true, force: true });
+    });
+
+    test('checks result invariants after postconditions and diagnoses inputs only on failure', async () => {
+        const p = await probe(
+            'invariants',
+            `context Sales {
+                id CartId: UUID
+                value Item { code: String }
+                aggregate Cart {
+                    id: CartId
+                    items: Item[0..*]
+                    invariant distinctCodes { items.unique(i => i.code) }
+                    invariant approved "reviewed externally" @externalCheck("approval service")
+                    invariant reviewed "reviewed by an operator"
+                    initial Draft
+                    state Draft
+                    state Ready { invariant stocked { items.length > 0 } }
+                    create command start(id: CartId) { outcome started: -> Draft changes id = id, items }
+                    command submit() { outcome submitted: Draft -> Ready }
+                    command revise() Draft -> Draft changes items
+                }
+            }`,
+        );
+        const rt = await import(path.join(p.root, 'generated', '_runtime.ts'));
+        const { checkCartWith, decideStartCart, decideSubmitCart, decideReviseCart, restoreCart } = p.module;
+        const duplicated = [{ code: 'a' }, { code: 'a' }];
+        const draft = { id: 'cart', state: 'Draft', items: [] };
+        const broken = { ...draft, items: duplicated };
+
+        const start = decideStartCart(({ id }: { id: string }) => rt.ok({ started: { set: { id, items: duplicated }, events: {} } }));
+        expect(() => start({ id: draft.id })).toThrow(
+            expect.objectContaining({
+                message: "DomainTrail invariant violated: Sales.Cart.start outcome 'started' violates distinctCodes.",
+                cause: { kind: 'invariant', command: 'Sales.Cart.start', outcome: 'started', invariants: ['distinctCodes'], inputViolations: [] },
+            }),
+        );
+        const badPostcondition = decideStartCart(() => rt.ok({ started: { set: { id: 'other', items: duplicated }, events: {} } }));
+        expect(() => badPostcondition({ id: draft.id })).toThrow('DomainTrail postcondition violated');
+        const submit = decideSubmitCart(() => rt.ok({ submitted: { set: {}, events: {} } }));
+        expect(() => submit(draft)).toThrow("DomainTrail invariant violated: Sales.Cart.submit outcome 'submitted' violates stocked.");
+        expect(() => submit(broken)).toThrow(
+            expect.objectContaining({
+                message: expect.stringContaining('The input already violated: distinctCodes.'),
+                cause: expect.objectContaining({ invariants: ['distinctCodes'], inputViolations: ['distinctCodes'] }),
+            }),
+        );
+
+        expect(restoreCart(broken)).toBe(broken);
+        const repair = decideReviseCart(() => rt.ok({ Draft: { set: { items: [] }, events: {} } }));
+        expect(repair(broken)).toEqual(rt.ok({ Draft: { aggregate: draft, events: {} } }));
+        expect(checkCartWith({ approved: () => false, reviewed: () => false })(draft)).toEqual(['approved', 'reviewed']);
+        let inputReads = 0;
+        const unreadable = {
+            ...draft,
+            get items(): never {
+                inputReads++;
+                throw new Error('cannot read input items');
+            },
+        };
+        expect(repair(unreadable).ok).toBe(true);
+        expect(inputReads).toBe(0);
+        const corrupt = decideReviseCart(() => rt.ok({ Draft: { set: { items: duplicated }, events: {} } }));
+        expect(() => corrupt(unreadable)).toThrow("DomainTrail invariant violated: Sales.Cart.revise outcome 'Draft' violates distinctCodes.");
+        expect(inputReads).toBe(1);
+    });
+
+    test('uses the result kind and skips binding checks for targets without executable invariants', async () => {
+        const p = await probe(
+            'kind-invariants',
+            `context Sales {
+                id SiteId: UUID
+                id MarkerId: UUID
+                aggregate Site {
+                    id: SiteId
+                    state Active
+                    state Paused
+                    command pause()
+                    kind Store {
+                        code: String
+                        invariant hasCode { code != "" }
+                        create command openStore(id: SiteId) { outcome opened: -> Active changes id, code }
+                        on pause { outcome paused: Active -> Paused }
+                    }
+                    kind Center {
+                        invariant approved "reviewed externally" @externalCheck("approval service")
+                        create command openCenter(id: SiteId) { outcome opened: -> Active changes id }
+                        on pause { outcome paused: Active -> Paused }
+                    }
+                }
+                aggregate Marker {
+                    id: MarkerId
+                    create command mark(id: MarkerId) changes id
+                }
+            }`,
+        );
+        const rt = await import(path.join(p.root, 'generated', '_runtime.ts'));
+        const code = p.generated.find((file) => file.path === 'Sales.ts')!.content;
+        expect(fn(code, 'decideOpenCenterSite')).not.toContain('$withDecisionInvariants');
+        expect(fn(code, 'decideMarkMarker')).not.toContain('$withDecisionInvariants');
+        const store = p.module.decideOpenStoreSite(() => rt.ok({ opened: { set: { id: 'site', kind: 'Store', code: '' }, events: {} } }));
+        expect(() => store({ id: 'site' })).toThrow("DomainTrail invariant violated: Sales.Site.openStore outcome 'opened' violates hasCode.");
+        const paused = () => rt.ok({ paused: { set: {}, events: {} } });
+        const pause = p.module.decidePauseSite({ Store: paused, Center: paused });
+        const center = { id: 'site', kind: 'Center', state: 'Active' };
+        expect(pause(center)).toEqual(rt.ok({ paused: { aggregate: { ...center, state: 'Paused' }, events: {} } }));
+        expect(() => pause({ ...center, kind: 'Store', code: '' })).toThrow(
+            "DomainTrail invariant violated: Sales.Site.pause outcome 'paused' violates hasCode.",
+        );
     });
 
     test('emits the exact shop-like addItem constructor and builds DuplicateSku.sku from params.item.sku', () => {
@@ -146,7 +254,7 @@ describe('bound command constructors', () => {
                 '        decision,',
                 '        targets,',
                 '        {',
-                '            ensures: checkAddItemOrderEnsures,',
+                "            ensures: $withDecisionInvariants('Shop.Order.addItem', false, checkOrder, checkAddItemOrderEnsures),",
                 '            ...requirements,',
                 '        },',
                 '    );',
@@ -169,7 +277,7 @@ describe('bound command constructors', () => {
         const body = fn(code, 'decideChooseOrder');
         expect(body).toContain('applicable:');
         expect(body).toContain('choices: checkChooseOrderChoice({})');
-        expect(body).toContain('ensures: checkChooseOrderEnsures');
+        expect(body).toContain("ensures: $withDecisionInvariants('Shop.Order.choose', false, checkOrder, checkChooseOrderEnsures)");
     });
 
     test('replays the reported refusal, overlap and gap in generated constructors', async () => {
@@ -299,7 +407,7 @@ describe('bound command constructors', () => {
         expect(body).toContain('decideByKind<SuspendSiteDecision, SuspendSiteCommand>()');
         expect(body).toContain('checkSuspendSiteRequires');
         expect(body).toContain('Center_fewDocks');
-        expect(body).toContain('ensures: checkSuspendSiteEnsures');
+        expect(body).toContain("ensures: $withDecisionInvariants('Sales.Site.suspend', false, checkSite, checkSuspendSiteEnsures)");
     });
 
     test('emits a create constructor without extras or ensures when no check is generated', () => {
@@ -337,9 +445,9 @@ describe('bound command constructors', () => {
         const runtime = await import(path.join(dir, 'generated', '_runtime.ts'));
         const order = { state: 'Draft', id: 'order-1', items: [{ sku: 'same' }], total: 1 };
         let calls = 0;
-        const handler = () => {
+        const handler = (subject: typeof order, { item }: { item: (typeof order.items)[number] }) => {
             calls += 1;
-            return runtime.ok({ added: { set: { items: [{ sku: 'new' }] }, events: {} } });
+            return runtime.ok({ Draft: { set: { items: [...subject.items, item] }, events: {} } });
         };
         const add = Shop.decideAddItemOrder({ Draft: handler });
         expect(add(order, { item: { sku: 'same' } })).toEqual({ ok: false, error: { type: 'Shop.DuplicateSku', sku: 'same' } });
