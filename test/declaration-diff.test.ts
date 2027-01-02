@@ -123,6 +123,165 @@ context Banking {
     expect((await check(root)).diagnostics).toEqual([]);
 });
 
+const emissionModel = (emits: string, event = 'Raised', alias = '') => `
+context Banking {
+  id AccountId: UUID
+  event ${event} ${alias} { accountId: AccountId }
+  event Logged { accountId: AccountId }
+  aggregate Account {
+    id: AccountId
+    command raise() ${emits}
+  }
+}`;
+
+test.each([
+    ['', true],
+    ['[1..*]', true],
+    ['?', false],
+    ['[0..*]', false],
+] as const)('lists a lone emits addition and removal for Raised%s', async (multiplicity, removalWeakens) => {
+    const empty = emissionModel('');
+    const emitting = emissionModel(`emits Raised${multiplicity}`);
+    const id = 'Banking.Account:raise.emits.Banking.Raised';
+    for (const removing of [true, false]) {
+        const root = await prepare(removing ? emitting : empty, removing ? empty : emitting);
+        const result = await run(root, '--base', 'HEAD');
+        const weakens = removing && removalWeakens;
+        const status = [removing ? 'removed' : 'added', ...(weakens ? ['promises less'] : []), ...(removing ? ['base HEAD'] : [])].join(', ');
+        const section = result.out.indexOf('Changed rules:');
+        expect(result.code).toBe(0);
+        expect(result.err).toEqual([]);
+        expect(section).toBeGreaterThanOrEqual(0);
+        expect(result.out[section + 1]).toEndWith(`${id} (${status})`);
+        expect(result.out[section + 2]).toBe(`    ${removing ? '-' : '+'} emits Banking.Raised${multiplicity}`);
+        expect(result.out[section + 3]).toBe('  Use --json for the full declaration diff.');
+
+        const report = await check(root);
+        expect(report.diagnostics).toEqual([]);
+        const entry = find(review(report)!.entries, 'Banking.Account:raise', 'changed', 'command');
+        expect(entry.changes.map(({ item }) => item)).toEqual(['emits']);
+        expect(entry.weakenedRules).toEqual(weakens ? [id] : undefined);
+    }
+});
+
+test('lists both sides of an event replacement on a named outcome', async () => {
+    const logged = 'TransactionAudit'.repeat(10);
+    const model = (event: string) => `
+context Banking {
+  id AccountId: UUID
+  event Raised {}
+  event ${logged} {}
+  aggregate Account {
+    id: AccountId
+    state Open
+    state Closed
+    initial Open
+    command close() {
+      outcome closed: Open -> Closed emits ${event}
+    }
+  }
+}`;
+    const root = await prepare(model('Raised'), model(`${logged}[0..*]`));
+    const result = await run(root, '--base', 'HEAD');
+    const output = result.out.join('\n');
+    expect(result.code).toBe(0);
+    expect(output).toContain('Banking.Account:close->closed.emits.Banking.Raised (removed, promises less, base HEAD)\n    - emits Banking.Raised');
+    expect(output).toContain(`Banking.Account:close->closed.emits.Banking.${logged} (added)\n    + emits Banking.${logged}[0..*]`);
+    expect(output).not.toContain('other declaration change');
+    const report = await check(root);
+    expect((await reportValidator())(report)).toBe(true);
+    expect(find(review(report)!.entries, 'Banking.Account:close->closed', 'changed', 'transition').weakenedRules).toEqual([
+        'Banking.Account:close->closed.emits.Banking.Raised',
+    ]);
+});
+
+test('identifies the kind, source, and target of changed emits entries', async () => {
+    const model = (edited: boolean) => `
+context Banking {
+  id AccountId: UUID
+  event Raised {}
+  event Logged {}
+  aggregate Account {
+    id: AccountId
+    state Open
+    state Closed
+    command settle() {}
+    kind Personal {
+      initial Open
+      on settle { outcome settled: Open -> Closed ${edited ? 'emits Logged?' : 'emits Raised'} }
+    }
+    kind Business {
+      initial Open
+      on settle { outcome settled: Open -> Closed emits Raised }
+    }
+  }
+  id TransferId: UUID
+  aggregate Transfer {
+    id: TransferId
+    initial Open
+    state Open
+    state Sent
+    state Returned
+    command send() Open | Sent -> Sent | Returned
+      emits Raised[1..*] when ${edited ? 'Sent -> Returned' : 'Open -> Sent'}
+  }
+}`;
+    const root = await prepare(model(false), model(true));
+    const result = await run(root, '--base', 'HEAD');
+    const output = result.out.join('\n');
+    expect(result.code).toBe(0);
+    expect(output).toContain('Banking.Account/Personal:on:settle->settled.emits.Banking.Raised (removed, promises less, base HEAD)');
+    expect(output).toContain('Banking.Account/Personal:on:settle->settled.emits.Banking.Logged (added)\n    + emits Banking.Logged?');
+    expect(output).not.toContain('Business:on:settle');
+    expect(output).toContain('Banking.Transfer:send.emits.Banking.Raised[Open;Sent] (removed, promises less, base HEAD)');
+    expect(output).toContain('    - emits Banking.Raised[1..*] when Open -> Sent');
+    expect(output).toContain('Banking.Transfer:send.emits.Banking.Raised[Sent;Returned] (added)');
+    expect(output).toContain('    + emits Banking.Raised[1..*] when Sent -> Returned');
+    expect(output).not.toContain('other declaration change');
+});
+
+test.each([true, false])('omits separate emits entries for whole command and outcome changes (removed: %s)', async (removing) => {
+    const model = (present: boolean) => `
+context Banking {
+  id AccountId: UUID
+  event Raised {}
+  aggregate Account {
+    id: AccountId
+    state Open
+    state Closed
+    initial Open
+    ${present ? 'command reopen() Closed -> Open emits Raised ensures { true }' : ''}
+    command close() {
+      outcome closed: Open -> Closed
+      ${present ? 'outcome stay: Closed -> Closed emits Raised ensures { true }' : ''}
+    }
+  }
+}`;
+    const root = await prepare(model(removing), model(!removing));
+    const result = await run(root, '--base', 'HEAD');
+    const output = result.out.join('\n');
+    expect(result.code).toBe(0);
+    expect(output).toContain(`Banking.Account:reopen (${removing ? 'removed command, base HEAD' : 'new command'})`);
+    expect(output).toContain(`Banking.Account:close->stay.ensures (${removing ? 'removed, base HEAD' : 'added'})`);
+    expect(output).not.toContain('.emits.');
+    expect(review(await check(root))!.entries.every(({ weakenedRules }) => weakenedRules === undefined)).toBe(true);
+});
+
+test('omits emits entries when the events are only reordered or renamed', async () => {
+    const before = emissionModel('emits Raised?, Logged');
+    const reordered = await prepare(before, emissionModel('emits Logged, Raised?'));
+    const renamed = await prepare(before, emissionModel('emits Renamed?, Logged', 'Renamed', 'renamed from Raised'));
+    for (const root of [reordered, renamed]) {
+        const result = await run(root, '--base', 'HEAD');
+        expect(result.code).toBe(0);
+        expect(result.out).not.toContain('Changed rules:');
+    }
+    expect(review(await check(reordered))!.entries).toEqual([]);
+    const entries = review(await check(renamed))!.entries;
+    expect(entries).toHaveLength(1);
+    expect(find(entries, 'Banking.Renamed', 'renamed', 'event')).toMatchObject({ beforeId: 'Banking.Raised', changes: [] });
+});
+
 test('marks guarantees lost in a retained kind case outcome and a command with several targets', async () => {
     const model = (edited: boolean) => `
 context Banking {

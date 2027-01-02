@@ -132,7 +132,7 @@ function entryText(entry: Entry, base: string | undefined, lang: 'en' | 'ja') {
         const details = callerText(callers, ja, separator).map((line) => line.trim());
         return [`${lines[0]} — ${[resultText(comparison, rule, ja, separator), ...details].join(ja ? '。' : ' · ')}`];
     }
-    const text = ruleExcerpts(before, after);
+    const text = rule === 'emits' && (kind === 'added' || kind === 'removed') ? { before, after } : ruleExcerpts(before, after);
     const chars = (size: number) => (ja ? `${size} 文字` : `${size} character${size === 1 ? '' : 's'}`);
     if ('sizes' in text) {
         const { before: oldSize, after: newSize } = text.sizes;

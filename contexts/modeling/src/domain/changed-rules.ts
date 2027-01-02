@@ -259,17 +259,22 @@ function changedEmissions(before: Declaration, after: Declaration, retained: boo
         const previous = old.get(key) ?? [];
         const current = next.get(key) ?? [];
         if (comparisonKey(new Set(previous)) === comparisonKey(new Set(current))) continue;
-        if (previous.length !== 1 || current.length !== 1) {
+        if (previous.length > 1 || current.length > 1) {
             covered = false;
             continue;
         }
-        const [a] = previous;
-        const [b] = current;
-        const rule = rulePair('emits', version(before, a), version(after, b), { kind: 'changed', compatibility: 'unknown' });
+        const a = previous.at(0);
+        const b = current.at(0);
+        const rule = rulePair('emits', a && version(before, a), b && version(after, b), {
+            kind: a && b ? 'changed' : a ? 'removed' : 'added',
+            compatibility: 'unknown',
+        });
+        const newBounds = b?.multiplicity;
         if (
             retained &&
-            a.event.identity &&
-            (b.multiplicity.lower < a.multiplicity.lower || (b.multiplicity.upper ?? Infinity) > (a.multiplicity.upper ?? Infinity))
+            a &&
+            (a.event.identity || b?.event.identity) &&
+            ((newBounds?.lower ?? 0) < a.multiplicity.lower || (newBounds && (newBounds.upper ?? Infinity) > (a.multiplicity.upper ?? Infinity)))
         )
             rule.edit!.promisesLess = true;
         rules.push(rule);

@@ -2325,14 +2325,14 @@ In text output, `dt check --base <ref>` lists edits, removals and additions, the
 with proven equal results at the end. Each entry links to its source in `file:line:column` form. Removals point
 to the file and line in the base revision.
 The `-` and `+` lines show before and after text for functions, `requires`, invariants (including ID and primitive
-constraints), `ensures`, outcome `select` clauses, values assigned by `changes`, and changed `emits` multiplicities. Long expressions with a few
-local edits show matching excerpts. Larger rewrites show the two text sizes in characters. A long new function's
-entry starts with its text size.
+constraints), `ensures`, outcome `select` clauses, values assigned by `changes`, and added, removed, or changed
+`emits` entries. Long expressions with a few local edits show matching excerpts. Larger rewrites show the two text
+sizes in characters. A long new function's entry starts with its text size.
 New and removed aggregates and commands get one entry each when there are rules or commands to count.
 
-`promises less` marks a retained contract that loses a value assignment or postcondition, or lets an outcome emit fewer
-or more instances of an event than previously allowed. For example, changing `emits Raised` to `emits Raised?` allows
-the outcome to omit the event. The review leaves the direction open when it cannot establish a loss, such as when
+`promises less` marks a retained contract that loses a value assignment or postcondition, stops guaranteeing
+an event, or lets an event still listed in `emits` occur fewer or more times than previously allowed.
+The review leaves the direction open when it cannot establish a loss, such as when
 another clause may express the same guarantee. In JSON, the declaration entry's optional `weakenedRules` lists
 the IDs marked `promises less`.
 
