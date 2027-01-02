@@ -355,6 +355,7 @@ function CardBody({ el, model, names }: { el: ElementModel; model: DomainModel; 
         case 'event':
             return el.fields.length ? <Fields fields={el.fields} ctx={el.context} names={names} /> : <span className="muted">{t.noFields}</span>;
         case 'undecided':
+        case 'undecidedRule':
             return (
                 <p className="card-doc">
                     {el.undecided.said} · {el.undecided.on}

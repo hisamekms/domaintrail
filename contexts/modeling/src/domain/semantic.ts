@@ -235,7 +235,7 @@ const declarationsOf = (model: SourceModel): SemanticDeclaration[] => {
         result.push({ id, kind, name, site: span(at) });
     };
     for (const el of model.elements) {
-        add(el.id, el.kind, el.name, el.at);
+        add(el.id, el.kind === 'undecidedRule' ? 'undecided' : el.kind, el.name, el.at);
         const owner = el.id;
         if (el.kind === 'rule') for (const p of el.participants) add(parameterId(owner, p.name), 'ruleParticipant', p.name, p.at);
         // fields from field sets are fields of each element that uses them (the field set's site)

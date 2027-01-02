@@ -242,3 +242,73 @@ context Billing {
               (member_expression
                 (identifier)
                 (identifier)))))))))
+
+==================
+Undecided rule targets and command order
+==================
+
+context Work {
+  undecided MayReopen "Who may reopen a task" {
+    about command Task.Assigned.reopen
+    said "We have not decided whether workers may." on 2027-01-02
+  }
+  undecided MayRetry "Who may retry a task" {
+    about function Work.mayRetry
+    said "We need another discussion." on 2027-01-02
+  }
+  undecided DroppedFields "What does a dropped task retain" {
+    about state Task.Dropped
+    said "We are still deciding." on 2027-01-02
+  }
+  undecided Order {
+    between Task.drop -> Task.reopen
+    about admission
+    said "We have not decided." on 2027-01-02
+  }
+}
+
+---
+
+(source_file
+  (context
+    (identifier)
+    (undecided_declaration
+      (identifier)
+      (string)
+      (undecided_rule_target
+        (undecided_command_path
+          (identifier)
+          (identifier)
+          (identifier)))
+      (string)
+      (undecided_date))
+    (undecided_declaration
+      (identifier)
+      (string)
+      (undecided_rule_target
+        (qualified_name
+          (identifier)
+          (identifier)))
+      (string)
+      (undecided_date))
+    (undecided_declaration
+      (identifier)
+      (string)
+      (undecided_rule_target
+        (qualified_name
+          (identifier)
+          (identifier)))
+      (string)
+      (undecided_date))
+    (undecided_declaration
+      (identifier)
+      (undecided_path
+        (identifier)
+        (identifier))
+      (undecided_path
+        (identifier)
+        (identifier))
+      (undecided_about
+        (identifier))
+      (string)
+      (undecided_date))))

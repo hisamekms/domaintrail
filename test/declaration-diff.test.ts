@@ -878,6 +878,77 @@ test('omits the section when the snapshots are identical', async () => {
     expect(out).not.toContain('Changed rules:');
 });
 
+const writtenRuleQuestions = `context Work {
+  id TaskId: UUID
+  error Forbidden
+  aggregate Task {
+    id: TaskId
+    initial Dropped
+    state Dropped
+    state Open
+    create command start(id: TaskId) -> Dropped changes id = id
+    command reopen() Dropped -> Open
+  }
+  function allowed(worker: Bool): Bool { worker }
+  undecided Reopening "Who may reopen a task" {
+    about command Task.reopen
+    said "We have not decided." on 2027-01-02
+  }
+  undecided Admission "May workers act" {
+    about function allowed
+    said "We have not decided." on 2027-01-02
+  }
+  undecided Retention "What does a dropped task retain" {
+    about state Task.Dropped
+    said "We have not decided." on 2027-01-02
+  }
+}`;
+
+test('names retained open questions when the target contract changes and lists added or removed questions', async () => {
+    const edited = writtenRuleQuestions
+        .replace('command reopen() Dropped -> Open', 'command reopen(worker: Bool) Dropped -> Open requires allowed { worker } else Forbidden')
+        .replace('state Dropped\n', 'state Dropped { reason: String? }\n')
+        .replace('Bool { worker }', 'Bool { !worker }');
+    const root = await prepare(writtenRuleQuestions, edited);
+    for (const flags of [[], ['--only-open']]) {
+        const report = await check(root, ...flags);
+        expect((await reportValidator())(report)).toBe(true);
+        expect(review(report)?.undecidedRules).toEqual([
+            { id: 'Work.Admission', target: 'Work.allowed', kind: 'targetChanged' },
+            { id: 'Work.Reopening', target: 'Work.Task:reopen', kind: 'targetChanged' },
+            { id: 'Work.Retention', target: 'Work.Task#Dropped', kind: 'targetChanged' },
+        ]);
+        expect((await run(root, '--base', 'HEAD', ...flags)).out).toContain('Undecided Work.Reopening: the meaning of Work.Task.reopen changed.');
+    }
+    const addedAndRemoved = writtenRuleQuestions.replace(
+        /  undecided Retention[^}]+}/,
+        `  undecided Opening "What does an open task retain" {
+    about state Task.Open
+    said "We have not decided." on 2027-01-02
+  }`,
+    );
+    await writeFile(join(root, 'model.dt'), addedAndRemoved);
+    const report = await check(root);
+    expect(review(report)?.entries.filter(({ declarationKind }) => declarationKind === 'undecided')).toEqual([
+        expect.objectContaining({ afterId: 'Work.Opening', kind: 'added' }),
+        expect.objectContaining({ beforeId: 'Work.Retention', kind: 'removed' }),
+    ]);
+});
+
+test('ignores comment and formatting edits and follows a renamed command and a moved function', async () => {
+    const edited = writtenRuleQuestions
+        .replace('  function allowed(worker: Bool): Bool { worker }\n', '')
+        .replace('about function allowed', 'about function Rules.allowed')
+        .replace('    command reopen()', '    /// Starts the task again.\n    command restore renamed from reopen()')
+        .replace('about command Task.reopen', 'about command Task.restore')
+        .replace('    state Dropped', '    // A task can be dropped.\n    state Dropped')
+        .concat('\ncontext Rules { function allowed moved from Work.allowed(worker: Bool): Bool {\n worker\n } }\n');
+    const root = await prepare(writtenRuleQuestions, edited);
+    const report = await check(root);
+    expect(review(report)?.undecidedRules).toBeUndefined();
+    expect(review(report)?.entries.filter(({ declarationKind }) => declarationKind === 'undecided')).toEqual([]);
+});
+
 function longJudge(parameter: string, operator: (score: number) => string) {
     const branches = Array.from({ length: 20 }, (_, i) => {
         const score = i + 101;

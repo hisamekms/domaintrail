@@ -44,6 +44,7 @@ const KEYWORDS = new Set([
     'with',
     'policy',
     'rule',
+    'undecided',
     'never',
     'settled',
     'allow',
@@ -161,8 +162,10 @@ export function highlight(source: string): Token[][] {
             const isComparisonName = (word === 'renamed' || word === 'moved') && !/^\s+from\b/.test(source.slice(end));
             const isMatch = word === 'match' && /^\s*\(/.test(source.slice(end));
             const isFirst = word === 'first' && !BLOCK_DECLARATIONS.has(preceding) && startsFirstExpression(source, end);
+            const isUndecidedClause =
+                (word === 'about' && /^\s+(?:command|function|state)\s/.test(source.slice(end))) || (word === 'function' && preceding === 'about');
             if (isComparisonName) push('name', text);
-            else if ((isMatch || isFirst) && !isMember && !isCommandName) push('keyword', text);
+            else if ((isMatch || isFirst || isUndecidedClause) && !isMember && !isCommandName) push('keyword', text);
             else if ((isMember || isCommandName) && (KEYWORDS.has(word) || PRIMITIVES.has(word))) push('name', text);
             else push(KEYWORDS.has(word) && !isFieldName ? 'keyword' : PRIMITIVES.has(word) ? 'primitive' : /^[A-Z]/.test(word) ? 'type' : 'name', text);
         } else push('plain', text);

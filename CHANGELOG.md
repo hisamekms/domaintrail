@@ -11,6 +11,11 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 ## [Unreleased]
 
+### Added
+
+- Record a requester's open question about a command, function, or state with `undecided`. `dt show` presents it with
+  the current rule, `dt ask` asks for confirmation, and `dt check --base` flags changes to the target.
+
 ### Changed
 
 - The modeling guide explains how to find invariants, place rules where they must hold, and model stateless decisions

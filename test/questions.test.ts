@@ -5015,6 +5015,110 @@ test('proven M049 exits 2 and an externally sourced event skips M049', async () 
     }
 });
 
+test('shows written questions about current rules and counts them as open decisions', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dt-undecided-rules-'));
+    const model = join(root, 'ordering.dt');
+    const args = ['-r', root];
+    const original = ORDER.replace('  id OrderId', '  function permitted(worker: Bool): Bool { worker }\n  id OrderId');
+    const declaration = `context Ordering {
+  undecided WhoMayCancel "Who may cancel an order" { about command Order.cancel said "We have not decided." on 2027-01-02 }
+  undecided WorkerPolicy "Should workers be allowed" { about function permitted said "Ask again." on 2027-01-02 }
+  undecided CancellationData "What cancellations retain" { about state Ordering.Order.Cancelled said "Still open." on 2027-01-02 }
+}
+`;
+    const generate = async () => {
+        expect((await run(...args, 'generate', 'ts')).code).toBe(0);
+        return readFile(join(root, 'generated/domain/Ordering.ts'), 'utf8');
+    };
+    try {
+        await writeFile(model, original);
+        expect((await run(...args, 'fmt')).code).toBe(0);
+        const originalCode = await generate();
+        expect((await run(...args, 'ask', '--json')).out.join('\n')).not.toContain('ruleQuestions');
+        await writeFile(join(root, 'questions.dt'), declaration);
+        expect((await run(...args, 'fmt')).code).toBe(0);
+        expect(await readFile(join(root, 'questions.dt'), 'utf8')).toContain(
+            '  undecided WhoMayCancel "Who may cancel an order" {\n    about command Order.cancel\n    said "We have not decided." on 2027-01-02\n  }',
+        );
+        const showed = await run(...args, 'show', 'Ordering.Order');
+        expect(showed.out.join('\n')).toContain('undecided Ordering.CancellationData');
+        expect(showed.out.join('\n')).toContain('undecided Ordering.WhoMayCancel');
+        const showedAggregate = JSON.parse((await run(...args, 'show', 'Ordering.Order', '--json')).out[0]!);
+        expect(showedAggregate.undecidedRules.map(({ id }: { id: string }) => id)).toEqual(['Ordering.WhoMayCancel', 'Ordering.CancellationData']);
+        const ask = JSON.parse((await run(...args, 'ask', '--json')).out[0]!);
+        await expectReportSchema(ask);
+        expect(ask.ruleQuestions).toHaveLength(3);
+        for (const [index, name, kind, label] of [
+            [0, 'Ordering.Order.cancel', 'command', 'Who may cancel an order'],
+            [1, 'Ordering.permitted', 'function', 'Should workers be allowed'],
+            [2, 'Ordering.Order.Cancelled', 'state', 'What cancellations retain'],
+        ] as const) {
+            const shown = await run(...args, 'show', name, '--json');
+            expect(shown.code).toBe(0);
+            const details = JSON.parse(shown.out[0]!);
+            if (kind === 'command') (await showCommandValidator())(details);
+            const [question] = details.undecidedRules;
+            expect(question).toMatchObject({ label, on: '2027-01-02', targetKind: kind });
+            expect(ask.ruleQuestions[index]).toMatchObject({ ...question, question: 'Is the current behavior the decision?' });
+            const shownText = (await run(...args, 'show', name)).out;
+            for (const line of ask.ruleQuestions[index].current) expect(shownText).toContain(line);
+        }
+        const asked = (await run(...args, 'ask')).out.join('\n');
+        expect(asked).toContain('## Open questions about commands, functions and states');
+        expect(asked).toContain('“We have not decided.” · 2027-01-02');
+        expect(asked).toContain('Is the current behavior the decision?');
+        expect(await generate()).toBe(originalCode);
+        expect((await run(...args, 'check')).out).toContain('decisions: 3 open, 0 reported, 0 answered (0 stated).');
+        await writeFile(join(root, 'domaintrail.jsonc'), '{"rules":{"contexts":{"Ordering":{"level":"questions","open":"fail"}}}}');
+        expect(await run(...args, 'check', '--only-open')).toMatchObject({
+            code: 1,
+            out: expect.arrayContaining(['decisions: 3 open (3 fail this check).']),
+        });
+        for (const flags of [[], ['--only-open']]) {
+            const report = await run(...args, 'check', '--json', ...flags);
+            expect(report.code).toBe(1);
+            const parsed = JSON.parse(report.out[0]!).decisions;
+            expect(parsed.undecidedRules).toHaveLength(3);
+            expect(flags.length ? parsed.failing : parsed.categories.failing).toBe(3);
+            await expectReportSchema(parsed);
+        }
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('reports invalid rule questions and keeps existing target errors', async () => {
+    const { diagnostics } = await analyzeDomain([
+        {
+            path: 'questions.dt',
+            text: `context Review {
+  function recur(n: Int): Int { recur(n) }
+  aggregate Task { command reopen() state Dropped }
+  undecided Missing "Who may reopen" { about command Task.missing said on }
+  undecided First "Can it recur" { about function recur said "Still open." on 2027-01-02 }
+  undecided Duplicate "Can it recur" { about function Review.recur said "Still open." on 2027-01-02 }
+  undecided Mixed "Who may reopen" { between Task.reopen -> Task.reopen about command Task.reopen said "Still open." on 2027-01-02 }
+  undecided MoreThanOne "Two questions" { about command Task.reopen, state Task.Dropped said "Still open." on 2027-01-02 }
+  undecided InvalidDate "A different question" { about state Task.Dropped said "Still open." on 2027-02-30 }
+}
+`,
+        },
+    ]);
+    const invalid = diagnostics.filter(({ code }) => code === 'M050');
+    expect(invalid).toHaveLength(7);
+    expect(invalid.every(({ hint }) => hint)).toBe(true);
+    expect(invalid.map(({ message }) => message)).toEqual(
+        expect.arrayContaining([
+            "Unknown command 'Task.missing' in undecided declaration.",
+            expect.stringContaining('quoted words'),
+            expect.stringContaining("duplicates 'Review.First'"),
+            expect.stringContaining('belong to an order question'),
+            expect.stringContaining('only one target'),
+        ]),
+    );
+    expect(diagnostics.some(({ code, severity }) => code === 'M032' && severity === 'error')).toBe(true);
+});
+
 test('undecided round-trips, gates new declarations by recorded row, and keeps check and revisit open', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dt-undecided-'));
     const ordering = join(root, 'ordering.dt');

@@ -8,6 +8,7 @@
     "show": { "const": "command" },
     "aggregate": { "type": "string" },
     "command": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } } },
+    "undecidedRules": { "type": "array", "items": { "$ref": "decisions.schema.json#/definitions/openRuleQuestion" } },
     "dependencies": { "type": "array", "items": { "$ref": "decisions.schema.json#/definitions/dependencyEntry" } },
     "dependencyNotes": {
       "description": "One note object per dependency entry in the same order.",

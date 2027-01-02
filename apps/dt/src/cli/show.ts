@@ -6,6 +6,7 @@ import {
     commandsWithOutcome,
     contextNames,
     contextOf,
+    type UndecidedRuleModel,
     type DomainModel,
     type ElementKind,
     type ElementModel,
@@ -56,6 +57,29 @@ export type ShowTarget =
     | { kind: 'command'; agg: AggregateModel; command: CommandModel };
 
 export type Lookup = { found: ShowTarget } | { ambiguous: string[] } | { unknown: true; suggestions: string[]; hint?: string };
+
+export type OpenRuleQuestion = UndecidedRuleModel & { id: string; label: string };
+
+export function openRuleQuestions(model: DomainModel | undefined): OpenRuleQuestion[] {
+    return (
+        model?.elements.flatMap((el) => (el.kind === 'undecidedRule' ? [{ id: el.id, label: el.label?.trim() ? el.label : el.name, ...el.undecided }] : [])) ??
+        []
+    );
+}
+
+function ruleQuestionsFor(model: DomainModel, target: string, aggregate = false): OpenRuleQuestion[] {
+    return openRuleQuestions(model).filter((question) =>
+        aggregate ? question.target.split(/[:#]/, 1)[0] === target && question.targetKind !== 'function' : question.target === target,
+    );
+}
+
+function withRuleQuestions(undecidedRules: OpenRuleQuestion[]) {
+    return undecidedRules.length ? { undecidedRules } : {};
+}
+
+function ruleQuestionLines(questions: OpenRuleQuestion[], indent: string): string[] {
+    return questions.map(({ id, label, said, on }) => `${indent}undecided ${id} ${JSON.stringify(label)} · ${JSON.stringify(said)} on ${on}`);
+}
 
 /** Every showable thing by its dotted name, in declaration order. */
 function entries(model: DomainModel): { name: string; target: ShowTarget }[] {
@@ -237,10 +261,10 @@ export interface ContextSummary {
 export type ShowJson =
     | { show: 'overview'; contexts: ContextSummary[] }
     | { show: 'context'; context: ContextSummary }
-    | { show: 'function'; context: string; function: Omit<FunctionModel, 'expr'> }
-    | { show: 'element'; element: ElementJson; usedBy: UsedBy }
-    | { show: 'state'; aggregate: string; state: StateModel; enteredBy: Move[]; leftBy: Move[] }
-    | { show: 'command'; aggregate: string; command: CommandJson };
+    | { show: 'function'; context: string; function: Omit<FunctionModel, 'expr'>; undecidedRules?: OpenRuleQuestion[] }
+    | { show: 'element'; element: ElementJson; usedBy: UsedBy; undecidedRules?: OpenRuleQuestion[] }
+    | { show: 'state'; aggregate: string; state: StateModel; enteredBy: Move[]; leftBy: Move[]; undecidedRules?: OpenRuleQuestion[] }
+    | { show: 'command'; aggregate: string; command: CommandJson; undecidedRules?: OpenRuleQuestion[] };
 
 /** A command with its outcomes, and the policies that run it (`triggeredBy`, their IDs). */
 export type CommandJson = Omit<CommandModel, 'outcomes'> & { outcomes: Outcome[]; namedOutcomes: CommandModel['outcomes']; triggeredBy: string[] };
@@ -323,11 +347,11 @@ function elementDetail(model: DomainModel, el: ElementModel): ElementDetail {
         const { commands, ...rest } = el;
         element = { ...rest, commands: commands.map((c) => commandJson(model, el, c)) };
     } else element = el;
-    return { show: 'element', element, usedBy: usedBy(model, el) };
+    return { show: 'element', element, usedBy: usedBy(model, el), ...(el.kind === 'aggregate' && withRuleQuestions(ruleQuestionsFor(model, el.id, true))) };
 }
 
-function stateDetail(agg: AggregateModel, state: StateModel): StateDetail {
-    return { show: 'state', aggregate: agg.id, state, ...moves(agg, state.name) };
+function stateDetail(model: DomainModel, agg: AggregateModel, state: StateModel): StateDetail {
+    return { show: 'state', aggregate: agg.id, state, ...moves(agg, state.name), ...withRuleQuestions(ruleQuestionsFor(model, state.id)) };
 }
 
 const omitExpressions = (key: string, value: unknown): unknown => (key === 'expr' ? undefined : value);
@@ -342,7 +366,7 @@ export function showAllJson(model: DomainModel, errors: number): string {
             ...contextDetails(model, name),
             elements: elementsIn(model, name).map((el) => ({
                 ...elementDetail(model, el),
-                ...(el.kind === 'aggregate' && { states: el.states.map((state) => stateDetail(el, state)) }),
+                ...(el.kind === 'aggregate' && { states: el.states.map((state) => stateDetail(model, el, state)) }),
             })),
         })),
         ...(errors && { modelErrors: errors }),
@@ -364,13 +388,23 @@ function showJsonOf(model: DomainModel, target: ShowTarget | undefined): ShowJso
         case 'context':
             return { show: 'context', context: contextSummary(model, target.name) };
         case 'function':
-            return { show: 'function', context: target.context, function: target.fn };
+            return {
+                show: 'function',
+                context: target.context,
+                function: target.fn,
+                ...withRuleQuestions(ruleQuestionsFor(model, `${target.context}.${target.fn.name}`)),
+            };
         case 'element':
             return elementDetail(model, target.el);
         case 'state':
-            return stateDetail(target.agg, target.state);
+            return stateDetail(model, target.agg, target.state);
         case 'command':
-            return { show: 'command', aggregate: target.agg.id, command: commandJson(model, target.agg, target.command) };
+            return {
+                show: 'command',
+                aggregate: target.agg.id,
+                command: commandJson(model, target.agg, target.command),
+                ...withRuleQuestions(ruleQuestionsFor(model, target.command.id)),
+            };
     }
 }
 
@@ -392,6 +426,7 @@ const KEYWORDS: Record<ElementKind, string> = {
     policy: 'policy',
     rule: 'rule',
     undecided: 'undecided',
+    undecidedRule: 'undecided',
 };
 
 const KIND_ORDER: ElementKind[] = [
@@ -409,6 +444,7 @@ const KIND_ORDER: ElementKind[] = [
     'policy',
     'rule',
     'undecided',
+    'undecidedRule',
 ];
 
 /** A qualified name as written from `ctx`: without the context when it is `ctx`. */
@@ -663,6 +699,15 @@ function policyText(model: DomainModel, el: PolicyElement, bindingHint?: string)
 
 function elementText(model: DomainModel, el: ElementModel, bindingHint?: string): string[] {
     if (el.kind === 'policy') return policyText(model, el, bindingHint);
+    if (el.kind === 'undecidedRule') {
+        const { targetKind, target, said, on } = el.undecided;
+        return [
+            ...docLines(el.doc, ''),
+            `undecided ${el.id}${quoted(el.label)}${at(el.location)}`,
+            `  about ${targetKind} ${dotted(target)}`,
+            `  said ${JSON.stringify(said)} on ${on}`,
+        ];
+    }
     if (el.kind === 'undecided') {
         const { first, second, about, said, on } = el.undecided;
         return [
@@ -717,10 +762,15 @@ function elementText(model: DomainModel, el: ElementModel, bindingHint?: string)
                 ...k.cases.map((x) => `    on ${x.command}: ${x.outcomes.map((o) => `${o.name} (${o.from.join(' | ')} -> ${o.to})`).join(', ')}`),
             ]),
         );
-    if (el.kind === 'aggregate' && el.states.length) lines.push('', ...el.states.flatMap((s) => stateLines(s, ctx, '  ')));
+    if (el.kind === 'aggregate' && el.states.length)
+        lines.push('', ...el.states.flatMap((s) => [...stateLines(s, ctx, '  '), ...ruleQuestionLines(ruleQuestionsFor(model, s.id), '    ')]));
     if (el.kind === 'aggregate' && el.validStates.length)
         lines.push('', ...el.validStates.map((v) => `  kind ${v.kind}: valid states ${v.states.join(', ') || 'none'}`));
-    if (el.kind === 'aggregate' && el.commands.length) lines.push('', ...el.commands.flatMap((c) => commandLines(model, el, c, '  ', 'aggregate')));
+    if (el.kind === 'aggregate' && el.commands.length)
+        lines.push(
+            '',
+            ...el.commands.flatMap((c) => [...commandLines(model, el, c, '  ', 'aggregate'), ...ruleQuestionLines(ruleQuestionsFor(model, c.id), '    ')]),
+        );
     lines.push('', ...usedByLines(model, el));
     return lines;
 }
@@ -741,6 +791,22 @@ function stateText(agg: AggregateModel, s: StateModel): string[] {
 
 /** The text of `dt show`: compact, close to the DSL, with names, labels, field sets and outcomes resolved. */
 export function showText(model: DomainModel, target: ShowTarget | undefined, bindingHint?: string, full = false): string[] {
+    const lines = currentModelText(model, target, bindingHint, full);
+    if (target?.kind === 'command' || target?.kind === 'state' || target?.kind === 'function') {
+        const id = target.kind === 'command' ? target.command.id : target.kind === 'state' ? target.state.id : `${target.context}.${target.fn.name}`;
+        lines.push(...ruleQuestionLines(ruleQuestionsFor(model, id), '  '));
+    }
+    return lines;
+}
+
+export function currentRuleText(model: DomainModel, question: OpenRuleQuestion): string[] {
+    const { target, targetKind } = question;
+    const name = dotted(target);
+    const match = entries(model).find((entry) => entry.name === name && entry.target.kind === targetKind);
+    return match ? currentModelText(model, match.target) : [];
+}
+
+function currentModelText(model: DomainModel, target: ShowTarget | undefined, bindingHint?: string, full = false): string[] {
     if (!target) return overviewText(model);
     switch (target.kind) {
         case 'context':

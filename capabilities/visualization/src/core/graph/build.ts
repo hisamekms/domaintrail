@@ -426,6 +426,7 @@ const STUB_STEREOTYPES: Record<ElementModel['kind'], Texts> = {
     policy: stereotype('ポリシー', 'policy'),
     rule: stereotype('ルール', 'rule'),
     undecided: stereotype('未決定', 'undecided'),
+    undecidedRule: stereotype('未決定', 'undecided'),
 };
 
 /**

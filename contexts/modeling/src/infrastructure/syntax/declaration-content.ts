@@ -35,6 +35,7 @@ import { docComment } from './labels.js';
 import { includedFields, primitiveInvariants, type FieldLike } from './model-index.js';
 import { renameExpressionReferences } from './rename-declarations.js';
 import { siteOf, type FileResolver } from './site.js';
+import { undecidedContent, undecidedRuleReference } from './undecided.js';
 
 type Field = FieldLike | ast.EventRoleField;
 type Address = { id: string; key: string };
@@ -143,7 +144,8 @@ export function declarationContent(
             get owners() {
                 const aggregate = AstUtils.getContainerOfType(container, ast.isAggregate);
                 const command = AstUtils.getContainerOfType(container, ast.isCommand) ?? AstUtils.getContainerOfType(container, ast.isCommandCase)?.command.ref;
-                return [aggregate, command].flatMap((owner) => (owner ? [address(owner).key] : []));
+                const state = AstUtils.getContainerOfType(container, ast.isState);
+                return [aggregate, command, state].flatMap((owner) => (owner ? [address(owner).key] : []));
             },
             selectionAt,
             writeSites,
@@ -406,7 +408,16 @@ export function declarationContent(
                 node,
             );
         } else if (ast.isCommand(node)) command(node);
-        else if (includeRuleClauses && ast.isRuleDecl(node)) {
+        else if (ast.isUndecidedDecl(node) && node.rules.length) {
+            const content = undecidedContent(node);
+            const target = undecidedRuleReference(node.rules[0]);
+            add(
+                'undecided',
+                address(node),
+                { ...labels(node), ...(target && { target: reference(target) }), said: content.undecided.said, on: content.undecided.on },
+                node,
+            );
+        } else if (includeRuleClauses && ast.isRuleDecl(node)) {
             const owner = address(node);
             for (const clause of node.clauses) {
                 const allow = ast.isAllowClause(clause);

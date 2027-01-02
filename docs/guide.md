@@ -96,7 +96,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   or `by application` to leave target selection to the handler.
   Use `dt check` to find open decisions and `dt ask` to review them with the requester (`dt guide decisions`).
 
-- `undecided U { between A.c -> B.d about admission said "No decision." on 2026-12-03 }` — record a requester deferral (`dt guide undecided`).
+- `undecided U "Question" { about command A.c said "No decision." on 2027-01-02 }` — record a requester deferral (`dt guide undecided`).
 
 **The commands:**
 
@@ -2509,8 +2509,25 @@ event whose prior address has no valid declared successor.
 <!-- topic: undecided -->
 ### Requester deferrals
 
-Use `undecided` only when the requester explicitly leaves a question undecided. Quote the answer and record its date.
-Keep the question open, and report new or changed deferrals in the PR.
+Write `undecided` only when a person says the matter is undecided. Quote their words and record the date. Never use
+it for your own doubt as an agent. Remove it when the decision is made and written as a rule. Report new or changed
+deferrals in the PR.
+
+For a question about one rule, use `about command Aggregate.command`, `about function functionName`, or
+`about state Aggregate.State`. A command in a kind also accepts `Aggregate.Kind.command`. Qualify the target with its
+context when needed. Use the label to state the question, and include `said "…"` and `on YYYY-MM-DD`.
+
+```text
+undecided WhoMayReopen "Who may reopen a cancelled task" {
+  about command Task.reopen
+  said "We have not decided whether workers may." on 2027-01-02
+}
+```
+
+`dt show` displays the question beside the current rule. `dt ask` asks whether the current behavior is the decision.
+`dt check` counts it as open and `--base` reports changes to the target while the question remains open.
+
+For a question about the order of two commands, use `between` with order aspects.
 
 ```dt
 // rental/decisions.dt
@@ -5657,7 +5674,7 @@ storming](#diagnostics-of-a-storming).
 | M047 | (warning) a possible `allow` and `never` overlap, a grid too large to check, or a paired `settled` condition with no reachable satisfying state after an allowed success |
 | M048 | reaction command without a targeting policy |
 | M049 | `never` rules make a policy reaction undeliverable (error), or delivery could not be established (warning) |
-| M050 | Invalid `undecided` command, aspect, selector, requester quote or date (error) |
+| M050 | Invalid `undecided` form, target, aspect, label, requester quote or date (error) |
 | M051 | (warning) a `matches` pattern has an escaped backslash before an escape letter (`\\s`, `\\d`, `\\w`, …), usually a doubled `\s`, `\d`, `\w` |
 | M052 | (warning) a creation-reachable state has no graph path to a terminal state in its lifecycle |
 | M053 | (error) a graph path reaches the declared state while skipping a required command. The message gives the command sequence with guards ignored |

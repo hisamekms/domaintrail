@@ -38,6 +38,7 @@ import {
     isUndecidedDecl,
     isUndecidedAbout,
     isUndecidedCommand,
+    isUndecidedRuleTarget,
     isRuleStateAtom,
     isRuleChangeAtom,
     isPrimitiveDecl,
@@ -51,8 +52,9 @@ import {
     type Model,
     type NullLiteral,
     type Policy,
+    type UndecidedDecl,
 } from './generated/ast.js';
-import { undecidedDiagnostics } from './undecided.js';
+import { undecidedDiagnostics, undecidedTargetHint } from './undecided.js';
 import { createDomainServices } from './domain-module.js';
 import { nameKeywords } from './parser-messages.js';
 import { siteOf, type FileResolver } from './site.js';
@@ -130,11 +132,13 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
             const node = isLink ? nodeAt(doc, d.range.start.line, d.range.start.character) : undefined;
             if (isLink && (isRuleParticipant(node) || isRuleStateAtom(node) || isRuleChangeAtom(node) || isAllowClause(node))) continue;
             if (isLink && property === 'target' && isEventRoleField(node)) continue;
-            const undecidedLink = isUndecidedCommand(node) ? 'command' : isUndecidedAbout(node) && property === 'step' ? 'step' : undefined;
+            const ruleTarget =
+                isUndecidedRuleTarget(node) && (property === 'command' || property === 'state' || property === 'function') ? property : undefined;
+            const undecidedLink = ruleTarget ?? (isUndecidedCommand(node) ? 'command' : isUndecidedAbout(node) && property === 'step' ? 'step' : undefined);
             const policy = node && AstUtils.getContainerOfType(node, isPolicy);
             const link = policy ? policyLink(index, policy, property, data?.refText ?? '') : undefined;
             if (link === null) continue;
-            const hint = link ? link.hint : node && linkHint(index, node, property, data?.refText ?? '');
+            const hint = ruleTarget ? undecidedTargetHint(ruleTarget) : link ? link.hint : node && linkHint(index, node, property, data?.refText ?? '');
             diagnostics.push({
                 file: resolveFile(doc.uri.toString()),
                 start: { line: d.range.start.line + 1, column: d.range.start.character + 1 },
@@ -177,9 +181,10 @@ export async function parseDomain(sources: readonly SourceFile[]): Promise<Parse
                 elementId: elementIdOf(token.astNode),
             });
     const rules = new RuleSink(diagnostics);
+    const undecidedLabels = new Map<string, UndecidedDecl>();
     for (const doc of documents)
         for (const node of AstUtils.streamAst(doc.parseResult.value)) {
-            if (isUndecidedDecl(node)) diagnostics.push(...undecidedDiagnostics(node, resolveFile, index));
+            if (isUndecidedDecl(node)) diagnostics.push(...undecidedDiagnostics(node, resolveFile, index, undecidedLabels));
             if (isEquivalentMutation(node) && node.$cstNode) {
                 const at = siteOf(node, resolveFile);
                 if (isFirstBranch(node.$container)) rules.error('M009', "@equivalentMutation is not allowed on a branch of 'first'.", at);

@@ -37,6 +37,11 @@
 (undecided_declaration name: (identifier) @type)
 (undecided_declaration ["undecided" "between" "about" "said" "on"] @keyword)
 (undecided_about ["step" "target"] @keyword)
+; Match rule targets while keeping the query compatible with Zed's pinned grammar.
+((undecided_declaration (_ _ @_kind (_ (identifier) @function .)))
+  (#match? @_kind "^(command|function)$"))
+((undecided_declaration (_ _ @_kind (_ (identifier) @constant .)))
+  (#eq? @_kind "state"))
 (undecided_date) @number
 (never_clause "never" @keyword)
 (settled_clause "settled" @keyword)

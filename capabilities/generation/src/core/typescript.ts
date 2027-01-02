@@ -1110,7 +1110,7 @@ class ContextEmitter {
     }
 
     emit(): ReturnType<typeof emittedModule> & { ruleData: string[] } {
-        const elements = elementsIn(this.model, this.ctx).filter(({ kind }) => kind !== 'undecided');
+        const elements = elementsIn(this.model, this.ctx).filter(({ kind }) => kind !== 'undecided' && kind !== 'undecidedRule');
         if (elements.some((element) => element.kind === 'rule' && element.rule.clauses.some((clause) => usesRuleTags(clause.body)))) this.push(ruleTagGuard);
         for (const el of elements)
             this.withElement(el.id, () => {

@@ -421,11 +421,27 @@ module.exports = grammar({
 
     undecided_declaration: ($) => seq(
       'undecided', field('name', $._name), optional($.rename_clause), optional(field('label', $.string)), '{',
-      'between', field('first', $.undecided_path), '->', field('second', $.undecided_path),
-      'about', commaSep1($.undecided_about),
-      optional(seq('said', field('said', $.string), optional(seq('on', field('on', $.undecided_date))))),
+      choice(
+        seq(
+          'between', field('first', $.undecided_path), '->', field('second', $.undecided_path),
+          'about', commaSep1($.undecided_about),
+          optional(seq('said', field('said', $.string), optional(seq('on', field('on', $.undecided_date))))),
+        ),
+        seq(
+          'about', $.undecided_rule_target,
+          'said', field('said', $.string), 'on', field('on', $.undecided_date),
+        ),
+      ),
       '}',
     ),
+
+    undecided_rule_target: ($) => choice(
+      seq('command', field('command', $.undecided_command_path)),
+      seq('state', field('state', $.qualified_name)),
+      seq('function', field('function', $.qualified_name)),
+    ),
+
+    undecided_command_path: ($) => seq($._name, '.', $._feature_name, optional(seq('.', $._feature_name, optional(seq('.', $._feature_name))))),
 
     undecided_about: ($) => seq(
       field('aspect', $._feature_name),

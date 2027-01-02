@@ -16,7 +16,8 @@ export type Target =
     | 'function'
     | 'invariant'
     | 'requires'
-    | 'ensures';
+    | 'ensures'
+    | 'undecided';
 
 type Item =
     | 'label'
@@ -49,7 +50,9 @@ type Item =
     | 'payload'
     | 'expression'
     | 'externalReason'
-    | 'error';
+    | 'error'
+    | 'said'
+    | 'on';
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export type Value = JsonValue | DeclarationReference | DeclarationExpression | Value[] | Set<Value> | { [key: string]: Value };
@@ -110,6 +113,8 @@ type StructuredContent = {
 };
 export type Content = StructuredContent & Partial<Record<Exclude<Item, keyof StructuredContent>, Value>>;
 
+const parameterShape = (content: Content | undefined) => content?.parameters?.map(({ name, type, multiplicity }) => ({ name, type, multiplicity }));
+
 export interface Declaration {
     id: string;
     identity: string;
@@ -149,7 +154,10 @@ type Entry = {
 export interface DeclarationDiff {
     schemaVersion: 4;
     entries: Entry[];
+    undecidedRules?: UndecidedRuleChange[];
 }
+
+export type UndecidedRuleChange = { id: string; target: string; kind: 'added' | 'removed' | 'targetChanged' };
 
 function render(value: Value | undefined, compare: boolean): JsonValue {
     if (value instanceof DeclarationReference) return compare ? ['reference', value.identity ?? null, value.identity ? null : value.id] : value.id;
@@ -208,8 +216,8 @@ function classify(kind: Kind, target: Target, before: Content, after: Content, c
     if (target === 'function') {
         if (kind === 'added') return result('unknown', 'function-added');
         if (kind === 'removed') return result('breaking', 'function-removed');
-        const parameters = (content: Content) => content.parameters?.map(({ name, type, multiplicity }) => ({ name, type, multiplicity }));
-        if (changed('result') || comparisonKey(parameters(before)) !== comparisonKey(parameters(after))) return result('unknown', 'function-signature-changed');
+        if (changed('result') || comparisonKey(parameterShape(before)) !== comparisonKey(parameterShape(after)))
+            return result('unknown', 'function-signature-changed');
         if (changed('expression')) return result('unknown', 'expression-implication-undecided');
     }
     if (target === 'invariant' || target === 'requires') {
@@ -364,8 +372,50 @@ export function compareDeclarations(base: Declaration[], candidate: Declaration[
     return pairs;
 }
 
-export function declarationDiff(pairs: DeclarationPair[]): DeclarationDiff {
+/** A retained question reopens the current reading whenever the target or part of its contract changes. */
+export function undecidedRuleChanges(pairs: DeclarationPair[]): UndecidedRuleChange[] {
+    const questions = pairs.filter(({ before, after }) => (after ?? before)?.declarationKind === 'undecided');
+    if (!questions.length) return [];
+    const changed = new Set<string>();
+    for (const { before, after, change } of pairs) {
+        if (!change || change.declarationKind === 'undecided' || change.compatibility === 'equivalent') continue;
+        const meaningChanged =
+            change.kind === 'added' ||
+            change.kind === 'removed' ||
+            change.changes.some(({ item }) => {
+                if (item === 'label' || item === 'description') return false;
+                if (item === 'parameters') return comparisonKey(parameterShape(before?.content)) !== comparisonKey(parameterShape(after?.content));
+                return true;
+            });
+        if (!meaningChanged) continue;
+        for (const declaration of [before, after]) {
+            if (!declaration) continue;
+            changed.add(declaration.identity);
+            for (const owner of declaration.owners) changed.add(owner);
+            if (declaration.declarationKind === 'transition') {
+                for (const state of [...(declaration.content.from ?? []), ...(declaration.content.to ?? [])]) {
+                    if (state.identity) changed.add(state.identity);
+                }
+            }
+        }
+    }
+    const result: UndecidedRuleChange[] = [];
+    for (const { before, after } of questions) {
+        const declaration = after ?? before!;
+        const target = declaration.content.target;
+        if (!(target instanceof DeclarationReference)) continue;
+        if (!before || !after) result.push({ id: declaration.id, target: target.id, kind: before ? 'removed' : 'added' });
+        else {
+            const old = before.content.target;
+            if (old instanceof DeclarationReference && old.identity && target.identity && (old.identity !== target.identity || changed.has(target.identity)))
+                result.push({ id: declaration.id, target: target.id, kind: 'targetChanged' });
+        }
+    }
+    return result.sort((a, b) => order(a.id, b.id));
+}
+
+export function declarationDiff(pairs: DeclarationPair[], undecidedRules: UndecidedRuleChange[]): DeclarationDiff {
     const entries = pairs.flatMap(({ change }) => change ?? []);
     entries.sort((a, b) => order(a.afterId ?? a.beforeId!, b.afterId ?? b.beforeId!) || order(a.declarationKind, b.declarationKind) || order(a.kind, b.kind));
-    return { schemaVersion: 4, entries };
+    return { schemaVersion: 4, entries, ...(undecidedRules.length && { undecidedRules }) };
 }
