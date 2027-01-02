@@ -1,6 +1,6 @@
 # DomainTrail guide
 
-Check models. Generate TypeScript from rules. Write open parts in code.
+Write rules in a model, check it, generate TypeScript. Handwrite the rest.
 
 <!-- topic: quick -->
 ## Quick reference
