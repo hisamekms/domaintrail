@@ -1,5 +1,9 @@
 # Generated runtime checks benchmark
 
+The tables below record the runtime before decisions started checking aggregate invariants. The current carried-list
+workload includes the result invariants. See [ADR 0057](../../adr/0057-check-result-invariants-in-decisions.md) for
+measurements of that workload.
+
 The harness uses `Bun.nanoseconds()`: 3 warm-up rounds, 7 measured rounds, 150 calls per round, median ns/call. Values
 are single-process microbenchmark medians on macOS arm64 with Bun 1.4.5 (2026-11-29), not CI timing gates.
 

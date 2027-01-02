@@ -990,7 +990,7 @@ describe('reverting a run', () => {
         for (const [i] of steps.entries()) ids.push(await queue(ctx, [await request(ctx, ctx.bob, { kind: 'Workspace' }, `Change ${i + 1}.`)]));
         const planFile = await ctx.plan([...steps, ...more]);
         const { subscriber } = await subscribe(ctx, planFile);
-        for (const id of ids) expect((await until(ctx, id, ['Completed', 'Failed'])).state).toBe('Completed');
+        for (const id of ids) await expectCompleted(ctx, id);
         return { ids, planFile, subscriber };
     }
     const BODY = '返品の取り消しの変更を打ち消す';
@@ -1030,11 +1030,12 @@ describe('reverting a run', () => {
     );
 
     integration('asked while a run is running: queued behind it, then reverted mechanically by the server once that run ends', async () => {
-        const ctx = await setup();
+        const ctx = await setup(MULTI_RUN_LEASE_MS);
+        const finishBusy = path.join(await scratch('domaintrail-flag-'), 'finish');
         const later = { path: 'sales/order.dt', replace: ['context Sales', '// 販売。\ncontext Sales'] as [string, string] };
-        const { ids } = await runs(ctx, [{ edits: ADD_RETURN_CANCELLED }], [{ edits: [later], delayMs: 1500 }]);
+        const { ids } = await runs(ctx, [{ edits: ADD_RETURN_CANCELLED }], [{ edits: [later], waitForFile: finishBusy }]);
         const busy = await queue(ctx, [await request(ctx, ctx.bob, { kind: 'Workspace' }, 'Change 2.')]);
-        await until(ctx, busy, ['Running']);
+        expect(await until(ctx, busy, ['Running', 'Failed'])).toMatchObject({ state: 'Running' });
 
         const res = await revert(ctx, ids[0]);
         expect(res.status).toBe(201);
@@ -1046,7 +1047,8 @@ describe('reverting a run', () => {
         expect(await read(ctx, RETURNS)).toContain('ReturnCancelled');
 
         // the running run ends; the server takes the revert by itself, against the workspace as it is then
-        expect((await until(ctx, busy, ['Completed', 'Failed'])).state).toBe('Completed');
+        await writeFile(finishBusy, '');
+        await expectCompleted(ctx, busy);
         const done = await until(ctx, body.run.id, ['Reverted', 'Running', 'Completed', 'Failed']);
         expect(done).toMatchObject({ state: 'Reverted', changed: true });
         expect(await read(ctx, RETURNS)).not.toContain('ReturnCancelled');
@@ -1056,60 +1058,68 @@ describe('reverting a run', () => {
     });
 
     integration('a queued revert can be stopped: it is never tried, and nothing is written', async () => {
-        const ctx = await setup();
-        const { ids } = await runs(ctx, [{ edits: ADD_RETURN_CANCELLED }], [{ delayMs: 1500 }]);
+        const ctx = await setup(MULTI_RUN_LEASE_MS);
+        const finishBusy = path.join(await scratch('domaintrail-flag-'), 'finish');
+        const { ids } = await runs(ctx, [{ edits: ADD_RETURN_CANCELLED }], [{ waitForFile: finishBusy }]);
         const busy = await queue(ctx, [await request(ctx, ctx.bob, { kind: 'Workspace' }, 'Change 2.')]);
-        await until(ctx, busy, ['Running']);
-        const body = (await (await revert(ctx, ids[0])).json()) as Requested;
+        expect(await until(ctx, busy, ['Running', 'Failed'])).toMatchObject({ state: 'Running' });
+        const res = await revert(ctx, ids[0]);
+        expect(res.status).toBe(201);
+        const body = (await res.json()) as Requested;
         expect(body.run.state).toBe('Queued');
         expect((await api(ctx.server, ctx.ada, `runs/${body.run.id}/cancel`, {})).status).toBe(200);
-        expect((await until(ctx, busy, ['Completed', 'Failed'])).state).toBe('Completed');
+        await writeFile(finishBusy, '');
+        await expectCompleted(ctx, busy);
         await Bun.sleep(300);
         expect((await state(ctx)).runs.find((r) => r.id === body.run.id)?.state).toBe('Cancelled');
         expect(await read(ctx, RETURNS)).toContain('ReturnCancelled');
     });
 
-    integration('a conflict waits for the AI: the subscriber gets the run reverted with its diff; an older subscriber is refused the run', async () => {
-        // Give the three fake-agent runs time to heartbeat on a loaded runner.
-        const ctx = await setup(MULTI_RUN_LEASE_MS);
-        const relabel = { path: RETURNS, replace: ['"返品を取り消した"', '"返品がキャンセルされた"'] as [string, string] };
-        const revertStep: Step = {
-            edits: [{ path: RETURNS, replace: ['  event ReturnCancelled "返品がキャンセルされた"\n', ''] }],
-            reply: { outcome: 'done', summary: 'Removed ReturnCancelled.', requests: [{ request: 1, status: 'done' }] },
-        };
-        const { ids, planFile, subscriber } = await runs(ctx, [{ edits: ADD_RETURN_CANCELLED }, { edits: [relabel] }], [revertStep]);
-        await subscriber.stop();
-        const before = await read(ctx, RETURNS);
+    integration(
+        'a conflict waits for the AI: the subscriber gets the run reverted with its diff; an older subscriber is refused the run',
+        async () => {
+            // Give the three fake-agent runs time to heartbeat on a loaded runner.
+            const ctx = await setup(MULTI_RUN_LEASE_MS);
+            const relabel = { path: RETURNS, replace: ['"返品を取り消した"', '"返品がキャンセルされた"'] as [string, string] };
+            const revertStep: Step = {
+                edits: [{ path: RETURNS, replace: ['  event ReturnCancelled "返品がキャンセルされた"\n', ''] }],
+                reply: { outcome: 'done', summary: 'Removed ReturnCancelled.', requests: [{ request: 1, status: 'done' }] },
+            };
+            const { ids, planFile, subscriber } = await runs(ctx, [{ edits: ADD_RETURN_CANCELLED }, { edits: [relabel] }], [revertStep]);
+            await subscriber.stop();
+            const before = await read(ctx, RETURNS);
 
-        const res = await revert(ctx, ids[0]);
-        expect(res.status).toBe(201);
-        const body = (await res.json()) as Requested;
-        // tried by the server, left queued for the AI with why; nothing written
-        expect(body.run).toMatchObject({ state: 'Queued', revertObstacle: { kind: 'Conflict', paths: [RETURNS] } });
-        expect(await read(ctx, RETURNS)).toBe(before);
+            const res = await revert(ctx, ids[0]);
+            expect(res.status).toBe(201);
+            const body = (await res.json()) as Requested;
+            // tried by the server, left queued for the AI with why; nothing written
+            expect(body.run).toMatchObject({ state: 'Queued', revertObstacle: { kind: 'Conflict', paths: [RETURNS] } });
+            expect(await read(ctx, RETURNS)).toBe(before);
 
-        // an older subscriber names no capability: the revert is not given to it, and stays queued
-        const credential = credentialOf(ctx);
-        const claim = (b: unknown): Promise<Response> =>
-            fetch(`${credential.url}agent/runs/claim`, {
-                method: 'POST',
-                headers: { authorization: `Bearer ${credential.token}`, ...json },
-                body: JSON.stringify(b),
-            });
-        const old = await claim({ owner: 'old' });
-        expect(old.status).toBe(409);
-        expect(((await old.json()) as { error: { type: string; needs: string } }).error).toMatchObject({ type: 'SubscriberOutdated', needs: 'revert' });
-        expect((await state(ctx)).runs.find((r) => r.id === body.run.id)?.state).toBe('Queued');
+            // an older subscriber names no capability: the revert is not given to it, and stays queued
+            const credential = credentialOf(ctx);
+            const claim = (b: unknown): Promise<Response> =>
+                fetch(`${credential.url}agent/runs/claim`, {
+                    method: 'POST',
+                    headers: { authorization: `Bearer ${credential.token}`, ...json },
+                    body: JSON.stringify(b),
+                });
+            const old = await claim({ owner: 'old' });
+            expect(old.status).toBe(409);
+            expect(((await old.json()) as { error: { type: string; needs: string } }).error).toMatchObject({ type: 'SubscriberOutdated', needs: 'revert' });
+            expect((await state(ctx)).runs.find((r) => r.id === body.run.id)?.state).toBe('Queued');
 
-        await subscribe(ctx, planFile);
-        const done = await until(ctx, body.run.id, ['Completed', 'Failed']);
-        expect(done.state, done.state === 'Failed' ? `Revert failed: ${done.reason}` : undefined).toBe('Completed');
-        expect(await read(ctx, RETURNS)).not.toContain('ReturnCancelled');
-        const prompt = (await ctx.invocations()).at(-1)?.prompt ?? '';
-        expect(prompt).toContain('"revertsRun": 1');
-        expect(prompt).toContain('+  event ReturnCancelled');
-        expect(prompt).toContain('Revert only those changes');
-    });
+            await subscribe(ctx, planFile);
+            const done = await until(ctx, body.run.id, ['Completed', 'Failed']);
+            expect(done.state, done.state === 'Failed' ? `Revert failed: ${done.reason}` : undefined).toBe('Completed');
+            expect(await read(ctx, RETURNS)).not.toContain('ReturnCancelled');
+            const prompt = (await ctx.invocations()).at(-1)?.prompt ?? '';
+            expect(prompt).toContain('"revertsRun": 1');
+            expect(prompt).toContain('+  event ReturnCancelled');
+            expect(prompt).toContain('Revert only those changes');
+        },
+        60_000,
+    );
 });
 
 describe('the stream and the completions', () => {

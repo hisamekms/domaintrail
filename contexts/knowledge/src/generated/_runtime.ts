@@ -160,8 +160,8 @@ export type Decide<D, Targets = {}> = D extends (...args: any[]) => unknown
 
 /**
  * What `decide`, `decideNamed` and `decideByKind` check on a decision's result, after the decision has run: the
- * choice of its outcome (`applicable` and `choices`), and the postconditions of the command (`ensures`, on the
- * aggregate made). A violated one throws: the decision has a bug.
+ * choice of its outcome (`applicable` and `choices`), and the postconditions and invariants of the result (`ensures`).
+ * A violated one throws: the decision has a bug.
  *
  *     decide<Sales.ConfirmOrderDecision>(Sales.OrderShape, { Draft: … }, {}, { ensures: Sales.checkConfirmOrderEnsures })
  */
@@ -178,6 +178,7 @@ export type Verify = (
     /**
      * The postconditions of the command (a generated `check<Command>Ensures`), called with the command's arguments and
      * its success value: a violated one throws "DomainTrail postcondition violated", as a bug of the decision.
+     * A bound constructor can compose this with the result's invariant check.
      */
     readonly ensures?: (...args: any[]) => Postcondition | undefined;
     /** Requirements bound by a generated command: checked after availability and handler lookup, before the handler. */
@@ -211,6 +212,37 @@ export type SuccessOf<C> = C extends (...args: any[]) => infer R ? OkValue<R> : 
 /** A postcondition violated by a decision's result: a bug of the decision, not a domain error. */
 const postconditionViolated = (violation: Postcondition): Error =>
     new Error(`DomainTrail postcondition violated: ${violation.id}: ${violation.source}`, { cause: violation });
+
+/** Extend the result check with the aggregate's invariants, after its postconditions hold. */
+export function withDecisionInvariants<A>(
+    command: string,
+    factory: boolean,
+    check: (aggregate: A) => readonly string[],
+    ensures?: Verify['ensures'],
+): NonNullable<Verify['ensures']> {
+    return (...args) => {
+        const postcondition = ensures?.(...args);
+        if (postcondition !== undefined) return postcondition;
+        const result = args[args.length - 1] as Readonly<Record<string, { readonly aggregate: A }>>;
+        for (const [outcome, { aggregate }] of Object.entries(result)) {
+            const invariants = check(aggregate);
+            if (!invariants.length) continue;
+            let inputViolations: readonly string[] = [];
+            if (!factory) {
+                try {
+                    inputViolations = check(args[0]).filter((name) => invariants.includes(name));
+                } catch {
+                    // A malformed input can fail to evaluate. Keep the violation on the result.
+                }
+            }
+            const prior = inputViolations.length ? ` The input already violated: ${inputViolations.join(', ')}.` : '';
+            throw new Error(`DomainTrail invariant violated: ${command} outcome '${outcome}' violates ${invariants.join(', ')}.${prior}`, {
+                cause: { kind: 'invariant', command, outcome, invariants, inputViolations },
+            });
+        }
+        return undefined;
+    };
+}
 
 /** The command's contract takes only the kinds that have it: another kind is a caller's bug, not a domain error. */
 const notForKind = (availability: Availability, command: string, subject: any): Error =>
@@ -270,7 +302,7 @@ const decideWith = <D>(
     }) as Decide<D>;
 
 /**
- * Run a generated requirement check before the decision; successful calls retain the normal choice and ensures checks.
+ * Run a generated requirement check before the decision; successful calls retain the normal result checks.
  * The wrapper cast preserves generic and overloaded command signatures, which TypeScript cannot infer from a rest-argument
  * implementation.
  */

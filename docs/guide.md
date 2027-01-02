@@ -2977,9 +2977,20 @@ over and dropped.
 The bound constructor calls the handler with the aggregate and its parameters (destructure them where that reads
 better, `(order, { at }) => …`). It makes the aggregate from `set`, the other fields carried into the target state,
 and the target `state`; fields outside the target are dropped. A create's aggregate is its `set` and kind. Events and
-handler errors pass through unchanged. The constructor checks contracts in this order: command availability (kind and
-source state), requirements, handler, choice, then postconditions. A requirement failure returns its declared `else`
-error without calling the handler; a choice or postcondition violation throws as a bug in the decision.
+handler errors pass through unchanged. The constructor checks command availability (kind and source state) and
+requirements before calling the handler. After the handler succeeds, it checks the outcome choice, postconditions,
+and then the resulting aggregate's invariants for its target state and kind. This includes create commands. A
+requirement failure returns its declared `else` error before the handler runs. Choice, postcondition, and invariant
+violations throw because they indicate an implementation bug or a gap in the model.
+
+Decisions enforce invariants expressed in the DSL and built-in integrality checks for inline `Int` fields. Invariants
+marked `@externalCheck` and declarations without an expression require separate checks from the application or its
+contract tests. The constructor requires no extra arguments for invariant checking.
+
+`restore<Aggregate>` still trusts the record supplied by the caller. If you add an invariant, old records can still
+be restored. A command on such a record throws if its result violates the invariant. If the input already violated
+one of the reported invariants, the error identifies it when the input can be evaluated. Repair the record with a
+command whose result satisfies the invariant, or migrate stored records before adding it.
 
 ```ts
 /**
