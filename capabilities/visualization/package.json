@@ -12,7 +12,7 @@
     "@domaintrail/kernel": "workspace:*",
     "@domaintrail/modeling": "workspace:*",
     "@domaintrail/storming": "workspace:*",
-    "elkjs": "0.12.1"
+    "elkjs": "0.12.2"
   },
   "devDependencies": {
     "fast-check": "4.11.0"
