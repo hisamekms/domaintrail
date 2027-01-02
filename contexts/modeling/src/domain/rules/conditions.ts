@@ -543,7 +543,7 @@ function invariantFinding(
 }
 
 /** Checks declaration constraints, expressions and the rules that run together for a command. */
-export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, ExpressionFact>, rules: RuleSink): void {
+export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, ExpressionFact>, rules: RuleSink, warnOnStuckValues: boolean): void {
     const errorsByFile = new Map<string, Diagnostic[]>();
     const firstByFile = new Map<string, Diagnostic[]>();
     for (const d of rules.items) {
@@ -643,23 +643,30 @@ export function checkConditions(model: SourceModel, facts: ReadonlyMap<Expr, Exp
         } else rules.warning(code, message, at);
     }
 
-    checkCommandConditions(model, validFacts, functions, rules, {
-        invalidSite,
-        empty: (agg, kind, state) =>
-            emptyAggregates.get(agg)?.some((group) => (!group.kind || group.kind === kind) && (!group.state || group.state === state)) ?? false,
-        constant: (expr, value) => {
-            const declaration = expr.k === 'call' ? facts.get(expr)?.symbol?.declaration : undefined;
-            const callee = declaration && functions.get(declaration);
-            const constant = findings.some(({ code, at }) => code === 'M062' && (touches(at, expr.at) || (callee && touches(at, callee.expr.at))));
-            if (!constant) return false;
-            return (
-                withinBudget(() => {
-                    const scope = facts.get(expr)?.scope;
-                    const selfFields = scope?.command ? new Set(scope.fields) : undefined;
-                    const proof = new ExpressionProof(validFacts, functions, { selfFields });
-                    return fixedValue(proof, proof.lower(expr), [])?.value === value;
-                }) ?? false
-            );
+    checkCommandConditions(
+        model,
+        validFacts,
+        functions,
+        rules,
+        {
+            invalidSite,
+            empty: (agg, kind, state) =>
+                emptyAggregates.get(agg)?.some((group) => (!group.kind || group.kind === kind) && (!group.state || group.state === state)) ?? false,
+            constant: (expr, value) => {
+                const declaration = expr.k === 'call' ? facts.get(expr)?.symbol?.declaration : undefined;
+                const callee = declaration && functions.get(declaration);
+                const constant = findings.some(({ code, at }) => code === 'M062' && (touches(at, expr.at) || (callee && touches(at, callee.expr.at))));
+                if (!constant) return false;
+                return (
+                    withinBudget(() => {
+                        const scope = facts.get(expr)?.scope;
+                        const selfFields = scope?.command ? new Set(scope.fields) : undefined;
+                        const proof = new ExpressionProof(validFacts, functions, { selfFields });
+                        return fixedValue(proof, proof.lower(expr), [])?.value === value;
+                    }) ?? false
+                );
+            },
         },
-    });
+        warnOnStuckValues,
+    );
 }

@@ -10,6 +10,7 @@ import { valid } from 'domaintrail/testing';
 import { analyze, sourceSelection } from '@domaintrail/analysis';
 import { cliDeps, resolveConfig, runCli } from '@domaintrail/dt';
 import { loadWorkspace } from '@domaintrail/workspace';
+import { isPickupSiteWarning } from '../scripts/trial-guides.js';
 import { EXAMPLES, check, checkSales, generateFromAnalysis, linkNodeModules } from './helpers.js';
 
 const ROOT = path.join(import.meta.dir, '..');
@@ -194,11 +195,12 @@ describe('dt guide', () => {
         }
     });
 
-    test('its DSL examples are one workspace that checks without any diagnostic', async () => {
+    test('its DSL examples are one workspace that checks with only the pickup site warning', async () => {
         const files = workspace();
         expect(Object.keys(files).length).toBeGreaterThan(3);
         const a = await check(files);
-        expect(a.diagnostics).toEqual([]);
+        expect(a.diagnostics).toHaveLength(1);
+        expect(a.diagnostics.filter(isPickupSiteWarning)).toEqual(a.diagnostics);
         expect(a.ok).toBe(true);
     });
 
@@ -227,8 +229,10 @@ describe('dt guide', () => {
             files[/^\/\/ (\S+\.dtes)\n/.exec(block)![1]!] = block;
         }
         const a = await check(files);
-        expect(a.diagnostics.map(({ severity, code }) => [severity, code])).toEqual([['info', 'S036']]);
-        expect(a.diagnostics[0]?.message).toContain('請求書を発行する');
+        expect(a.diagnostics.filter(isPickupSiteWarning)).toHaveLength(1);
+        const rest = a.diagnostics.filter((d) => !isPickupSiteWarning(d));
+        expect(rest.map(({ severity, code }) => [severity, code])).toEqual([['info', 'S036']]);
+        expect(rest[0]?.message).toContain('請求書を発行する');
         expect(a.stormings.stormings.length).toBe(stormings.length);
     });
 
@@ -253,13 +257,15 @@ describe('dt guide', () => {
         for (const [code, block] of examples) {
             expect(formatStorming(block)).toBe(block);
             const a = await check({ ...workspace(), 'example.dtes': block });
+            expect(a.diagnostics.filter(isPickupSiteWarning)).toHaveLength(1);
+            const rest = a.diagnostics.filter((d) => !isPickupSiteWarning(d));
             // S034 is opt-in CLI advice, exercised by the CLI's storming-advice tests, not by ordinary analysis.
             if (code === 'S034') {
-                expect(a.diagnostics.filter((d) => d.severity !== 'info')).toEqual([]);
+                expect(rest.filter((d) => d.severity !== 'info')).toEqual([]);
                 continue;
             }
             // an info (S029) informs about the rest of a one-problem example: only its own rule counts
-            const found = a.diagnostics.filter((d) => d.code === code || d.severity !== 'info');
+            const found = rest.filter((d) => d.code === code || d.severity !== 'info');
             expect({ code, found: [...new Set(found.map((d): string => d.code))] }).toEqual({ code, found: [code] });
         }
     });

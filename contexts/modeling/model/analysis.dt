@@ -58,7 +58,7 @@ context Modeling {
   /// and M031 (their idioms), M032 (functions), M038–M040 (correlation), M041–M049 (cross-aggregate rules), M050 (undecided),
   /// M051 (a doubled backslash in a pattern), M052–M053 (lifecycle path checks),
   /// M054–M060 (rename tracking), M061–M063 (expression contradictions and unused parameters),
-  /// M064–M069 (command contradictions and outcome selection),
+  /// M064–M069 (command contradictions and outcome selection), M070 (a state value every command refuses),
   /// L001–L003 (Japanese names).
   /// M011 (the generated TypeScript names) is reported by the generator's check, which the project analysis runs.
   enum ModelingRuleId {
@@ -127,6 +127,7 @@ context Modeling {
     M067
     M068
     M069
+    M070
     L001
     L002
     L003

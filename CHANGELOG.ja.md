@@ -10,6 +10,13 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 従ってください。このファイルはパッケージに含まれています: `node_modules/domaintrail/CHANGELOG.ja.md`（英語版は
 `CHANGELOG.md`）。
 
+## [Unreleased]
+
+### 追加
+
+- あるコマンドが作れる状態の値を、その状態のすべてのコマンドが引数にかかわらず拒否する場合、`dt check` が
+  M070 で警告します。警告には、その値、値を作るコマンド、拒否する要求条件が表示されます。`dt guide M070` を参照してください。
+
 ## [0.24.0] - 2027-01-02
 
 ### アップグレード手順
@@ -1761,6 +1768,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 - Live View（`dt view`）: コンテキストマップ、構造図（3 段階）、カタログ、状態遷移図、ソースを表示するインスペクタ、問題と
   変更の一覧。保存のたびに更新されます。日本語と英語、ライトとダーク。
 
+[Unreleased]: https://github.com/hisamekms/domaintrail/compare/v0.24.0...main
 [0.24.0]: https://github.com/hisamekms/domaintrail/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/hisamekms/domaintrail/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/hisamekms/domaintrail/compare/v0.21.0...v0.22.0

@@ -26,11 +26,16 @@
       "default": true
     },
     "rules": {
-      "description": "Rule levels for the project and individual contexts. off omits topics whose target and emitter contexts are all off; rules are still checked. questions reports findings; tests also generates rule scenarios.",
+      "description": "Rule levels for the project and individual contexts, and settings for individual warnings. The off level omits topics whose target and emitter contexts are all off. questions reports findings; tests also generates rule scenarios.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "default": { "allOf": [{ "$ref": "#/definitions/ruleLevel" }], "default": "questions" },
+        "M070": {
+          "description": "Warn when a modeled command result leaves a state value that every command refuses.",
+          "enum": ["warning", "off"],
+          "default": "warning"
+        },
         "dependencies": {
           "description": "Generate TypeScript command dependency descriptors and include them in command and baseline review, independently of rule levels.",
           "type": "boolean",

@@ -22,6 +22,7 @@ import {
     type SourceModel,
     type StateDecl,
 } from '../source-model.js';
+import { cardinality } from '../types.js';
 import { contradiction, minimize, ProofBudget, withinBudget, type Condition } from './condition-proof.js';
 import { commandWitness, type WitnessInput } from './command-witness.js';
 import { sameField } from './completeness.js';
@@ -60,6 +61,16 @@ interface ResultFinding {
     reason: string;
     source: Source;
     result: Result;
+}
+
+interface CommandSource {
+    command: CommandDecl;
+    source: Source;
+}
+
+interface StateCommands {
+    incoming: { producer: CommandSource; result: Result }[];
+    outgoing: CommandSource[];
 }
 
 function commandSources(agg: AggregateDecl, command: CommandDecl): Source[] {
@@ -104,6 +115,34 @@ function invariants(agg: AggregateDecl, kind?: KindDecl, state?: StateDecl): Inv
 function invariantName({ declaration, owner }: Invariant): string {
     const from = owner.kind === 'aggregate' ? '' : ` of ${owner.kind} '${owner.name}'`;
     return `invariant '${declaration.name}'${from}`;
+}
+
+function commandInputs(command: CommandDecl, { state, kind }: Source, fields: readonly FieldDecl[], proof: ExpressionProof) {
+    const params = new Map<string, Value>();
+    const beforeFields = new Map<string, { field: FieldDecl; value: Value }>();
+    const input: WitnessInput[] = [];
+    for (const param of command.params) {
+        const slot = proof.commandInput(param);
+        proof.bindMember(params, param, slot.value);
+        input.push({ label: param.name, ...slot });
+    }
+    const decision = new Map(params);
+    const invariantBindings = new Map<string, Value>();
+    if (!command.factory) {
+        for (const field of [...fields, ...fieldsOf(state?.members ?? [])]) {
+            const slot = proof.commandInput(field);
+            const { value } = slot;
+            beforeFields.set(field.name, { field, value });
+            proof.bindMember(decision, field, value);
+            proof.bindMember(invariantBindings, field, value);
+            input.push({ label: `before.${field.name}`, ...slot });
+        }
+        const before = proof.commandFrame(new Map([...beforeFields].map(([name, { value }]) => [name, value])), state, kind);
+        decision.set('this', before);
+        invariantBindings.set('this', before);
+        params.set('before', before);
+    }
+    return { params, beforeFields, input, decision, invariantBindings };
 }
 
 function sourceLabel({ state, kind }: Source, scope?: SourceScope): string {
@@ -281,31 +320,7 @@ function checkSource(
     )
         return;
 
-    const params = new Map<string, Value>();
-    const beforeFields = new Map<string, { field: FieldDecl; value: Value }>();
-    const sourceFields = command.factory ? [] : [...fields, ...fieldsOf(state?.members ?? [])];
-    const input: WitnessInput[] = [];
-    for (const p of command.params) {
-        const slot = proof.commandInput(p);
-        proof.bindMember(params, p, slot.value);
-        input.push({ label: p.name, ...slot });
-    }
-    const decision = new Map(params);
-    const invariantBindings = new Map<string, Value>();
-    for (const field of sourceFields) {
-        const slot = proof.commandInput(field);
-        const { value } = slot;
-        beforeFields.set(field.name, { field, value });
-        proof.bindMember(decision, field, value);
-        proof.bindMember(invariantBindings, field, value);
-        input.push({ label: `before.${field.name}`, ...slot });
-    }
-    if (!command.factory) {
-        const before = proof.commandFrame(new Map([...beforeFields].map(([name, { value }]) => [name, value])), state, kind);
-        decision.set('this', before);
-        invariantBindings.set('this', before);
-        params.set('before', before);
-    }
+    const { params, beforeFields, input, decision, invariantBindings } = commandInputs(command, source, fields, proof);
     const test = (expr: Expr, env: Bindings, name: string): Test => ({
         expr,
         name,
@@ -481,6 +496,149 @@ function checkSource(
     }
 }
 
+function stuckValue(
+    aggregate: AggregateDecl,
+    kind: KindDecl | undefined,
+    target: StateDecl,
+    fields: readonly FieldDecl[],
+    producer: CommandSource,
+    result: Result,
+    consumers: readonly CommandSource[],
+    proof: ExpressionProof,
+    budget: ProofBudget,
+): { values: string[]; refusing: string[] } | undefined {
+    const { command, source } = producer;
+    const contract = result.outcome ?? command;
+    if (contract.changes.some(({ value }) => !value) || (!result.outcome && source.results.length > 1)) return undefined;
+    const changes = new Map(contract.changes.map((change) => [change.name, change.value]));
+    const beforeRules = source.state ? invariants(aggregate, kind, source.state) : [];
+    const afterRules = invariants(aggregate, kind, target);
+    if ([...beforeRules, ...afterRules].some(({ declaration }) => !declaration.expr)) return undefined;
+
+    const test = (expr: Expr, env: Bindings, reason: string, expected = true) => holds(proof.truth(proof.lower(expr, env).value, reason), expected, reason);
+    const { params, beforeFields, input: inputs, decision, invariantBindings } = commandInputs(command, source, fields, proof);
+    const premises = beforeRules.map((rule) => test(rule.declaration.expr!, invariantBindings, invariantName(rule)));
+    for (const req of source.requirements) {
+        if (!req.expr) return undefined;
+        premises.push(test(req.expr, decision, req.name));
+    }
+    for (const choice of source.results) {
+        const select = choice.outcome?.select;
+        if (!select && source.results.length === 1) continue;
+        if (!select?.expr) return undefined;
+        premises.push(test(select.expr, decision, choice.outcome!.name, choice === result));
+    }
+
+    const afterFields = new Map<string, Value>();
+    const afterEnv = new Map<string, Value>();
+    const transfers: Condition[] = [];
+    for (const field of [...fields, ...fieldsOf(target.members)]) {
+        const change = changes.get(field.name);
+        const carried = beforeFields.get(field.name);
+        const value = change ? proof.lower(change, params).value : carried && sameField(field, carried.field) ? carried.value : undefined;
+        if (!value && cardinality(field.multiplicity) !== 'optional') return undefined;
+        const input = proof.commandInput(field, result);
+        inputs.push({ ...input, label: `after.${field.name}` });
+        afterFields.set(field.name, input.value);
+        proof.bindMember(afterEnv, field, input.value);
+        transfers.push(holds(proof.commandTransfer(input, value, field.name)));
+    }
+    const after = proof.commandFrame(afterFields, target, kind);
+    afterEnv.set('this', after);
+    for (const rule of afterRules) premises.push(test(rule.declaration.expr!, afterEnv, invariantName(rule)));
+    if (contract.ensures) premises.push(test(contract.ensures, new Map([...params, ['after', after]]), 'ensures'));
+    if (proof.hasOpaqueOperations) return undefined;
+    const producerAssumptions = proof.withAssumptions([]);
+    let seenAssumptions = producerAssumptions.length;
+    const acceptance = consumers.map((consumer) => {
+        budget.spend();
+        const env = new Map(afterEnv);
+        for (const param of consumer.command.params) proof.bindMember(env, param, proof.commandInput(param, consumer).value);
+        const requires = consumer.source.requirements.map((req) => test(req.expr!, env, `${consumer.command.name}.${req.name}`));
+        // Keep each consumer's parameter constraints with its own acceptance test.
+        const conditions = proof.withAssumptions(requires, seenAssumptions);
+        seenAssumptions += conditions.length - requires.length;
+        return { conditions, requires };
+    });
+    if (proof.hasOpaqueOperations) return undefined;
+
+    const visible: Condition[] = [];
+    const witness = commandWitness(inputs, [...producerAssumptions, ...premises, ...transfers], budget, {
+        boundaries: acceptance.flatMap(({ conditions }) => conditions),
+        accept: (refute) => {
+            visible.length = 0;
+            for (const { conditions, requires } of acceptance) {
+                const reasons = refute(conditions);
+                if (!reasons) return false;
+                const cited = requires.filter(({ reason }) => reasons.includes(reason!));
+                if (!cited.length) return false;
+                visible.push(...cited);
+            }
+            return true;
+        },
+    });
+    if (!witness) return undefined;
+    const describe = (conditions: readonly Condition[]) =>
+        witness
+            .describe(conditions)
+            .filter((value) => value.startsWith('after.'))
+            .map((value) => value.slice('after.'.length));
+    const values = describe(visible);
+    return { values: values.length ? values : describe(transfers), refusing: visible.map(({ reason }) => reason!) };
+}
+
+function checkStuckValues(
+    aggregate: AggregateDecl,
+    common: readonly FieldDecl[],
+    sources: readonly CommandSource[],
+    facts: ReadonlyMap<Expr, ExpressionFact>,
+    functions: ReadonlyMap<Declared, FunctionDecl>,
+    rules: RuleSink,
+): void {
+    const lifecycles = new Map<KindDecl | undefined, Map<StateDecl, StateCommands>>();
+    for (const entry of sources) {
+        const { source } = entry;
+        const states = lifecycles.get(source.kind) ?? new Map<StateDecl, StateCommands>();
+        lifecycles.set(source.kind, states);
+        const bucket = (state: StateDecl): StateCommands => {
+            const known = states.get(state) ?? { incoming: [], outgoing: [] };
+            states.set(state, known);
+            return known;
+        };
+        if (source.state) bucket(source.state).outgoing.push(entry);
+        for (const result of source.results) if (result.target) bucket(result.target).incoming.push({ producer: entry, result });
+    }
+    for (const [kind, states] of lifecycles) {
+        const fields = [...common, ...(kind ? kindFields(kind) : [])];
+        for (const [state, { incoming, outgoing }] of states) {
+            if (!incoming.length || !outgoing.length) continue;
+            withinBudget(() => {
+                const budget = new ProofBudget();
+                budget.spend(outgoing.length);
+                for (const { source } of outgoing) {
+                    budget.spend(source.requirements.length);
+                    if (!source.requirements.length || source.requirements.some(({ expr }) => !expr)) return;
+                }
+                for (const { producer, result } of incoming) {
+                    budget.spend();
+                    const proof = new ExpressionProof(facts, functions, { command: true, budget });
+                    const found = stuckValue(aggregate, kind, state, fields, producer, result, outgoing, proof, budget);
+                    if (!found?.values.length) continue;
+                    const owner = `'${aggregate.context}.${aggregate.name}'${kind ? ` (kind '${kind.name}')` : ''}`;
+                    const outcome = result.outcome ? ` via outcome '${result.outcome.name}'` : '';
+                    rules.warning(
+                        'M070',
+                        `In state '${state.name}' of ${owner}, command '${producer.command.name}' can produce ${found.values.join(', ')}${outcome}. Every command refuses this value, regardless of its arguments (${found.refusing.join(', ')}).`,
+                        state.nameAt,
+                        'What happens next for this value? Add a command that accepts it or model the end as its own state.',
+                    );
+                    return;
+                }
+            });
+        }
+    }
+}
+
 /** Check each pre-state and kind independently, then combine reports for the same written rule. */
 export function checkCommandConditions(
     model: SourceModel,
@@ -488,13 +646,18 @@ export function checkCommandConditions(
     functions: ReadonlyMap<Declared, FunctionDecl>,
     rules: RuleSink,
     earlier: EarlierFindings,
+    warnOnStuckValues: boolean,
 ): void {
     for (const agg of model.elements) {
         if (agg.kind !== 'aggregate') continue;
         const common = [...includedFields(agg).map(({ field }) => field), ...commonFields(agg)];
+        // An invalid command can be missing from the resolved sources. The warning needs the complete set.
+        const checkValues = warnOnStuckValues && statesOf(agg).length > 0 && !earlier.invalidSite(agg.at);
+        const allSources: CommandSource[] = [];
         for (const command of commandsOf(agg)) {
             if (earlier.invalidSite(command.at)) continue;
             const sources = commandSources(agg, command);
+            if (checkValues) for (const source of sources) allSources.push({ command, source });
             const scope = {
                 states: new Set(sources.map(({ state }) => state)).size > 1,
                 kinds: new Set(sources.map(({ kind }) => kind)).size > 1,
@@ -546,5 +709,6 @@ export function checkCommandConditions(
             }
             if (resultFindings.length) reportResultFindings(command, sources, resultFindings, rules);
         }
+        if (checkValues) checkStuckValues(agg, common, allSources, facts, functions, rules);
     }
 }

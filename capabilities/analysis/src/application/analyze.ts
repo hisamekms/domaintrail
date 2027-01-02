@@ -45,19 +45,20 @@ export interface Analysis {
  */
 export async function analyze(
     allSources: readonly SourceFile[],
-    generation?: Pick<ResolvedGenerationConfig, 'tsPolicies' | 'tsTests'>,
-    { reviewPolicyDeliveries = false } = {},
+    config?: Pick<ResolvedGenerationConfig, 'tsPolicies' | 'tsTests'> & { rules?: { M070?: 'warning' | 'off' } },
+    { reviewPolicyDeliveries = false, warnOnStuckValues = config?.rules?.M070 !== 'off' } = {},
 ): Promise<Analysis> {
     const sources = byLanguage(allSources);
     let stormings!: StormingAnalysis;
     const domain = await analyzeDomain(sources.domain, {
         reviewPolicyDeliveries,
+        warnOnStuckValues,
         externalEventOrigins: async (model) => {
             stormings = await analyzeStormings(sources.storming, model);
             return stormings.externalEvents;
         },
     });
-    const diagnostics = [...domain.diagnostics, ...checkGeneratedNames(domain, generation), ...stormings.diagnostics];
+    const diagnostics = [...domain.diagnostics, ...checkGeneratedNames(domain, config), ...stormings.diagnostics];
     diagnostics.sort(compareDiagnostics);
     return {
         files: allSources.map((s) => s.path),

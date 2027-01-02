@@ -33,6 +33,38 @@ async function run(...args: string[]) {
     return { code, out, err };
 }
 
+test('dt check configures M070 independently of the decision rule level', async () => {
+    const dir = await project({
+        's.dt': `context S {
+            id JobId: UUID
+            error NotReady
+            aggregate Job {
+                id: JobId
+                state Open { note: String? }
+                state Closed
+                create command start(id: JobId) -> Open changes id = id
+                command close() Open -> Closed requires ready { note != null } else NotReady
+            }
+        }`,
+        'domaintrail.jsonc': '{ "rules": { "default": "off" } }',
+    });
+    const check = () => run('-r', dir, 'check');
+    const enabled = await check();
+    expect(enabled.code).toBe(0);
+    expect(enabled.out.join('\n')).toContain('warning M070');
+
+    const local = path.join(dir, 'domaintrail.local.jsonc');
+    await writeFile(local, '{ "rules": { "M070": "off" } }');
+    const disabled = await check();
+    expect(disabled.code).toBe(0);
+    expect(disabled.out.join('\n')).toContain('0 warning(s)');
+
+    await writeFile(local, '{ "rules": { "M070": "error" } }');
+    const invalid = await check();
+    expect(invalid.code).toBe(3);
+    expect(invalid.err.join('\n')).toContain("'rules.M070' must be one of warning, off");
+});
+
 describe('dt verify', () => {
     const notice = 'Warning: dt verify is deprecated and will be removed in a later version. dt check runs the same static checks.';
 

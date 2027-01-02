@@ -67,9 +67,11 @@ export async function analyzeDomain(
     {
         reviewPolicyDeliveries = false,
         externalEventOrigins,
+        warnOnStuckValues = true,
     }: {
         reviewPolicyDeliveries?: boolean;
         externalEventOrigins?: (model: DomainModel | undefined) => Promise<ReadonlySet<string> | undefined>;
+        warnOnStuckValues?: boolean;
     } = {},
 ): Promise<DomainAnalysis> {
     const { documents, index, diagnostics, syntaxOk, resolveFile } = await parseDomain(sources);
@@ -114,7 +116,7 @@ export async function analyzeDomain(
                     : fact,
             );
         });
-        checkConditions(sourceModel, expressionFacts, rules);
+        checkConditions(sourceModel, expressionFacts, rules, warnOnStuckValues);
         checkLabels(sourceModel, rules);
     }
 

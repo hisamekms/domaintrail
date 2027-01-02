@@ -65,6 +65,7 @@ interface RulesConfig {
     dependencies?: boolean;
     default?: RuleLevel;
     contexts?: Record<string, RuleContext>;
+    M070?: 'warning' | 'off';
 }
 
 /** Config file names, in order of preference within one directory. */
@@ -87,7 +88,7 @@ export function localConfigFiles(file: string): string[] {
 
 /** The keys of domaintrail.jsonc, by where they sit (`''`: the top level; `*`: any key), from every section's owner. */
 export const CONFIG_KEYS: Readonly<Record<string, readonly string[]>> = mergeKeys([
-    { '': ['$schema', 'language', 'rules'], rules: ['default', 'contexts', 'dependencies'] },
+    { '': ['$schema', 'language', 'rules'], rules: ['default', 'contexts', 'dependencies', 'M070'] },
     SOURCES_CONFIG_KEYS,
     GENERATION_CONFIG_KEYS,
     MUTATE_CONFIG_KEYS,
@@ -133,7 +134,7 @@ export interface ResolvedConfig extends ResolvedSourcesConfig, ResolvedGeneratio
     localFile?: string;
     /** The DomainTrail language version the workspace records (`DOMAIN_LANGUAGE`); absent: none, the oldest. */
     language?: number;
-    rules: Required<RulesConfig>;
+    rules: Required<Omit<RulesConfig, 'M070'>> & Pick<RulesConfig, 'M070'>;
     mutate?: MutateConfig;
     open: { port: number; host: string };
     collab: ResolvedCollabConfig;
@@ -259,7 +260,12 @@ function resolved(config: DomainTrailConfigFile, dir?: string, root: string | un
 }
 
 function resolveRules(rules?: RulesConfig): ResolvedConfig['rules'] {
-    return { default: rules?.default ?? 'questions', contexts: rules?.contexts ?? {}, dependencies: rules?.dependencies ?? false };
+    return {
+        default: rules?.default ?? 'questions',
+        contexts: rules?.contexts ?? {},
+        dependencies: rules?.dependencies ?? false,
+        ...(rules?.M070 !== undefined && { M070: rules.M070 }),
+    };
 }
 
 /** Reads only the rules section of historical configuration, with the same local merge as the CLI. */
@@ -404,6 +410,7 @@ function validateRulesConfig(rules: unknown, fail: (msg: string) => never): asse
     };
     if (rules.default !== undefined) check(rules.default, 'rules.default');
     if (rules.dependencies !== undefined && typeof rules.dependencies !== 'boolean') fail("'rules.dependencies' must be a boolean");
+    if (rules.M070 !== undefined && rules.M070 !== 'warning' && rules.M070 !== 'off') fail("'rules.M070' must be one of warning, off");
     if (rules.contexts === undefined) return;
     if (!isObject(rules.contexts)) return fail("'rules.contexts' must be an object keyed by context name");
     for (const [context, setting] of Object.entries(rules.contexts)) {

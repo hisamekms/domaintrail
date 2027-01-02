@@ -133,6 +133,12 @@ describe('dt guide topics', () => {
         const m027 = await runGuide('M027');
         expect(m027.out).toContain('| M027 | (warning) a field or parameter named `<stem>Id`');
         expect(m027.out).toContain('Explained in: `dt guide aggregates`, `dt guide modeling-practice`.');
+        const m052 = await runGuide('M052');
+        expect(m052.out).toContain('with requirements and outcome selection ignored. See M070');
+        const m070 = await runGuide('M070');
+        expect(m070.code).toBe(0);
+        expect(m070.out).toContain('| M070 | (warning) a command can produce a concrete state value');
+        expect(m070.out).toContain('`dt guide lifecycle-paths`');
     });
 
     test('the ways of working are topics of their language: storming-practice in storming, modeling-practice in dsl', async () => {
