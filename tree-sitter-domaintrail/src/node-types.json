@@ -4905,6 +4905,21 @@
     }
   },
   {
+    "type": "undecided_command_path",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "undecided_date",
     "named": true,
     "fields": {}
@@ -4915,7 +4930,7 @@
     "fields": {
       "first": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "undecided_path",
@@ -4965,7 +4980,7 @@
       },
       "second": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "undecided_path",
@@ -4985,6 +5000,10 @@
         {
           "type": "undecided_about",
           "named": true
+        },
+        {
+          "type": "undecided_rule_target",
+          "named": true
         }
       ]
     }
@@ -5002,6 +5021,42 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "undecided_rule_target",
+    "named": true,
+    "fields": {
+      "command": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "undecided_command_path",
+            "named": true
+          }
+        ]
+      },
+      "function": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qualified_name",
+            "named": true
+          }
+        ]
+      },
+      "state": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qualified_name",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {

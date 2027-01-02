@@ -2,7 +2,7 @@
 // trees and its references resolved to the declarations they name. A site is the range of a node or of one of its
 // properties (`siteOf`), where Modeling's rules report.
 import { methodForm, nullComparison, patternSource } from './methods.js';
-import { undecidedModel } from './undecided.js';
+import { undecidedContent } from './undecided.js';
 import { expressionTokenKey, lowerFirst } from './first.js';
 import { AstUtils, GrammarUtils, type AstNode, type MultiReference, type Reference } from 'langium';
 import {
@@ -568,7 +568,7 @@ export function buildSourceModel(index: ModelIndex, fileOf: FileResolver): src.S
                     ),
                 lifecycleRules: el.members.filter(isLifecycleRule).map(lifecycleRule),
             };
-        if (isUndecidedDecl(el)) return { ...base, kind: 'undecided', undecided: undecidedModel(el) };
+        if (isUndecidedDecl(el)) return { ...base, ...undecidedContent(el) };
         if (isRuleDecl(el))
             return {
                 ...base,

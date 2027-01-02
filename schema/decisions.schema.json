@@ -11,6 +11,35 @@
     }
   ],
   "definitions": {
+    "openRuleQuestion": {
+      "type": "object",
+      "required": ["id", "label", "targetKind", "target", "said", "on"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "targetKind": { "enum": ["command", "function", "state"] },
+        "target": { "type": "string", "description": "The target's stable model ID." },
+        "said": { "type": "string" },
+        "on": { "type": "string" }
+      }
+    },
+    "openRuleDecisions": {
+      "type": "array",
+      "description": "Open questions written about individual rules.",
+      "items": {
+        "allOf": [
+          { "$ref": "#/definitions/openRuleQuestion" },
+          {
+            "type": "object",
+            "required": ["fail"],
+            "properties": {
+              "fail": { "type": "boolean" },
+              "outsideChange": { "const": true, "description": "Present when the question remains open outside the change compared with --base." }
+            }
+          }
+        ]
+      }
+    },
     "deferralBasis": {
       "type": "object",
       "additionalProperties": false,
@@ -461,6 +490,7 @@
         "base": { "type": "string" },
         "review": { "$ref": "#/definitions/declarationReview" },
         "open": { "$ref": "#/definitions/openTopics" },
+        "undecidedRules": { "$ref": "#/definitions/openRuleDecisions" },
         "failing": { "type": "integer", "minimum": 0 },
         "items": { "type": "array", "items": { "$ref": "#/definitions/openItem" } },
         "lines": {
@@ -692,6 +722,7 @@
           "description": "Current evidence for persistent groups outside the selected topics."
         },
         "undecided": { "type": "array", "items": { "$ref": "#/definitions/undecidedDeclaration" } },
+        "undecidedRules": { "$ref": "#/definitions/openRuleDecisions" },
         "topicResults": {
           "description": "Per-topic sizes. A topic is closed when openItems is zero.",
           "type": "array",
@@ -860,6 +891,22 @@
       "required": ["items", "rows"],
       "properties": {
         "omittedTopics": { "$ref": "#/definitions/omittedTopics" },
+        "ruleQuestions": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              { "$ref": "#/definitions/openRuleQuestion" },
+              {
+                "type": "object",
+                "required": ["current", "question"],
+                "properties": {
+                  "current": { "type": "array", "items": { "type": "string" } },
+                  "question": { "type": "string" }
+                }
+              }
+            ]
+          }
+        },
         "items": {
           "type": "array",
           "items": {
@@ -2288,8 +2335,21 @@
       "additionalProperties": false,
       "required": ["schemaVersion", "entries"],
       "properties": {
-        "schemaVersion": { "const": 4 },
-        "entries": { "type": "array", "items": { "$ref": "#/definitions/declarationChange" } }
+        "schemaVersion": { "const": 5 },
+        "entries": { "type": "array", "items": { "$ref": "#/definitions/declarationChange" } },
+        "undecidedRules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "target", "kind"],
+            "properties": {
+              "id": { "type": "string" },
+              "target": { "type": "string" },
+              "kind": { "enum": ["added", "removed", "targetChanged"] }
+            }
+          }
+        }
       }
     },
     "ruleComparison": {
@@ -2413,7 +2473,8 @@
             "function",
             "invariant",
             "requires",
-            "ensures"
+            "ensures",
+            "undecided"
           ]
         },
         "beforeId": { "type": "string" },
@@ -2459,7 +2520,9 @@
                   "payload",
                   "expression",
                   "externalReason",
-                  "error"
+                  "error",
+                  "said",
+                  "on"
                 ]
               },
               "before": {},

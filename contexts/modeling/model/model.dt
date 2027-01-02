@@ -52,6 +52,7 @@ context Modeling {
     policy
     rule
     undecided
+    undecidedRule
   }
 
   /// The primitive types of the language.
@@ -219,6 +220,15 @@ context Modeling {
       location: Location
       undecided: UndecidedModel
     }
+    undecidedRule {
+      id: ElementId
+      context: ContextName
+      name: String
+      label: String?
+      doc: String?
+      location: Location
+      undecided: UndecidedRuleModel
+    }
   }
 
   enum UndecidedAspect { admission outcome followUpFailure repeatedEffect equalValue }
@@ -233,6 +243,15 @@ context Modeling {
     first: ElementId
     second: ElementId
     about: UndecidedAbout[0..*]
+    said: String
+    on: String
+  }
+
+  enum UndecidedRuleKind { command function state }
+
+  value UndecidedRuleModel {
+    targetKind: UndecidedRuleKind
+    target: String
     said: String
     on: String
   }

@@ -24,6 +24,7 @@ import {
     type DomainAnalysis,
     type Obligation,
     type PolicyQuestion,
+    type UndecidedRuleChange,
 } from '@domaintrail/modeling';
 import { dependencyCommandName as displayCommand } from '@domaintrail/generation';
 import type { StormingAnalysis } from '@domaintrail/storming';
@@ -47,11 +48,13 @@ import { compactEvidence, compareRequesterDecisions, compareReview, obligationCh
 import { changedDeferrals, deferralBasis, deferralKey, deferralMatches, undecidedDeclarations, undecidedTopic, type Deferral } from './question-deferrals.js';
 import { sameWordingChanges, wordingKey, type RecordedWording, type SameWording } from './question-wording-match.js';
 import { predicateWording, proseName } from './question-wording.js';
+import { currentRuleText, openRuleQuestions } from './show.js';
 
 type QuestionModel = Parameters<typeof compareQuestions>[0] & {
     diagnostics?: readonly { severity: string; elementId?: string }[];
     stormings?: StormingAnalysis;
     policyDeliveries?: DomainAnalysis['policyDeliveries'];
+    undecidedRuleChanges?: readonly UndecidedRuleChange[];
 };
 export interface DecisionOptions {
     ask?: boolean;
@@ -568,6 +571,19 @@ export function decisions(
                   })),
               }));
     const declarations = options.ask || options.topic !== undefined ? undecidedDeclarations(current.model) : [];
+    const affectedRuleQuestions =
+        baseline && !options.ask ? new Set(current.undecidedRuleChanges?.flatMap(({ id, kind }) => (kind === 'removed' ? [] : [id]))) : undefined;
+    const undecidedRules =
+        options.topic === undefined
+            ? openRuleQuestions(current.model).map((question) => {
+                  const outsideChange = affectedRuleQuestions !== undefined && !affectedRuleQuestions.has(question.id);
+                  return {
+                      ...question,
+                      fail: !outsideChange && !!rules && ruleOpenPolicy(rules, question.target.split('.', 1)[0]) === 'fail',
+                      ...(outsideChange && { outsideChange: true as const }),
+                  };
+              })
+            : [];
     if (requester) {
         const { current: occurrences, previous: prior } = requester;
         if (reviewDiff && previousItems && bindingChanges) {
@@ -809,13 +825,14 @@ export function decisions(
         reported: [...reported, ...(reactionChanges ?? assumptions).map(({ command }) => ({ kind: 'reactionAssumption' as const, command }))],
         answered,
         stated,
-        failing: open.reduce((count, row) => count + (row.fail ? row.items : 0), 0),
+        failing: open.reduce((count, row) => count + (row.fail ? row.items : 0), undecidedRules.filter(({ fail }) => fail).length),
     };
     const selectedBindings =
         options.topic === undefined ? bindingChanges : bindingChanges?.filter(({ id }) => review?.topics.some(({ bindingIds }) => bindingIds.includes(id)));
     const removedItems = comparison?.removedItems.filter(({ topic }) => options.topic === undefined || topic === options.topic) ?? [];
     return {
         categories,
+        ...(undecidedRules.length && { undecidedRules }),
         ...(options.topic !== undefined &&
             declarations.some(({ undecided }) => undecidedTopic(undecided) === options.topic) && {
                 undecided: declarations.filter(({ undecided }) => undecidedTopic(undecided) === options.topic),
@@ -839,7 +856,7 @@ export function decisions(
                 ...(review?.topics.map(({ id }) => id) ?? []),
             ]).size,
             scenarios: inScope.length,
-            items: groups.length,
+            items: groups.length + undecidedRules.length,
         },
         topicResults,
         unmatchedRules: options.topic === undefined ? coverage.unmatched().filter(({ id }) => enabled(id)) : [],
@@ -2376,10 +2393,16 @@ export function questionSheet(model: DomainModel, report: ReturnType<typeof deci
     const related = rows.filter(({ annotation }) => annotation === 'related to an earlier preview').length;
     const narrowed = rows.filter(({ annotation }) => annotation === 'narrowed from an earlier sheet').length;
     const advisory = tupleSet(readiness);
+    const ruleQuestions = report.undecidedRules?.map(({ fail: _fail, ...question }) => ({
+        ...question,
+        current: currentRuleText(model, question),
+        question: lang === 'ja' ? '現在の振る舞いを決定としてよいですか？' : 'Is the current behavior the decision?',
+    }));
     return {
         ...(report.omittedTopics && { omittedTopics: report.omittedTopics }),
         items: promptItems,
         rows,
+        ...(ruleQuestions?.length && { ruleQuestions }),
         ...(asked && {
             totals: {
                 new: rows.length - recorded - covered - related - narrowed - deferred,
@@ -2623,14 +2646,14 @@ function deliveryPrompts(
 }
 
 export function sheetText(
-    { items, rows, totals, base, developer, externalReactions, review, decisionQuestions }: ReturnType<typeof questionSheet>,
+    { items, rows, totals, base, developer, externalReactions, review, decisionQuestions, ruleQuestions }: ReturnType<typeof questionSheet>,
     model: DomainModel,
     requester: RequesterEvaluation,
     { lang = 'en' }: DecisionOptions,
 ): string[] {
     const deferred = rows.flatMap((row, index) => (row.deferredBy ? [{ ...row, deferredBy: row.deferredBy, number: index + 1 }] : []));
     const intro =
-        (items.length && rows.some(({ deferredBy }) => !deferredBy)) || decisionQuestions?.length
+        (items.length && rows.some(({ deferredBy }) => !deferredBy)) || decisionQuestions?.length || ruleQuestions?.length
             ? lang === 'ja'
                 ? 'すべてのトピックを確認してください。'
                 : 'Ask every topic below.'
@@ -2927,6 +2950,23 @@ export function sheetText(
                   : []),
           ]
         : [intro, ...deliveryInstructions, ...section()];
+    if (ruleQuestions?.length) {
+        lines.push('', lang === 'ja' ? '## コマンド・関数・状態についての未決定事項' : '## Open questions about commands, functions and states');
+        for (const { label, current, said, on, question } of ruleQuestions) {
+            lines.push(
+                '',
+                `### ${onOneLine(label)}`,
+                '',
+                lang === 'ja' ? '現在のモデル' : 'Current model',
+                '',
+                ...current.map((line) => `    ${line}`),
+                '',
+                `${lang === 'ja' ? '依頼者の最後の発言' : 'Requester’s last words'} · ${quote(said, lang)} · ${on}`,
+                '',
+                question,
+            );
+        }
+    }
     if (deferred.length) {
         lines.push(
             '',
@@ -3557,6 +3597,7 @@ export function openDecisionReport(report: ReturnType<typeof decisions>) {
         onlyOpen: true as const,
         ...(report.base !== undefined && { base: report.base }),
         open: report.categories.open,
+        ...(report.undecidedRules && { undecidedRules: report.undecidedRules }),
         failing: report.categories.failing,
         items: report.findingGroups.filter(({ status }) => status === 'open').map(item),
         lines: report.openLines ?? [],
@@ -3566,7 +3607,9 @@ export function openDecisionReport(report: ReturnType<typeof decisions>) {
 
 export function decisionSummary(report: ReturnType<typeof decisions>, errors: boolean, lang: Lang = 'en', onlyOpen = false): string[] {
     const { open, reported, answered, stated, failing } = report.categories;
-    const openCount = open.reduce((count, row) => count + row.items, 0);
+    const ruleQuestions = report.undecidedRules ?? [];
+    const outsideRuleCount = ruleQuestions.filter(({ outsideChange }) => outsideChange).length;
+    const openCount = open.reduce((count, row) => count + row.items, ruleQuestions.length - outsideRuleCount);
     const reportedLines = reported.filter((row) => row.kind === 'lines');
     const reportedCount = reportedLines.reduce((count, row) => count + row.lines, 0);
     const assumptionCount = reported.length - reportedLines.length;
@@ -3578,10 +3621,14 @@ export function decisionSummary(report: ReturnType<typeof decisions>, errors: bo
     const next = ja ? '次の操作' : 'next';
     const reportedByTopic = new Map(reportedLines.map(({ topic, lines }) => [topic, lines]));
     const total = ja
-        ? `判断: 未解決 ${openCount + persistent} 件${failing && !errors ? ` (終了コード 1 の対象 ${failing} 件)` : ''}${onlyOpen ? '' : `、報告 ${reportedTotal} 件、回答済み ${answered} 件 (明記済み ${stated} 件)`}。`
-        : `decisions: ${openCount + persistent} open${failNote}${onlyOpen ? '' : `, ${reportedTotal} reported, ${answered} answered (${stated} stated)`}.`;
+        ? `判断: 未解決 ${openCount + persistent + outsideRuleCount} 件${failing && !errors ? ` (終了コード 1 の対象 ${failing} 件)` : ''}${onlyOpen ? '' : `、報告 ${reportedTotal} 件、回答済み ${answered} 件 (明記済み ${stated} 件)`}。`
+        : `decisions: ${openCount + persistent + outsideRuleCount} open${failNote}${onlyOpen ? '' : `, ${reportedTotal} reported, ${answered} answered (${stated} stated)`}.`;
     const lines = [
         total,
+        ...ruleQuestions.map(({ id, label, target, fail, outsideChange }) => {
+            const status = outsideChange ? (ja ? ' · 変更範囲外' : ' · outside this change') : fail ? (ja ? ' [失敗]' : ' [fail]') : '';
+            return `  ${ja ? '未解決' : 'open'}      ${id} · ${onOneLine(label)} · ${target.replace(/[:#]/g, '.')}${status}`;
+        }),
         ...open.map(({ topic, items, lines, fail }) => {
             const reported = onlyOpen ? 0 : reportedByTopic.get(topic);
             reportedByTopic.delete(topic);
