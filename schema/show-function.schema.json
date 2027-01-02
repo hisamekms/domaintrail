@@ -18,7 +18,7 @@
         "cardinality": { "type": "string" },
         "source": { "type": "string" },
         "value": {
-          "description": "The literal or enum value returned by a function with no parameters.",
+          "description": "The literal, enum value, or list of such values without spreads returned by a function with no parameters.",
           "type": "object",
           "required": ["source"],
           "properties": {

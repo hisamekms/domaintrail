@@ -15,6 +15,9 @@ import {
     elementsIn,
     emitApplies,
     type EmitModel,
+    type EnumModel,
+    type EnumValueModel,
+    type ExprModel,
     type FieldModel,
     fieldSetsOf,
     fieldsOf,
@@ -435,35 +438,46 @@ function functionResultChoices(model: DomainModel, fn: FunctionModel): NamedResu
     return choices?.map(({ name, label }) => ({ name, ...(label && { label }) }));
 }
 
-function functionValue(model: DomainModel, fn: FunctionModel): FunctionValue | undefined {
-    if (fn.params.length || !fn.source) return undefined;
-    const { expr, source, returns } = fn;
+function enumValueOf(expr: Extract<ExprModel, { k: 'member' }>, resultEnum: EnumModel | undefined): EnumValueModel | undefined {
+    if (!resultEnum || expr.optional) return undefined;
+    const { receiver } = expr;
+    const enumName =
+        receiver.k === 'name'
+            ? receiver.name
+            : receiver.k === 'member' && !receiver.optional && receiver.receiver.k === 'name'
+              ? `${receiver.receiver.name}.${receiver.member}`
+              : undefined;
+    if (enumName !== resultEnum.name && enumName !== resultEnum.id) return undefined;
+    return resultEnum.values.find((v) => v.name === expr.member);
+}
+
+function isFixedExpression(expr: ExprModel, resultEnum: EnumModel | undefined): boolean {
     switch (expr.k) {
         case 'bool':
         case 'int':
         case 'decimal':
         case 'string':
         case 'null':
+            return true;
         case 'list':
-            return { source };
-        case 'member': {
-            if (expr.optional || returns.kind !== 'ref' || returns.target !== 'enum') return undefined;
-            const el = elementOf(model, returns.ref);
-            if (el?.kind !== 'enum') return undefined;
-            const { receiver } = expr;
-            const enumName =
-                receiver.k === 'name'
-                    ? receiver.name
-                    : receiver.k === 'member' && !receiver.optional && receiver.receiver.k === 'name'
-                      ? `${receiver.receiver.name}.${receiver.member}`
-                      : undefined;
-            if (enumName !== el.name && enumName !== el.id) return undefined;
-            const value = el.values.find((v) => v.name === expr.member);
-            return value && { source, ...(value.label && { label: value.label }) };
-        }
+            return expr.items.every((item) => !item.spread && isFixedExpression(item.value, resultEnum));
+        case 'member':
+            return enumValueOf(expr, resultEnum) !== undefined;
         default:
-            return undefined;
+            return false;
     }
+}
+
+function functionValue(model: DomainModel, fn: FunctionModel): FunctionValue | undefined {
+    if (fn.params.length || !fn.source) return undefined;
+    const { expr, source, returns } = fn;
+    const el = returns.kind === 'ref' && returns.target === 'enum' ? elementOf(model, returns.ref) : undefined;
+    const resultEnum = el?.kind === 'enum' ? el : undefined;
+    if (expr.k === 'member') {
+        const value = enumValueOf(expr, resultEnum);
+        return value && { source, ...(value.label && { label: value.label }) };
+    }
+    return isFixedExpression(expr, resultEnum) ? { source } : undefined;
 }
 
 function functionSummary(model: DomainModel, fn: FunctionModel): FunctionSummary {

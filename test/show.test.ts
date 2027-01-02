@@ -778,6 +778,44 @@ shared context Common { enum Status { Pending "Waiting for review" Accepted } }`
         expect((await showJson(dir, 'Review')).context.functions.slice(0, 2)).toEqual([maxRevisions.function, initialStatus.function]);
         expect((await showJson(dir)).contexts[1].functions.slice(0, 2)).toEqual([maxRevisions.function, initialStatus.function]);
     });
+
+    test('shows lists as fixed values only when all items are literal or enum values without spreads', async () => {
+        const dir = await workspace({
+            'review.dt': `context Review {
+  enum Status { Pending "Waiting for review" Accepted "Approved" }
+  function fixedLimits(): Int[0..*] { [3, 6] }
+  function fixedStatuses(): Status[0..*] { [Status.Pending, Review.Status.Accepted] }
+  function maxRevisions(): Int { 6 }
+  function calculatedLimits(): Int[0..*] { [maxRevisions()] }
+  function combinedStatuses(): Status[0..*] { [... [Status.Pending], Status.Accepted] }
+}`,
+        });
+        for (const [name, source] of [
+            ['fixedLimits', '[3, 6]'],
+            ['fixedStatuses', '[Status.Pending, Review.Status.Accepted]'],
+        ]) {
+            const shown = await run('-r', dir, 'show', name);
+            expect(shown.err).toEqual([]);
+            expect(shown.out).toContain(`  value: ${source}`);
+            expect((await showJson(dir, name)).function.value).toEqual({ source });
+        }
+        for (const [name, type, body] of [
+            ['calculatedLimits', 'Int[0..*]', '[maxRevisions()]'],
+            ['combinedStatuses', 'Status[0..*]', '[... [Status.Pending], Status.Accepted]'],
+        ]) {
+            const shown = await run('-r', dir, 'show', name, '--full');
+            expect(shown.err).toEqual([]);
+            expect(shown.out).toContain(`  results: ${type}`);
+            expect(shown.out).toContain(`  body: ${body}`);
+            expect((await showJson(dir, name)).function).not.toHaveProperty('value');
+        }
+        const context = await run('-r', dir, 'show', 'Review');
+        expect(context.out.join('\n')).toContain('  function fixedLimits = [3, 6]');
+        expect(context.out.join('\n')).toContain('  function calculatedLimits(): Int[0..*]');
+        const overview = await run('-r', dir, 'show');
+        expect(overview.out).toContain('  function fixedStatuses = [Status.Pending, Review.Status.Accepted]');
+        expect(overview.out.join('\n')).not.toContain('combinedStatuses');
+    });
 });
 
 describe('dt show generated TypeScript', () => {

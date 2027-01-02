@@ -5850,8 +5850,8 @@ code is 0 whenever the name was found, whatever the diagnostics. A model with sy
 
 A function starts with its label when present, then shows its qualified name, inputs with resolved parameter
 labels, and result type. An enum or union result lists its values or variants with their labels. A function with
-no inputs and a literal or enum value as its body shows the value, also shown next to its name in the context
-and overview.
+no inputs shows its value when the body is a literal, an enum value, or a list composed of those values without
+spreads. The context and overview display the fixed value next to the function name.
 
 The `used by` section groups calls by `requires`, `select`, `changes`, `ensures`, invariants, functions and rule
 clauses. Direct uses come first. For an indirect use, `via` lists the intervening functions. Command and function
