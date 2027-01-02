@@ -443,7 +443,11 @@ With Bun, `"typecheck": "bun check"` type-checks the same way.
 ### Implement a command with its generated constructor
 
 Each command is implemented as a **decision**: for its outcome, the fields to `set` and the `events`. The generated
-bound constructor makes the aggregate, checks requirements before the handler and checks postconditions after it.
+bound constructor checks requirements before calling the handler. When the handler succeeds, the constructor makes
+the aggregate and checks postconditions, then the result's executable invariants. This includes create commands.
+An invariant violation throws an error starting with `DomainTrail invariant violated`.
+See [Bound command constructors](guide.md#bound-command-constructors).
+
 The compiler checks every outcome against the contract: a missing event, an event the contract does not emit, or a
 field the command may not set is a compile error that names it.
 

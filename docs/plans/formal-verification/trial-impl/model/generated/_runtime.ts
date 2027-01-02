@@ -11,6 +11,25 @@ export interface Err<E> {
     readonly error: E;
 }
 
+const matchFailure = Symbol.for('domaintrail.unexpectedMatch');
+
+/** Identifies a failed match when a validation oracle needs to report it. */
+export function isUnexpectedMatch(error: unknown): error is Error {
+    return error instanceof Error && error.cause === matchFailure;
+}
+
+/** Reports the value left over after all declared match cases. */
+export function unexpectedMatch(type: string, subject: unknown, tag?: string): never {
+    const isObject = (value: unknown): value is object => value !== null && (typeof value === 'object' || typeof value === 'function');
+    const value: unknown = tag === undefined ? subject : isObject(subject) ? Reflect.get(subject, tag) : undefined;
+    const text = isObject(value) ? '<' + typeof value + '>' : String(value);
+    const shortened = text.length > 80 ? text.slice(0, 80) + '…' : text;
+    const received = typeof value === 'string' ? JSON.stringify(shortened) : shortened;
+    throw new Error('DomainTrail match over ' + (tag === undefined ? type : type + '.' + tag) + ' received ' + received, {
+        cause: matchFailure,
+    });
+}
+
 /** One independently observed contract violation in a model-based transition check. */
 export interface TransitionViolation {
     readonly id: string;
@@ -45,7 +64,7 @@ export function eventContractViolations(
     for (const contract of contracts) {
         if ((contract.from.length && (from === undefined || !contract.from.includes(from))) || (contract.to.length && !contract.to.includes(to))) continue;
         const value = events[contract.key];
-        const actual = Array.isArray(value) ? value.length : value === undefined ? 0 : 1;
+        const actual = Array.isArray(value) ? value.length : value == null ? 0 : 1;
         const violationSite = contract.site ?? site;
         if (actual < contract.lower || (contract.upper !== undefined && actual > contract.upper))
             violations.push({
@@ -61,7 +80,7 @@ export function eventContractViolations(
         const allowed = new Set(contracts.filter((contract) => (!contract.from.length || (from !== undefined && contract.from.includes(from))) && (!contract.to.length || contract.to.includes(to))).map((contract) => contract.key));
         const unexpectedSite = contracts[0]?.site ?? site;
         for (const [key, value] of Object.entries(events)) {
-            if (value !== undefined && !allowed.has(key))
+            if (value != null && !allowed.has(key))
                 violations.push({ id: key, kind: 'events', source: 'unexpected event ' + key, ...(unexpectedSite ? { site: unexpectedSite } : {}), expected: 'event is declared for this transition', actual: key });
         }
     }
@@ -106,7 +125,7 @@ export const eventList = <E extends object>(events: E): readonly EventOf<E>[] =>
         .sort()
         .flatMap((type) => {
             const v = (events as Record<string, unknown>)[type];
-            return v === undefined ? [] : Array.isArray(v) ? v : [v];
+            return v == null ? [] : Array.isArray(v) ? v : [v];
         }) as EventOf<E>[];
 
 declare const nothing: unique symbol;
@@ -141,8 +160,8 @@ export type Decide<D, Targets = {}> = D extends (...args: any[]) => unknown
 
 /**
  * What `decide`, `decideNamed` and `decideByKind` check on a decision's result, after the decision has run: the
- * choice of its outcome (`applicable` and `choices`), and the postconditions of the command (`ensures`, on the
- * aggregate made). A violated one throws: the decision has a bug.
+ * choice of its outcome (`applicable` and `choices`), and the postconditions and invariants of the result (`ensures`).
+ * A violated one throws: the decision has a bug.
  *
  *     decide<Sales.ConfirmOrderDecision>(Sales.OrderShape, { Draft: … }, {}, { ensures: Sales.checkConfirmOrderEnsures })
  */
@@ -159,6 +178,7 @@ export type Verify = (
     /**
      * The postconditions of the command (a generated `check<Command>Ensures`), called with the command's arguments and
      * its success value: a violated one throws "DomainTrail postcondition violated", as a bug of the decision.
+     * A bound constructor can compose this with the result's invariant check.
      */
     readonly ensures?: (...args: any[]) => Postcondition | undefined;
     /** Requirements bound by a generated command: checked after availability and handler lookup, before the handler. */
@@ -173,14 +193,14 @@ export type ChoiceVerifier = Verify;
  * A postcondition of a command that its success value violates (a generated `check<Command>Ensures` returns the first
  * one): `id` is the declaration's ID, `outcome` the key of the success value, `kind` which part of the contract it
  * is — `changes` (`changes x = e`), `unchanged` (a field the outcome does not list in `changes`: carried over as
- * it was, or absent when it is optional and new) or `ensures` (one conjunct of `ensures { … }`) — and `source` the
- * condition as written.
+ * it was, or absent when it is optional and new), `ensures` (one conjunct of `ensures { … }`) or `events`
+ * (an emitted payload's `from emitter` role). `source` describes the condition.
  */
 export interface Postcondition<Id extends string = string> {
     readonly id: Id;
     readonly outcome: string;
-    readonly kind: 'changes' | 'unchanged' | 'ensures';
-    /** The field of a `changes` or `unchanged` postcondition. */
+    readonly kind: 'changes' | 'unchanged' | 'ensures' | 'events';
+    /** The affected record or payload field, when the condition names one. */
     readonly field?: string;
     readonly source: string;
 }
@@ -192,6 +212,37 @@ export type SuccessOf<C> = C extends (...args: any[]) => infer R ? OkValue<R> : 
 /** A postcondition violated by a decision's result: a bug of the decision, not a domain error. */
 const postconditionViolated = (violation: Postcondition): Error =>
     new Error(`DomainTrail postcondition violated: ${violation.id}: ${violation.source}`, { cause: violation });
+
+/** Extend the result check with the aggregate's invariants, after its postconditions hold. */
+export function withDecisionInvariants<A>(
+    command: string,
+    factory: boolean,
+    check: (aggregate: A) => readonly string[],
+    ensures?: Verify['ensures'],
+): NonNullable<Verify['ensures']> {
+    return (...args) => {
+        const postcondition = ensures?.(...args);
+        if (postcondition !== undefined) return postcondition;
+        const result = args[args.length - 1] as Readonly<Record<string, { readonly aggregate: A }>>;
+        for (const [outcome, { aggregate }] of Object.entries(result)) {
+            const invariants = check(aggregate);
+            if (!invariants.length) continue;
+            let inputViolations: readonly string[] = [];
+            if (!factory) {
+                try {
+                    inputViolations = check(args[0]).filter((name) => invariants.includes(name));
+                } catch {
+                    // A malformed input can fail to evaluate. Keep the violation on the result.
+                }
+            }
+            const prior = inputViolations.length ? ` The input already violated: ${inputViolations.join(', ')}.` : '';
+            throw new Error(`DomainTrail invariant violated: ${command} outcome '${outcome}' violates ${invariants.join(', ')}.${prior}`, {
+                cause: { kind: 'invariant', command, outcome, invariants, inputViolations },
+            });
+        }
+        return undefined;
+    };
+}
 
 /** The command's contract takes only the kinds that have it: another kind is a caller's bug, not a domain error. */
 const notForKind = (availability: Availability, command: string, subject: any): Error =>
@@ -251,7 +302,7 @@ const decideWith = <D>(
     }) as Decide<D>;
 
 /**
- * Run a generated requirement check before the decision; successful calls retain the normal choice and ensures checks.
+ * Run a generated requirement check before the decision; successful calls retain the normal result checks.
  * The wrapper cast preserves generic and overloaded command signatures, which TypeScript cannot infer from a rest-argument
  * implementation.
  */
@@ -365,6 +416,15 @@ export type CommandUnavailable<A extends string = string, C extends string = str
     readonly expected: readonly E[];
 } & ([K] extends [never] ? {} : { readonly kind: K });
 
+/** A refusal by a cross-aggregate rule for one root binding. */
+export interface RuleRefused<Rule extends string = string, Command extends string = string> {
+    readonly type: 'RuleRefused';
+    readonly rule: Rule;
+    readonly clause: 'never';
+    readonly command: Command;
+    readonly root: string;
+}
+
 /**
  * The error of a command called through its any-state entry on an aggregate of a kind that does not have the command
  * (ADR 0037): `kind` is the aggregate's kind, `expected` the kinds that have the command. Unlike
@@ -433,8 +493,8 @@ export const fromAnyState = (availability: Availability, commands: object): obje
     );
 
 /** Whether two optional values are equal: both absent, or both present and equal by `same` (for generated checks). */
-export const sameOptional = <T>(a: T | undefined, b: T | undefined, same: (x: T, y: T) => boolean): boolean =>
-    a === undefined || b === undefined ? a === b : same(a, b);
+export const sameOptional = <T, U = T>(a: T | undefined, b: U | undefined, same: (x: T, y: U) => boolean): boolean =>
+    a == null ? b == null : b != null && same(a, b);
 
 /** Whether two lists are equal: the same length, and equal by `same` element by element (for generated checks). */
 export const sameList = <T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boolean): boolean =>

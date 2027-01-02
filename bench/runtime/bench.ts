@@ -14,6 +14,8 @@ const itemEq = (a: Item, b: Item) =>
     decimalCompare(a.unitPrice.amount, b.unitPrice.amount) === 0;
 const handSameList = <T>(a: readonly T[], b: readonly T[], eq: (x: T, y: T) => boolean) => a.length === b.length && a.every((x, i) => eq(x, b[i]!));
 const handDistinct = <T>(xs: readonly T[], key: (x: T) => string) => new Set(xs.map(key)).size === xs.length;
+const handOrderInvariants = (items: readonly Item[]) =>
+    handDistinct(items, (item) => item.sku) && items.every((item) => item.unitPrice.currency === items[0]?.unitPrice.currency);
 const unionAnalysis = await check({ 'union.dt': 'context UnionBench { union Payment { Card { last4: String } Cash } }' });
 if (!unionAnalysis.ok) throw new Error('union benchmark model did not analyze');
 const unionDir = await mkdtemp(path.join(tmpdir(), 'domaintrail-bench-union-'));
@@ -57,10 +59,7 @@ for (const n of [10, 100, 1000]) {
     const order: any = { state: 'Draft', id: 'order', customer: 'customer', items: xs, note: undefined };
     const item: any = { id: 'new', sku: 'SKU-new', unitPrice: { amount: '1.00', currency: 'USD' }, quantity: 1 };
     const carriedHandler = { Draft: (o: any, p: any) => ok<any>({ Draft: { set: { note: p.note }, events: {} } }) };
-    const carriedDecision =
-        typeof Sales.decideChangeNoteOrder === 'function'
-            ? Sales.decideChangeNoteOrder(carriedHandler)
-            : decide(Sales.OrderShape, carriedHandler, { Draft: 'Draft' }, { ensures: Sales.checkChangeNoteOrderEnsures });
+    const carriedDecision = Sales.decideChangeNoteOrder(carriedHandler);
     const rebuiltDecision = decide(
         Sales.OrderShape,
         (o: any, p: any) =>
@@ -77,12 +76,17 @@ for (const n of [10, 100, 1000]) {
     const generatedChoiceCheck = generatedChoice.checkChoosePickChoice({});
     scenarios.push(
         {
-            name: 'bound decision carrying list by reference',
+            name: 'bound decision carrying list and checking invariants',
             n,
             generated: () => carriedDecision(order, { note: 'updated' }),
             hand: () => {
                 const aggregate = { ...order, note: 'updated' };
-                return aggregate.items === order.items && aggregate.id === order.id && aggregate.customer === order.customer;
+                return (
+                    aggregate.items === order.items &&
+                    aggregate.id === order.id &&
+                    aggregate.customer === order.customer &&
+                    handOrderInvariants(aggregate.items)
+                );
             },
         },
         {
@@ -95,8 +99,7 @@ for (const n of [10, 100, 1000]) {
             name: 'shop Order invariants distinct/unique',
             n,
             generated: () => Sales.checkOrder(order),
-            hand: () =>
-                xs.every((x) => x.quantity > 0) && handDistinct(xs, (x) => x.sku) && xs.every((x) => x.unitPrice.currency === xs[0]?.unitPrice.currency),
+            hand: () => handOrderInvariants(xs),
         },
         {
             name: 'structural equality owned entities',

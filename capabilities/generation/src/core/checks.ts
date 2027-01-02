@@ -1927,6 +1927,29 @@ export class CheckWriter {
         return agg.invariants.some((i) => i.expr && this.compiler.readsSelf(i.expr)) ? agg.name : commonTypeName(agg);
     }
 
+    /** The aggregate check to bind to a decision, when one of its targets has executable invariants. */
+    decisionInvariants(agg: AggregateModel, command: CommandModel): string | undefined {
+        const executable = (part: { fields: readonly FieldModel[]; invariants: readonly InvariantModel[] }): boolean =>
+            hasIntegerFields(part.fields) || part.invariants.some((invariant) => invariant.expr !== undefined);
+        if (
+            !executable(agg) &&
+            !ensuresBranches(agg, command).some(
+                ({ kind, to }) =>
+                    agg.kinds.some((part) => part.name === kind && executable(part)) || agg.states.some((part) => part.name === to && executable(part)),
+            )
+        )
+            return undefined;
+
+        // Use the public check and give its declared slots passing predicates. Decisions have no external checks.
+        const declared = new Set(
+            aggregateInvariants(agg)
+                .filter((invariant) => !invariant.expr)
+                .map((invariant) => invariant.name),
+        );
+        if (!declared.size) return checkName(agg.name);
+        return `${checkWithName(agg.name)}({ ${[...declared].map((name) => `[${quote(name)}]: () => true`).join(', ')} })`;
+    }
+
     /**
      * The checks of an aggregate. With states: of the common part (the aggregate's invariants, also without any), per
      * state (the common part's and the state's) and for any state.
