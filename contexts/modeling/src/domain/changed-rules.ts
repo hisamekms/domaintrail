@@ -322,7 +322,7 @@ export function changedRules(
     newClauses: RuleClauseCaller[],
     reliable: boolean,
     compare: ReturnType<typeof ruleComparator>,
-): ChangedRules {
+) {
     const summaries = new Map<string, DeclarationSummary>();
     for (const { before, after, change } of declarations) {
         if (change?.kind !== 'added' && change?.kind !== 'removed') continue;
@@ -381,6 +381,7 @@ export function changedRules(
     }
     const functions = rules.filter(({ functionKey, edit }) => functionKey && edit);
     const shownAsCaller = new Set<RulePair>();
+    const affectedCallers = new Map<DeclarationPair, Declaration[]>();
     if (functions.length) {
         const clauses = new Map(oldClauses.map((clause) => [clause.identity, clause]));
         for (const after of newClauses) {
@@ -399,11 +400,19 @@ export function changedRules(
             collectCallers(functionRule.functionKey!, before, callers);
             collectCallers(functionRule.functionKey!, after, callers);
             for (const caller of callers) if (caller.bindingOnly) shownAsCaller.add(caller);
+            const affected: Declaration[] = [];
             const evidence = [...callers]
                 .sort((a, b) => order(a.after!.id, b.after!.id))
-                .map((rule) => ({ id: rule.after!.id, rule: rule.rule, comparison: compareRule(rule) }));
+                .map((rule) => {
+                    const comparison = compareRule(rule);
+                    const declaration = owners.get(rule)?.after;
+                    if (declaration && !(comparison.kind === 'same' && !comparison.domain)) affected.push(declaration);
+                    return { id: rule.after!.id, rule: rule.rule, comparison };
+                });
             functionRule.edit!.callers = evidence;
-            const entry = owners.get(functionRule)?.change;
+            const declaration = owners.get(functionRule);
+            if (declaration && affected.length) affectedCallers.set(declaration, affected);
+            const entry = declaration?.change;
             if (evidence.length && entry?.comparison && entry.comparison.kind !== 'parts') entry.comparison = { ...entry.comparison, callers: evidence };
         }
     }
@@ -414,5 +423,6 @@ export function changedRules(
     }
     const entryKind = (entry: ChangedRules['entries'][number]) => ('rule' in entry ? entry.rule : entry.declaration);
     entries.sort((a, b) => changeOrder[a.kind] - changeOrder[b.kind] || order(a.id, b.id) || order(entryKind(a), entryKind(b)) || order(a.kind, b.kind));
-    return { entries, otherDeclarations, incomplete: !reliable };
+    const report: ChangedRules = { entries, otherDeclarations, incomplete: !reliable };
+    return { report, affectedCallers };
 }

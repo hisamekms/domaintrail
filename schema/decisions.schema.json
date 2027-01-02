@@ -27,7 +27,17 @@
       "type": "array",
       "description": "Open questions written about individual rules.",
       "items": {
-        "allOf": [{ "$ref": "#/definitions/openRuleQuestion" }, { "type": "object", "required": ["fail"], "properties": { "fail": { "type": "boolean" } } }]
+        "allOf": [
+          { "$ref": "#/definitions/openRuleQuestion" },
+          {
+            "type": "object",
+            "required": ["fail"],
+            "properties": {
+              "fail": { "type": "boolean" },
+              "outsideChange": { "const": true, "description": "Present when the question remains open outside the change compared with --base." }
+            }
+          }
+        ]
       }
     },
     "deferralBasis": {
@@ -2325,7 +2335,7 @@
       "additionalProperties": false,
       "required": ["schemaVersion", "entries"],
       "properties": {
-        "schemaVersion": { "const": 4 },
+        "schemaVersion": { "const": 5 },
         "entries": { "type": "array", "items": { "$ref": "#/definitions/declarationChange" } },
         "undecidedRules": {
           "type": "array",

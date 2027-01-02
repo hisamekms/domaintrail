@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Ajv from 'ajv';
 import fc from 'fast-check';
-import { cliDeps, runCli } from '@domaintrail/dt';
+import { cliDeps, decisions, resolveConfig, runCli } from '@domaintrail/dt';
 import type { JsonDiagnostic } from '@domaintrail/kernel';
-import type { DeclarationDiff } from '@domaintrail/modeling';
+import { analyzeDomain, compareRenames, type DeclarationDiff } from '@domaintrail/modeling';
 
 type Entry = DeclarationDiff['entries'][number];
 type Report = {
@@ -453,7 +453,7 @@ test('reports each target kind, keeps the other review fields, and validates the
     const root = await prepare(model('Old', 'Earlier'), model('New', 'Later'));
     const report = await check(root);
     const diff = review(report)!;
-    expect(diff.schemaVersion).toBe(4);
+    expect(diff.schemaVersion).toBe(5);
     const open = await check(root, '--only-open');
     expect(review(open)).toEqual(diff);
     const validate = await reportValidator();
@@ -862,7 +862,7 @@ test('counts rule-free aggregates and commands as other declarations alongside a
 test('ignores a function moved between files and reformatted without a content edit', async () => {
     const root = await prepare('context Loans { function judge(score: Int[1..1]): Bool { score >= 80 } }', 'context Loans {}');
     await writeFile(join(root, 'cutoff.dt'), 'context Loans {\n  function judge( score : Int ): Bool {\n    // comment\n    score>=80\n  }\n}');
-    expect(review(await check(root))).toEqual({ schemaVersion: 4, entries: [] });
+    expect(review(await check(root))).toEqual({ schemaVersion: 5, entries: [] });
     const { code, out } = await run(root, '--base', 'HEAD');
     expect(code).toBe(0);
     expect(out).toContain('Rename tracking: 0 correspondence(s), 0 ambiguous declaration(s).');
@@ -872,7 +872,7 @@ test('ignores a function moved between files and reformatted without a content e
 test('omits the section when the snapshots are identical', async () => {
     const model = 'context Loans { function judge(score: Int): Bool { score >= 80 } }';
     const root = await prepare(model, model);
-    expect(review(await check(root))).toEqual({ schemaVersion: 4, entries: [] });
+    expect(review(await check(root))).toEqual({ schemaVersion: 5, entries: [] });
     const { code, out } = await run(root, '--base', 'HEAD');
     expect(code).toBe(0);
     expect(out).not.toContain('Changed rules:');
@@ -903,6 +903,39 @@ const writtenRuleQuestions = `context Work {
     said "We have not decided." on 2027-01-02
   }
 }`;
+
+test('validates added and removed questions as version 5 declaration changes', async () => {
+    const original = 'context Work { function allowed(worker: Bool): Bool { worker } }';
+    const question = `context Work {
+  undecided Admission "May workers act" { about function allowed said "Still open." on 2027-01-02 }
+}`;
+    const [before, after] = await Promise.all([original, original + question].map((text) => analyzeDomain([{ path: 'model.dt', text }])));
+    const schema = await Bun.file(join(import.meta.dir, '../schema/decisions.schema.json')).json();
+    const validate = new Ajv({ strict: false })
+        .addSchema(schema)
+        .compile({ $ref: 'https://domaintrail.dev/schema/decisions.schema.json#/definitions/declarationDiff' });
+    for (const [base, candidate, kind, side] of [
+        [before, after, 'added', 'after'],
+        [after, before, 'removed', 'before'],
+    ] as const) {
+        const diff = compareRenames(base, candidate, 'base', 'declarations')?.declarations;
+        expect(diff).toMatchObject({
+            schemaVersion: 5,
+            entries: [
+                {
+                    kind,
+                    declarationKind: 'undecided',
+                    compatibility: 'unknown',
+                    basis: 'no-decisive-rule',
+                    [side]: { target: 'Work.allowed', said: 'Still open.', on: '2027-01-02' },
+                },
+            ],
+            undecidedRules: [{ id: 'Work.Admission', target: 'Work.allowed', kind }],
+        });
+        expect(validate(diff)).toBe(true);
+        expect(validate({ ...diff, schemaVersion: 4 })).toBe(false);
+    }
+});
 
 test('names retained open questions when the target contract changes and lists added or removed questions', async () => {
     const edited = writtenRuleQuestions
@@ -947,6 +980,77 @@ test('ignores comment and formatting edits and follows a renamed command and a m
     const report = await check(root);
     expect(review(report)?.undecidedRules).toBeUndefined();
     expect(review(report)?.entries.filter(({ declarationKind }) => declarationKind === 'undecided')).toEqual([]);
+
+    await writeFile(join(root, 'domaintrail.jsonc'), '{"rules":{"contexts":{"Work":{"level":"questions","open":"fail"}}}}');
+    for (const flags of [[], ['--only-open']]) {
+        const text = await run(root, '--base', 'HEAD', ...flags);
+        expect(text.code).toBe(0);
+        expect(text.out.find((line) => line.startsWith('decisions:'))).toMatch(/^decisions: 3 open[,.]/);
+        expect(text.out.find((line) => line.includes('Work.Reopening'))).toEndWith('outside this change');
+        const json = await check(root, ...flags);
+        expect((await reportValidator())(json)).toBe(true);
+        expect(json.decisions).toMatchObject({
+            ...(flags.length ? { failing: 0 } : { categories: { failing: 0 } }),
+            undecidedRules: expect.arrayContaining([expect.objectContaining({ id: 'Work.Reopening', fail: false, outsideChange: true })]),
+        });
+    }
+});
+
+test.each(['allowed', 'delegated'])('reports open rules whose unchanged expressions call an edited function via %s', async (callee) => {
+    const original = writtenRuleQuestions
+        .replace('    initial Dropped', '    score: Int\n    initial Dropped')
+        .replace('    state Dropped\n', '    state Dropped { invariant allowedToStay { delegated(score) } }\n')
+        .replace('command start(id: TaskId) -> Dropped changes id = id', 'command start(id: TaskId, score: Int) -> Dropped changes id = id, score = score')
+        .replace('command reopen() Dropped -> Open', `command reopen(newScore: Int) Dropped -> Open requires allowed { ${callee}(newScore) } else Forbidden`)
+        .replace(
+            '  function allowed(worker: Bool): Bool { worker }',
+            `  function allowed(score: Int): Bool { score >= 0 }
+  function delegated(score: Int): Bool { allowed(score) }
+  function positive(score: Int): Bool { score > 0 && allowed(score) }
+  undecided Delegation "When to delegate" { about function delegated said "We have not decided." on 2027-01-02 }
+  undecided Positive "Whether to require a positive score" { about function positive said "We have not decided." on 2027-01-02 }`,
+        );
+    const [before, after] = await Promise.all(
+        [original, original.replace('score >= 0', 'score > 0')].map((text) => analyzeDomain([{ path: 'model.dt', text }])),
+    );
+    expect(before.diagnostics.filter(({ severity }) => severity === 'error')).toEqual([]);
+    expect(after.diagnostics.filter(({ severity }) => severity === 'error')).toEqual([]);
+    const diff = compareRenames(before, after, 'base', 'declarations')?.declarations;
+    expect(diff?.entries.map(({ afterId }) => afterId)).toEqual(['Work.allowed']);
+    expect(diff?.undecidedRules).toEqual([
+        { id: 'Work.Admission', target: 'Work.allowed', kind: 'targetChanged' },
+        { id: 'Work.Delegation', target: 'Work.delegated', kind: 'targetChanged' },
+        { id: 'Work.Reopening', target: 'Work.Task:reopen', kind: 'targetChanged' },
+        { id: 'Work.Retention', target: 'Work.Task#Dropped', kind: 'targetChanged' },
+    ]);
+});
+
+test('scopes open-rule failures to added questions and changed targets in the target context', async () => {
+    const rules = resolveConfig('{"rules":{"contexts":{"Work":{"level":"questions","open":"fail"}}}}', 'domaintrail.jsonc').rules;
+    const added = `context Review {
+  undecided OnlyNew "What an open task retains" { about state Work.Task.Open said "Still open." on 2027-01-02 }
+}`;
+    const source = (text: string) => analyzeDomain([{ path: 'model.dt', text }]);
+    const before = await source(writtenRuleQuestions);
+    const baseline = { ...before, model: before.model!, rules };
+    const reportFor = async (text: string) => {
+        const after = await source(text);
+        expect(after.diagnostics.filter(({ severity }) => severity === 'error')).toEqual([]);
+        const comparison = compareRenames(before, after, 'base', 'open');
+        return decisions({ ...after, model: after.model!, undecidedRuleChanges: comparison?.undecidedRules }, { base: 'base' }, baseline, rules);
+    };
+    const untouched = await reportFor(writtenRuleQuestions.replace('  error Forbidden', '  error Forbidden\n  error Unrelated'));
+    expect(untouched.categories.failing).toBe(0);
+    expect(untouched.undecidedRules).toHaveLength(3);
+    expect(untouched.undecidedRules?.every(({ outsideChange, fail }) => outsideChange && !fail)).toBe(true);
+    const edited = await reportFor(writtenRuleQuestions.replace('Bool { worker }', 'Bool { !worker }') + added);
+    expect(edited.categories.failing).toBe(2);
+    expect(edited.undecidedRules).toMatchObject([
+        { id: 'Work.Reopening', fail: false, outsideChange: true },
+        { id: 'Work.Admission', fail: true },
+        { id: 'Work.Retention', fail: false, outsideChange: true },
+        { id: 'Review.OnlyNew', fail: true },
+    ]);
 });
 
 function longJudge(parameter: string, operator: (score: number) => string) {
@@ -1150,7 +1254,7 @@ test('reports inferred moves and ignores paired reference spellings and fragment
         'context Sales "Sales" { value Name { name: String } event Sent }',
         'context Sales { event Sent }\ncontext Sales "Sales" {\n// a comment\nvalue Name { name: String }\n}',
     );
-    expect(review(await check(layout))).toEqual({ schemaVersion: 4, entries: [] });
+    expect(review(await check(layout))).toEqual({ schemaVersion: 5, entries: [] });
 });
 
 test('tracks inherited fields and keeps compatible-looking persistent payload edits unknown', async () => {

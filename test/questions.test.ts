@@ -152,14 +152,14 @@ async function expectReportSchema(report: Record<string, unknown>) {
     check(report, report.onlyOpen ? shapes.openReport : 'items' in report ? shapes.sheet : shapes.report);
 }
 
-async function showCommandValidator() {
-    const [decisions, showCommand] = await Promise.all(
-        ['decisions', 'show-command'].map(async (name) => JSON.parse(await readFile(join(import.meta.dir, `../schema/${name}.schema.json`), 'utf8'))),
+async function showValidator(kind: 'command' | 'function') {
+    const [decisions, show] = await Promise.all(
+        ['decisions', `show-${kind}`].map(async (name) => JSON.parse(await readFile(join(import.meta.dir, `../schema/${name}.schema.json`), 'utf8'))),
     );
     // The decisions schema uses Draft 7 conditionals whose types are declared in their enclosing schemas.
     const ajv = new Ajv({ strictTypes: false });
     ajv.addSchema(decisions);
-    const validate = ajv.compile(showCommand);
+    const validate = ajv.compile(show);
     return (output: unknown) => {
         if (!validate(output)) throw new Error(ajv.errorsText(validate.errors));
     };
@@ -917,7 +917,7 @@ test('dt check --base touches scenarios for emitter, competing and target declar
         const empty = await run(...args, '--json');
         expect(empty.code).toBe(3);
         expect(JSON.parse(empty.out[0]!)).toEqual({
-            decisions: { review: { declarations: { schemaVersion: 4, entries: expect.any(Array) } } },
+            decisions: { review: { declarations: { schemaVersion: 5, entries: expect.any(Array) } } },
             renameTracking: { correspondences: [], ambiguous: [] },
             diagnostics: [],
             summary: { files: 0, errors: 0, warnings: 0 },
@@ -1371,7 +1371,7 @@ test('a new event role turns a policy automatic without editing its declaration'
         await expectReportSchema(sheet);
         expect(sheet.bindingChanges).toEqual(report.bindingChanges);
         const { declarations, ...review }: BaseReview & { declarations: DeclarationDiff } = report.review;
-        expect(declarations.schemaVersion).toBe(4);
+        expect(declarations.schemaVersion).toBe(5);
         expect(sheet.review).toEqual(review);
         const topic = review.topics.find(({ bindingIds }) => bindingIds.includes('Dispatch.CancelShipmentOnOrderCancelled'))!;
         expect(topic.bindingIds).toContain('Ordering.OrderCancelled.orderId');
@@ -2008,7 +2008,7 @@ async function reviewModel(
         await expectReportSchema(JSON.parse(output.out[0]!));
         await expectReportSchema(sheet);
         const { declarations, ...review } = report.review;
-        expect(declarations.schemaVersion).toBe(4);
+        expect(declarations.schemaVersion).toBe(5);
         expect(sheet.review).toEqual(review);
         expect(sheet.bindingChanges).toEqual(report.bindingChanges);
         const text = (await Promise.all([showTopics(args), runAsk(args), run(...args)])).map(({ out }) => out.join('\n'));
@@ -4769,7 +4769,7 @@ test('show and baseline review report the same command dependency entries', asyn
         repo.git('add', '.');
         repo.commit('enable dependencies');
 
-        const expectShowCommandSchema = await showCommandValidator();
+        const expectShowCommandSchema = await showValidator('command');
         const baseView = await show('--json');
         expect(baseView.code).toBe(0);
         const baseEntries = JSON.parse(baseView.out[0]!);
@@ -5019,10 +5019,13 @@ test('shows written questions about current rules and counts them as open decisi
     const root = await mkdtemp(join(tmpdir(), 'dt-undecided-rules-'));
     const model = join(root, 'ordering.dt');
     const args = ['-r', root];
-    const original = ORDER.replace('  id OrderId', '  function permitted(worker: Bool): Bool { worker }\n  id OrderId');
-    const declaration = `context Ordering {
-  undecided WhoMayCancel "Who may cancel an order" { about command Order.cancel said "We have not decided." on 2027-01-02 }
-  undecided WorkerPolicy "Should workers be allowed" { about function permitted said "Ask again." on 2027-01-02 }
+    const original = (ORDER + 'context Review {}\n').replace(
+        '  id OrderId',
+        '  function permitted(worker: Bool): Bool { worker }\n  function mayCancel(worker: Bool): Bool { permitted(worker) }\n  id OrderId',
+    );
+    const declaration = `context Review {
+  undecided WhoMayCancel "Who may cancel an order" { about command Ordering.Order.cancel said "We have not decided." on 2027-01-02 }
+  undecided WorkerPolicy "Should workers be allowed" { about function Ordering.permitted said "Ask again." on 2027-01-02 }
   undecided CancellationData "What cancellations retain" { about state Ordering.Order.Cancelled said "Still open." on 2027-01-02 }
 }
 `;
@@ -5038,13 +5041,13 @@ test('shows written questions about current rules and counts them as open decisi
         await writeFile(join(root, 'questions.dt'), declaration);
         expect((await run(...args, 'fmt')).code).toBe(0);
         expect(await readFile(join(root, 'questions.dt'), 'utf8')).toContain(
-            '  undecided WhoMayCancel "Who may cancel an order" {\n    about command Order.cancel\n    said "We have not decided." on 2027-01-02\n  }',
+            '  undecided WhoMayCancel "Who may cancel an order" {\n    about command Ordering.Order.cancel\n    said "We have not decided." on 2027-01-02\n  }',
         );
         const showed = await run(...args, 'show', 'Ordering.Order');
-        expect(showed.out.join('\n')).toContain('undecided Ordering.CancellationData');
-        expect(showed.out.join('\n')).toContain('undecided Ordering.WhoMayCancel');
+        expect(showed.out.join('\n')).toContain('undecided Review.CancellationData');
+        expect(showed.out.join('\n')).toContain('undecided Review.WhoMayCancel');
         const showedAggregate = JSON.parse((await run(...args, 'show', 'Ordering.Order', '--json')).out[0]!);
-        expect(showedAggregate.undecidedRules.map(({ id }: { id: string }) => id)).toEqual(['Ordering.WhoMayCancel', 'Ordering.CancellationData']);
+        expect(showedAggregate.undecidedRules.map(({ id }: { id: string }) => id)).toEqual(['Review.WhoMayCancel', 'Review.CancellationData']);
         const ask = JSON.parse((await run(...args, 'ask', '--json')).out[0]!);
         await expectReportSchema(ask);
         expect(ask.ruleQuestions).toHaveLength(3);
@@ -5056,12 +5059,21 @@ test('shows written questions about current rules and counts them as open decisi
             const shown = await run(...args, 'show', name, '--json');
             expect(shown.code).toBe(0);
             const details = JSON.parse(shown.out[0]!);
-            if (kind === 'command') (await showCommandValidator())(details);
+            if (kind === 'command' || kind === 'function') {
+                const validate = await showValidator(kind);
+                validate(details);
+                if (kind === 'function') expect(() => validate({ ...details, undecidedRules: [{}] })).toThrow();
+            }
             const [question] = details.undecidedRules;
             expect(question).toMatchObject({ label, on: '2027-01-02', targetKind: kind });
             expect(ask.ruleQuestions[index]).toMatchObject({ ...question, question: 'Is the current behavior the decision?' });
             const shownText = (await run(...args, 'show', name)).out;
             for (const line of ask.ruleQuestions[index].current) expect(shownText).toContain(line);
+            if (kind === 'function') {
+                expect(details.usedBy).toMatchObject([{ kind: 'function', owner: 'Ordering.mayCancel' }]);
+                expect(shownText.join('\n')).toMatch(/undecided Review\.WorkerPolicy[^\n]+\n\nused by\n  function\n    Ordering\.mayCancel/);
+                expect(ask.ruleQuestions[index].current.join('\n')).not.toContain('used by');
+            }
         }
         const asked = (await run(...args, 'ask')).out.join('\n');
         expect(asked).toContain('## Open questions about commands, functions and states');
@@ -5069,6 +5081,8 @@ test('shows written questions about current rules and counts them as open decisi
         expect(asked).toContain('Is the current behavior the decision?');
         expect(await generate()).toBe(originalCode);
         expect((await run(...args, 'check')).out).toContain('decisions: 3 open, 0 reported, 0 answered (0 stated).');
+        await writeFile(join(root, 'domaintrail.jsonc'), '{"rules":{"contexts":{"Review":{"level":"questions","open":"fail"}}}}');
+        expect((await run(...args, 'check')).code).toBe(0);
         await writeFile(join(root, 'domaintrail.jsonc'), '{"rules":{"contexts":{"Ordering":{"level":"questions","open":"fail"}}}}');
         expect(await run(...args, 'check', '--only-open')).toMatchObject({
             code: 1,

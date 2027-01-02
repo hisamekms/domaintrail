@@ -35,8 +35,8 @@ export function compareRenames(
     const declarations = compareDeclarations(oldContent.declarations, newContent.declarations, reliable);
     const facts = new Map([...base.expressionFacts, ...current.expressionFacts]);
     const compare = ruleComparator(facts, [base.sourceModel, current.sourceModel], reliable);
-    const rules = changedRules(declarations, oldContent.ruleClauses, newContent.ruleClauses, reliable, compare);
-    const undecidedRules = undecidedRuleChanges(declarations);
+    const { report: rules, affectedCallers } = changedRules(declarations, oldContent.ruleClauses, newContent.ruleClauses, reliable, compare);
+    const undecidedRules = undecidedRuleChanges(declarations, affectedCallers);
     if (detail === 'open') return { ...comparison, undecidedRules };
     return detail === 'rules'
         ? { ...comparison, changedRules: rules, undecidedRules }

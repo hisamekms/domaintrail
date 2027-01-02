@@ -24,6 +24,7 @@ import {
     type DomainAnalysis,
     type Obligation,
     type PolicyQuestion,
+    type UndecidedRuleChange,
 } from '@domaintrail/modeling';
 import { dependencyCommandName as displayCommand } from '@domaintrail/generation';
 import type { StormingAnalysis } from '@domaintrail/storming';
@@ -53,6 +54,7 @@ type QuestionModel = Parameters<typeof compareQuestions>[0] & {
     diagnostics?: readonly { severity: string; elementId?: string }[];
     stormings?: StormingAnalysis;
     policyDeliveries?: DomainAnalysis['policyDeliveries'];
+    undecidedRuleChanges?: readonly UndecidedRuleChange[];
 };
 export interface DecisionOptions {
     ask?: boolean;
@@ -569,12 +571,18 @@ export function decisions(
                   })),
               }));
     const declarations = options.ask || options.topic !== undefined ? undecidedDeclarations(current.model) : [];
+    const affectedRuleQuestions =
+        baseline && !options.ask ? new Set(current.undecidedRuleChanges?.flatMap(({ id, kind }) => (kind === 'removed' ? [] : [id]))) : undefined;
     const undecidedRules =
         options.topic === undefined
-            ? openRuleQuestions(current.model).map((question) => ({
-                  ...question,
-                  fail: !!rules && ruleOpenPolicy(rules, question.id.split('.', 1)[0]) === 'fail',
-              }))
+            ? openRuleQuestions(current.model).map((question) => {
+                  const outsideChange = affectedRuleQuestions !== undefined && !affectedRuleQuestions.has(question.id);
+                  return {
+                      ...question,
+                      fail: !outsideChange && !!rules && ruleOpenPolicy(rules, question.target.split('.', 1)[0]) === 'fail',
+                      ...(outsideChange && { outsideChange: true as const }),
+                  };
+              })
             : [];
     if (requester) {
         const { current: occurrences, previous: prior } = requester;
@@ -3600,7 +3608,8 @@ export function openDecisionReport(report: ReturnType<typeof decisions>) {
 export function decisionSummary(report: ReturnType<typeof decisions>, errors: boolean, lang: Lang = 'en', onlyOpen = false): string[] {
     const { open, reported, answered, stated, failing } = report.categories;
     const ruleQuestions = report.undecidedRules ?? [];
-    const openCount = open.reduce((count, row) => count + row.items, ruleQuestions.length);
+    const outsideRuleCount = ruleQuestions.filter(({ outsideChange }) => outsideChange).length;
+    const openCount = open.reduce((count, row) => count + row.items, ruleQuestions.length - outsideRuleCount);
     const reportedLines = reported.filter((row) => row.kind === 'lines');
     const reportedCount = reportedLines.reduce((count, row) => count + row.lines, 0);
     const assumptionCount = reported.length - reportedLines.length;
@@ -3612,14 +3621,14 @@ export function decisionSummary(report: ReturnType<typeof decisions>, errors: bo
     const next = ja ? '次の操作' : 'next';
     const reportedByTopic = new Map(reportedLines.map(({ topic, lines }) => [topic, lines]));
     const total = ja
-        ? `判断: 未解決 ${openCount + persistent} 件${failing && !errors ? ` (終了コード 1 の対象 ${failing} 件)` : ''}${onlyOpen ? '' : `、報告 ${reportedTotal} 件、回答済み ${answered} 件 (明記済み ${stated} 件)`}。`
-        : `decisions: ${openCount + persistent} open${failNote}${onlyOpen ? '' : `, ${reportedTotal} reported, ${answered} answered (${stated} stated)`}.`;
+        ? `判断: 未解決 ${openCount + persistent + outsideRuleCount} 件${failing && !errors ? ` (終了コード 1 の対象 ${failing} 件)` : ''}${onlyOpen ? '' : `、報告 ${reportedTotal} 件、回答済み ${answered} 件 (明記済み ${stated} 件)`}。`
+        : `decisions: ${openCount + persistent + outsideRuleCount} open${failNote}${onlyOpen ? '' : `, ${reportedTotal} reported, ${answered} answered (${stated} stated)`}.`;
     const lines = [
         total,
-        ...ruleQuestions.map(
-            ({ id, label, target, fail }) =>
-                `  ${ja ? '未解決' : 'open'}      ${id} · ${onOneLine(label)} · ${target.replace(/[:#]/g, '.')}${fail ? (ja ? ' [失敗]' : ' [fail]') : ''}`,
-        ),
+        ...ruleQuestions.map(({ id, label, target, fail, outsideChange }) => {
+            const status = outsideChange ? (ja ? ' · 変更範囲外' : ' · outside this change') : fail ? (ja ? ' [失敗]' : ' [fail]') : '';
+            return `  ${ja ? '未解決' : 'open'}      ${id} · ${onOneLine(label)} · ${target.replace(/[:#]/g, '.')}${status}`;
+        }),
         ...open.map(({ topic, items, lines, fail }) => {
             const reported = onlyOpen ? 0 : reportedByTopic.get(topic);
             reportedByTopic.delete(topic);

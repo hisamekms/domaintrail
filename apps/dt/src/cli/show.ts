@@ -21,6 +21,7 @@ import {
     fieldUses,
     fieldUseText,
     type FunctionModel,
+    type FunctionUse,
     identityOf,
     type InvariantModel,
     type OutcomeModel,
@@ -261,7 +262,7 @@ export interface ContextSummary {
 export type ShowJson =
     | { show: 'overview'; contexts: ContextSummary[] }
     | { show: 'context'; context: ContextSummary }
-    | { show: 'function'; context: string; function: Omit<FunctionModel, 'expr'>; undecidedRules?: OpenRuleQuestion[] }
+    | { show: 'function'; context: string; function: Omit<FunctionModel, 'expr'>; usedBy: readonly FunctionUse[]; undecidedRules?: OpenRuleQuestion[] }
     | { show: 'element'; element: ElementJson; usedBy: UsedBy; undecidedRules?: OpenRuleQuestion[] }
     | { show: 'state'; aggregate: string; state: StateModel; enteredBy: Move[]; leftBy: Move[]; undecidedRules?: OpenRuleQuestion[] }
     | { show: 'command'; aggregate: string; command: CommandJson; undecidedRules?: OpenRuleQuestion[] };
@@ -378,11 +379,11 @@ export function showAllJson(model: DomainModel, errors: number): string {
  * The JSON of `dt show`. Fields named `expr` are omitted. Invariants and requirements keep their `source`,
  * and rule clauses keep their expression tree in `body`.
  */
-export function showJson(model: DomainModel, target: ShowTarget | undefined): ShowJson {
-    return JSON.parse(JSON.stringify(showJsonOf(model, target), omitExpressions));
+export function showJson(model: DomainModel, target: ShowTarget | undefined, uses: readonly FunctionUse[] = []): ShowJson {
+    return JSON.parse(JSON.stringify(showJsonOf(model, target, uses), omitExpressions));
 }
 
-function showJsonOf(model: DomainModel, target: ShowTarget | undefined): ShowJson {
+function showJsonOf(model: DomainModel, target: ShowTarget | undefined, uses: readonly FunctionUse[]): ShowJson {
     if (!target) return { show: 'overview', contexts: contextNames(model).map((c) => contextSummary(model, c)) };
     switch (target.kind) {
         case 'context':
@@ -392,6 +393,7 @@ function showJsonOf(model: DomainModel, target: ShowTarget | undefined): ShowJso
                 show: 'function',
                 context: target.context,
                 function: target.fn,
+                usedBy: uses,
                 ...withRuleQuestions(ruleQuestionsFor(model, `${target.context}.${target.fn.name}`)),
             };
         case 'element':
@@ -789,13 +791,39 @@ function stateText(agg: AggregateModel, s: StateModel): string[] {
     ];
 }
 
+function functionUseLines(uses: readonly FunctionUse[], full: boolean): string[] {
+    if (!uses.length) return ['used by: nothing in the model'];
+    const kinds: FunctionUse['kind'][] = ['requires', 'select', 'changes', 'ensures', 'invariant', 'function', 'rule'];
+    const lines = ['used by'];
+    const direct = uses.filter((use) => !use.path.length);
+    const indirect = uses.filter((use) => use.path.length);
+    for (const group of [direct, indirect]) {
+        if (group === indirect && group.length) lines.push('  indirectly');
+        const indent = group === direct ? '  ' : '    ';
+        for (const kind of kinds) {
+            const entries = group.filter((use) => use.kind === kind);
+            if (!entries.length) continue;
+            lines.push(`${indent}${kind}`);
+            const shown = full ? entries : entries.slice(0, 5);
+            for (const { owner, name, location, path } of shown) {
+                const detail = kind === 'function' || (kind === 'ensures' && name === 'ensures') ? '' : ` (${name})`;
+                const via = path.length ? ` via ${path.join(' -> ')}` : '';
+                lines.push(`${indent}  ${owner}${detail}${via}${at(location)}`);
+            }
+            if (shown.length < entries.length) lines.push(`${indent}  +${entries.length - shown.length} more (use --full)`);
+        }
+    }
+    return lines;
+}
+
 /** The text of `dt show`: compact, close to the DSL, with names, labels, field sets and outcomes resolved. */
-export function showText(model: DomainModel, target: ShowTarget | undefined, bindingHint?: string, full = false): string[] {
+export function showText(model: DomainModel, target: ShowTarget | undefined, bindingHint?: string, full = false, uses: readonly FunctionUse[] = []): string[] {
     const lines = currentModelText(model, target, bindingHint, full);
     if (target?.kind === 'command' || target?.kind === 'state' || target?.kind === 'function') {
         const id = target.kind === 'command' ? target.command.id : target.kind === 'state' ? target.state.id : `${target.context}.${target.fn.name}`;
         lines.push(...ruleQuestionLines(ruleQuestionsFor(model, id), '  '));
     }
+    if (target?.kind === 'function') lines.push('', ...functionUseLines(uses, full));
     return lines;
 }
 

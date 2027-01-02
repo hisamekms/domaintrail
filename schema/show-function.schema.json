@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://domaintrail.dev/schema/show-function.schema.json",
+  "title": "DomainTrail function (dt show <function> --json)",
+  "type": "object",
+  "required": ["show", "context", "function", "usedBy"],
+  "properties": {
+    "show": { "const": "function" },
+    "context": { "type": "string" },
+    "function": {
+      "type": "object",
+      "required": ["name", "params", "returns", "cardinality", "source", "location"],
+      "properties": {
+        "name": { "type": "string" },
+        "params": { "type": "array", "items": { "type": "object" } },
+        "returns": { "type": "object" },
+        "cardinality": { "type": "string" },
+        "source": { "type": "string" },
+        "location": { "$ref": "#/definitions/location" }
+      }
+    },
+    "undecidedRules": { "type": "array", "items": { "$ref": "decisions.schema.json#/definitions/openRuleQuestion" } },
+    "usedBy": {
+      "description": "Resolved uses in the model, in order from direct to indirect.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "owner", "name", "location", "path"],
+        "properties": {
+          "kind": { "enum": ["requires", "select", "changes", "ensures", "invariant", "function", "rule"] },
+          "owner": { "type": "string", "description": "Qualified name of the command, invariant owner, function or rule." },
+          "name": {
+            "type": "string",
+            "description": "Name of the clause or function. An outcome's change is named outcome.field. A kind-specific clause or invariant prefixes its name with the kind."
+          },
+          "location": { "$ref": "#/definitions/location" },
+          "path": {
+            "description": "Intervening functions in order from the queried function toward the owner. Empty for direct uses.",
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "location": {
+      "type": "object",
+      "required": ["file", "line", "endLine"],
+      "properties": {
+        "file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "endLine": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

@@ -152,7 +152,7 @@ type Entry = {
 };
 
 export interface DeclarationDiff {
-    schemaVersion: 4;
+    schemaVersion: 5;
     entries: Entry[];
     undecidedRules?: UndecidedRuleChange[];
 }
@@ -373,11 +373,21 @@ export function compareDeclarations(base: Declaration[], candidate: Declaration[
 }
 
 /** A retained question reopens the current reading whenever the target or part of its contract changes. */
-export function undecidedRuleChanges(pairs: DeclarationPair[]): UndecidedRuleChange[] {
+export function undecidedRuleChanges(pairs: DeclarationPair[], affectedCallers: ReadonlyMap<DeclarationPair, readonly Declaration[]>): UndecidedRuleChange[] {
     const questions = pairs.filter(({ before, after }) => (after ?? before)?.declarationKind === 'undecided');
     if (!questions.length) return [];
     const changed = new Set<string>();
-    for (const { before, after, change } of pairs) {
+    const markChanged = (declaration: Declaration) => {
+        changed.add(declaration.identity);
+        for (const owner of declaration.owners) changed.add(owner);
+        if (declaration.declarationKind === 'transition') {
+            for (const state of [...(declaration.content.from ?? []), ...(declaration.content.to ?? [])]) {
+                if (state.identity) changed.add(state.identity);
+            }
+        }
+    };
+    for (const pair of pairs) {
+        const { before, after, change } = pair;
         if (!change || change.declarationKind === 'undecided' || change.compatibility === 'equivalent') continue;
         const meaningChanged =
             change.kind === 'added' ||
@@ -388,16 +398,9 @@ export function undecidedRuleChanges(pairs: DeclarationPair[]): UndecidedRuleCha
                 return true;
             });
         if (!meaningChanged) continue;
-        for (const declaration of [before, after]) {
-            if (!declaration) continue;
-            changed.add(declaration.identity);
-            for (const owner of declaration.owners) changed.add(owner);
-            if (declaration.declarationKind === 'transition') {
-                for (const state of [...(declaration.content.from ?? []), ...(declaration.content.to ?? [])]) {
-                    if (state.identity) changed.add(state.identity);
-                }
-            }
-        }
+        if (before) markChanged(before);
+        if (after) markChanged(after);
+        for (const caller of affectedCallers.get(pair) ?? []) markChanged(caller);
     }
     const result: UndecidedRuleChange[] = [];
     for (const { before, after } of questions) {
@@ -417,5 +420,5 @@ export function undecidedRuleChanges(pairs: DeclarationPair[]): UndecidedRuleCha
 export function declarationDiff(pairs: DeclarationPair[], undecidedRules: UndecidedRuleChange[]): DeclarationDiff {
     const entries = pairs.flatMap(({ change }) => change ?? []);
     entries.sort((a, b) => order(a.afterId ?? a.beforeId!, b.afterId ?? b.beforeId!) || order(a.declarationKind, b.declarationKind) || order(a.kind, b.kind));
-    return { schemaVersion: 4, entries, ...(undecidedRules.length && { undecidedRules }) };
+    return { schemaVersion: 5, entries, ...(undecidedRules.length && { undecidedRules }) };
 }
