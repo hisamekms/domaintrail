@@ -3407,8 +3407,15 @@ expressions of domain primitives, enums, value objects, entities, unions, collec
 aggregates per state. A parameter of a verified type gets values of its base type, taken as verified (the check
 passed); `arbitraries` overrides it like any other type (`{ Sales: { AvailableEmail: … } }`). **Inputs are always valid**: only values that hold their invariants are used, and parameters
 are values of their types; what a command does with invalid input is outside its contract. Values of one type are
-drawn often from a small pool, so that duplicates, `contains` and `!=` are decided both ways. Runs are deterministic
-(fixed seed, configurable), and a failure shows the shrunk counterexample and the seed.
+drawn often from a small pool, so that duplicates, list membership and `!=` are decided both ways.
+
+Command cases also try values from comparisons in `requires` and `select`, including comparisons inside model
+functions. They try literals and neighbouring numbers, and copy values between fields, parameters and list elements
+when the model compares them. Edited inputs are checked again against the types and invariants. A literal named in
+a comparison can supplement a type's custom arbitrary, subject to its constraints. A copy can use a value drawn
+from the same custom arbitrary. An enclosing override can supply its own fields, so those fields are not copied
+into a separately overridden type. Random draws still exercise refusals. Runs are deterministic (fixed seed,
+configurable), and a failure shows the shrunk counterexample and the seed.
 
 The generic helpers of the tests are **`domaintrail/testing`**, a subpath of the domaintrail package, which your
 project already has as a dev dependency to run `dt`. Install fast-check as a dev dependency too (an optional peer
@@ -3477,7 +3484,8 @@ register(Common.contract({ make: { EmailAddress: makeEmailAddress, Amount: makeA
 
 Options, all optional:
 
-- `seed`, `runs`: fast-check's seed (default 42) and the number of generated inputs per case (default 100).
+- `seed`, `runs`: fast-check's seed (default 42) and the number of ordinary generated inputs per case (default
+  100). Command cases with comparison hints try up to another quarter of that count, rounded up.
 - `arbitraries: { Sales: { Sku: fc.stringMatching(/^ABC-\d{4}$/) } }`: replaces the arbitrary of a type, by context
   and type name (aggregates per state, e.g. `DraftOrder`). See [When a generator runs out of valid inputs](#when-a-generator-runs-out-of-valid-inputs).
 - `declared: { Sales: { Sku: { reserved: … }, Order: { … }, AcceptReviewCommand: { signedOff: … } } }`: the checks of the
@@ -3495,8 +3503,9 @@ the implementation — or, if the implementation is right, the DSL (here a missi
 If a command passes its registered cases without accepting any input, the runner prints one notice with the number of
 inputs tried, including examples. Cases draw the same inputs, so the notice counts those draws once. It ranks the
 first failing requirements by frequency and identifies errors whose cause the tests cannot confirm. Checks on a
-successful result checked nothing, so add a valid, accepted input at the `examples` key shown in the notice or adjust
-the command's input arbitraries. The notice does not affect the test result.
+successful result checked nothing. Use the `examples` key shown in the notice for valid, accepted inputs that the
+random draws and individual comparisons still miss, such as several conditions that must hold together. If the
+types are hard to draw, you can also adjust their input arbitraries. The notice does not affect the test result.
 
 **Recursive value types** (a tree, an expression) are drawn like the others, built with `fc.letrec`: the types on one
 cycle (`Expr` and `Call`, each holding the other, even in different contexts) are defined together. Values are biased

@@ -21,6 +21,8 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 - Record a requester's open question about a command, function, or state with `undecided`. `dt show` presents it with
   the current rule, `dt ask` asks for confirmation, and `dt check --base` flags changes to the target.
+- Generated command contract tests also draw compared literals, nearby numeric values and related values from the
+  same input, using `requires`, `select` and the model functions they call.
 - `dt show <function>` lists direct and indirect model uses in text and JSON, including the commands whose
   requirements call it.
 - Generated contract tests report when a command accepted none of the inputs tried, with refusal counts and the

@@ -27,6 +27,7 @@ import {
     outcomesOfCommand,
     validStatesFor,
 } from '@domaintrail/modeling';
+import { comparisonValues, inputComparisons, type InputPath } from './comparison-inputs.js';
 import { hasEnsuresCheck, hasProposedFields, postconditionIds, postconditionIdsByOutcome, type DomainPrimitive } from './checks.js';
 import { correlationLookups, factoryParameterNames, type CorrelationLookup } from './correlations.js';
 import {
@@ -818,6 +819,135 @@ class TestsEmitter {
         ].join('\n');
     }
 
+    private comparedInputs(agg: AggregateModel, command: CommandModel, outcomes: readonly OutcomeModel[]): string[] {
+        const kinds = commandKinds(agg, command);
+        const requirements = [...command.requires, ...kinds.flatMap((kind) => kindCase(agg, kind, command.name)?.requires ?? [])];
+        const expressions = [
+            ...requirements.flatMap((r) => (r.expr ? [r.expr] : [])),
+            ...outcomes.flatMap((o) => (o.select?.kind === 'expression' ? [o.select.expr] : [])),
+        ];
+        const comparisons = inputComparisons(this.model, this.irIndex, command, expressions);
+        if (!comparisons.length) return [];
+
+        type Tag = readonly [depth: number, key: string, value: string];
+        type Owner = { readonly depth: number; readonly name: string; readonly element: ElementModel };
+        type Route = {
+            readonly field: FieldModel;
+            readonly tags: readonly Tag[];
+            readonly owners: readonly Owner[];
+        };
+        const routes = (path: InputPath): Route[] => {
+            const [arg, ...steps] = path;
+            const visit = (fields: readonly FieldModel[], depth: number, tags: readonly Tag[], owners: readonly Owner[]): Route[] => {
+                const field = fields.find((f) => f.name === steps[depth - 1]);
+                if (!field) return [];
+                const many = field.cardinality === 'many' || field.cardinality === 'nonEmpty';
+                if (many && steps[depth] !== null) return [];
+                const end = many ? depth + 1 : depth;
+                const el = field.type.kind === 'ref' ? elementOf(this.model, field.type.ref) : undefined;
+                const inner = el ? [...owners, { depth: end + 1, name: el.name, element: el }] : owners;
+                if (end === steps.length) return [{ field, tags, owners: inner }];
+                if (el?.kind === 'union') {
+                    return el.variants.flatMap((variant) => visit(variant.fields, end + 1, [...tags, [end + 1, el.discriminator, variant.name]], inner));
+                }
+                if (el?.kind === 'valueObject' || el?.kind === 'entity') return visit(el.fields, end + 1, tags, inner);
+                return [];
+            };
+            if (command.factory || arg === 1) return visit(command.params, 1, [], []);
+
+            return kinds.flatMap((kind) => {
+                const variant = agg.kinds.find((k) => k.name === kind);
+                const states = command.legacy ? outcomes : applicableOutcomes(agg, command, kind);
+                const sources = new Set(states.flatMap((o) => o.from));
+                const shapes = agg.states.length ? agg.states.filter((s) => sources.has(s.name)) : [undefined];
+                return shapes.flatMap((state) => {
+                    const tags: Tag[] = [];
+                    if (variant) tags.push([1, KIND_TAG, variant.name]);
+                    if (state) tags.push([1, 'state', state.name]);
+                    const names = new Set([
+                        agg.name,
+                        ...(variant && state ? [pairTypeName(agg, variant.name, state.name)] : []),
+                        ...(variant && !state ? [kindTypeName(agg, variant.name)] : []),
+                        ...(state ? [stateTypeName(agg, state)] : []),
+                    ]);
+                    return visit(
+                        [...agg.fields, ...(variant?.fields ?? []), ...(state?.fields ?? [])],
+                        1,
+                        tags,
+                        [...names].map((name) => ({ depth: 1, name, element: agg })),
+                    );
+                });
+            });
+        };
+
+        const fieldType = (field: FieldModel): string => (field.type.kind === 'ref' ? field.type.ref : field.type.name);
+        const canCopy = (source: FieldModel, target: FieldModel): boolean => {
+            if (source.type.kind === 'primitive' && target.type.kind === 'primitive') {
+                return source.type.name === target.type.name && (source.type.scale ?? Infinity) <= (target.type.scale ?? Infinity);
+            }
+            if (fieldType(source) === fieldType(target)) return true;
+            const el = source.type.kind === 'ref' ? elementOf(this.model, source.type.ref) : undefined;
+            // A verified value is also a value of its base. The reverse copy could bypass the verification.
+            return el?.kind === 'verified' && canCopy({ ...source, type: el.verified.of }, target);
+        };
+        const override = ({ element, name }: Owner): string => {
+            if (element.context !== this.ctx) this.others.add(element.context);
+            return `options.arbitraries?.${element.context}?.${name}`;
+        };
+        // Only the nodes rebuilt by an edit need checking. Their untouched fields came from the original arbitrary.
+        const check = ({ element }: Owner): string | undefined => {
+            if (element.kind === 'aggregate') return undefined; // commandCases checks the full aggregate
+            const invs = element.kind === 'union' ? unionInvariants(element) : invariantsOf(element);
+            if (!invs.length) return undefined;
+            this.checked.add(element.context);
+            const owner = `${element.context}.${element.name}`;
+            const declared = invs.filter((i) => !i.expr).map((i) => quote(i.name));
+            const validate = declared.length
+                ? `${element.context}.${checkWithName(element.name)}(testing.declared<${element.context}.${declaredChecksName(element.name)}>([${declared.join(', ')}], options.declared?.${element.context}?.${element.name}))`
+                : `${element.context}.${checkName(element.name)}`;
+            return `(v) => ${validate}(v as ${owner}).length === 0`;
+        };
+        const route = (path: InputPath, tags: readonly Tag[]): string => `path: ${JSON.stringify(path)}${tags.length ? `, tags: ${JSON.stringify(tags)}` : ''}`;
+        const edits = new Set<string>();
+        for (const { target, other } of comparisons) {
+            for (const { field, tags, owners } of routes(target)) {
+                const leafDepth = target.length;
+                const copy = 'path' in other;
+                const parentOverrides = owners.filter(({ depth }) => depth < leafDepth).map(override);
+                const checks = owners.flatMap((owner) => {
+                    if (owner.depth === leafDepth) return [];
+                    const valid = check(owner);
+                    return valid ? [`[${owner.depth}, ${valid}]`] : [];
+                });
+                const edit = (value: string, restrictions: readonly string[], validate?: string) =>
+                    `{ ${route(target, tags)}, ${value}${restrictions.length ? `, blocked: !!(${restrictions.join(' || ')})` : ''}${validate ? `, valid: ${validate}` : ''}${checks.length ? `, checks: [${checks.join(', ')}]` : ''} }`;
+                if (copy) {
+                    for (const source of routes(other.path)) {
+                        if (!canCopy(source.field, field)) continue;
+                        const targetOverride = owners.find(({ depth }) => depth === leafDepth);
+                        const restrictions = [...parentOverrides];
+                        if (targetOverride) {
+                            if (fieldType(source.field) !== fieldType(field)) restrictions.push(override(targetOverride));
+                            else {
+                                // A custom enclosing arbitrary can bypass the arbitrary of the copied type.
+                                const sourceOverrides = source.owners.filter(({ depth }) => depth < other.path.length).map(override);
+                                if (sourceOverrides.length) restrictions.push(`${override(targetOverride)} && (${sourceOverrides.join(' || ')})`);
+                            }
+                        }
+                        edits.add(edit(`from: { ${route(other.path, source.tags)} }`, restrictions));
+                    }
+                    continue;
+                }
+                const values = comparisonValues(this.model, field, other);
+                if (values.length) {
+                    const valid = other.value === null ? '() => true' : this.validOf(field);
+                    edits.add(edit(`values: ${JSON.stringify(values)}`, parentOverrides, valid));
+                }
+            }
+        }
+        return edits.size ? ['    comparisons: [', ...[...edits].map((edit) => `        ${edit},`), '    ],'] : [];
+    }
+
     private commandCase(agg: AggregateModel, c: CommandModel): string {
         if (!c.legacy) return this.namedCommandCase(agg, c);
         const states = agg.states;
@@ -858,6 +988,7 @@ class TestsEmitter {
             `    run: impl.${agg.name}.${c.name},`,
             ...(hasEnsuresCheck(this.model, agg, c) ? [`    ensures: ${this.ctx}.${ensuresName(t)},`] : []),
             `    input: () => ${input},`,
+            ...this.comparedInputs(agg, c, outcomesOfCommand(c, true)),
             `    examples: options.examples?.${agg.name}?.commands?.${c.name} ?? [],`,
             `    factory: ${c.factory},`,
             `    requires: [${c.requires.map((r) => `{ name: '${r.name}', error: '${r.error}' }`).join(', ')}],`,
@@ -923,6 +1054,7 @@ class TestsEmitter {
             `    run: impl.${agg.name}.${c.name},`,
             ...(hasEnsuresCheck(this.model, agg, c) ? [`    ensures: ${this.ctx}.${ensuresName(t)},`] : []),
             `    input: () => ${input},`,
+            ...this.comparedInputs(agg, c, all),
             `    examples: options.examples?.${agg.name}?.commands?.${c.name} ?? [],`,
             `    factory: ${c.factory},`,
             `    requires: [${requirements.map((x) => `{ name: '${x.key}', error: '${x.requirement.error}' }`).join(', ')}],`,
@@ -1381,7 +1513,7 @@ class TestsEmitter {
             checked,
             runtimeTypes: runtimeTypesIn(defsText),
             external,
-            contractExternal: external.filter((c) => usesArbs(groupsText, c)),
+            contractExternal: external.filter((c) => usesArbs(groupsText, c) || groupsText.includes(`options.arbitraries?.${c}?.`)),
         };
     }
 }
