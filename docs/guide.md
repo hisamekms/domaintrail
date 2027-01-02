@@ -2555,13 +2555,68 @@ description.
 - Name things in the business's words. A label is what people say; the ID is its stable English name.
 
 **Aggregates by their invariants.**
-- An aggregate is what must stay consistent in one decision. Draw its boundary around an invariant you can state,
-  not around a screen, a table or a noun.
-- Write the invariants as expressions where the DSL can (see [Invariant expressions](#invariant-expressions)), and as
-  a label or `///` where it cannot. Keep aggregates small; refer to another aggregate by its ID.
+- An aggregate is what must stay consistent in one decision. Draw its boundary around an invariant you can state.
+  A screen, table or noun alone gives no reason to draw a boundary. Keep aggregates small.
 - States (a union of states) when the allowed commands depend on where the thing is in its life; kinds (`kind K { … }`)
   when the aggregate is made as one of several kinds that differ in fields, rules or commands. Ask whether it changes
   during the aggregate's life: then a state; fixed at creation: a kind (not an enum field with optional fields, M031).
+
+Ask when the rule must hold:
+- Always, for the value itself: use a [domain primitive](#domain-primitives), value object or field type (`[1..*]`, a
+  non-optional field).
+- As long as the aggregate is in a state: write an [`invariant`](#invariant-expressions) on that state. Use an
+  expression where the DSL can express the rule, and a label or `///` where it cannot.
+- When a command is accepted: write a [`requires`](#command-requirements). Use a [verified type](#verified-types)
+  for evidence of a check that needs the outside world.
+- Right after a command succeeds: write an [`ensures`](#invariant-expressions) on the outcome.
+- On the path to a state: use [transitions and `rule`](#lifecycle-paths).
+
+What is always true once the work is finished, in each final state? If someone adds a command that breaks it, should
+the check refuse it? Is it also true of data stored before the rule existed? If older data can break it, explain that
+in `///` and leave it out of the invariants. A property every command happens to preserve today is a candidate. A
+person decides whether it is a rule. If you are an AI agent, ask before declaring it.
+
+An aggregate without an `invariant` can be right. Its states and field types may already carry the rules. If the
+questions turn up no invariant, do not invent one to fill the gap.
+
+When the result is never stored, the decision has no life over time, and nothing refers to it later by ID, write a
+`function`. Return an `enum` if the reason matters. Keep an aggregate with an ID, even if it has few states, when the
+business needs to ensure something happens only once or to keep its history.
+
+```dt
+// dispatch/shipment.dt
+context Dispatch {
+  id ShipmentId: UUID
+  error MissingParcels
+
+  aggregate Shipment {
+    id: ShipmentId
+    expected: Int
+    state Preparing
+    state Dispatched {
+      loaded: Int
+      invariant allParcelsLoaded { loaded == expected }
+    }
+
+    create command prepare(id: ShipmentId, expected: Int)
+      -> Preparing
+      changes id = id, expected = expected
+    command dispatch(loaded: Int)
+      Preparing -> Dispatched
+      requires allParcelsPresent { loaded == expected } else MissingParcels
+      changes loaded = loaded
+  }
+
+  enum DropOffResult { Closed Full Accepted }
+  function checkDropOff(open: Bool, hasSpace: Bool): DropOffResult {
+    first {
+      !open => DropOffResult.Closed,
+      !hasSpace => DropOffResult.Full,
+      else => DropOffResult.Accepted
+    }
+  }
+}
+```
 
 **The DSL's types, not strings.** `dt check` warns about the first two (M026, M027).
 - A closed set of values is an `enum` (`enum Plan { Basic Premium }`): not a `union` whose variants have no fields,
@@ -2580,9 +2635,9 @@ description.
   layer.
 
 **From a storming.** When a storming feeds the context (its brief says so), take the Design Level's commands,
-aggregates and events as the starting point, not as the answer: the model has to state invariants the storming did
-not. Then add `ref`s in the `.dtes` to the new `.dt` symbols that resolve. Open hotspots are questions to ask, not
-gaps to fill by guessing.
+aggregates and events as the starting point, not as the answer. Use the questions above to find any invariants the
+storming left implicit. Then add `ref`s in the `.dtes` to the new `.dt` symbols that resolve. Open hotspots are
+questions to ask, not gaps to fill by guessing.
 
 **Small steps.** Change a little, run `dt fmt` and `dt check` until it exits 0, and keep the model valid between
 steps. Do not rename or remove what the people did not ask to change: other files, generated code, the chat and the

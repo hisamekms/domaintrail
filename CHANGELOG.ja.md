@@ -10,6 +10,13 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 従ってください。このファイルはパッケージに含まれています: `node_modules/domaintrail/CHANGELOG.ja.md`（英語版は
 `CHANGELOG.md`）。
 
+## [Unreleased]
+
+### 変更
+
+- モデリングガイドに、不変条件を見つけるための問い、ルールが成立すべき時点に応じた記述先、状態を持たない判断を
+  関数で表す方法を追加しました。
+
 ## [0.24.0] - 2027-01-02
 
 ### アップグレード手順
@@ -1761,6 +1768,7 @@ domaintrail の各バージョンの変更点です。形式は [Keep a Changelo
 - Live View（`dt view`）: コンテキストマップ、構造図（3 段階）、カタログ、状態遷移図、ソースを表示するインスペクタ、問題と
   変更の一覧。保存のたびに更新されます。日本語と英語、ライトとダーク。
 
+[Unreleased]: https://github.com/hisamekms/domaintrail/compare/v0.24.0...HEAD
 [0.24.0]: https://github.com/hisamekms/domaintrail/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/hisamekms/domaintrail/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/hisamekms/domaintrail/compare/v0.21.0...v0.22.0
