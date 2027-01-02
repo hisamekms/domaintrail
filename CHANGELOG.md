@@ -9,6 +9,94 @@ code).
 **After upgrading domaintrail**, read the **Upgrading** section of every version between the one you had and the new
 one, oldest first, and follow its steps. This file is in the package: `node_modules/domaintrail/CHANGELOG.md`.
 
+## [Unreleased]
+
+### Upgrading
+
+- Upgrade every place that runs `dt` before using `null` as a branch result or to clear an optional field in a model, including
+  local tools, CI, and editor integrations. `dt` 0.23.0 and older report M009 for a `null` branch and do not support
+  `changes field = null`.
+- M028 now also reports unreachable source states in transitions written without outcomes, so an
+  unchanged model can now fail `dt check`. Fix each M028 finding by adding a path or correcting
+  the source. If the state exists only in restored or old data and has no modeled path from
+  creation, declare it with `initial`.
+- Review new findings even on unchanged models. Fix errors M061, M064, M065 and M066 by correcting
+  contradictory type constraints, requirements, result constraints, or `ensures`. Review warnings
+  M062, M063, M067, M068 and M069; remove or correct the constant condition, unread parameter,
+  redundant rule, overlapping outcomes, or uncovered verified input. A CI job that fails on
+  warnings can now fail on an unchanged model; review and resolve these findings before relying on
+  that job.
+- Run `dt fmt` once and commit any changed `.dt` files; optional field access is now kept together
+  as `?.`.
+- Run `dt check --for-generation` and fix any errors it reports before generating.
+- Then rerun `dt generate ts`. `domaintrail/testing` 0.24 rejects contract tests generated with
+  0.23 at load time. For existing models without `?.`, generated files change only in the recorded
+  version. If a model uses `?.`, regeneration also updates its spacing in generated doc comments
+  and runtime violation messages; update tests that match those messages. A `null` branch is
+  generated as plain `undefined`.
+- Update `dt check --base --json` consumers for declaration diff `schemaVersion: 4`, the
+  `equivalent` compatibility value, comparison data, and function declarations as comparison
+  targets.
+- `dt verify` is deprecated and will be removed in a later version. If you switch to `dt check`,
+  note that exit codes differ: static errors are 1 in `verify` and 2 in `check`; syntax errors are
+  3 and 2; missing sources are 1 and 3. `dt check` can also exit 1 for open decisions configured
+  to fail. See `dt verify --help`.
+
+### Added
+
+- `dt check` detects contradictions in types and expressions. M061 reports constraints that cannot
+  all hold; for example, a value constrained by `amount > 10` and `amount < 5`. M062 warns when a
+  condition is always true or false where it runs, and M063 warns when a function parameter is
+  never read. For example, `s >= 80 || s < 80` is always true. The check reports only what it can
+  prove and stays silent when it cannot decide.
+- `dt check` detects contradictions between command rules. M064 reports requirements that cannot
+  all hold for a valid source, M065 a result that cannot satisfy a target invariant, and M066 a
+  result that cannot satisfy `ensures`. M067 warns about a requirement that never refuses or an
+  outcome that can never be selected; M068 reports a verified input selecting multiple outcomes;
+  M069 reports one passing requirements but selecting none. For example, requirements `amount > 10`
+  and `amount < 5` conflict, and outcomes selected by `amount >= 0` and `amount <= 0` overlap at
+  zero. Findings include a concrete input when the check can establish one; it stays silent when
+  it cannot decide.
+- `dt check --base <ref>` lists changed functions and rules with their old and new text, locations,
+  and whether their result is proven the same or differs for an example input. It also reports why
+  a result was not compared, such as an added or removed rule, a changed parameter type, an
+  unsupported operation, or a comparison limit. Comparisons can be restricted to inputs valid in
+  both revisions. Unchanged rules that call an edited function directly or through other functions
+  appear under that function: callers with proven equal results are counted together, and each
+  compared caller whose result changed gets an example. It also lists added and removed `emits` entries and marks
+  removing a guaranteed event as promising less; adding an event is not a weaker promise. It reports commands that
+  promise less when a field remains in `changes` but loses its stated value, when an `ensures` is removed, or when
+  event multiplicity is loosened to allow fewer or more occurrences than before (for example, `E` to `E?` or
+  `E[1..*]`). It lists changed event multiplicities. JSON includes the additive `weakenedRules` field.
+- A `? :`, `first` or `match` branch can return `null` to express an absent result. At least one
+  branch must establish the result type, which is declared optional (`T?`). See
+  [Optional and limited values](docs/guide.md#optional-and-limited-values) for optional values,
+  guards, and limited values.
+- `changes field = null` states that a command clears an optional field, and generated contracts check that value.
+  For a non-optional field, M021 names the field and gives a correction hint, such as making it optional with `?` or
+  using `changes field = []` for a list that can be emptied. `dt show <Aggregate>.<command> --full` marks a field
+  whose value is not stated by the model as `(value not stated)`.
+- The guide shows how to reuse generated rules outside the domain layer and how to fix whichever side is wrong when
+  the contract and implementation disagree ([generated TypeScript](docs/guide.md#generated-typescript),
+  [command events](docs/guide.md#command-events)).
+
+### Changed
+
+- Deprecated: `dt verify`; use `dt check` for the same static checks.
+- The beta declaration diff in `dt check --base --json` uses `schemaVersion: 4`, adds
+  `equivalent` to `compatibility`, includes rule `comparison` results, and reports functions as
+  comparison targets.
+
+### Fixed
+
+- `dt check --for-generation` now reports model errors with the same code, location, and message as
+  generation, as well as TypeScript-target errors such as unsupported regex constructs (G001).
+- `dt fmt` keeps optional field access together, for example `address?.city`, instead of writing
+  `address ?. city`. `dt show` and JSON expression text use the same spacing.
+- M028 now reports unreachable source states in shorthand transitions, such as
+  `command finish() Shipped -> Done`, as well as in named outcomes.
+
+
 ## [0.23.0] - 2027-01-01
 
 ### Upgrading
@@ -1675,6 +1763,7 @@ The first published version.
 - The Live View (`dt view`): the context map, the structure diagram (three levels), the catalog, the state diagram,
   the inspector with the source, problems and changes, updated on every save; in Japanese or English, light or dark.
 
+[Unreleased]: https://github.com/hisamekms/domaintrail/compare/v0.23.0...HEAD
 [0.23.0]: https://github.com/hisamekms/domaintrail/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/hisamekms/domaintrail/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/hisamekms/domaintrail/compare/v0.20.0...v0.21.0
