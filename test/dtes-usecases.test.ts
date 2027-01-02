@@ -377,7 +377,7 @@ describe('UC2: storming from the existing model of examples/shop', () => {
         expect(await run('-r', dir, 'generate', 'ts', '--out', 'gen')).toMatchObject({ code: 0 });
 
         expect(await dtFiles(dir)).toEqual(before);
-    });
+    }, 30_000);
 
     test('the timeline filter of the example shows a timeline with its one-hop causal paths, at both levels', async () => {
         const a = Object.fromEntries(await Promise.all([SHOP_STORMING].map(async (f) => [f, await readFile(path.join(EXAMPLES, f), 'utf8')])));

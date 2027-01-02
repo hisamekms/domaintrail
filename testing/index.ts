@@ -60,6 +60,8 @@ export interface TestCase {
     readonly skip?: string;
     /** Reports a reason discovered while running the case. */
     readonly unsupportedReason?: () => string | undefined;
+    /** Shared by a command's cases. Called once by the runner after the registered cases finish. */
+    readonly commandAcceptance?: () => void;
 }
 
 /** Test cases grouped like `describe`. */
@@ -520,7 +522,7 @@ function relatedParams(params: unknown, aggregate: unknown): unknown[] {
 
 // Private protocol with the mutation preload. Ordinary generated specs have no hook.
 const mutationModelBasedHook = Symbol.for('domaintrail.mutation.modelBased.v1');
-const mutationModelBasedEnabled = Boolean(process.env.DT_MUTATION_OVERLAY);
+const mutationTestingEnabled = Boolean(process.env.DT_MUTATION_OVERLAY);
 
 /** Runs model-based transition and persistence checks against an application adapter. */
 export function modelBased<
@@ -535,7 +537,7 @@ export function modelBased<
     adapter: ModelAdapter<A, Id, Transition>,
     options: ModelBasedOptions = {},
 ): Promise<ModelBasedReport> {
-    if (!mutationModelBasedEnabled) return runModelBased(spec, adapter, options);
+    if (!mutationTestingEnabled) return runModelBased(spec, adapter, options);
     // Preserve the promise rejection contract if the preload refuses a standalone mutation.
     try {
         const hook = (spec as { [mutationModelBasedHook]?: (run: () => Promise<ModelBasedReport>) => Promise<ModelBasedReport> })[mutationModelBasedHook];
@@ -545,7 +547,7 @@ export function modelBased<
     }
 }
 
-if (mutationModelBasedEnabled) Object.defineProperty(modelBased, mutationModelBasedHook, { value: true });
+if (mutationTestingEnabled) Object.defineProperty(modelBased, mutationModelBasedHook, { value: true });
 
 async function runModelBased<A, Id, V, Params extends Record<string, unknown>, Checks, Transition extends { readonly result: { readonly ok: boolean } }>(
     spec: ModelBasedSpec<A, Id, V, Params, Checks, Transition>,
@@ -1896,25 +1898,97 @@ export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
             if (problem) fail(`Example ${i + 1} of ${s.name}: the aggregate ${problem}; examples must hold their invariants.`);
         });
     };
-    const prop = (predicate: (args: readonly unknown[]) => void) => (): void => {
-        validate();
-        property(s.input(), s.examples, options, predicate);
+    const requirements = new Map(s.requires.map(({ name, error }) => [name, error]));
+    const elseErrors = new Set(requirements.values());
+    const evaluateRequires = (args: readonly unknown[]) => {
+        const reached: string[] = [];
+        const first = s.firstFailing && checkOf<(...a: unknown[]) => string | undefined>(s.firstFailing, s.declaredRequires, s.givenRequires, reached)(...args);
+        return { first, reached };
     };
+
+    let tried = 0;
+    let accepted = false;
+    let failed = false;
+    const refusals = new Map<string, number>();
+    const refusal = (args: readonly unknown[], error: string | undefined, evidence?: ReturnType<typeof evaluateRequires>): string => {
+        if (!elseErrors.has(error ?? '')) return error ? `error '${error}' is not declared by any requirement` : 'error has no type';
+        try {
+            const { first, reached } = evidence ?? evaluateRequires(structuredClone(args));
+            const candidates = reached.filter((name) => requirements.get(name) === error);
+            const confirmed = first !== undefined && requirements.get(first) === error ? first : undefined;
+            if (candidates.length) {
+                const unknown = candidates.map((name) => `'${name}' (no DSL expression or supplied check)`);
+                if (confirmed !== undefined) unknown.push(`'${confirmed}'`);
+                return `error '${error}' could come from ${unknown.join(' or ')}`;
+            }
+            if (confirmed !== undefined) {
+                return `requirement '${confirmed}'${s.declaredRequires.includes(confirmed) ? ' (no DSL expression)' : ''}`;
+            }
+        } catch {
+            // A filtered run may omit the requirement case. Diagnostic checks must not fail other cases.
+        }
+        return `error '${error}' has no confirmed failing requirement`;
+    };
+    const commandAcceptance = (): void => {
+        if (tried && !accepted && !failed) {
+            const [aggregate, command] = s.name.split('.');
+            const reasons = [...refusals].sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0));
+            const inputs = tried === 1 ? 'input' : 'inputs';
+            console.warn(
+                `[contract] ${s.name}: no input was accepted out of ${tried} ${inputs}. Checks on a successful result checked nothing. ` +
+                    `Refusals: ${reasons.map(([reason, count]) => `${reason}: ${count}`).join('; ')}. ` +
+                    `Supply an accepted input in examples: { ${aggregate}: { commands: { ${command}: … } } } or adjust its arbitraries.`,
+            );
+        }
+        tried = 0;
+        accepted = false;
+        failed = false;
+        refusals.clear();
+    };
+    type RecordResult = (args: readonly unknown[], result: Res, evidence?: ReturnType<typeof evaluateRequires>) => void;
+    const prop = (predicate: (args: readonly unknown[], record: RecordResult) => Res | void): Pick<TestCase, 'run' | 'commandAcceptance'> => ({
+        commandAcceptance,
+        run: () => {
+            // Every case uses the same arbitrary, examples and seed. Tally the first case's draws once.
+            const countInputs = tried === 0;
+            const record: RecordResult = (args, result, evidence) => {
+                if (mutationTestingEnabled || accepted || failed) return;
+                if (result.ok) {
+                    accepted = true;
+                } else if (countInputs) {
+                    tried++;
+                    const reason = refusal(args, result.error?.type, evidence);
+                    refusals.set(reason, (refusals.get(reason) ?? 0) + 1);
+                }
+            };
+            try {
+                validate();
+                property(s.input(), s.examples, options, (args) => {
+                    const result = predicate(args, record);
+                    if (result) record(args, result);
+                });
+            } catch (error) {
+                failed = true;
+                throw error;
+            }
+        },
+    });
     const out: TestCase[] = [];
 
     if (s.ensures) {
         out.push({
             name: `${s.name} satisfies its postconditions`,
-            run: prop((args) => {
+            ...prop((args) => {
                 const original = structuredClone(args) as unknown[];
                 const r = callOn(structuredClone(original));
-                if (!r.ok) return;
+                if (!r.ok) return r;
                 const [, selected] = theOutcome(s.name, r);
                 const violation = (s.ensures as (...a: unknown[]) => Postcondition | undefined)(...original, r.value);
                 if (violation)
                     fail(
                         `${describe(args)} violates postcondition (${violation.kind}${violation.field ? ` ${violation.field}` : ''}) for outcome '${violation.outcome}': ${violation.source}; input: ${show(original)}; success value: ${show(r.value)}; aggregate: ${show(selected.aggregate)}; params: ${show(original.slice(s.factory ? 0 : 1))}`,
                     );
+                return r;
             }),
         });
     }
@@ -1922,9 +1996,9 @@ export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
     if (s.outcomes) {
         out.push({
             name: `${s.name} selects one applicable named outcome, preserves its kind and reaches a valid state`,
-            run: prop((args) => {
+            ...prop((args) => {
                 const r = call(args);
-                if (!r.ok) return;
+                if (!r.ok) return r;
                 const [name, selected] = theOutcome(s.name, r);
                 const from = s.factory ? undefined : (args[0] as { state?: string }).state;
                 const kind = s.kindField ? (s.factory ? selected.aggregate[s.kindField] : (args[0] as Record<string, unknown>)[s.kindField]) : undefined;
@@ -1952,18 +2026,18 @@ export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
                     if (selectedCount !== 1) fail(`${describe(args)} has ${selectedCount} applicable choice rules; expected exactly one.`);
                     if (!values[name]) fail(`${describe(args)} returned outcome '${name}' although its choice rule is false.`);
                 }
+                return r;
             }),
         });
     }
 
     if (s.requires.length && s.firstFailing) {
-        const elseErrors = [...new Set(s.requires.map((r) => r.error))];
         out.push({
             name: `${s.name} returns the error of the first requirement that does not hold, and none of their errors when all hold`,
-            run: prop((args) => {
-                const reached: string[] = [];
-                const first = checkOf<(...a: unknown[]) => string | undefined>(s.firstFailing, s.declaredRequires, s.givenRequires, reached)(...args);
-                const errorOf = (n: string): string => s.requires.find((r) => r.name === n)!.error;
+            ...prop((args, record) => {
+                const evidence = evaluateRequires(args);
+                const { first, reached } = evidence;
+                const errorOf = (n: string): string => requirements.get(n)!;
                 const unknown = reached.map(errorOf); // declared requirements without a check, before the first failing one
                 const r = call(args);
                 if (first !== undefined) {
@@ -1973,9 +2047,10 @@ export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
                         fail(
                             `${describe(args)} returned ${show(r.error)}, but requirement '${first}' is the first that does not hold: expected ${allowed.join(' or ')}.`,
                         );
-                } else if (!r.ok && elseErrors.includes(r.error.type as string) && !unknown.includes(r.error.type as string)) {
+                } else if (!r.ok && elseErrors.has(r.error.type as string) && !unknown.includes(r.error.type as string)) {
                     fail(`${describe(args)} returned ${show(r.error)}, although every requirement holds.`);
                 }
+                record(args, r, evidence);
             }),
         });
         out.push(...declaredTodos(s.name, s.declaredRequires, s.givenRequires, 'requirement'));
@@ -1984,14 +2059,15 @@ export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
     if (s.invariants) {
         out.push({
             name: `${s.name} makes an aggregate that holds the invariants of its state`,
-            run: prop((args) => {
+            ...prop((args) => {
                 const r = call(args);
-                if (!r.ok) return;
+                if (!r.ok) return r;
                 const [to, o] = theOutcome(s.name, r);
                 if (s.stateful && o.aggregate.state !== (s.outcomes?.find((x) => x.name === to)?.to ?? to))
                     fail(`${describe(args)} returned the outcome '${to}' with an aggregate in state ${show(o.aggregate.state)}.`);
                 const problem = invariantProblem(o.aggregate);
                 if (problem) fail(`${describe(args)} made an aggregate that ${problem}: ${show(o.aggregate)}`);
+                return r;
             }),
         });
     }
@@ -1999,9 +2075,9 @@ export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
     if (s.counted.length) {
         out.push({
             name: `${s.name} emits ${s.counted.map((e) => `${e.key}[${e.lower}..${e.upper ?? '*'}]`).join(', ')} as many times as declared`,
-            run: prop((args) => {
+            ...prop((args) => {
                 const r = call(args);
-                if (!r.ok) return;
+                if (!r.ok) return r;
                 const [to, o] = theOutcome(s.name, r);
                 const from = s.factory ? undefined : (args[0] as { state?: string }).state;
                 if (!s.eventCheck) throw new Error(`${s.name} has outdated generated contract tests; regenerate with \`dt generate ts\`.`);
@@ -2017,18 +2093,20 @@ export function commandCases(s: CommandSpec, options: RunOptions): TestCase[] {
                         `${describe(args)} emitted ${contract.key} ${show(violation.actual)} times; declared ${contract.key}[${contract.lower}..${contract.upper ?? '*'}].`,
                     );
                 }
+                return r;
             }),
         });
     }
 
     out.push({
         name: `${s.name} is pure: the same input gives the same result, and the input is not changed`,
-        run: prop((args) => {
+        ...prop((args) => {
             const copy = structuredClone(args) as unknown[];
             const r1 = callOn(copy);
             if (!deepEqual(copy, args)) fail(`${describe(args)} changed its input to ${show(copy)}.`);
             const r2 = call(args);
             if (!deepEqual(r1, r2)) fail(`${describe(args)} returned different results for the same input:\n${show(r1)}\n${show(r2)}`);
+            return r1;
         }),
     });
 

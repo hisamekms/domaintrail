@@ -99,30 +99,30 @@ const runtimeOf = (module: string): string => module.replace(/[^/]+\.js$/, '_run
 const runtimeTypesIn = (text: string): string[] =>
     ['Decimal', 'Timestamp', 'PlainDate', 'PlainTime', 'PlainYearMonth', 'PlainDateTime', 'ZonedDateTime', 'TimeZone'].filter((t) => text.includes(`<${t}>`));
 
-/** `register(suite)` per runner: one `describe` per suite, one test per case. */
-const ADAPTERS: Record<Runner, string> = {
-    bun: `import { describe, test } from 'bun:test';`,
-    vitest: `import { describe, test } from 'vitest';`,
-    jest: `import { describe, test } from '@jest/globals';`,
-    node: `import { describe, test } from 'node:test';`,
+const RUNNER_MODULES: Record<Runner, string> = {
+    bun: 'bun:test',
+    vitest: 'vitest',
+    jest: '@jest/globals',
+    node: 'node:test',
 };
 
 function adapter(header: string, runner: Runner): string {
+    const after = runner === 'node' ? 'after' : 'afterAll';
     const todo = runner === 'node' ? `test(c.name, { todo: true })` : `test.todo(c.name)`;
     // not at the start of a line of this file, which the architecture test would read as an import of this module
-    const imports = [ADAPTERS[runner], `import { isSuite, type Suite } from '${TESTING}';`];
+    const imports = [`import { ${after}, describe, test } from '${RUNNER_MODULES[runner]}';`, `import { isSuite, type Suite } from '${TESTING}';`];
     return `${header}
 ${imports.join('\n')}
 
 /** Registers the cases of a generated suite with ${runner === 'node' ? 'node:test' : runner}: a \`describe\` per suite, a test per case. */
 export function register(suite: Suite): void {
-    registerSuite(suite, suite.name);
+    registerSuite(suite, suite.name, new Set(), true);
 }
 
-function registerSuite(suite: Suite, name: string): void {
+function registerSuite(suite: Suite, name: string, reports: Set<() => void>, root = false): void {
     describe(suite.name, () => {
         for (const c of suite.children) {
-            if (isSuite(c)) registerSuite(c, name + ' > ' + c.name);
+            if (isSuite(c)) registerSuite(c, name + ' > ' + c.name, reports);
             else if (c.skip) {
                 console.warn('[unsupported] ' + name + ' > ' + c.name + ': ' + c.skip.split('\\n', 1)[0]);
                 test.skip(c.name, () => c.run());
@@ -133,8 +133,14 @@ function registerSuite(suite: Suite, name: string): void {
                 const reason = c.unsupportedReason?.();
                 if (reason) console.warn('[unsupported] ' + name + ' > ' + c.name + ': ' + reason);
             });
-            else test(c.name, () => c.run());
+            else test(c.name, () => {
+                if (c.commandAcceptance) reports.add(c.commandAcceptance);
+                return c.run();
+            });
         }
+        if (root) ${after}(() => {
+            for (const report of reports) report();
+        });
     });
 }
 `;

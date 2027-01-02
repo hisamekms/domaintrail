@@ -15,6 +15,8 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
 
 - `dt show <function>` lists direct and indirect model uses in text and JSON, including the commands whose
   requirements call it.
+- Generated contract tests report when a command accepted none of the inputs tried, with refusal counts and the
+  command's `examples` key.
 
 - `dt check` warns with M070 when a command can produce a state value that every command in that
   state refuses for all arguments. The warning names the value, its producing command and the
