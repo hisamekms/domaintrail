@@ -9,7 +9,7 @@ code).
 **After upgrading domaintrail**, read the **Upgrading** section of every version between the one you had and the new
 one, oldest first, and follow its steps. This file is in the package: `node_modules/domaintrail/CHANGELOG.md`.
 
-## [Unreleased]
+## [0.24.0] - 2027-01-02
 
 ### Upgrading
 
@@ -63,11 +63,12 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
   unsupported operation, or a comparison limit. Comparisons can be restricted to inputs valid in
   both revisions. Unchanged rules that call an edited function directly or through other functions
   appear under that function: callers with proven equal results are counted together, and each
-  compared caller whose result changed gets an example. It also lists added and removed `emits` entries and marks
-  removing a guaranteed event as promising less; adding an event is not a weaker promise. It reports commands that
-  promise less when a field remains in `changes` but loses its stated value, when an `ensures` is removed, or when
-  event multiplicity is loosened to allow fewer or more occurrences than before (for example, `E` to `E?` or
-  `E[1..*]`). It lists changed event multiplicities. JSON includes the additive `weakenedRules` field.
+  compared caller whose result changed gets an example.
+- `dt check --base <ref>` lists added and removed `emits` entries and marks removing a guaranteed event as
+  promising less; adding an event is not a weaker promise. It reports commands that promise less when a field remains
+  in `changes` but loses its stated value, when an `ensures` is removed, or when event multiplicity is loosened to
+  allow fewer or more occurrences than before (for example, `E` to `E?` or `E[1..*]`). It lists changed event
+  multiplicities. JSON includes the additive `weakenedRules` field.
 - A `? :`, `first` or `match` branch can return `null` to express an absent result. At least one
   branch must establish the result type, which is declared optional (`T?`). See
   [Optional and limited values](docs/guide.md#optional-and-limited-values) for optional values,
@@ -95,7 +96,6 @@ one, oldest first, and follow its steps. This file is in the package: `node_modu
   `address ?. city`. `dt show` and JSON expression text use the same spacing.
 - M028 now reports unreachable source states in shorthand transitions, such as
   `command finish() Shipped -> Done`, as well as in named outcomes.
-
 
 ## [0.23.0] - 2027-01-01
 
@@ -1763,7 +1763,7 @@ The first published version.
 - The Live View (`dt view`): the context map, the structure diagram (three levels), the catalog, the state diagram,
   the inspector with the source, problems and changes, updated on every save; in Japanese or English, light or dark.
 
-[Unreleased]: https://github.com/hisamekms/domaintrail/compare/v0.23.0...HEAD
+[0.24.0]: https://github.com/hisamekms/domaintrail/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/hisamekms/domaintrail/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/hisamekms/domaintrail/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/hisamekms/domaintrail/compare/v0.20.0...v0.21.0
