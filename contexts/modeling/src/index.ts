@@ -183,6 +183,7 @@ export type {
 } from './domain/source-model.js';
 export * as written from './domain/source-model.js';
 export { childExprs, isNegatableMatch, type ExpressionFact } from './domain/rules/expressions.js';
+export { functionUses, type FunctionUse } from './domain/function-uses.js';
 
 // the date and time types (ADR 0038): their canonical text, for the generator
 export { canonicalTemporal, isTemporal, TEMPORAL_TYPES, type TemporalName } from './domain/temporal.js';

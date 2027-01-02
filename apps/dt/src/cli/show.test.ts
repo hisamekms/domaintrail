@@ -1,23 +1,32 @@
 // dt show's text and JSON (over real files and the CLI: test/show.test.ts).
 import { describe, expect, test } from 'bun:test';
-import { type AggregateModel, elementOf } from '@domaintrail/modeling';
+import { type AggregateModel, elementOf, functionUses } from '@domaintrail/modeling';
 import { lookup, showJson, showText } from './show.js';
 import { check } from '../test-helpers.js';
 
 test('dt show exposes kind-specific named outcomes and selection obligations', async () => {
     const source = `context Delivery {
       id RequestId: UUID
+      function isOpen(depot: String): Bool { depot.length > 0 }
+      error DepotClosed
       event Collected { requestId: RequestId }
       event Delivered { requestId: RequestId }
       aggregate Request {
         id: RequestId
         state Unassigned
         state Done
-        command finish()
+        command finish(window: String)
         kind COLLECT "回収" {
           depot: String
-          create command openCollect(id: RequestId, depot: String) { outcome opened: -> Unassigned changes id = id, depot = depot }
-          on finish { outcome collected: Unassigned -> Done emits Collected }
+          invariant hasDepot { isOpen(depot) }
+          create command openCollect(id: RequestId, depot: String) {
+            requires depotOpen { isOpen(depot) } else DepotClosed
+            outcome opened: -> Unassigned changes id = id, depot = depot
+          }
+          on finish {
+            requires windowOpen { isOpen(window) } else DepotClosed
+            outcome collected: Unassigned -> Done emits Collected
+          }
         }
         kind DROP_OFF {
           create command openDropOff(id: RequestId) { outcome opened: -> Unassigned changes id = id }
@@ -48,6 +57,21 @@ test('dt show exposes kind-specific named outcomes and selection obligations', a
     const delivered = lookup(result.model!, 'Delivered');
     if (!('found' in delivered)) throw new Error('event missing');
     expect(showJson(result.model!, delivered.found)).toMatchObject({ usedBy: { emittedBy: ['Delivery.Request.finish'] } });
+    const fn = lookup(result.model!, 'Delivery.isOpen');
+    if (!('found' in fn)) throw new Error('function missing');
+    const uses = functionUses(result.sourceModel!, result.expressionFacts, 'Delivery.isOpen');
+    expect(showJson(result.model!, fn.found, uses)).toMatchObject({
+        usedBy: [
+            { kind: 'invariant', owner: 'Delivery.Request', name: 'COLLECT.hasDepot', path: [] },
+            { kind: 'requires', owner: 'Delivery.Request.openCollect', name: 'COLLECT.depotOpen', path: [] },
+            { kind: 'requires', owner: 'Delivery.Request.finish', name: 'COLLECT.windowOpen', path: [] },
+        ],
+    });
+    const functionText = showText(result.model!, fn.found, undefined, false, uses);
+    for (const use of uses) {
+        expect(lookup(result.model!, use.owner)).toMatchObject({ found: { kind: use.kind === 'requires' ? 'command' : 'element' } });
+        expect(functionText).toContain(`    ${use.owner} (${use.name})  // delivery.dt:${use.location.line}`);
+    }
 });
 
 describe('policy declarations', () => {
