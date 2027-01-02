@@ -21,13 +21,14 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
   value Period { // a value object
     days: Int
   }
+  function maxRenewals "更新回数の上限"(): Int { 2 }
   aggregate Loan "貸出" {
     id: LoanId // identity (required)
     book: BookId
     owns period: Period
     renewals: Int
     note: String? // ? = optional
-    invariant renewalsLimited { renewals >= 0 && renewals <= 2 } // holds in every state
+    invariant renewalsLimited { renewals >= 0 && renewals <= maxRenewals() } // holds in every state
     state Lent
     state Overdue
     state Returned {
@@ -39,7 +40,7 @@ context Library "図書館" { // a bounded context; "…" is a label (表示名)
       emits BookLent
     command renew(extension: Period)
       Lent -> Lent
-      requires underLimit { renewals < 2 } else RenewalLimitReached
+      requires underLimit { renewals < maxRenewals() } else RenewalLimitReached
       changes period, renewals
       emits LoanRenewed
     command markOverdue() Lent -> Overdue
@@ -304,7 +305,7 @@ context Sales { // a bounded context; may be split across files
     street: String
   }
   // a pure function of its parameters (a predicate when it returns Bool), called in expressions
-  function isBulk(items: OrderItem[0..*]): Bool { items.length > 50 }
+  function isBulk "Decide whether the order is bulk"(items: OrderItem[0..*]): Bool { items.length > 50 }
 
   aggregate Order {
     id: OrderId // identity field of its own ID type (required)
@@ -773,7 +774,8 @@ context Billing { // other files open the context without a name
 ```
 
 - Declarations (context, id, primitive, verified, enum and its values, value, union and its variants, entity,
-  aggregate, state, command, invariant, event, error) take an optional string label after the name.
+  aggregate, state, function, command, invariant, event, error) take an optional string label after the name.
+  A function label goes before its parameter list. A command label follows its parameter list.
 - A field or parameter is named by, in order: its inline string → the context's `terms` → the name of its type
   (for `references`, the target aggregate) → the English name.
 - `///` lines directly above a declaration or term are its description: a short statement of what the element is.
@@ -992,10 +994,11 @@ the valid states and named outcomes per kind; restored data and migrations remai
   its fields by name): M001. A binding named like a parameter of the command, which it would hide, is M019. `this` is
   reserved: no field of an aggregate and no parameter of its commands is named `this` (M030), and no lambda parameter or
   binding (M021). `before`, `after` and `emitted` cannot name lambda parameters or bindings in contracts (M021).
-- Functions: `function name(p: T, …): R { expr }` in a context is a pure function of its parameters, called as
+- Functions: `function name "label"(p: T, …): R { expr }` in a context is a pure function of its parameters, called as
   `name(args)` from the expressions of its context and, when the context is shared, of every context. A function
   cannot call itself, directly or through others (M032). Functions are declared in a context, not inside an aggregate.
-- Named constants: declare a function without parameters, such as `function maxRevisions(): Int { 6 }`.
+- The label is optional. For a fixed value, declare a function without parameters, such as
+  `function maxRevisions "Limit of revisions"(): Int { 6 }`.
   Call `maxRevisions()` in model expressions. TypeScript can import it from the generated context module.
 - Functions of the aggregate: a parameter may be an aggregate of the function's context (`o: Order`), so that a rule
   about the aggregate's states is written once and called from wherever the aggregate is in scope:
@@ -2619,11 +2622,16 @@ person decides whether it is a rule. If you are an AI agent, ask before declarin
 An aggregate without an `invariant` can be right. Its states and field types may already carry the rules. If the
 questions turn up no invariant, do not invent one to fill the gap.
 
-When the result is never stored, the decision has no life over time, and nothing refers to it later by ID, write a
-`function`. Return an `enum` if the reason matters. Call the function in the `requires` of every command that depends
-on the decision. `dt show <function>` lists those commands. If none needs it, ask whether the model is missing an
-operation. Keep an aggregate with an ID when the business needs to enforce that something happens only once or to
-keep its history.
+Name a business decision or calculation and write it as a `function` when the result has no life over time and
+nothing refers to it later by ID. Give it a label in the language of the business that says what it decides or
+calculates, such as “decide whether the loading is complete” or “calculate the next round.” For a fixed value,
+use a noun phrase such as “limit of revisions.” In DDD, a domain service is the usual home of an operation that
+belongs to no aggregate, and a specification answers yes or no.
+
+For a closed set of outcomes or reasons, return an `enum` with a label on each value. Use `String` for free text.
+Call the function in the `requires` of every command that depends on the decision. `dt show <function>` lists
+those commands. If none needs it, ask whether the model is missing an operation. Keep an aggregate with an ID
+when the business needs to enforce that something happens only once or to keep its history.
 
 ```dt
 // dispatch/shipment.dt
@@ -2631,8 +2639,8 @@ context Dispatch {
   id ShipmentId: UUID
   error MissingParcels
 
-  enum LoadingResult { Incomplete Accepted }
-  function checkLoading(loaded: Int, expected: Int): LoadingResult {
+  enum LoadingResult { Incomplete "Parcels are missing" Accepted "All parcels are loaded" }
+  function checkLoading "Decide whether the loading is complete"(loaded: Int, expected: Int): LoadingResult {
     loaded == expected ? LoadingResult.Accepted : LoadingResult.Incomplete
   }
 
@@ -5814,13 +5822,13 @@ resolved), the full error union, a verified type's `of`, `for` and `errors`, a `
 (relative to the root), and who uses it (owns, references, its type or ID, emits, returns, `with`, verified types).
 
 ```bash
-dt show                         # the contexts and their elements
+dt show                         # the contexts, elements and fixed function values
 dt show Sales                   # a context: terms, functions and one line per element
 dt show Sales.Order             # an element (Order alone is enough when no other context has one)
 dt show Sales.Order.confirm     # a command: requirements, outcomes, events, error names and exports
 dt show Sales.Order.confirm --full # includes carried and dropped fields, payloads and declarations
 dt show Sales.Order.Confirmed   # a state: its fields, invariants, the commands that enter and leave it
-dt show Sales.isBulk            # a function: its signature, location and uses
+dt show Sales.isBulk            # a function: its label, inputs, results and uses
 dt show --all --format json     # one document with the whole resolved model
 dt show --all --rev main --format json
 dt show Sales.Order --rev main --format json
@@ -5831,9 +5839,15 @@ are listed (exit 1); an unknown name gets `did you mean …?` (exit 1). It works
 as it resolves (unresolved types are marked `(unresolved)`, and a note on stderr gives the number of errors): the exit
 code is 0 whenever the name was found, whatever the diagnostics. A model with syntax errors cannot be shown (exit 1).
 
-A function's `used by` section groups calls by `requires`, `select`, `changes`, `ensures`, invariants, functions
-and rule clauses. Direct uses come first. For an indirect use, `via` lists the intervening functions. Use `--full`
-to list every use.
+A function starts with its label when present, then shows its qualified name, inputs with resolved parameter
+labels, and result type. An enum or union result lists its values or variants with their labels. A function with
+no inputs and a literal or enum value as its body shows the value, also shown next to its name in the context
+and overview.
+
+The `used by` section groups calls by `requires`, `select`, `changes`, `ensures`, invariants, functions and rule
+clauses. Direct uses come first. For an indirect use, `via` lists the intervening functions. Command and function
+labels appear beside their qualified names when they fit on the compact line. Use `--full` for every result choice,
+every use and caller label, and the body expression when the compact view leaves it out.
 
 For a decision topic ID containing `~`, `dt show <topic>` prints admission and outcome by order, the remaining
 requester questions and obligations. Use `--full` for findings, paths and rule evidence, `--base <ref>` to include
@@ -5868,8 +5882,11 @@ prints `ts: not shown while the model has errors (dt check)`.
 - `{"show": "command", "aggregate", "command"}` (with `outcomes` and `triggeredBy`) and
   `{"show": "state", "aggregate", "state", "enteredBy", "leftBy"}`.
 - `{"show": "function", "context", "function", "usedBy"}` includes the signature, source expression and location.
+  `resultChoices` lists all enum values or union variants as `{ "name", "label"? }`. A fixed function value is
+  included as `function.value`, with `source` and an optional enum value `label`.
   Each entry in the complete `usedBy` array has `kind` (`requires`, `select`, `changes`, `ensures`, `invariant`,
-  `function` or `rule`), the qualified `owner`, the clause or function `name`, the call's `location` and a `path`.
+  `function` or `rule`), the qualified `owner`, the optional command or function `ownerLabel`, the clause or
+  function `name`, the call's `location` and a `path`.
   A direct use has an empty path. An indirect use lists the intervening functions starting with the one that calls
   the queried function. An outcome's change is named `outcome.field`. A kind-specific clause or invariant prefixes
   its name with the kind, as in `COLLECT.windowOpen`. Its owner is the command or aggregate name that `dt show`
@@ -5878,7 +5895,7 @@ prints `ts: not shown while the model has errors (dt check)`.
   questions about its commands and states. Each entry provides the declaration ID (`id`), question `label`,
   `targetKind`, stable `target` ID, the requester's words (`said`), and the date (`on`).
 - `{"show": "context", "context"}` and `{"show": "overview", "contexts"}` include context names, labels, docs,
-  shared status, terms, functions and elements.
+  shared status, terms, functions and elements. Their function entries also include `value` where available.
 - `ts` for a named lookup includes `upToDate` (boolean), `modules` (entries with `kind`, `path`, `exportCount`
   and, for a context lookup, `otherExportCount`), and `exports` (entries with `kind`, `name`, `path`, `line`
   and the dotted owner name in `element`). Aggregate JSON includes its per-command helper types. For a command with

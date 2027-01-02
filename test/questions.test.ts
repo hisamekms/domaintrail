@@ -5021,7 +5021,7 @@ test('shows written questions about current rules and counts them as open decisi
     const args = ['-r', root];
     const original = (ORDER + 'context Review {}\n').replace(
         '  id OrderId',
-        '  function permitted(worker: Bool): Bool { worker }\n  function mayCancel(worker: Bool): Bool { permitted(worker) }\n  id OrderId',
+        '  function permitted "Decide whether the worker is allowed"(worker: Bool): Bool { worker }\n  function mayCancel(worker: Bool): Bool { permitted(worker) }\n  id OrderId',
     );
     const declaration = `context Review {
   undecided WhoMayCancel "Who may cancel an order" { about command Ordering.Order.cancel said "We have not decided." on 2027-01-02 }
@@ -5072,7 +5072,12 @@ test('shows written questions about current rules and counts them as open decisi
             if (kind === 'function') {
                 expect(details.usedBy).toMatchObject([{ kind: 'function', owner: 'Ordering.mayCancel' }]);
                 expect(shownText.join('\n')).toMatch(/undecided Review\.WorkerPolicy[^\n]+\n\nused by\n  function\n    Ordering\.mayCancel/);
-                expect(ask.ruleQuestions[index].current.join('\n')).not.toContain('used by');
+                expect(ask.ruleQuestions[index].current).toEqual([
+                    expect.stringMatching(/^"Decide whether the worker is allowed" · Ordering\.permitted  \/\/ ordering\.dt:\d+$/),
+                    '  inputs',
+                    '    worker: Bool',
+                    '  results: Bool',
+                ]);
             }
         }
         const asked = (await run(...args, 'ask')).out.join('\n');

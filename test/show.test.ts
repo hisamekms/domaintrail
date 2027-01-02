@@ -19,6 +19,12 @@ async function run(...args: string[]): Promise<{ code: number; out: string[]; er
     return { code, out, err };
 }
 
+async function showJson(dir: string, ...target: string[]) {
+    const r = await run('-r', dir, 'show', ...target, '--format', 'json');
+    expect(r.code).toBe(0);
+    return JSON.parse(r.out.join('\n'));
+}
+
 const shop = (...args: string[]) => run('-r', EXAMPLES, 'show', ...args);
 
 function tsIndex(out: string[]): number {
@@ -500,7 +506,7 @@ describe('dt show function uses', () => {
       invariant reportable { eligible(score) }
     }
   }
-  function meetsThreshold(score: Int): Bool { eligible(score) }
+  function meetsThreshold "Check the threshold"(score: Int): Bool { eligible(score) }
   function isAcceptable(score: Int): Bool { meetsThreshold(score) }
   function unused(score: Int): Bool { score > 10 }
   error TooLow
@@ -517,12 +523,12 @@ describe('dt show function uses', () => {
     create command open(id: RequestId, score: Int)
       -> Draft
       changes id = id, score = score
-    command edit(newScore: Int)
+    command edit(newScore: Int) "Edit the score"
       Draft -> Draft
       requires positive { eligible(newScore) && eligible(100 - newScore) } else TooLow
       changes score = eligible(newScore) ? newScore : 1
       ensures { eligible(after.score) }
-    command decide(proposed: Int) {
+    command decide(proposed: Int) "Decide whether the proposed score qualifies this request for final approval" {
       requires canDecide { isAcceptable(100 - proposed) && meetsThreshold(score) } else TooLow
       requires withinWindow { isAcceptable(200 - score) } else TooLow
       outcome accept: Draft -> Accepted
@@ -555,46 +561,59 @@ describe('dt show function uses', () => {
         expect(check.code).toBe(0);
         const text = await run('-r', dir, 'show', 'Common.eligible');
         expect(text.code).toBe(0);
-        expect(text.out.join('\n')).toContain('    Review.Request.edit (positive)  // review.dt:33');
+        expect(text.out.join('\n')).toContain('    Review.Request.edit "Edit the score" (positive)  // review.dt:33');
+        expect(text.out.join('\n')).toContain('Review.meetsThreshold "Check the threshold"');
         expect(text.out.join('\n')).toContain('Review.Request.decide (canDecide) via Review.meetsThreshold');
+        expect(text.out.join('\n')).not.toContain('Decide whether the proposed score');
+        const full = await run('-r', dir, 'show', 'Common.eligible', '--full');
+        expect(full.out.join('\n')).toContain(
+            'Review.Request.decide "Decide whether the proposed score qualifies this request for final approval" (canDecide) via Review.meetsThreshold',
+        );
         const result = await run('-r', dir, 'show', 'Common.eligible', '--json');
         expect(result.code).toBe(0);
         const doc = JSON.parse(result.out.join('\n'));
-        expect(doc.usedBy).toEqual([
-            { kind: 'invariant', owner: 'Review.PositiveScore', name: 'valid', location: { file: 'review.dt', line: 3, endLine: 3 }, path: [] },
-            ...[
-                ['invariant', 'Review.Assessment', 'meaningful'],
-                ['invariant', 'Review.Submission.Scored', 'reportable'],
-                ['invariant', 'Review.Request', 'validScore'],
-                ['invariant', 'Review.Request.Draft', 'checkDraft'],
-                ['requires', 'Review.Request.edit', 'positive'],
-                ['changes', 'Review.Request.edit', 'score'],
-                ['ensures', 'Review.Request.edit', 'ensures'],
-                ['select', 'Review.Request.decide', 'accept'],
-                ['changes', 'Review.Request.decide', 'accept.score'],
-                ['ensures', 'Review.Request.decide', 'accept'],
-                ['select', 'Review.Request.decide', 'decline'],
-                ['rule', 'Review.NoInvalidApproval', 'never'],
-                ['function', 'Review.meetsThreshold', 'meetsThreshold'],
-            ].map(([kind, owner, name]) => ({ kind, owner, name, location: expect.objectContaining({ file: 'review.dt' }), path: [] })),
-            ...[
-                ['requires', 'Review.Request.decide', 'canDecide'],
-                ['function', 'Review.isAcceptable', 'isAcceptable'],
-            ].map(([kind, owner, name]) => ({
-                kind,
-                owner,
-                name,
-                location: expect.objectContaining({ file: 'review.dt' }),
-                path: ['Review.meetsThreshold'],
+        expect(doc.usedBy).toEqual(
+            [
+                { kind: 'invariant', owner: 'Review.PositiveScore', name: 'valid', location: { file: 'review.dt', line: 3, endLine: 3 }, path: [] },
+                ...[
+                    ['invariant', 'Review.Assessment', 'meaningful'],
+                    ['invariant', 'Review.Submission.Scored', 'reportable'],
+                    ['invariant', 'Review.Request', 'validScore'],
+                    ['invariant', 'Review.Request.Draft', 'checkDraft'],
+                    ['requires', 'Review.Request.edit', 'positive'],
+                    ['changes', 'Review.Request.edit', 'score'],
+                    ['ensures', 'Review.Request.edit', 'ensures'],
+                    ['select', 'Review.Request.decide', 'accept'],
+                    ['changes', 'Review.Request.decide', 'accept.score'],
+                    ['ensures', 'Review.Request.decide', 'accept'],
+                    ['select', 'Review.Request.decide', 'decline'],
+                    ['rule', 'Review.NoInvalidApproval', 'never'],
+                    ['function', 'Review.meetsThreshold', 'meetsThreshold'],
+                ].map(([kind, owner, name]) => ({ kind, owner, name, location: expect.objectContaining({ file: 'review.dt' }), path: [] })),
+                ...[
+                    ['requires', 'Review.Request.decide', 'canDecide'],
+                    ['function', 'Review.isAcceptable', 'isAcceptable'],
+                ].map(([kind, owner, name]) => ({
+                    kind,
+                    owner,
+                    name,
+                    location: expect.objectContaining({ file: 'review.dt' }),
+                    path: ['Review.meetsThreshold'],
+                })),
+                {
+                    kind: 'requires',
+                    owner: 'Review.Request.decide',
+                    name: 'withinWindow',
+                    location: expect.objectContaining({ file: 'review.dt' }),
+                    path: ['Review.meetsThreshold', 'Review.isAcceptable'],
+                },
+            ].map((use) => ({
+                ...use,
+                ...(use.owner === 'Review.Request.edit' && { ownerLabel: 'Edit the score' }),
+                ...(use.owner === 'Review.Request.decide' && { ownerLabel: 'Decide whether the proposed score qualifies this request for final approval' }),
+                ...(use.owner === 'Review.meetsThreshold' && { ownerLabel: 'Check the threshold' }),
             })),
-            {
-                kind: 'requires',
-                owner: 'Review.Request.decide',
-                name: 'withinWindow',
-                location: expect.objectContaining({ file: 'review.dt' }),
-                path: ['Review.meetsThreshold', 'Review.isAcceptable'],
-            },
-        ]);
+        );
         const unused = await run('-r', dir, 'show', 'Review.unused');
         expect(unused.out).toContain('used by: nothing in the model');
         const unusedJson = await run('-r', dir, 'show', 'Review.unused', '--json');
@@ -628,13 +647,142 @@ ${Array.from({ length: 6 }, (_, i) => `    invariant check${i + 1} { secondCheck
     });
 });
 
+describe('dt show function details', () => {
+    test('shows labeled inputs and result choices, with the body and all choices in full output', async () => {
+        const dir = await workspace({
+            'dispatch.dt': `context Dispatch {
+  terms { expected: "予定数" }
+  id ShipmentId: UUID
+  aggregate Shipment "出荷" {
+    id: ShipmentId
+    loaded: Int
+    create command prepare(id: ShipmentId, loaded: Int) changes id, loaded
+  }
+  enum LoadingResult {
+    Incomplete "積込不足"
+    Accepted "積込完了"
+    Held
+    Rejected
+    Deferred
+    Cancelled "中止"
+  }
+  union Reading {
+    Recorded "計測済み" { count: Int }
+    Pending "計測待ち"
+  }
+  function checkLoading "積込が完了したか判定する"(shipment: Shipment, expected: Int): LoadingResult {
+    shipment.loaded == expected ? LoadingResult.Accepted : LoadingResult.Incomplete
+  }
+  function reported(reading: Reading "計測結果", known: Bool): Reading? { known ? reading : null }
+}`,
+        });
+        const compact = await run('-r', dir, 'show', 'checkLoading');
+        expect(compact.code).toBe(0);
+        expect(compact.err).toEqual([]);
+        expect(compact.out.slice(0, tsIndex(compact.out) - 1)).toEqual([
+            '"積込が完了したか判定する" · Dispatch.checkLoading  // dispatch.dt:21',
+            '  inputs',
+            '    shipment: Shipment "出荷" (from type)',
+            '    expected: Int "予定数" (from term)',
+            '  results: LoadingResult',
+            '    Incomplete "積込不足"',
+            '    Accepted "積込完了"',
+            '    Held',
+            '    Rejected',
+            '    Deferred',
+            '    +1 more (use --full)',
+            '',
+            'used by: nothing in the model',
+        ]);
+        const full = await run('-r', dir, 'show', 'Dispatch.checkLoading', '--full');
+        expect(full.out).toContain('    Cancelled "中止"');
+        expect(full.out).toContain('  body: shipment.loaded == expected ? LoadingResult.Accepted : LoadingResult.Incomplete');
+        expect(full.out).not.toContain('    +1 more (use --full)');
+        const doc = await showJson(dir, 'Dispatch.checkLoading');
+        expect(doc.function).toMatchObject({
+            label: '積込が完了したか判定する',
+            params: [
+                { name: 'shipment', type: { target: 'aggregate' }, label: '出荷', labelSource: 'type' },
+                { name: 'expected', label: '予定数', labelSource: 'term' },
+            ],
+        });
+        expect(doc.resultChoices).toEqual([
+            { name: 'Incomplete', label: '積込不足' },
+            { name: 'Accepted', label: '積込完了' },
+            { name: 'Held' },
+            { name: 'Rejected' },
+            { name: 'Deferred' },
+            { name: 'Cancelled', label: '中止' },
+        ]);
+        const union = await run('-r', dir, 'show', 'reported');
+        expect(union.err).toEqual([]);
+        expect(union.out.slice(0, tsIndex(union.out) - 1)).toEqual([
+            'function Dispatch.reported  // dispatch.dt:24',
+            '  inputs',
+            '    reading: Reading "計測結果"',
+            '    known: Bool',
+            '  results: Reading?',
+            '    Recorded "計測済み"',
+            '    Pending "計測待ち"',
+            '',
+            'used by: nothing in the model',
+        ]);
+        expect((await showJson(dir, 'reported')).resultChoices).toEqual([
+            { name: 'Recorded', label: '計測済み' },
+            { name: 'Pending', label: '計測待ち' },
+        ]);
+    });
+
+    test('shows literal and enum values in the function, context and overview', async () => {
+        const dir = await workspace({
+            'review.dt': `context Review {
+  function maxRevisions "Limit of revisions"(): Int { 6 }
+  function initialStatus(): Common.Status { Common.Status.Pending }
+  function nextLimit(): Int { maxRevisions() + 1 }
+}
+shared context Common { enum Status { Pending "Waiting for review" Accepted } }`,
+        });
+        const fixed = await run('-r', dir, 'show', 'maxRevisions');
+        expect(fixed.err).toEqual([]);
+        expect(fixed.out.slice(0, tsIndex(fixed.out) - 1)).toEqual([
+            '"Limit of revisions" · Review.maxRevisions  // review.dt:2',
+            '  inputs: none',
+            '  value: 6',
+            '',
+            'used by',
+            '  function',
+            '    Review.nextLimit  // review.dt:4',
+        ]);
+        const status = await run('-r', dir, 'show', 'initialStatus', '--full');
+        expect(status.err).toEqual([]);
+        expect(status.out.slice(0, tsIndex(status.out) - 1)).toEqual([
+            'function Review.initialStatus  // review.dt:3',
+            '  inputs: none',
+            '  value: Common.Status.Pending "Waiting for review"',
+            '',
+            'used by: nothing in the model',
+        ]);
+        const computed = await run('-r', dir, 'show', 'nextLimit', '--full');
+        expect(computed.out).toContain('  results: Int');
+        expect(computed.out).toContain('  body: maxRevisions() + 1');
+        for (const target of [[], ['Review']]) {
+            const { out } = await run('-r', dir, 'show', ...target);
+            expect(out.join('\n')).toContain('  function maxRevisions "Limit of revisions" = 6');
+            expect(out.join('\n')).toContain('  function initialStatus = Common.Status.Pending "Waiting for review"');
+        }
+        const maxRevisions = await showJson(dir, 'maxRevisions');
+        const initialStatus = await showJson(dir, 'initialStatus');
+        expect(maxRevisions.function.value).toEqual({ source: '6' });
+        expect(initialStatus.function.value).toEqual({ source: 'Common.Status.Pending', label: 'Waiting for review' });
+        expect((await showJson(dir, 'nextLimit')).function).not.toHaveProperty('value');
+        expect((await showJson(dir, 'Review')).context.functions.slice(0, 2)).toEqual([maxRevisions.function, initialStatus.function]);
+        expect((await showJson(dir)).contexts[1].functions.slice(0, 2)).toEqual([maxRevisions.function, initialStatus.function]);
+    });
+});
+
 describe('dt show generated TypeScript', () => {
     const tsText = (out: string[]): string => out.slice(tsIndex(out)).join('\n');
-    const json = async (dir: string, name: string) => {
-        const r = await run('-r', dir, 'show', name, '--format', 'json');
-        expect(r.code).toBe(0);
-        return JSON.parse(r.out.join('\n'));
-    };
+    const json = showJson;
 
     test('a command shows exports and compact declarations including the policy input', async () => {
         const compact = await shop('Invoice.issue');
@@ -822,8 +970,12 @@ describe('dt show generated TypeScript', () => {
         const qualified = await run('-r', dir, 'show', 'Sales.isBulk');
         expect(qualified.code).toBe(0);
         expect(qualified.out.slice(0, tsIndex(qualified.out) - 1)).toEqual([
-            '/// More than fifty items when the order is ready.',
-            'function Sales.isBulk(ready: Bool, items: OrderItem[0..*]): Bool?  // sales.dt:4',
+            'function Sales.isBulk  // sales.dt:4',
+            '  /// More than fifty items when the order is ready.',
+            '  inputs',
+            '    ready: Bool',
+            '    items: OrderItem[0..*]',
+            '  results: Bool?',
             '',
             'used by: nothing in the model',
         ]);
